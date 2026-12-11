@@ -31,7 +31,8 @@ func (s *Service) RunnerAPI() http.Handler {
 				http.Error(w, "Couldn't read the run's state.", http.StatusInternalServerError)
 				return
 			}
-			upload = cs != nil && cs.Status == "pending"
+			// A paused change uploads its commits too, for the run that continues it (D99).
+			upload = cs != nil && (cs.Status == "pending" || (cs.Status == "paused" && cs.UploadedAt == nil))
 		}
 		writeJSON(w, map[string]any{"status": run.Status, "submitted": run.SubmittedAt != nil, "upload": upload})
 	}))
@@ -94,6 +95,7 @@ func (s *Service) RunnerAPI() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
+	s.dependencyAPI(mux)
 	mux.HandleFunc("POST /run/v1/notes", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		var in struct {
 			Text string `json:"text"`

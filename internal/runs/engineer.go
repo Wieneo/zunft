@@ -259,7 +259,7 @@ type ChangeSet struct {
 	ID          uuid.UUID `json:"id"`
 	RunID       uuid.UUID `json:"runId"`
 	WorkItemID  uuid.UUID `json:"workItemId"`
-	Status      string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing"`
+	Status      string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)"`
 	Summary     string    `json:"summary"`
 	Question    string    `json:"question"`
 	Branch      string    `json:"branch"`
@@ -377,6 +377,15 @@ func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (Ch
 		if n == 0 {
 			return ErrAlreadySubmitted
 		}
+		// Dependencies the run asked for wait for a person: the change waits too, and a new run
+		// continues it once they decided (D99).
+		if status == "pending" {
+			if paused, err := s.pausesForDependencies(ctx, q, run); err != nil {
+				return err
+			} else if paused {
+				status = "paused"
+			}
+		}
 		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
 			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: strings.TrimSpace(in.Summary), Question: question,
 		})
@@ -435,11 +444,14 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 			return err
 		}
 		out = changeSetFrom(c, false)
-		if status != "checking" {
+		if len(up.Bundle) == 0 {
 			return nil
 		}
 		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
 			return err
+		}
+		if c.Status == "paused" {
+			return nil // kept for the run that continues it, unchecked
 		}
 		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)
 	})

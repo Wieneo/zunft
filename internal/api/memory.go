@@ -58,6 +58,8 @@ type ApprovalsSummary struct {
 	Catalog int `json:"catalog"`
 	// Consults that wait for an engineer: open, or approved and not answered yet.
 	Consults int `json:"consults"`
+	// Dependency requests that wait for a decision (D99).
+	Dependencies int `json:"dependencies"`
 }
 
 func registerMemory(a huma.API, s *server) {
@@ -181,6 +183,12 @@ func registerMemory(a huma.API, s *server) {
 				return nil, err
 			}
 		}
-		return out(ApprovalsSummary{Total: n + o + k + cs, Memory: n, Outbox: o, Catalog: k, Consults: cs}, nil)
+		deps := 0
+		if s.runs != nil {
+			if deps, err = s.runs.CountWaitingDependencyRequests(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return out(ApprovalsSummary{Total: n + o + k + cs + deps, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps}, nil)
 	})
 }

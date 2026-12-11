@@ -67,6 +67,16 @@ checksum/secrets: {{ printf "%s%s" (toJson .Values.secrets) .Values.existingSecr
 {{- end -}}
 {{- end -}}
 
+{{/* Fetch sandboxes' pods (D99): they reach only the worker, to read their request and send their result. */}}
+{{- define "zunft.fetchPods" -}}
+{{- if eq .Values.runs.backend "kubernetes" -}}
+- namespaceSelector:
+    matchLabels: { kubernetes.io/metadata.name: {{ .Values.runs.namespace }} }
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: zunft-fetch }
+{{- end -}}
+{{- end -}}
+
 {{/* The CloudNativePG cluster's name, when the chart creates the database. */}}
 {{- define "zunft.dbCluster" -}}
 {{ include "zunft.fullname" . }}-db

@@ -16,7 +16,7 @@ import (
 const cancelRun = `-- name: CancelRun :one
 UPDATE runs SET status = 'cancelled', finished_at = now(), error = $1
 WHERE id = $2 AND status IN ('queued', 'running')
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type CancelRunParams struct {
@@ -45,13 +45,13 @@ func (q *Queries) CancelRun(ctx context.Context, arg CancelRunParams) (Run, erro
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
@@ -285,7 +285,7 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 const finishRun = `-- name: FinishRun :one
 UPDATE runs SET status = $1, finished_at = now(), error = $2
 WHERE id = $3 AND status IN ('queued', 'running')
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type FinishRunParams struct {
@@ -316,13 +316,13 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
@@ -476,7 +476,7 @@ func (q *Queries) GetReviewRequest(ctx context.Context, id uuid.UUID) (ReviewReq
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds FROM runs WHERE id = $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
@@ -500,19 +500,19 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
 
 const getRunByTokenHash = `-- name: GetRunByTokenHash :one
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds FROM runs WHERE token_hash = $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE token_hash = $1
 `
 
 func (q *Queries) GetRunByTokenHash(ctx context.Context, tokenHash []byte) (Run, error) {
@@ -536,13 +536,13 @@ func (q *Queries) GetRunByTokenHash(ctx context.Context, tokenHash []byte) (Run,
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
@@ -783,7 +783,7 @@ INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, case_t
   time_limit_seconds, deadline)
 VALUES ($1, 'queued', $2, $3, $4, $5, $6, $7, $8, $9,
   $10, now() + make_interval(secs => $10::integer))
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type InsertRunParams struct {
@@ -832,13 +832,13 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) (Run, erro
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
@@ -1094,7 +1094,7 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds FROM runs ORDER BY created_at DESC LIMIT $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs ORDER BY created_at DESC LIMIT $1
 `
 
 func (q *Queries) ListRuns(ctx context.Context, maxRows int32) ([]Run, error) {
@@ -1124,13 +1124,13 @@ func (q *Queries) ListRuns(ctx context.Context, maxRows int32) ([]Run, error) {
 			&i.FinishedAt,
 			&i.Deadline,
 			&i.Error,
-			&i.GoModules,
 			&i.WorkItemID,
 			&i.WebRequests,
 			&i.CaseTaskID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
+			&i.ContinuesRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -1332,7 +1332,7 @@ func (q *Queries) ReviewsToRetry(ctx context.Context, arg ReviewsToRetryParams) 
 }
 
 const runsForReviewRequest = `-- name: RunsForReviewRequest :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds FROM runs WHERE review_request_id = $1 AND case_task_id IS NULL ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE review_request_id = $1 AND case_task_id IS NULL ORDER BY created_at DESC
 `
 
 // The request's own runs, not those of a case's parts.
@@ -1363,13 +1363,13 @@ func (q *Queries) RunsForReviewRequest(ctx context.Context, reviewRequestID *uui
 			&i.FinishedAt,
 			&i.Deadline,
 			&i.Error,
-			&i.GoModules,
 			&i.WorkItemID,
 			&i.WebRequests,
 			&i.CaseTaskID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
+			&i.ContinuesRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -1382,7 +1382,7 @@ func (q *Queries) RunsForReviewRequest(ctx context.Context, reviewRequestID *uui
 }
 
 const runsForWorkItem = `-- name: RunsForWorkItem :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds FROM runs WHERE work_item_id = $1 ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE work_item_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) RunsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]Run, error) {
@@ -1412,13 +1412,13 @@ func (q *Queries) RunsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([
 			&i.FinishedAt,
 			&i.Deadline,
 			&i.Error,
-			&i.GoModules,
 			&i.WorkItemID,
 			&i.WebRequests,
 			&i.CaseTaskID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
+			&i.ContinuesRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -1458,25 +1458,11 @@ func (q *Queries) RunsToAdopt(ctx context.Context, maxRows int32) ([]uuid.UUID, 
 	return items, nil
 }
 
-const setRunGoModules = `-- name: SetRunGoModules :exec
-UPDATE runs SET go_modules = $1 WHERE id = $2
-`
-
-type SetRunGoModulesParams struct {
-	GoModules []string
-	ID        uuid.UUID
-}
-
-func (q *Queries) SetRunGoModules(ctx context.Context, arg SetRunGoModulesParams) error {
-	_, err := q.db.Exec(ctx, setRunGoModules, arg.GoModules, arg.ID)
-	return err
-}
-
 const startRun = `-- name: StartRun :one
 UPDATE runs SET status = 'running', started_at = now(), token_hash = $1,
   deadline = now() + make_interval(secs => time_limit_seconds)
 WHERE id = $2 AND status = 'queued'
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, go_modules, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type StartRunParams struct {
@@ -1506,13 +1492,13 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.FinishedAt,
 		&i.Deadline,
 		&i.Error,
-		&i.GoModules,
 		&i.WorkItemID,
 		&i.WebRequests,
 		&i.CaseTaskID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
 	)
 	return i, err
 }
@@ -1634,9 +1620,9 @@ func (q *Queries) UpdateReviewRequestHead(ctx context.Context, arg UpdateReviewR
 }
 
 const uploadChangeSet = `-- name: UploadChangeSet :one
-UPDATE change_sets SET status = $1, branch = $2, base_sha = $3, head_sha = $4,
-  bundle_size = $5, uploaded_at = now()
-WHERE run_id = $6 AND status = 'pending'
+UPDATE change_sets SET status = CASE WHEN status = 'paused' THEN 'paused' ELSE $1 END,
+  branch = $2, base_sha = $3, head_sha = $4, bundle_size = $5, uploaded_at = now()
+WHERE run_id = $6 AND (status = 'pending' OR (status = 'paused' AND uploaded_at IS NULL))
 RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at
 `
 
@@ -1649,7 +1635,8 @@ type UploadChangeSetParams struct {
 	RunID      uuid.UUID
 }
 
-// The runner's upload, once, while the change set waits for it.
+// The runner's upload, once, while the change set waits for it. A paused change (its run's
+// dependencies wait for a person) stays paused: it's kept for the run that continues it.
 func (q *Queries) UploadChangeSet(ctx context.Context, arg UploadChangeSetParams) (ChangeSet, error) {
 	row := q.db.QueryRow(ctx, uploadChangeSet,
 		arg.Status,

@@ -48,6 +48,8 @@ export type ReviewRequest = Omit<Schemas['ReviewRequest'], 'latestRun' | 'review
 	case: ReviewCase | null;
 };
 export type ChangeSet = Schemas['ChangeSet'];
+export type DependencyRequest = Schemas['DependencyRequest'];
+export type FileChange = Schemas['FileChange'];
 export type RunItem = Omit<Schemas['RunItem'], 'review' | 'changeSet'> & {
 	review: Review | null;
 	changeSet: ChangeSet | null;

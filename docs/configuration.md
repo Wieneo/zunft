@@ -9,7 +9,7 @@ Commands: `zunft serve` (web UI, API, MCP, model proxy), `zunft work` (backgroun
 | Variable | Default | Meaning |
 |---|---|---|
 | `ZUNFT_ADDR` | `:8070` | Listen address of the web UI, API and MCP server |
-| `ZUNFT_INTERNAL_ADDR` | `:8071` | The port runs and Mem0 reach, never routed through the ingress. Server: model proxy (`/llm/v1`), MCP for runs, runner API. Worker: git proxy, module proxy |
+| `ZUNFT_INTERNAL_ADDR` | `:8071` | The port runs and Mem0 reach, never routed through the ingress. Server: model proxy (`/llm/v1`), MCP for runs, runner API. Worker: git proxy, dependencies for runs and fetch sandboxes |
 | `ZUNFT_OPS_ADDR` | `:9070` | Prometheus metrics (`/metrics`) and Go's profiler (`/debug/pprof/`). Runs can't reach it |
 | `ZUNFT_BASE_URL` | `http://localhost:8070` | Public URL, for the SSO redirect and links |
 | `ZUNFT_DATABASE_URL` | the dev database | PostgreSQL with pgvector |
@@ -111,9 +111,13 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_WEB_BUDGET` | `30` | Web tool calls per run, refused ones included |
 | `ZUNFT_CONSULT_DAILY_LIMIT` | `20` | Consults the team may approve in 24 hours (D73). Consults need `ZUNFT_PRESIDIO_URL` too: without it, every question is blocked |
 | `ZUNFT_WEB_DOC_HOSTS` | `github.com,pkg.go.dev,kubernetes.io,…` | Documentation hosts where agents may build addresses themselves, after the checks |
-| `ZUNFT_GO_PROXY`, `ZUNFT_GO_SUMDB` | `https://proxy.golang.org`, `https://sum.golang.org` | Where the module proxy for runs fetches modules and checksums (D65) |
-| `ZUNFT_GO_HOSTS` | `github.com,gitlab.com,…` | Code hosts runs may fetch new modules from; other modules only if the repo's `go.sum` lists them |
-| `ZUNFT_GO_PRIVATE` | | Your private modules as `GOPRIVATE` patterns, e.g. `github.com/example-org/*`. Never forwarded |
+| `ZUNFT_FETCH_TIMEOUT` | `30m` | How long a fetch sandbox's command may run (D99) |
+| `ZUNFT_FETCH_MAX_MB` | `4096` | The most one fetch may write |
+| `ZUNFT_FETCH_CACHE_GB`, `ZUNFT_FETCH_CACHE` | `20`, `deps` next to the repo cache | How much each worker keeps of fetch results, and where; the least recently used go first |
+| `ZUNFT_FETCH_PARALLEL` | `2` | Fetch sandboxes per worker at once |
+| `ZUNFT_FETCH_ENV` | | `NAME=value` lines every fetch's command gets, e.g. `HTTPS_PROXY`, `GOPRIVATE` or an internal package index with its token. The packages' install scripts can read them |
+| `ZUNFT_FETCH_DOCKER_NETWORK` | `bridge` | Docker backend: the network with internet fetch sandboxes join, besides the runs' network |
+| `ZUNFT_RUN_WORKER_URL` | `ZUNFT_RUN_GIT_URL` | This worker's own internal address as sandboxes reach it: fetch results are kept and downloaded there. In Kubernetes, the pod's address (the chart sets it) |
 | `ZUNFT_REPO_CACHE` | `zunft/repos` in the user's cache directory | The repo cache: the worker's clone of each repository |
 | `ZUNFT_REPO_SYNC_INTERVAL` | `10m` | How often the worker fetches every repository into the cache |
 | `ZUNFT_GITHUB_APP_ID` | | The GitHub App (D33), worker only. Where it's installed on a repository, Zunft fetches with its read-only tokens, and after an ack pushes with a token that can write and opens a draft pull request naming the engineer. Empty: no App |

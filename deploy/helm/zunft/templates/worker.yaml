@@ -44,13 +44,22 @@ spec:
             # git writes its config and temporary clones here.
             - { name: HOME, value: /tmp }
             - { name: ZUNFT_REPO_CACHE, value: /var/cache/zunft/repos }
+            # Fetch sandboxes send their results to this worker, and runs download them from it,
+            # by the pod's own address (D99): the Service would pick any worker.
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - { name: ZUNFT_RUN_WORKER_URL, value: "http://$(POD_IP):8071" }
+            {{- with .Values.runs.fetch.envSecret }}
+            - name: ZUNFT_FETCH_ENV
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: env } }
+            {{- end }}
             {{- if .Values.github.appID }}
             # The GitHub App: only the worker has its key (security.md).
             - { name: ZUNFT_GITHUB_APP_ID, value: {{ .Values.github.appID | quote }} }
             - { name: ZUNFT_GITHUB_APP_KEY_FILE, value: /etc/zunft/github/private-key.pem }
             {{- end }}
           ports:
-            # The git proxy and the module proxy for runs.
+            # The git proxy for runs, and dependencies for runs and fetch sandboxes.
             - { name: internal, containerPort: 8071 }
             - { name: ops, containerPort: 9070 }
           startupProbe:

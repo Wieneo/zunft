@@ -52,9 +52,8 @@ type Deps struct {
 	Cache            *repocache.Cache
 	RepoSyncInterval time.Duration
 	AfterSync        AfterSync
-	// GoSum reads the module versions of the run's go.sum files, for the module proxy (D65).
-	// Nil: no Go modules for runs.
-	GoSum func(ctx context.Context, run runs.Run) ([]string, error)
+	// Fetch configures dependency requests (D99); nil: runs can't get dependencies.
+	Fetch *FetchDeps
 	// RunWorkers is how many agent runs this worker runs at once.
 	RunWorkers int
 	// Retry is when failed reviews and Engineer runs are started again (D86).
@@ -165,11 +164,17 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	if d.Runs != nil {
 		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
 		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
-		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, goSum: d.GoSum, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction}
+		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction}
 		river.AddWorker(workers, rw)
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
 		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})
-		river.AddWorker(workers, &runExpireWorker{runs: d.Runs, log: d.Log})
+		expire := &runExpireWorker{runs: d.Runs, log: d.Log}
+		if d.Fetch != nil && d.Cache != nil {
+			river.AddWorker(workers, &dependencyCheckWorker{runs: d.Runs, cache: d.Cache, image: d.Fetch.Image, log: d.Log})
+			river.AddWorker(workers, &dependencyFetchWorker{runs: d.Runs, backend: d.Backend, cfg: *d.Fetch, log: d.Log})
+			expire.fetchTimeout = d.Fetch.Timeout
+		}
+		river.AddWorker(workers, expire)
 		river.AddWorker(workers, &reviewStartWorker{runs: d.Runs, cache: d.Cache, log: d.Log})
 		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, log: d.Log})
 		river.AddWorker(workers, &summarySweepWorker{runs: d.Runs, limits: d.Summaries, log: d.Log})
@@ -277,6 +282,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 4},
 			QueueRuns:          {MaxWorkers: max(d.RunWorkers, 1)},
+			QueueFetch:         {MaxWorkers: fetchParallel(d.Fetch)},
 		},
 		Workers:      workers,
 		PeriodicJobs: periodic,
@@ -321,4 +327,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, d Deps) error {
 		log.Warn("heartbeat: forget", "err", ferr)
 	}
 	return err
+}
+
+func fetchParallel(f *FetchDeps) int {
+	if f == nil {
+		return 1
+	}
+	return max(f.Parallel, 1)
 }

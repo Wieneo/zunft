@@ -1,6 +1,6 @@
-# Zunft's run image: the runner (`zunft run`), Crush, git, and the toolchains and language
-# servers agents use: Go with gopls, Python with basedpyright, shell with bash-language-server
-# and shellcheck. The agent runs as a user without privileges. Every version is pinned.
+# Zunft's run image: the runner (`zunft run`; `zunft fetch` in fetch sandboxes, D99), Crush, git,
+# and the toolchains and language servers agents use: Go with gopls, Python with basedpyright,
+# shell with bash-language-server and shellcheck. The agent runs as a user without privileges. Every version is pinned.
 #
 #   make runner-image      (docker build -f images/runner/Dockerfile -t zunft-runner:dev .)
 
@@ -49,9 +49,11 @@ COPY --from=build /out/zunft /out/gopls /usr/local/bin/
 RUN useradd --create-home --uid 10001 agent
 USER agent
 WORKDIR /home/agent
-# Go never downloads a toolchain in a run; modules come from Zunft's module proxy only.
-ENV GOTOOLCHAIN=local \
-	GOFLAGS=-modcacherw \
+# Runs have no internet; a fetch sandbox installs what a run asks for and sends back what its
+# command wrote under the home directory (D99). So tools keep what they download there: Go's
+# module cache (and the toolchains it downloads) too, instead of the base image's /go.
+ENV GOPATH=/home/agent/go \
+	PATH=/home/agent/go/bin:$PATH \
 	CRUSH_DISABLE_METRICS=1
 
 ENTRYPOINT ["zunft", "run"]

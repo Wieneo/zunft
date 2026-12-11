@@ -109,6 +109,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "dependencies": {
+            "format": "int64",
+            "type": "integer"
+          },
           "memory": {
             "format": "int64",
             "type": "integer"
@@ -127,7 +131,8 @@
           "memory",
           "outbox",
           "catalog",
-          "consults"
+          "consults",
+          "dependencies"
         ],
         "type": "object"
       },
@@ -704,6 +709,7 @@
             "type": "string"
           },
           "status": {
+            "description": "paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)",
             "enum": [
               "pending",
               "checking",
@@ -711,7 +717,9 @@
               "rejected",
               "question",
               "empty",
-              "missing"
+              "missing",
+              "paused",
+              "continued"
             ],
             "type": "string"
           },
@@ -1192,6 +1200,17 @@
         ],
         "type": "object"
       },
+      "DecideDependenciesBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why, for the agent and the audit log; usually with a rejection",
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "DecideFactBodyBody": {
         "additionalProperties": false,
         "properties": {
@@ -1224,6 +1243,145 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "DependencyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "description": "Went through without a person",
+            "type": "boolean"
+          },
+          "baseSha": {
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/FileChange"
+            },
+            "type": "array"
+          },
+          "command": {
+            "type": "string"
+          },
+          "commandApproved": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decisionReason": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "exitCode": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "replay": {
+            "description": "Repeated by the runner before the agent started",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "resultBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "runStatus": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "files",
+              "checking",
+              "waiting",
+              "approved",
+              "fetching",
+              "ready",
+              "delivered",
+              "failed",
+              "rejected",
+              "skipped",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "workItemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "repoId",
+          "repo",
+          "role",
+          "runStatus",
+          "workItemId",
+          "command",
+          "paths",
+          "reason",
+          "replay",
+          "status",
+          "changes",
+          "baseSha",
+          "automatic",
+          "commandApproved",
+          "decidedAt",
+          "decisionReason",
+          "exitCode",
+          "output",
+          "error",
+          "resultBytes",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -1632,6 +1790,30 @@
           "path",
           "added",
           "deleted"
+        ],
+        "type": "object"
+      },
+      "FileChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "enum": [
+              "unchanged",
+              "changed",
+              "new"
+            ],
+            "type": "string"
+          },
+          "diff": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "change"
         ],
         "type": "object"
       },
@@ -3569,6 +3751,12 @@
               "null"
             ]
           },
+          "continuesRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3586,12 +3774,6 @@
               "string",
               "null"
             ]
-          },
-          "goModules": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           },
           "harness": {
             "type": "string"
@@ -3682,7 +3864,7 @@
           "deadline",
           "timeLimitSeconds",
           "error",
-          "goModules"
+          "continuesRunId"
         ],
         "type": "object"
       },
@@ -3702,6 +3884,12 @@
             "$ref": "#/components/schemas/ChangeSet",
             "description": "The run's result, for Engineer runs that submitted"
           },
+          "continuesRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3719,12 +3907,6 @@
               "string",
               "null"
             ]
-          },
-          "goModules": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           },
           "harness": {
             "type": "string"
@@ -3842,7 +4024,7 @@
           "deadline",
           "timeLimitSeconds",
           "error",
-          "goModules"
+          "continuesRunId"
         ],
         "type": "object"
       },
@@ -5616,6 +5798,159 @@
         "summary": "Withdraw your own open consult",
         "tags": [
           "Consults"
+        ]
+      }
+    },
+    "/api/dependency-requests": {
+      "get": {
+        "operationId": "list-dependency-requests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DependencyRequest"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Dependency requests that wait for a decision, oldest first",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
+    "/api/dependency-requests/{id}/approve": {
+      "post": {
+        "operationId": "approve-dependency-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideDependenciesBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DependencyRequest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Approve a dependency request: the command runs with internet, with these files, and is approved for the repository",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
+    "/api/dependency-requests/{id}/reject": {
+      "post": {
+        "operationId": "reject-dependency-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideDependenciesBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DependencyRequest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Reject a dependency request; the agent goes on without it",
+        "tags": [
+          "Dependencies"
         ]
       }
     },

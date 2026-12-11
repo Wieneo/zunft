@@ -49,13 +49,13 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db"
 	"zunft/internal/egress"
+	"zunft/internal/fetch"
 	"zunft/internal/findings"
 	"zunft/internal/fixer"
 	"zunft/internal/gitauth"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/gitproxy"
-	"zunft/internal/goproxy"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
 	"zunft/internal/jira/jiratest"
@@ -102,9 +102,14 @@ func run(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return runner.Run(ctx, runner.EnvFromOS(), newLogger("info"))
+	case "fetch":
+		// Inside a fetch sandbox (D99): only the fetch's token.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runner.Fetch(ctx, runner.FetchEnvFromOS(), newLogger("info"))
 	case "serve", "work", "dev", "migrate":
 	default:
-		return fmt.Errorf("unknown command %q (serve, work, dev, migrate, run, openapi, version)", cmd)
+		return fmt.Errorf("unknown command %q (serve, work, dev, migrate, run, fetch, openapi, version)", cmd)
 	}
 
 	cfg, err := config.Load()
@@ -159,6 +164,9 @@ func run(args []string) error {
 		CompactorTokenBudget: cfg.CompactorTokenBudget, CompactorTimeout: cfg.CompactorTimeout, CompactorParallel: cfg.CompactorParallel,
 		Roles: cfg.RunRoles,
 	}, worker.RunQueue{Client: queue}, log)
+	if cfg.RunBackend != "none" {
+		runSvc.WithDependencies(worker.RunQueue{Client: queue}) // D99
+	}
 	box, err := secretbox.New(cfg.SecretKey)
 	if err != nil {
 		return err
@@ -202,8 +210,14 @@ func run(args []string) error {
 	prints := codeprint.NewStore(pool)
 	metrics := llm.NewMetrics(reg)
 	store := llm.NewStore(pool, metrics, log)
+	// Dependencies for runs (D99), on workers: what fetch sandboxes get, and where the worker
+	// keeps their results.
+	fetchDeps, fetchEnv, err := dependencies(cfg, cmd)
+	if err != nil {
+		return err
+	}
 	// Cluster-internal endpoints: in the server, the model proxy and what runs talk to; in the
-	// worker, the git proxy.
+	// worker, the git proxy and the fetch sandboxes' and runs' side of dependencies.
 	internal := map[string]http.Handler{}
 	var consults *consult.Service
 	if cmd == "serve" || cmd == "dev" {
@@ -234,11 +248,14 @@ func run(args []string) error {
 	}
 	if cmd == "work" || cmd == "dev" {
 		internal["/git/"] = gitproxy.New(runSvc, gitAuth, log)
-		gp, err := goproxy.New(runSvc, goproxy.Config{Upstream: cfg.GoProxy, SumDB: cfg.GoSumDB, Hosts: cfg.GoHosts, Private: cfg.GoPrivate}, log)
-		if err != nil {
-			return err
+		if fetchDeps != nil {
+			fs := &fetch.Server{
+				Runs: runSvc, Store: fetchDeps.Store, Holder: fetchDeps.Holder, URL: fetchDeps.URL, Env: fetchEnv,
+				MaxBytes: cfg.FetchMaxMB << 20, Timeout: cfg.FetchTimeout, Log: log,
+			}
+			h := fs.Handler()
+			internal["/fetch/"], internal["/deps/"] = h, h
 		}
-		internal["/goproxy/"] = gp
 	}
 	g.Go(func() error { return serveInternal(ctx, cfg.InternalAddr, internal, log) })
 	g.Go(func() error { return serveOps(ctx, cfg.OpsAddr, reg, log) })
@@ -264,7 +281,7 @@ func run(args []string) error {
 		retry := runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}
 		g.Go(func() error {
 			return worker.Run(ctx, pool, worker.Deps{
-				Core: c, Memory: mem, LLM: store, Runs: runSvc, GoSum: goSumReader(runSvc, cache), GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
+				Core: c, Memory: mem, LLM: store, Runs: runSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
 				Cache: cache, RepoSyncInterval: cfg.RepoSyncInterval,
 				AfterSync: afterSync(runSvc, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
@@ -285,26 +302,6 @@ func run(args []string) error {
 		})
 	}
 	return g.Wait()
-}
-
-// goSumReader reads the go.sum files of a run's repository at the change, for the module
-// proxy's allowlist.
-func goSumReader(runSvc *runs.Service, cache *repocache.Cache) func(context.Context, runs.Run) ([]string, error) {
-	return func(ctx context.Context, run runs.Run) ([]string, error) {
-		repo, _, head, err := runSvc.Change(ctx, run)
-		if err != nil {
-			return nil, err
-		}
-		dir, err := cache.Fresh(ctx, repocache.Repo{ID: repo.ID, Remote: repo.Remote, DefaultBranch: repo.DefaultBranch})
-		if err != nil {
-			return nil, err
-		}
-		header, err := cache.Header(ctx, repo.ID)
-		if err != nil {
-			return nil, err
-		}
-		return goproxy.GoSumIn(ctx, dir, header, head)
-	}
 }
 
 // afterSync runs after the worker fetched a repository, when the default branch moved since the
@@ -492,8 +489,43 @@ func runBackend(cfg config.Config) (sandbox.Backend, error) {
 	d, err := sandbox.NewDocker(cfg.RunImage, cfg.RunDockerNetwork, cfg.RunMemoryMB<<20, cfg.RunCPUs)
 	if d != nil {
 		d.Probe = cfg.RunIsolationProbe
+		d.FetchNetwork = cfg.FetchDockerNetwork
 	}
 	return d, err
+}
+
+// dependencies configures dependency requests on a worker (D99): where it keeps fetch results,
+// its name and address for them, and the settings every fetch's command gets. None on a server,
+// or without runs.
+func dependencies(cfg config.Config, cmd string) (*worker.FetchDeps, []string, error) {
+	if (cmd != "work" && cmd != "dev") || cfg.RunBackend == "none" {
+		return nil, nil, nil
+	}
+	env, err := cfg.FetchEnvList()
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := cfg.FetchCache
+	if dir == "" {
+		repos := cfg.RepoCache
+		if repos == "" {
+			base, err := os.UserCacheDir()
+			if err != nil {
+				return nil, nil, fmt.Errorf("ZUNFT_FETCH_CACHE isn't set, and there's no cache directory: %w", err)
+			}
+			repos = filepath.Join(base, "zunft", "repos")
+		}
+		dir = filepath.Join(filepath.Dir(repos), "deps")
+	}
+	holder, err := os.Hostname()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &worker.FetchDeps{
+		Store:  &fetch.Store{Dir: dir, MaxBytes: cfg.FetchCacheGB << 30},
+		Holder: holder, URL: cfg.RunWorkerURL, Image: cfg.RunImage,
+		Timeout: cfg.FetchTimeout, Parallel: cfg.FetchParallel,
+	}, env, nil
 }
 
 // modelAuth recognises Zunft's services and active runs.

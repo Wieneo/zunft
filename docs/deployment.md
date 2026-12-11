@@ -9,7 +9,7 @@ Zunft runs in Kubernetes from one Helm chart (`deploy/helm/zunft`). Try it first
 | Part | What it is |
 |---|---|
 | Server | `zunft serve`, 2 replicas: UI, API, MCP for laptops, the model proxy, MCP and runner API for runs |
-| Worker | `zunft work`, a StatefulSet with 2 replicas: the job queue, the git proxy and module proxy for runs, checks, the outbox. Each keeps its own repo cache |
+| Worker | `zunft work`, a StatefulSet with 2 replicas: the job queue, the git proxy and dependencies for runs (fetch sandboxes, D99), checks, the outbox. Each keeps its own repo cache |
 | Migrations | A Job per release revision: `zunft migrate`. Server and worker wait for it |
 | Mem0 | The memory engine, Zunft's wrapper around Mem0 (`ghcr.io/wieneo/zunft-mem0`), 2 replicas. It calls the model through Zunft's model proxy; writes are one at a time across replicas (a Postgres advisory lock) |
 | Presidio | The personal-data check for everything outbound, 2 replicas. Each holds its language models in memory: 768 MiB requested, up to 2 GiB |

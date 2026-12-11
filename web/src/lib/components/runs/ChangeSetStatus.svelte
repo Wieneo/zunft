@@ -11,7 +11,9 @@
 		rejected: 'Rejected',
 		question: 'Question',
 		empty: 'No change',
-		missing: 'Not uploaded'
+		missing: 'Not uploaded',
+		paused: 'Waits for dependencies',
+		continued: 'Continued'
 	};
 </script>
 
@@ -21,7 +23,7 @@
 	</Badge>
 {:else if status === 'ready'}
 	<Badge variant="outline" class="border-primary text-primary">{labels[status]}</Badge>
-{:else if status === 'question'}
+{:else if status === 'question' || status === 'paused'}
 	<Badge class="bg-attention text-attention-foreground">{labels[status]}</Badge>
 {:else if status === 'rejected' || status === 'missing'}
 	<Badge variant="destructive">{labels[status]}</Badge>

@@ -35,6 +35,8 @@ export function taskState(w: WorkItem): TaskState {
 		return { group: 'progress', label: 'Checking the change', tone: 'live' };
 	if (cs?.status === 'question')
 		return { group: 'you', label: 'The Engineer has a question', tone: 'attention' };
+	if (cs?.status === 'paused')
+		return { group: 'you', label: 'Waits for a dependency decision', tone: 'attention' };
 	if (cs?.status === 'empty') return { group: 'done', label: 'No change needed', tone: 'quiet' };
 	if (cs?.status === 'rejected' || cs?.status === 'missing')
 		return { group: 'failed', label: 'Change failed its checks', tone: 'bad' };

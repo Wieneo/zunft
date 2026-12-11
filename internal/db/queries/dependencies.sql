@@ -1,0 +1,135 @@
+-- name: InsertDependencyRequest :one
+INSERT INTO dependency_requests (run_id, repo_id, command, paths, reason, replay)
+VALUES (@run_id, @repo_id, @command, @paths, @reason, @replay)
+RETURNING *;
+
+-- name: OpenDependencyRequest :one
+-- The run's request for the same command and files that hasn't ended: asking again waits for it.
+SELECT * FROM dependency_requests
+WHERE run_id = @run_id AND command = @command AND paths = @paths::text[]
+  AND (status IN ('files', 'checking', 'waiting', 'approved', 'fetching') OR (status = 'ready' AND automatic))
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: GetDependencyRequest :one
+SELECT * FROM dependency_requests WHERE id = @id;
+
+-- name: DependencyRequestsForRun :many
+SELECT * FROM dependency_requests WHERE run_id = @run_id ORDER BY created_at;
+
+-- name: RunnerDependencyWork :many
+-- What the runner has to do: upload a request's files, or unpack a result fetched for its run.
+SELECT * FROM dependency_requests
+WHERE run_id = @run_id AND (status = 'files' OR (status = 'ready' AND automatic))
+ORDER BY created_at;
+
+-- name: SetDependencyFiles :one
+UPDATE dependency_requests SET status = 'checking', files = @files, updated_at = now()
+WHERE id = @id AND run_id = @run_id AND status = 'files'
+RETURNING *;
+
+-- name: FailDependencyRequest :one
+UPDATE dependency_requests SET status = 'failed', error = @error, fetch_token_hash = NULL, updated_at = now()
+WHERE id = @id AND status IN ('files', 'checking', 'approved', 'fetching', 'ready')
+RETURNING *;
+
+-- name: DependencyCommandApproved :one
+SELECT EXISTS (SELECT 1 FROM dependency_commands WHERE repo_id = @repo_id AND command = @command);
+
+-- name: DependencyContentApproved :one
+-- A person approved the same command with the same files in this repository before.
+SELECT EXISTS (SELECT 1 FROM dependency_requests
+  WHERE repo_id = @repo_id AND content_key = @content_key AND decided_by IS NOT NULL AND status <> 'rejected');
+
+-- name: RecordDependencyCheck :one
+UPDATE dependency_requests SET status = @status, changes = @changes, base_sha = @base_sha,
+  content_key = @content_key, cache_key = @cache_key, automatic = @automatic, updated_at = now()
+WHERE id = @id AND status = 'checking'
+RETURNING *;
+
+-- name: DecideDependencyRequest :one
+UPDATE dependency_requests SET status = @status, decided_by = @decided_by, decided_at = now(),
+  decision_reason = @decision_reason, updated_at = now()
+WHERE id = @id AND status = 'waiting'
+RETURNING *;
+
+-- name: ApproveDependencyCommand :exec
+INSERT INTO dependency_commands (repo_id, command, approved_by) VALUES (@repo_id, @command, @approved_by)
+ON CONFLICT DO NOTHING;
+
+-- name: StartDependencyFetch :one
+UPDATE dependency_requests SET status = 'fetching', fetch_token_hash = @fetch_token_hash, fetch_started_at = now(),
+  updated_at = now()
+WHERE id = @id AND status = 'approved'
+RETURNING *;
+
+-- name: GetDependencyRequestByFetchToken :one
+SELECT * FROM dependency_requests WHERE fetch_token_hash = @fetch_token_hash AND status = 'fetching';
+
+-- name: FinishDependencyFetch :one
+UPDATE dependency_requests SET status = 'ready', fetch_token_hash = NULL, holder = @holder, holder_url = @holder_url,
+  result_bytes = @result_bytes, exit_code = @exit_code, output = @output, updated_at = now()
+WHERE id = @id AND status = 'fetching'
+RETURNING *;
+
+-- name: CachedDependencyResult :one
+-- An earlier fetch of the same thing whose result this worker keeps.
+SELECT * FROM dependency_requests
+WHERE cache_key = @cache_key AND holder = @holder AND status IN ('ready', 'delivered') AND id <> @id
+ORDER BY updated_at DESC LIMIT 1;
+
+-- name: DeliverDependencyRequest :one
+UPDATE dependency_requests SET status = @status, error = @error, updated_at = now()
+WHERE id = @id AND run_id = @run_id AND status = 'ready' AND automatic
+RETURNING *;
+
+-- name: CancelDependencyFilesOfEndedRuns :execrows
+-- The run ended before its runner sent the files: they can't come any more.
+UPDATE dependency_requests d SET status = 'cancelled', updated_at = now()
+FROM runs r
+WHERE d.run_id = r.id AND d.status = 'files' AND r.status NOT IN ('queued', 'running');
+
+-- name: FailStuckDependencyFetches :many
+-- Fetches whose worker stopped before the sandbox sent its result.
+UPDATE dependency_requests SET status = 'failed', fetch_token_hash = NULL,
+  error = 'The fetch didn''t finish in time; its worker may have stopped.', updated_at = now()
+WHERE status = 'fetching' AND fetch_started_at < now() - make_interval(secs => @seconds::double precision)
+RETURNING run_id;
+
+-- name: WaitingDependencyRequests :many
+SELECT d.*, r.role AS run_role, r.status AS run_status, r.work_item_id AS run_work_item_id, re.name AS repo_name
+FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
+WHERE d.status = 'waiting'
+ORDER BY d.created_at;
+
+-- name: CountWaitingDependencyRequests :one
+SELECT count(*) FROM dependency_requests WHERE status = 'waiting';
+
+-- name: LatestFetchedDependencyRequest :one
+-- The repository's last request that fetched cleanly: runs repeat it before their agent starts.
+SELECT * FROM dependency_requests
+WHERE repo_id = @repo_id AND status IN ('ready', 'delivered') AND exit_code = 0
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: PersonDependencyRequestsForRun :one
+-- Requests of the run that a person decides, or decided: the run's change waits for them.
+SELECT count(*) FROM dependency_requests
+WHERE run_id = @run_id AND NOT replay AND (status = 'waiting' OR decided_by IS NOT NULL);
+
+-- name: UnsettledDependencyRequestsForRun :one
+SELECT count(*) FROM dependency_requests
+WHERE run_id = @run_id AND status IN ('checking', 'waiting', 'approved', 'fetching');
+
+-- name: ContinueChangeSet :one
+-- The paused change goes on in a new run, once.
+UPDATE change_sets SET status = 'continued' WHERE run_id = @run_id AND status = 'paused'
+RETURNING *;
+
+-- name: SetRunContinues :exec
+UPDATE runs SET continues_run_id = @continues_run_id WHERE id = @id;
+
+-- name: DecidedDependencyRequestsForRun :many
+-- What people decided on the run's requests, for the run that continues it.
+SELECT d.*, coalesce(u.display_name, '')::text AS decided_by_name
+FROM dependency_requests d LEFT JOIN users u ON u.id = d.decided_by
+WHERE d.run_id = @run_id AND d.decided_by IS NOT NULL
+ORDER BY d.created_at;

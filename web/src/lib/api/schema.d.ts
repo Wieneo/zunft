@@ -269,6 +269,57 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/dependency-requests': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Dependency requests that wait for a decision, oldest first */
+		get: operations['list-dependency-requests'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/dependency-requests/{id}/approve': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Approve a dependency request: the command runs with internet, with these files, and is approved for the repository */
+		post: operations['approve-dependency-request'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/dependency-requests/{id}/reject': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Reject a dependency request; the agent goes on without it */
+		post: operations['reject-dependency-request'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/finding-judgements': {
 		parameters: {
 			query?: never;
@@ -1503,6 +1554,8 @@ export interface components {
 			/** Format: int64 */
 			consults: number;
 			/** Format: int64 */
+			dependencies: number;
+			/** Format: int64 */
 			memory: number;
 			/** Format: int64 */
 			outbox: number;
@@ -1696,8 +1749,20 @@ export interface components {
 			id: string;
 			question: string;
 			runId: string;
-			/** @enum {string} */
-			status: 'pending' | 'checking' | 'ready' | 'rejected' | 'question' | 'empty' | 'missing';
+			/**
+			 * @description paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)
+			 * @enum {string}
+			 */
+			status:
+				| 'pending'
+				| 'checking'
+				| 'ready'
+				| 'rejected'
+				| 'question'
+				| 'empty'
+				| 'missing'
+				| 'paused'
+				| 'continued';
 			summary: string;
 			testCommand: string;
 			/**
@@ -1826,6 +1891,10 @@ export interface components {
 			/** Format: date-time */
 			day: string;
 		};
+		DecideDependenciesBodyBody: {
+			/** @description Why, for the agent and the audit log; usually with a rejection */
+			reason?: string;
+		};
 		DecideFactBodyBody: {
 			confirm: boolean;
 		};
@@ -1834,6 +1903,51 @@ export interface components {
 			reason?: string;
 			/** @enum {string} */
 			status: 'new' | 'acknowledged' | 'resolved' | 'dismissed';
+		};
+		DependencyRequest: {
+			/** @description Went through without a person */
+			automatic: boolean;
+			baseSha: string;
+			changes: components['schemas']['FileChange'][];
+			command: string;
+			commandApproved: boolean;
+			/** Format: date-time */
+			createdAt: string;
+			/** Format: date-time */
+			decidedAt: string | null;
+			decisionReason: string;
+			error: string;
+			/** Format: int64 */
+			exitCode: number | null;
+			id: string;
+			output: string;
+			paths: string[];
+			reason: string;
+			/** @description Repeated by the runner before the agent started */
+			replay: boolean;
+			repo: string;
+			repoId: string;
+			/** Format: int64 */
+			resultBytes: number;
+			role: string;
+			runId: string;
+			runStatus: string;
+			/** @enum {string} */
+			status:
+				| 'files'
+				| 'checking'
+				| 'waiting'
+				| 'approved'
+				| 'fetching'
+				| 'ready'
+				| 'delivered'
+				| 'failed'
+				| 'rejected'
+				| 'skipped'
+				| 'cancelled';
+			/** Format: date-time */
+			updatedAt: string;
+			workItemId: string | null;
 		};
 		DetectorStats: {
 			detector: string;
@@ -1977,6 +2091,12 @@ export interface components {
 			added: number;
 			/** Format: int64 */
 			deleted: number;
+			path: string;
+		};
+		FileChange: {
+			/** @enum {string} */
+			change: 'unchanged' | 'changed' | 'new';
+			diff?: string;
 			path: string;
 		};
 		Finding: {
@@ -2541,6 +2661,7 @@ export interface components {
 		Run: {
 			backend: string;
 			caseTaskId: string | null;
+			continuesRunId: string | null;
 			/** Format: date-time */
 			createdAt: string;
 			/** Format: date-time */
@@ -2548,7 +2669,6 @@ export interface components {
 			error: string;
 			/** Format: date-time */
 			finishedAt: string | null;
-			goModules: string[];
 			harness: string;
 			id: string;
 			repoId: string;
@@ -2577,6 +2697,7 @@ export interface components {
 			caseTaskId: string | null;
 			/** @description The run's result, for Engineer runs that submitted */
 			changeSet: components['schemas']['ChangeSet'];
+			continuesRunId: string | null;
 			/** Format: date-time */
 			createdAt: string;
 			/** Format: date-time */
@@ -2584,7 +2705,6 @@ export interface components {
 			error: string;
 			/** Format: date-time */
 			finishedAt: string | null;
-			goModules: string[];
 			harness: string;
 			id: string;
 			/** @description The other repositories the run may read (D90, D91) */
@@ -3424,6 +3544,105 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Consult'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'list-dependency-requests': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DependencyRequest'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'approve-dependency-request': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DecideDependenciesBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DependencyRequest'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'reject-dependency-request': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DecideDependenciesBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DependencyRequest'];
 				};
 			};
 			/** @description Error */

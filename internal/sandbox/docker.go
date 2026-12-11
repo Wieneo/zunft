@@ -22,7 +22,10 @@ type Docker struct {
 	Client  *client.Client
 	Image   string // e.g. zunft-runner:dev
 	Network string // a Docker network created with --internal
-	Memory  int64  // bytes
+	// FetchNetwork is a network with internet that fetch sandboxes join (D99), besides Network
+	// to reach Zunft; e.g. Docker's default "bridge".
+	FetchNetwork string
+	Memory       int64 // bytes
 	// Probe is the public address the runner must not reach (its isolation check).
 	Probe string
 	CPUs  float64
@@ -84,7 +87,15 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create the run's container: %w", err)
 	}
-	id := created.ID
+	return d.runContainer(ctx, created.ID, "run")
+}
+
+// program is what runs in a container of each kind.
+var program = map[string]string{"run": "runner", "fetch": "fetch command"}
+
+// runContainer starts a created container, waits until it ends or ctx is done (which stops it),
+// returns the end of its output, and removes it.
+func (d *Docker) runContainer(ctx context.Context, id, what string, networks ...string) (string, error) {
 	defer func() {
 		// Remove it even when ctx is done: a stopped run leaves nothing behind.
 		rmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -92,8 +103,13 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 		_, _ = d.Client.ContainerRemove(rmCtx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	}()
 
+	for _, n := range networks {
+		if _, err := d.Client.NetworkConnect(ctx, n, client.NetworkConnectOptions{Container: id}); err != nil {
+			return "", fmt.Errorf("connect the %s's container to %s: %w", what, n, err)
+		}
+	}
 	if _, err := d.Client.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return "", fmt.Errorf("start the run's container: %w", err)
+		return "", fmt.Errorf("start the %s's container: %w", what, err)
 	}
 	wait := d.Client.ContainerWait(context.WithoutCancel(ctx), id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 
@@ -117,7 +133,7 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 		return out, runErr
 	}
 	if exit != 0 {
-		return out, fmt.Errorf("the runner exited with %d", exit)
+		return out, fmt.Errorf("the %s exited with %d", program[what], exit)
 	}
 	return out, nil
 }

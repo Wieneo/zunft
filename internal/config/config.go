@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -127,6 +128,10 @@ type Config struct {
 	// finished Jira issues) go through the server's model proxy.
 	ServerURL string `env:"SERVER_URL" envDefault:"http://localhost:8071"`
 	RunGitURL string `env:"RUN_GIT_URL"`
+	// This worker's own internal address as sandboxes reach it: fetch sandboxes send their result
+	// there, and runs download it from there (D99). In Kubernetes, the pod's address. Empty:
+	// RunGitURL, right where there's one worker.
+	RunWorkerURL string `env:"RUN_WORKER_URL"`
 	// What the runner tells the harness about the model.
 	RunContextWindow   int    `env:"RUN_CONTEXT_WINDOW" envDefault:"120000"`
 	RunReasoningEffort string `env:"RUN_REASONING_EFFORT"`
@@ -178,12 +183,19 @@ type Config struct {
 	EgressProxy    string   `env:"EGRESS_PROXY"`
 	WebBudget      int      `env:"WEB_BUDGET" envDefault:"30"`
 	WebDocHosts    []string `env:"WEB_DOC_HOSTS" envDefault:"github.com,raw.githubusercontent.com,docs.github.com,pkg.go.dev,go.dev,docs.python.org,pypi.org,kubernetes.io,gardener.cloud,external-secrets.io,cert-manager.io,helm.sh,docs.docker.com,prometheus.io,grafana.com,opentelemetry.io,developer.mozilla.org,stackoverflow.com,en.wikipedia.org"`
-	// The Go module proxy for runs (D65): where it fetches from, the hosts runs may fetch new
-	// modules from, and our own modules (GOPRIVATE patterns), which it never fetches.
-	GoProxy   string   `env:"GO_PROXY" envDefault:"https://proxy.golang.org"`
-	GoSumDB   string   `env:"GO_SUMDB" envDefault:"https://sum.golang.org"`
-	GoHosts   []string `env:"GO_HOSTS" envDefault:"github.com,gitlab.com,bitbucket.org,golang.org,google.golang.org,cloud.google.com,gopkg.in,go.uber.org,k8s.io,sigs.k8s.io,go.opentelemetry.io,go.etcd.io,honnef.co,gotest.tools,go.yaml.in"`
-	GoPrivate string   `env:"GO_PRIVATE"`
+	// Dependencies for runs (D99): a fetch sandbox runs the command a run asked for, with the
+	// internet but none of the code. How long one may take, the most it may write, how much a
+	// worker keeps of the results (the least recently used go first; default directory: deps next
+	// to the repo cache), how many run at once on a worker, settings every command gets (NAME=value
+	// lines, e.g. HTTPS_PROXY, GOPRIVATE or an internal package index; the packages' install scripts can read
+	// them), and for Docker the network with internet fetch sandboxes join.
+	FetchTimeout       time.Duration `env:"FETCH_TIMEOUT" envDefault:"30m"`
+	FetchMaxMB         int64         `env:"FETCH_MAX_MB" envDefault:"4096"`
+	FetchCacheGB       int64         `env:"FETCH_CACHE_GB" envDefault:"20"`
+	FetchCache         string        `env:"FETCH_CACHE"`
+	FetchParallel      int           `env:"FETCH_PARALLEL" envDefault:"2"`
+	FetchEnv           string        `env:"FETCH_ENV"`
+	FetchDockerNetwork string        `env:"FETCH_DOCKER_NETWORK" envDefault:"bridge"`
 	// How many consults the team may approve in 24 hours: many harmless questions can add up
 	// to a picture of our plans (egress.md, aggregation risk).
 	ConsultDailyLimit int `env:"CONSULT_DAILY_LIMIT" envDefault:"20"`
@@ -243,6 +255,10 @@ func Load() (Config, error) {
 	cfg.RunURL = strings.TrimRight(cfg.RunURL, "/")
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 	cfg.RunGitURL = strings.TrimRight(cmp.Or(cfg.RunGitURL, cfg.RunURL), "/")
+	cfg.RunWorkerURL = strings.TrimRight(cmp.Or(cfg.RunWorkerURL, cfg.RunGitURL), "/")
+	if _, err := cfg.FetchEnvList(); err != nil {
+		return cfg, err
+	}
 	if u, err := url.Parse(cfg.Mem0URL); err != nil || u.Scheme == "" || u.Host == "" {
 		return cfg, fmt.Errorf("invalid ZUNFT_MEM0_URL %q: expected something like http://zunft-mem0:8000", cfg.Mem0URL)
 	}
@@ -355,3 +371,23 @@ func withFiles(environ []string) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// FetchEnvList returns ZUNFT_FETCH_ENV's settings as NAME=value, one per line; blank lines and
+// lines starting with # are left out.
+func (c Config) FetchEnvList() ([]string, error) {
+	var out []string
+	for line := range strings.SplitSeq(c.FetchEnv, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || !envName.MatchString(name) {
+			return nil, fmt.Errorf("invalid ZUNFT_FETCH_ENV line %q: expected NAME=value", line)
+		}
+		out = append(out, line)
+	}
+	return out, nil
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

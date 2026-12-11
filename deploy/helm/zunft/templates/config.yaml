@@ -30,10 +30,11 @@ data:
   ZUNFT_RUN_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
   ZUNFT_SERVER_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
   ZUNFT_RUN_GIT_URL: "http://{{ $name }}-worker.{{ .Release.Namespace }}.svc:8071"
-  {{- /* Runs' time limits, token budgets and retries; the same setting in env wins. */}}
+  {{- /* Runs' time limits, token budgets, retries and fetches; the same setting in env wins. */}}
   {{- $limits := .Values.runs.timeLimits }}
   {{- $budgets := .Values.runs.tokenBudgets }}
   {{- $retry := .Values.runs.retry }}
+  {{- $fetch := .Values.runs.fetch }}
   {{- $runs := dict
       "ZUNFT_SUMMARY_TIMEOUT" ($limits.indexer | toString)
       "ZUNFT_AUDIT_TIMEOUT" ($limits.auditor | toString)
@@ -46,7 +47,11 @@ data:
       "ZUNFT_COMPACTOR_TOKEN_BUDGET" ($budgets.compactor | int64 | toString)
       "ZUNFT_REVIEW_TOKEN_BUDGET" ($budgets.review | int64 | toString)
       "ZUNFT_RUN_RETRY_AFTER" ($retry.after | toString)
-      "ZUNFT_RUN_RETRIES" ($retry.times | int64 | toString) }}
+      "ZUNFT_RUN_RETRIES" ($retry.times | int64 | toString)
+      "ZUNFT_FETCH_TIMEOUT" ($fetch.timeout | toString)
+      "ZUNFT_FETCH_MAX_MB" ($fetch.maxMB | int64 | toString)
+      "ZUNFT_FETCH_CACHE_GB" ($fetch.cacheGB | int64 | toString)
+      "ZUNFT_FETCH_PARALLEL" ($fetch.parallel | int64 | toString) }}
   {{- range $k, $v := $runs }}
   {{- if not (hasKey $.Values.env $k) }}
   {{ $k }}: {{ $v | quote }}

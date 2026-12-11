@@ -68,7 +68,8 @@ services:
 
   # Agent runs (Docker backend) join the network "runs", which has no internet. This gateway
   # is their only way out: it forwards one port, Zunft's internal port on the host (model
-  # proxy, MCP for runs, runner API, git and module proxy).
+  # proxy, MCP for runs, runner API, git proxy, dependencies). Fetch sandboxes (D99) join it too, to
+  # reach Zunft, and Docker's default network, to reach the internet.
   run-gateway:
     image: alpine/socat:1.8.0.3
     command: ["tcp-listen:8071,fork,reuseaddr", "tcp-connect:host.docker.internal:8071"]

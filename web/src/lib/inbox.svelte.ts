@@ -1,6 +1,7 @@
 import { createQuery } from '@tanstack/svelte-query';
 import type {
 	Consult,
+	DependencyRequest,
 	Finding,
 	MemoryEntry,
 	OutboxItem,
@@ -10,6 +11,7 @@ import type {
 import {
 	approvalsSummaryQuery,
 	consultsQuery,
+	dependencyRequestsQuery,
 	memoryQuery,
 	newFindingsQuery,
 	outboxQuery,
@@ -26,12 +28,21 @@ import { scopeLabel } from '#lib/memory.js';
 // A change that fixes a finding shows as one entry, in the finding's place (D95). QA's reviews of
 // people's pull requests wait here before they're posted on GitHub (step 5b).
 export type InboxKind =
-	'change' | 'fix' | 'review' | 'memory' | 'question' | 'catalog' | 'handled' | 'finding';
+	| 'change'
+	| 'fix'
+	| 'review'
+	| 'dependencies'
+	| 'memory'
+	| 'question'
+	| 'catalog'
+	| 'handled'
+	| 'finding';
 
 export const kindLabels: Record<InboxKind, string> = {
 	change: 'Change',
 	fix: 'Fix',
 	review: 'Review',
+	dependencies: 'Dependencies',
 	memory: 'Knowledge',
 	question: 'Question',
 	catalog: 'Catalog',
@@ -51,6 +62,7 @@ export type InboxEntry = {
 	| { kind: 'change'; item: OutboxItem }
 	| { kind: 'fix'; item: OutboxItem; finding: Finding | null }
 	| { kind: 'review'; item: OutboxItem }
+	| { kind: 'dependencies'; item: DependencyRequest }
 	| { kind: 'memory'; item: MemoryEntry }
 	| { kind: 'question'; item: Consult }
 	| { kind: 'catalog'; item: ServiceFact }
@@ -69,6 +81,7 @@ export function inboxData() {
 	const memory = createQuery(() => memoryQuery('review'));
 	const facts = createQuery(() => unconfirmedFactsQuery());
 	const consults = createQuery(() => consultsQuery());
+	const deps = createQuery(() => dependencyRequestsQuery());
 	const findings = createQuery(() => newFindingsQuery());
 	const handled = createQuery(() => pendingJudgementsQuery());
 
@@ -114,6 +127,19 @@ export function inboxData() {
 				sub: w.checksFix
 					? `Fixes failing checks of #${w.checksFix.number} · push to ${w.target}`
 					: `Push to ${w.target}`
+			});
+		}
+		// Dependencies an agent asked for, that a person decides on (D99).
+		for (const d of deps.data ?? []) {
+			out.push({
+				kind: 'dependencies',
+				id: d.id,
+				item: d,
+				at: d.createdAt,
+				role: d.role,
+				repo: d.repo,
+				title: d.command,
+				sub: `Dependencies for ${d.repo} · ${d.paths.join(', ')}`
 			});
 		}
 		for (const m of memory.data ?? []) {
@@ -196,6 +222,7 @@ export function inboxData() {
 				memory.isPending ||
 				facts.isPending ||
 				consults.isPending ||
+				deps.isPending ||
 				findings.isPending ||
 				handled.isPending
 			);

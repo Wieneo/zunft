@@ -9,6 +9,7 @@
 	import OutboxDetail from '#lib/components/OutboxDetail.svelte';
 	import ReviewPost from '#lib/components/ReviewPost.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
+	import DependencyRequestDetail from '#lib/components/DependencyRequestDetail.svelte';
 	import FactApproval from '#lib/components/catalog/FactApproval.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import RepoFilter from '#lib/components/RepoFilter.svelte';
@@ -28,6 +29,7 @@
 		{ value: 'change', label: 'Changes' },
 		{ value: 'fix', label: 'Fixes' },
 		{ value: 'review', label: 'Reviews' },
+		{ value: 'dependencies', label: 'Dependencies' },
 		{ value: 'memory', label: 'Knowledge' },
 		{ value: 'handled', label: 'Handled elsewhere' },
 		{ value: 'finding', label: 'Findings' },
@@ -136,9 +138,9 @@
 			<Empty.Title>Nothing waits for you</Empty.Title>
 			<Empty.Description>
 				Branches wait here before Zunft pushes them, reviews before Zunft posts them on pull
-				requests, proposed shared memories before agents use them, consults before anything goes to
-				an external model, catalog guesses before they count, and new findings until someone looks
-				at them.
+				requests, dependencies agents ask for before Zunft fetches them, proposed shared memories
+				before agents use them, consults before anything goes to an external model, catalog guesses
+				before they count, and new findings until someone looks at them.
 			</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>
@@ -191,6 +193,8 @@
 						<OutboxDetail item={current.item} finding={current.finding} />
 					{:else if current.kind === 'review'}
 						<ReviewPost item={current.item} />
+					{:else if current.kind === 'dependencies'}
+						<DependencyRequestDetail item={current.item} />
 					{:else if current.kind === 'memory'}
 						<MemoryProposal entry={current.item} role={current.role} />
 					{:else if current.kind === 'question'}

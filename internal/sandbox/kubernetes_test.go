@@ -178,3 +178,46 @@ func TestJobOutlivesItsWorker(t *testing.T) {
 		t.Errorf("wait for a deleted Job: %v", err)
 	}
 }
+
+// A fetch sandbox's pod: locked down like a run's, with the fetch's own label (which lets it
+// reach the internet), its own command, and only the fetch's token.
+func TestFetchJobSpec(t *testing.T) {
+	k, c := testKube()
+	f := FetchSpec{RequestID: uuid.New(), Token: "zft_secret", URL: "http://10.0.0.7:8071", Timeout: 30 * time.Minute}
+	j := k.FetchJob(f)
+	pod := j.Spec.Template.Spec
+	ct := pod.Containers[0]
+	switch {
+	case j.Name != "zunft-fetch-"+f.RequestID.String() || pod.Containers[0].Image != k.Image:
+		t.Errorf("job %s, image %s", j.Name, ct.Image)
+	case j.Spec.Template.Labels["app.kubernetes.io/name"] != "zunft-fetch":
+		t.Errorf("labels %v", j.Spec.Template.Labels)
+	case strings.Join(ct.Command, " ") != "zunft fetch":
+		t.Errorf("command %v", ct.Command)
+	case *pod.AutomountServiceAccountToken || !*pod.SecurityContext.RunAsNonRoot || ct.SecurityContext.Capabilities.Drop[0] != "ALL":
+		t.Error("fetch pods are locked down like runs")
+	case *j.Spec.ActiveDeadlineSeconds != 30*60+60:
+		t.Errorf("active deadline %d", *j.Spec.ActiveDeadlineSeconds)
+	}
+	env := map[string]string{}
+	for _, e := range ct.Env {
+		env[e.Name] = e.Value
+	}
+	if env["ZUNFT_FETCH_TOKEN"] != "zft_secret" || env["ZUNFT_FETCH_URL"] != f.URL || env["ZUNFT_RUN_TOKEN"] != "" {
+		t.Errorf("env: %v", env)
+	}
+
+	// Run: the Job ends well, its output comes back, and it's removed.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		finishJob(t, c, j.Name, 0)
+	}()
+	if _, err := k.Fetch(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if _, err := c.BatchV1().Jobs(k.Namespace).Get(t.Context(), j.Name, metav1.GetOptions{}); err == nil {
+		t.Error("the Job stays")
+	}
+}

@@ -20,6 +20,7 @@ import (
 const runInstructions = `Zunft is the team's AI hub, and you are one of its agents, working on one task.
 - search_memory finds what the team has learned and confirmed about our services, repos and ways of working. Use it before you start.
 - propose_memory suggests a fact for the team's shared memory; an engineer confirms it before agents use it. Never put secrets or personal data into memory.
+- Your sandbox has no internet. request_dependencies installs dependencies it lacks.
 - Finish by calling your submit tool exactly once.`
 
 type runServer struct {
@@ -71,6 +72,7 @@ func (s *runServer) server(version, role string) *mcp.Server {
 		Description: "Propose one fact for the team's shared memory: scope repo (this repository, the default), team or global. An engineer confirms it before agents use it.",
 	}, s.propose)
 	s.addWebTools(srv)
+	s.addDependencyTool(srv)
 	addCatalogTools(srv, s.src, func(ctx context.Context, req *mcp.CallToolRequest, tool string, in, out any, err error) error {
 		run, rerr := s.runOf(ctx, req)
 		if rerr != nil {
@@ -299,6 +301,9 @@ func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, 
 	}
 	if err == nil {
 		out.Note = "Result submitted. Zunft packs your commits on this branch as a change set for an engineer to review. Your task is done: stop now."
+		if cs.Status == "paused" {
+			out.Note = "Result submitted. Your change waits for an engineer's decision on the dependencies you asked for; Zunft continues the task in a new run once they decided. Your task is done: stop now."
+		}
 		if cs.Status == "question" {
 			out.Note = "Question submitted. An engineer answers it. Your task is done: stop now."
 		}

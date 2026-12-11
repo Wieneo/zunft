@@ -58,7 +58,6 @@ type runWorker struct {
 	runs    *runs.Service
 	outbox  *outbox.Service // proposes posting reviews of pull requests
 	backend sandbox.Backend
-	goSum   func(ctx context.Context, run runs.Run) ([]string, error)
 	url     string // the server's internal address, as the run reaches it
 	gitURL  string // the worker's internal address, as the run reaches it
 	log     *slog.Logger
@@ -104,24 +103,6 @@ func (w *runWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	limit := time.Duration(run.TimeLimitSeconds) * time.Second
 	w.runs.Note(ctx, id, fmt.Sprintf("Started with %s on the %s backend. Time limit %d min of work, until %s; time its model calls wait for a slot is added, up to %s at the latest. Then the run is stopped.",
 		run.Harness, w.backend.Name(), int(limit.Minutes()), run.Deadline.Local().Format("15:04"), run.LatestDeadline().Local().Format("15:04")))
-
-	// The module versions the run may fetch through the module proxy: its go.sum files.
-	if w.goSum != nil {
-		mods, err := w.goSum(ctx, run)
-		switch {
-		case err != nil:
-			w.runs.Note(ctx, id, "Couldn't read the repository's go.sum: "+err.Error()+". Only modules from well-known code hosts are available.")
-		case len(mods) > 0:
-			if err := w.runs.SetGoModules(ctx, id, mods); err != nil {
-				return err
-			}
-			versions := "module versions"
-			if len(mods) == 1 {
-				versions = "module version"
-			}
-			w.runs.Note(ctx, id, fmt.Sprintf("Go modules through Zunft's module proxy: the %d %s in go.sum, and new modules from well-known code hosts.", len(mods), versions))
-		}
-	}
 
 	spec := sandbox.Spec{RunID: id, Token: token, URL: w.url, GitURL: w.gitURL}
 	res, resumable := w.backend.(sandbox.Resumable)
@@ -320,8 +301,12 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 			}
 		}
 	}
-	// An Engineer run ended: the next automatic fix may start now (D95).
+	// An Engineer run ended: if its change waits for decisions on dependencies that are all in
+	// by now, a new run continues it (D99); and the next automatic fix may start now (D95).
 	if run.Role == "engineer" {
+		if err := w.runs.ContinueAfterDependencies(bg, id); err != nil {
+			w.log.Warn("run: continue after dependencies", "run", id, "err", err)
+		}
 		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
 			if _, err := c.Insert(bg, FixSweepArgs{}, nil); err != nil {
 				w.log.Warn("fixer: start the next", "err", err)
@@ -454,6 +439,8 @@ type runExpireWorker struct {
 	river.WorkerDefaults[RunExpireArgs]
 	runs *runs.Service
 	log  *slog.Logger
+	// fetchTimeout: also sweep dependency requests (D99), failing fetches older than this.
+	fetchTimeout time.Duration
 }
 
 func (w *runExpireWorker) Work(ctx context.Context, _ *river.Job[RunExpireArgs]) error {
@@ -461,7 +448,13 @@ func (w *runExpireWorker) Work(ctx context.Context, _ *river.Job[RunExpireArgs])
 	if n > 0 {
 		w.log.Info("runs past their deadline ended", "count", n)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if w.fetchTimeout > 0 {
+		return w.runs.SweepDependencies(ctx, w.fetchTimeout)
+	}
+	return nil
 }
 
 // ChangeSetCheckArgs checks an uploaded change set.

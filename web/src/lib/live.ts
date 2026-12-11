@@ -36,6 +36,7 @@ const keysByTable: Record<string, string[][]> = {
 	compactions: [['repo-compaction'], ['runs']],
 	memory_entries: [['memory'], ['approvals-summary']],
 	consults: [['consults'], ['approvals-summary']],
+	dependency_requests: [['dependency-requests'], ['approvals-summary']],
 	services: [
 		['services'],
 		['service-facts'],

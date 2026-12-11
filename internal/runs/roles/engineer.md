@@ -32,6 +32,12 @@ Where your change touches what these repositories call or use (an API, an event,
 
 {{.Issues}}
 {{- end}}
+{{- if .Continuation}}
+
+## Where the previous run left off
+
+{{.Continuation}}
+{{- end}}
 {{- if .Checks}}
 
 ## The checks that failed
@@ -50,7 +56,7 @@ Fix what makes these checks fail, with new commits on the branch. Change nothing
 3. When you need documentation for a library, API or tool, look it up instead of guessing: `{{.Tools}}search_web` or `{{.Tools}}search_code`, then `{{.Tools}}fetch_page`. These queries leave Zunft: describe the library, setting or error in general terms, never with the names of our repositories, services, hosts or people; Zunft refuses those.
 4. Make the smallest change that does what the ticket asks. Don't refactor unrelated code or reformat files.
 5. Add or update tests for the behaviour you change.
-6. Run the tests and linters for the code you changed, and fix what fails. The repository's CI configuration (`.gitlab-ci.yml`, `.github/workflows/`) and its Makefile show how it runs them; CI checks the branch again once it's pushed.
+6. Run the tests and linters for the code you changed, and fix what fails. The repository's CI configuration (`.gitlab-ci.yml`, `.github/workflows/`) and its Makefile show how it runs them; CI checks the branch again once it's pushed. Your sandbox has no internet: when a build, a test or a linter needs dependencies that aren't there (modules, packages or tools to download), call `{{.Tools}}request_dependencies` with the command that installs them (for example `go mod download`, `npm ci` or `uv sync --no-install-project`), the dependency files it reads, and why. When you add or change a dependency, edit the dependency files first and ask with them. If the answer says an engineer has to approve it, don't wait: finish what you can, commit, and submit your result; Zunft continues the task in a new run once they decided.
 7. Commit with a message that says what changed and why, e.g. `git add -A && git commit -m "stats: add Median"`. Don't push; you can't.
 8. Finish by calling `{{.Tools}}submit_result` exactly once, with a `summary`: what you changed and why, and how you tested it, in a few sentences.
 

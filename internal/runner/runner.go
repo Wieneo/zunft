@@ -70,6 +70,10 @@ type Briefing struct {
 	Branch         string `json:"branch"`
 	GitAuthorName  string `json:"gitAuthorName"`
 	GitAuthorEmail string `json:"gitAuthorEmail"`
+	// Dependencies are requests the runner repeats before the agent starts (D99).
+	Dependencies []DependencyReplay `json:"dependencies"`
+	// Continue: the run continues a paused task, from the paused change's commits.
+	Continue bool `json:"continue"`
 }
 
 // state is what Zunft knows about the run: whether the agent submitted, and whether the
@@ -134,6 +138,11 @@ func (r *runner) run(ctx context.Context) error {
 		return fmt.Errorf("clone: %w", err)
 	}
 	r.cloneNeighbours(ctx, dir, b.Reads)
+	if b.Continue {
+		if err := r.continueChange(ctx, dir, repo, b); err != nil {
+			return fmt.Errorf("the previous run's commits: %w", err)
+		}
+	}
 	if b.Branch != "" {
 		r.note(fmt.Sprintf("Cloned %s; %s checked out on the branch %s.", b.Repo, b.Base, b.Branch))
 	} else {
@@ -153,7 +162,12 @@ func (r *runner) run(ctx context.Context) error {
 	if reminder == "" {
 		reminder = "You haven't called your submit tool yet. Call it now, once, with your result."
 	}
+	// Dependencies (D99): earlier requests first, then whatever the agent asks for while it works.
+	r.replayDependencies(ctx, dir, repo, b.Dependencies)
+	depCtx, stopDeps := context.WithCancel(ctx)
+	go r.serveDependencies(depCtx, dir, repo)
 	crushErr := r.crush(ctx, dir, repo, b.Prompt, false)
+	defer stopDeps()
 	var st state
 	for i := 1; ; i++ {
 		var err error
@@ -172,6 +186,7 @@ func (r *runner) run(ctx context.Context) error {
 		r.note(fmt.Sprintf("The agent stopped without submitting; reminder %d of %d.", i, nudges))
 		crushErr = r.crush(ctx, dir, repo, reminder, true)
 	}
+	stopDeps()
 	if st.Upload {
 		return r.upload(ctx, dir, repo, b)
 	}
@@ -240,6 +255,10 @@ func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
 // requestTimeout is Crush's request_timeout for runs, in seconds.
 const requestTimeout = 20 * 60
 
+// mcpTimeout is how long Crush waits for Zunft's MCP tools, in seconds: request_dependencies
+// waits for a fetch that needs no person.
+const mcpTimeout = 45 * 60
+
 func (r *runner) writeCrushConfig(dir string, b Briefing) error {
 	provider := map[string]any{
 		"name": "Zunft", "type": "openai-compat", "base_url": r.env.URL + "/llm/v1", "api_key": r.env.Token,
@@ -271,6 +290,8 @@ func (r *runner) writeCrushConfig(dir string, b Briefing) error {
 		"mcp": map[string]any{"zunft": map[string]any{
 			"type": "http", "url": r.env.URL + "/run/mcp",
 			"headers": map[string]string{"Authorization": "Bearer " + r.env.Token},
+			// request_dependencies waits while a request goes through on its own and is fetched.
+			"timeout": mcpTimeout,
 		}},
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
@@ -313,10 +334,6 @@ func (r *runner) toolEnv(dir string) []string {
 		"XDG_CONFIG_HOME="+filepath.Join(dir, "config"),
 		"XDG_DATA_HOME="+filepath.Join(dir, "data"),
 		"CRUSH_DISABLE_METRICS=1",
-		// Go modules only through Zunft's module proxy, with checksums checked through it too
-		// (D65); never a toolchain download.
-		"GOPROXY="+r.env.GitURL+"/goproxy/"+r.env.Token,
-		"GOSUMDB=sum.golang.org", "GOPRIVATE=", "GONOPROXY=", "GONOSUMDB=", "GOTOOLCHAIN=local",
 	)
 }
 

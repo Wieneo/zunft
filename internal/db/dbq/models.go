@@ -140,6 +140,43 @@ type Consult struct {
 	UpdatedAt    time.Time
 }
 
+type DependencyCommand struct {
+	RepoID     uuid.UUID
+	Command    string
+	ApprovedBy *uuid.UUID
+	ApprovedAt time.Time
+}
+
+type DependencyRequest struct {
+	ID             uuid.UUID
+	RunID          uuid.UUID
+	RepoID         uuid.UUID
+	Command        string
+	Paths          []string
+	Reason         string
+	Replay         bool
+	Status         string
+	Files          []byte
+	Changes        []byte
+	BaseSha        string
+	ContentKey     string
+	CacheKey       string
+	Automatic      bool
+	DecidedBy      *uuid.UUID
+	DecidedAt      *time.Time
+	DecisionReason string
+	FetchTokenHash []byte
+	FetchStartedAt *time.Time
+	Holder         string
+	HolderUrl      string
+	ResultBytes    int64
+	ExitCode       *int32
+	Output         string
+	Error          string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Finding struct {
 	ID          uuid.UUID
 	Detector    string
@@ -500,13 +537,13 @@ type Run struct {
 	FinishedAt       *time.Time
 	Deadline         time.Time
 	Error            string
-	GoModules        []string
 	WorkItemID       *uuid.UUID
 	WebRequests      int32
 	CaseTaskID       *uuid.UUID
 	Supervisor       string
 	SupervisedUntil  *time.Time
 	TimeLimitSeconds int32
+	ContinuesRunID   *uuid.UUID
 }
 
 type RunEvent struct {

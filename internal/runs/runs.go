@@ -100,6 +100,8 @@ type Service struct {
 	reads func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)
 	// known lists the repositories and services the Indexer can name as connections (D93).
 	known func(ctx context.Context, repo uuid.UUID) (string, error)
+	// deps starts the worker's part of dependency requests (D99); nil: runs can't ask for any.
+	deps DependencyQueue
 }
 
 // WithJira lets briefings carry the Jira issues a task mentions.
@@ -676,8 +678,9 @@ type Run struct {
 	Deadline         time.Time `json:"deadline"`
 	TimeLimitSeconds int       `json:"timeLimitSeconds" doc:"The run's working time; waiting for the model is added to its deadline"`
 	Error            string    `json:"error"`
-	// Go modules the run may fetch from Zunft's module proxy (D65).
-	GoModules []string `json:"goModules"`
+	// ContinuesRunID: the Engineer run whose paused task this one continues, once people decided
+	// on that run's dependencies (D99).
+	ContinuesRunID *uuid.UUID `json:"continuesRunId"`
 }
 
 func runFrom(r dbq.Run) Run {
@@ -685,7 +688,7 @@ func runFrom(r dbq.Run) Run {
 		ID: r.ID, Role: r.Role, Status: r.Status, RepoID: r.RepoID, ReviewRequestID: r.ReviewRequestID, WorkItemID: r.WorkItemID, CaseTaskID: r.CaseTaskID,
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
-		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, GoModules: r.GoModules,
+		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
 	}
 }
 
@@ -797,18 +800,30 @@ func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head st
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return repo, "", "", err
 		}
+		// A run that continues a paused task starts where the paused change started (D99).
+		if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
+			return repo, base, base, err
+		}
 		wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
 		return repo, wi.Base, wi.Base, err
 	}
 	return repo, "", "", errors.New("run without a review request or ticket")
 }
 
-// SetGoModules records the Go modules the run may fetch.
-func (s *Service) SetGoModules(ctx context.Context, id uuid.UUID, paths []string) error {
-	if paths == nil {
-		paths = []string{}
+// continuedBase is the commit a run that continues a paused task starts from: the paused change's
+// base, if the paused run uploaded commits.
+func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, error) {
+	if run.ContinuesRunID == nil {
+		return "", false, nil
 	}
-	return s.q.SetRunGoModules(ctx, dbq.SetRunGoModulesParams{ID: id, GoModules: paths})
+	cs, err := s.q.ChangeSetForRun(ctx, *run.ContinuesRunID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return cs.BaseSha, true, nil
 }
 
 // ExpireOverdue ends runs that outlived their deadline, e.g. because their worker died.
@@ -961,6 +976,11 @@ type Briefing struct {
 	GitAuthorEmail string `json:"gitAuthorEmail,omitempty"`
 	// Reminder is what the runner tells an agent that stopped without submitting.
 	Reminder string `json:"reminder"`
+	// Dependencies are the requests the runner repeats before the agent starts (D99).
+	Dependencies []DependencyReplay `json:"dependencies,omitempty"`
+	// Continue: the run continues a paused task; the runner puts the paused change's commits on
+	// the branch first (GET /run/v1/previous-change).
+	Continue bool `json:"continue,omitempty"`
 }
 
 // reminders tell an agent that stopped without submitting how to do it.
@@ -1064,6 +1084,18 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return b, err
 		}
+		// A run that continues a paused task: from the paused change, told what people decided
+		// on its dependencies (D99).
+		if run.ContinuesRunID != nil {
+			if base, ok, err := s.continuedBase(ctx, run); err != nil {
+				return b, err
+			} else if ok {
+				b.Base, b.Head, vars["Base"], b.Continue = base, base, base, true
+			}
+			if vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
+				return b, err
+			}
+		}
 		b.Title = wi.Title
 		// The repositories related to this one, which the Engineer may read (D91).
 		if vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {
@@ -1090,6 +1122,11 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	reads, err := s.RunReads(ctx, run.ID)
 	if err != nil {
 		return b, err
+	}
+	if s.deps != nil {
+		if b.Dependencies, err = s.dependencyReplays(ctx, run); err != nil {
+			return b, err
+		}
 	}
 	for _, r := range reads {
 		b.Reads = append(b.Reads, r.Name)

@@ -114,6 +114,26 @@ runs:
   retry:
     after: 1h
     times: 3
+  # Dependencies (D99): a fetch sandbox runs the command a run asked for, with the internet but
+  # none of the code, as a Job in the runs' namespace.
+  fetch:
+    # How long one fetch may take, the most it may write, and how many run at once per worker.
+    timeout: 30m
+    maxMB: 4096
+    parallel: 2
+    # How much each worker keeps of the results, on its repoCache volume (size that for both).
+    cacheGB: 10
+    # A Secret with a key "env": NAME=value lines every fetch's command gets, e.g. GOPRIVATE or an
+    # internal package index with its token. The packages' install scripts can read them.
+    envSecret: ""
+    # Fetch pods may reach any address but these: the cluster's own networks and the cloud's
+    # metadata address. Set them to your cluster's pod, service and node ranges.
+    egressExcept:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
 
 # Sensitive settings. Either name an existing Secret with these keys, or set them here and the
 # chart creates the Secret. Tokens left empty are generated once and kept on upgrades.

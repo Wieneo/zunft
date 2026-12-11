@@ -50,6 +50,13 @@
 		<p class="text-muted-foreground">The run made no commits, so there is no change.</p>
 	{:else if cs.status === 'missing'}
 		<p class="text-destructive">The run ended before the runner uploaded the change.</p>
+	{:else if cs.status === 'paused'}
+		<p class="text-muted-foreground">
+			The run asked for dependencies that wait for an engineer's decision in the Inbox. Once every
+			decision is in, a new run continues from this change.
+		</p>
+	{:else if cs.status === 'continued'}
+		<p class="text-muted-foreground">A later run continued from this change.</p>
 	{/if}
 
 	{#if cs.checks.length}

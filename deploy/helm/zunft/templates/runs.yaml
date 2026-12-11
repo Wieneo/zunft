@@ -58,7 +58,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 ---
 # Run pods take no connections and reach only DNS and Zunft's internal ports: the server's (model
-# proxy, MCP, runner API) and the worker's (git and module proxy). No internet, nothing else in
+# proxy, MCP, runner API) and the worker's (git proxy, dependencies). No internet, nothing else in
 # the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -85,6 +85,25 @@ spec:
             matchLabels: {{- include "zunft.selector" (dict "root" . "component" "worker") | nindent 14 }}
       ports:
         - { port: 8071, protocol: TCP }
+---
+# Fetch sandboxes (D99) run the command a run asked for to download dependencies, with none of the
+# code: besides what the policy above allows, they reach the internet, but not the cluster's own
+# networks or the cloud's metadata address (runs.fetch.egressExcept).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zunft-fetch
+  namespace: {{ $ns }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: zunft-fetch }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{- toYaml .Values.runs.fetch.egressExcept | nindent 14 }}
 ---
 # The worker's own service account: with the Kubernetes API token the Role above is bound to.
 apiVersion: v1

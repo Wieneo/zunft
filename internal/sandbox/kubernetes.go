@@ -100,6 +100,33 @@ func (k *Kubernetes) Job(s Spec, deadline time.Time) *batchv1.Job {
 	}
 	// The worker stops the run at its deadline; this is the backstop if the worker is gone.
 	active := int64(time.Until(deadline).Seconds()) + 60
+	return k.job(JobName(s), labels, nil, []corev1.EnvVar{
+		{Name: "ZUNFT_RUN_TOKEN", Value: s.Token},
+		{Name: "ZUNFT_RUN_URL", Value: s.URL},
+		{Name: "ZUNFT_RUN_GIT_URL", Value: s.GitURL},
+		{Name: "ZUNFT_RUN_DIR", Value: "/home/agent/work"},
+		{Name: "HOME", Value: "/home/agent"},
+		{Name: "ZUNFT_RUN_ISOLATION_PROBE", Value: k.Probe},
+	}, active)
+}
+
+// FetchJob is the Job that runs one fetch sandbox (D99). Its pods carry the label
+// app.kubernetes.io/name=zunft-fetch, which the runs' namespace lets reach the internet.
+func (k *Kubernetes) FetchJob(f FetchSpec) *batchv1.Job {
+	labels := map[string]string{
+		"app.kubernetes.io/name": "zunft-fetch", "app.kubernetes.io/managed-by": "zunft", "zunft.fetch": f.RequestID.String(),
+	}
+	return k.job(fetchJobName(f.RequestID), labels, []string{"zunft", "fetch"}, []corev1.EnvVar{
+		{Name: "ZUNFT_FETCH_TOKEN", Value: f.Token},
+		{Name: "ZUNFT_FETCH_URL", Value: f.URL},
+		{Name: "HOME", Value: "/home/agent"},
+	}, int64(f.Timeout.Seconds())+60)
+}
+
+func fetchJobName(id uuid.UUID) string { return "zunft-fetch-" + id.String() }
+
+// job builds a locked-down Job from the runner image: command replaces its entrypoint, if set.
+func (k *Kubernetes) job(name string, labels map[string]string, command []string, env []corev1.EnvVar, active int64) *batchv1.Job {
 	var pullSecrets []corev1.LocalObjectReference
 	for _, name := range k.ImagePullSecrets {
 		if name = strings.TrimSpace(name); name != "" {
@@ -111,7 +138,7 @@ func (k *Kubernetes) Job(s Spec, deadline time.Time) *batchv1.Job {
 		runtimeClass = &k.RuntimeClass
 	}
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: JobName(s), Namespace: k.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: k.Namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            ptr.To(int32(0)),
 			ActiveDeadlineSeconds:   &active,
@@ -135,14 +162,8 @@ func (k *Kubernetes) Job(s Spec, deadline time.Time) *batchv1.Job {
 						Name:            "runner",
 						Image:           k.Image,
 						ImagePullPolicy: corev1.PullIfNotPresent,
-						Env: []corev1.EnvVar{
-							{Name: "ZUNFT_RUN_TOKEN", Value: s.Token},
-							{Name: "ZUNFT_RUN_URL", Value: s.URL},
-							{Name: "ZUNFT_RUN_GIT_URL", Value: s.GitURL},
-							{Name: "ZUNFT_RUN_DIR", Value: "/home/agent/work"},
-							{Name: "HOME", Value: "/home/agent"},
-							{Name: "ZUNFT_RUN_ISOLATION_PROBE", Value: k.Probe},
-						},
+						Command:         command,
+						Env:             env,
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU: k.CPU, corev1.ResourceMemory: k.Memory,
@@ -198,13 +219,29 @@ func (k *Kubernetes) Start(ctx context.Context, s Spec, deadline time.Time) erro
 }
 
 // Stop deletes the run's Job and its pod.
-func (k *Kubernetes) Stop(id uuid.UUID) {
+func (k *Kubernetes) Stop(id uuid.UUID) { k.deleteJob(jobName(id)) }
+
+func (k *Kubernetes) deleteJob(name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	background := metav1.DeletePropagationBackground
-	_ = k.Client.BatchV1().Jobs(k.Namespace).Delete(ctx, jobName(id), metav1.DeleteOptions{
+	_ = k.Client.BatchV1().Jobs(k.Namespace).Delete(ctx, name, metav1.DeleteOptions{
 		PropagationPolicy: &background, GracePeriodSeconds: ptr.To(int64(10)),
 	})
+}
+
+// Fetch runs a fetch sandbox as a Job, waits until it ends, and removes it.
+func (k *Kubernetes) Fetch(ctx context.Context, f FetchSpec) (string, error) {
+	j := k.FetchJob(f)
+	if _, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, j, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return "", fmt.Errorf("create the fetch's Job: %w", err)
+	}
+	defer k.deleteJob(j.Name)
+	out, err := k.waitJob(ctx, j.Name, "fetch command")
+	if ctx.Err() != nil {
+		return k.logs(j.Name), errors.Join(ctx.Err(), errors.New("stopped"))
+	}
+	return out, err
 }
 
 // ErrGone: the run's Job was deleted while waiting for it.
@@ -212,7 +249,11 @@ var ErrGone = errors.New("the run's Job was deleted")
 
 // Wait polls the run's Job until it ends. When ctx is done first, the Job goes on.
 func (k *Kubernetes) Wait(ctx context.Context, id uuid.UUID) (string, error) {
-	job := jobName(id)
+	return k.waitJob(ctx, jobName(id), "runner")
+}
+
+// waitJob polls a Job until it ends; program names what ran in it, for errors.
+func (k *Kubernetes) waitJob(ctx context.Context, job, program string) (string, error) {
 	tick := time.NewTicker(k.Poll)
 	defer tick.Stop()
 	for {
@@ -235,14 +276,14 @@ func (k *Kubernetes) Wait(ctx context.Context, id uuid.UUID) (string, error) {
 		case j.Status.Failed > 0 || jobFailed(j):
 			out := k.logs(job)
 			if code, ok := exitCode(pod); ok {
-				return out, fmt.Errorf("the runner exited with %d", code)
+				return out, fmt.Errorf("the %s exited with %d", program, code)
 			}
-			return out, fmt.Errorf("the run's Job failed: %s", failReason(j))
+			return out, fmt.Errorf("the Job failed: %s", failReason(j))
 		}
 		if pod != nil {
 			for _, cs := range pod.Status.ContainerStatuses {
 				if w := cs.State.Waiting; w != nil && pullFailures[w.Reason] {
-					return "", fmt.Errorf("the run's pod can't start: %s: %s", w.Reason, w.Message)
+					return "", fmt.Errorf("the pod can't start: %s: %s", w.Reason, w.Message)
 				}
 			}
 		}

@@ -26,6 +26,8 @@
 				return `${entry.item.proposedBy.name} proposed a memory`;
 			case 'question':
 				return 'An agent wants to ask an external model';
+			case 'dependencies':
+				return `${agentOf(entry.role).name} needs dependencies`;
 			case 'catalog':
 				return 'Indexer guessed a catalog fact';
 			case 'handled':

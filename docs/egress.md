@@ -125,7 +125,7 @@ This is a deliberate exception to the absolute rule for short search terms and p
 - **Network:** no Zunft component can reach any model provider. Only the worker (ingestion, git proxy, repo cache, outbox) may reach GitHub.com, which already hosts the code and isn't a model provider. Agents' web tools go out over HTTPS to public addresses only and never to model providers; in a cluster through an egress proxy as well.
 - **LiteLLM has no external models configured.**
 - **Every tool that reaches the internet is egress:** web search, URL fetching, external package registries. Agents reach none of them directly. Their only web access is Zunft's web tools, with the checks above.
-- **Dependencies:** runs fetch Go modules through Zunft's module proxy, which forwards to proxy.golang.org only the versions in the repo's `go.sum` and modules from well-known code hosts. A module path an agent makes up for any other host could carry data out, and is refused. Private modules never go to the public proxy (`GOPRIVATE`). See [Go modules](technical-architecture.md#into-the-run-go-modules-through-zunfts-module-proxy) (D65).
+- **Dependencies:** runs have no internet. A fetch sandbox runs the command an agent asked for, with only the dependency files it named and none of the code; what leaves is that command and those files, which a person approved or the team merged. A changed file or a new command waits for a person. See [dependencies on request](technical-architecture.md#into-the-run-dependencies-on-request) (D99).
 - **Laptops:** OpenCode and Crush run against the internal model gateway only. They must not send telemetry or crash reports that contain content; the reference configuration turns that off.
 
 ## Aggregation risk

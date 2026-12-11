@@ -113,9 +113,6 @@ UPDATE runs SET status = 'timed_out', finished_at = now(),
 WHERE (status = 'running' AND deadline < now()) OR (status = 'queued' AND created_at < now() - interval '24 hours')
 RETURNING id;
 
--- name: SetRunGoModules :exec
-UPDATE runs SET go_modules = @go_modules WHERE id = @id;
-
 -- name: InsertWorkItem :one
 INSERT INTO work_items (repo_id, title, description, base, created_by, finding_id)
 VALUES (@repo_id, @title, @description, @base, @created_by, @finding_id)
@@ -145,10 +142,11 @@ SELECT * FROM change_sets WHERE run_id = @run_id;
 SELECT * FROM change_sets WHERE work_item_id = @work_item_id ORDER BY created_at DESC LIMIT 1;
 
 -- name: UploadChangeSet :one
--- The runner's upload, once, while the change set waits for it.
-UPDATE change_sets SET status = @status, branch = @branch, base_sha = @base_sha, head_sha = @head_sha,
-  bundle_size = @bundle_size, uploaded_at = now()
-WHERE run_id = @run_id AND status = 'pending'
+-- The runner's upload, once, while the change set waits for it. A paused change (its run's
+-- dependencies wait for a person) stays paused: it's kept for the run that continues it.
+UPDATE change_sets SET status = CASE WHEN status = 'paused' THEN 'paused' ELSE @status END,
+  branch = @branch, base_sha = @base_sha, head_sha = @head_sha, bundle_size = @bundle_size, uploaded_at = now()
+WHERE run_id = @run_id AND (status = 'pending' OR (status = 'paused' AND uploaded_at IS NULL))
 RETURNING *;
 
 -- name: FinishChangeSetCheck :one
