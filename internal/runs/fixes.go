@@ -97,8 +97,13 @@ func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (b
 		if err != nil {
 			return notFound(err)
 		}
+		// The fix is a case of its own, from the finding (D101).
+		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "finding", Title: fixTitle(c.Title), FindingID: &c.Finding})
+		if err != nil {
+			return err
+		}
 		wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
-			RepoID: repo.ID, Title: fixTitle(c.Title), Description: fixDescription(c), Base: repo.DefaultBranch, FindingID: &c.Finding,
+			RepoID: repo.ID, Title: fixTitle(c.Title), Description: fixDescription(c), Base: repo.DefaultBranch, FindingID: &c.Finding, CaseID: kase.ID,
 		})
 		if err != nil {
 			return err

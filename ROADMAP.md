@@ -18,7 +18,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **4c. The Engineer:** work items created in the UI, Engineer runs that end in a change set (git bundle, test output). Crush only (D68).
   - [x] **4d. Web tools** (D66), with the egress checks they share with consults.
   - [x] **4e. Dependencies on request** (D99): `request_dependencies` runs a command in a fetch sandbox with internet and only the named dependency files, and puts what it wrote into the run; a new command or changed files wait for a person in the Inbox, and a paused Engineer task continues in a new run once they decided. Replaces the module proxy.
-  - [x] **4f. Answers to the Engineer's questions** (D100): a run that can't go on submits a question and keeps its commits; an engineer answers in the task or the Inbox, and a new run continues from those commits with the answer.
+  - [x] **4f. Answers to the Engineer's questions** (D100): a run that can't go on submits a question and keeps its commits; an engineer answers in the task or Work, and a new run continues from those commits with the answer.
 - [ ] **5. Outbox and approvals**, in three parts:
   - [x] **5a. The outbox:** every write outside Zunft waits in the Inbox until an engineer acks or rejects it (with a reason); the worker carries it out as the bot, with retries, and everything goes into the audit log. First target: pushing a checked change set's `zunft/` branch to the repository's own remote (D42).
   - [x] **5b. GitHub:** the GitHub App (D33), built against a fake GitHub:
@@ -46,6 +46,12 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **9e. Agents instead of rules** (D81): the Indexer reports each repository's services for the catalog, and the Auditor finds what's wrong; Zunft checks the evidence ([how](docs/context-layer.md#agents-instead-of-rules-d81)).
   - [x] **9f. The whole context:** the map of how repositories relate (D87), the neighbours in the Auditor's and QA's briefings (D88, D89), the connections the Indexer reads (D93), and the Compactor, which checks open findings against related repositories it may read whole (D90) ([how](docs/roles.md#compactor)).
 - [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](docs/roles.md#engineer)).
+- [ ] **11. Cases** (D101), in steps:
+  - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
+  - [ ] **11b. QA before the ack:** QA reviews Zunft's own change sets before an engineer acks them.
+  - [ ] **11c. Tickets across repositories** (D92), acked all or none.
+  - [ ] **11d. The Architect, plan mode:** a design with tickets for a case, approved by an engineer.
+  - [ ] **11e. Closing cases by checking the finding again** once everything in them is merged.
 
 ## Next
 
@@ -93,7 +99,7 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 
 - The outbox with bundled acks, before any agent output can reach GitHub.
 - QA drafts reviews on pull requests in one or two pilot repositories; an engineer acks before anything is posted.
-- Large reviews split across runs, with the case file visible in the UI.
+- Large reviews split across runs, with the job file visible in the UI.
 - **Exit:** the share of comments kept in acked reviews is above the threshold, and the team wants QA on more repositories.
 
 ### Phase 4: SRE agent (planned)
@@ -116,10 +122,10 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 
 ## Ideas
 
-- Keyboard shortcuts in the Inbox for the decisions: `a` ack, `e` edit, `r` reject (moving with `j`/`k` exists).
+- Keyboard shortcuts in Work for the decisions: `a` ack, `e` edit, `r` reject (moving with `j`/`k` exists).
 - Dark mode: the colours are already prepared in `web/src/routes/layout.css`.
 - Search Mem0 only within the scopes the viewer may see (filter by group), instead of fetching more hits and filtering them in Zunft. Matters once memory holds many personal entries.
-- Show the original text next to what Mem0 extracted, in the Inbox, so reviewers can check the extraction.
+- Show the original text next to what Mem0 extracted, in Knowledge › To review, so reviewers can check the extraction.
 - Capacity chart: zoom to the last hour. On a 24-hour axis, a burst of a few minutes is under a pixel wide.
 - Runs: use more of Crush's local features. Its LSP tools (definition, references, rename, diagnostics, call hierarchy) need language servers in the runner image and the repository's dependencies, which runs get on request (D99). With the dependencies in the sandbox (Go module cache, Python virtualenv), agents read upstream type definitions and source offline, at exactly the versions the repository uses. Its sub-agents (up to 5 at once in their own context windows) help with large repositories inside one run; a per-run cap on parallel model calls keeps one run from taking every slot. Vetted local (stdio) MCP servers could join, offline, in the runner image. Crush's own network tools stay off.
 - The same web tools for engineers' laptops, over their personal token.

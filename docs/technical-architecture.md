@@ -63,7 +63,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
-| `internal/runs` | Runs, review requests, tickets, case files, briefings for runs, and the role prompts (`roles/`) |
+| `internal/runs` | Runs, review requests, tickets, job files, briefings for runs, and the role prompts (`roles/`) |
 | `internal/runner` | `zunft run`: inside the sandbox, the briefing, the clone, Crush's configuration, the upload |
 | `internal/sandbox` | Run backends: Kubernetes Jobs, Docker, local process |
 | `internal/organizer` | Plans large reviews in parts (the work organizer) |
@@ -208,7 +208,7 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
 
 1. The agent calls `request_dependencies` with the command that installs what it needs, run in the repo's root (`go mod download`, `npm ci`, `uv sync --no-install-project`), the dependency files the command reads (`go.mod` and `go.sum`, `package.json` and `package-lock.json`), and why.
 2. The runner, which polls the runner API while the agent works, sends those files as the checkout has them. The worker compares them with the run's base commit in its repo cache: the runner's view of the base can't be trusted, the repo cache's can.
-3. **It goes through on its own** when a person approved this command for the repository before, and the files are the base commit's, or contents a person approved with this command. **Otherwise it waits in the Inbox**, with the command, the reason and each file's diff against the base. Approving also approves the command for the repository.
+3. **It goes through on its own** when a person approved this command for the repository before, and the files are the base commit's, or contents a person approved with this command. **Otherwise it waits for a person in the run's case**, with the command, the reason and each file's diff against the base. Approving also approves the command for the repository.
 4. **A fetch sandbox** runs the command: the runner image (`zunft fetch`), the same limits as a run, a network that reaches the internet but not the cluster's own networks, and nothing of the repo but the named files, at the paths a run has them. Its token reads only its request and sends only its result; the command doesn't see it. It gets no access to the git proxy: a package's install script could use it to clone the team's repositories out. Settings for the command (an internal package index, `GOPRIVATE`) come from `ZUNFT_FETCH_ENV`; install scripts can read them.
 5. It sends back everything the command wrote or changed under the home directory, as a tar: `repo/…` for the checkout, `home/…` for the rest (module caches, `node_modules`, a virtualenv, updated lock files). The runner image keeps tools' downloads under the home directory (Go's `GOPATH` too). The worker keeps the result, named by the repository, command, files and runner image, up to `ZUNFT_FETCH_CACHE_GB`: the same request again needs no fetch.
 6. The runner downloads it from that worker and unpacks it into the run: nothing outside the checkout and the home directory, nothing into `.git` or the run's own directory (the harness's configuration), never through a symbolic link. New files in the checkout that git doesn't ignore, other than the files the request named, go into `.git/info/exclude`, so a vendored directory doesn't end up in the change; the agent adds one that belongs with `git add -f`.
@@ -219,7 +219,7 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
 
 ### Out of the run: the new commits as one file
 
-1. The runner checks out `zunft/<ticket>-<words of its title>` from the ticket's base and sets the bot as author and committer (`ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL`). The agent commits there and finishes with `submit_result`: a summary, or a question when it can't go on without a decision. A question's commits are uploaded too and kept unchecked; an engineer's answer, in the task or the Inbox, starts a run that continues from them with the question and the answer in its briefing (D100), as a run whose dependencies waited for a person continues once they're decided (D99).
+1. The runner checks out `zunft/<ticket>-<words of its title>` from the ticket's base and sets the bot as author and committer (`ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL`). The agent commits there and finishes with `submit_result`: a summary, or a question when it can't go on without a decision. A question's commits are uploaded too and kept unchecked; an engineer's answer, in the case, the task or Work, starts a run that continues from them with the question and the answer in its briefing (D100), as a run whose dependencies waited for a person continues once they're decided (D99).
 2. After the submit, the runner commits what the agent left uncommitted, moves the agent's commits onto the run's branch if it switched branches, and packs only the new commits into a git bundle (`git bundle create change.bundle zunft-base..zunft/…`). It uploads the bundle as a change set. Until the repo cache exists, Zunft keeps the bundle in Postgres, at most 10 MB (`ZUNFT_CHANGE_SET_MAX_MB`).
 3. The worker checks it before anyone sees it, in a fresh partial clone of the repository:
    - it must build on the commit the run started from,
@@ -254,7 +254,7 @@ The worker keeps its own clones on its PVC. It uses them for repo summaries, the
 
 Without GitHub, an engineer creates the review request in the UI (repo, base, head), and the review stays in Zunft, ready to copy.
 
-**Built so far (step 5b, reviews of pull requests):** the server takes GitHub's webhooks at `/webhooks/github`, checks the `X-Hub-Signature-256` signature with `ZUNFT_GITHUB_WEBHOOK_SECRET`, and stores pull request, review and check events with a job, once per delivery; they're kept 30 days. The worker records the pull request and, when a person's pull request is opened, reopened or marked ready for review, makes it a review request at its head commit, one per pull request (D96). When QA's review is done, posting it waits in the Inbox, where an engineer can change it; a newer review of the same pull request supersedes it. After the ack, the App posts it as a comment review at the reviewed commit: comments on lines of the diff inline, the others in the text, all in the text if GitHub refuses a line. *Review again* reviews the pull request's current head.
+**Built so far (step 5b, reviews of pull requests):** the server takes GitHub's webhooks at `/webhooks/github`, checks the `X-Hub-Signature-256` signature with `ZUNFT_GITHUB_WEBHOOK_SECRET`, and stores pull request, review and check events with a job, once per delivery; they're kept 30 days. The worker records the pull request and, when a person's pull request is opened, reopened or marked ready for review, makes it a review request at its head commit, one per pull request (D96). When QA's review is done, posting it waits in the review's case, where an engineer can change it; a newer review of the same pull request supersedes it. After the ack, the App posts it as a comment review at the reviewed commit: comments on lines of the diff inline, the others in the text, all in the text if GitHub refuses a line. *Review again* reviews the pull request's current head.
 
 ### Change set (Engineer)
 
@@ -367,7 +367,7 @@ Role prompts are versioned templates, one per role: `internal/runs/roles/qa.md`,
 All of this can start before the Jira token, GitHub App and ingress exist:
 
 1. **Skeleton:** the binary with its roles, configuration, Postgres and migrations, SSO with Keycloak, the UI shell, the audit log.
-2. **Memory** (rollout phase 1): Mem0 in Compose, the memory service, the MCP server with personal tokens, review in the Inbox. Usable from laptops right away.
+2. **Memory** (rollout phase 1): Mem0 in Compose, the memory service, the MCP server with personal tokens, review by a second engineer. Usable from laptops right away.
 3. **Model proxy:** adaptive limiter, metering, and the scripted fake model.
 4. **Runs:** runner, harness adapters, Docker backend, run tokens, submit tools. First target: a QA review of a local repo.
 5. **Outbox and approvals:** GitHub and Jira adapters, fakes first, the real ones once access exists.

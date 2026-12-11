@@ -385,7 +385,9 @@ func (s *Service) DeleteRepo(ctx context.Context, by core.User, id uuid.UUID) er
 // Review requests
 
 type ReviewRequest struct {
-	ID          uuid.UUID `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// CaseID is the case the review belongs to (D101).
+	CaseID      uuid.UUID `json:"caseId"`
 	Repo        Repo      `json:"repo"`
 	Title       string    `json:"title"`
 	Description string    `json:"description"`
@@ -434,8 +436,12 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 	}
 	var id uuid.UUID
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title, CreatedBy: &by.ID})
+		if err != nil {
+			return err
+		}
 		rr, err := q.InsertReviewRequest(ctx, dbq.InsertReviewRequestParams{
-			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head, CreatedBy: &by.ID,
+			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head, CreatedBy: &by.ID, CaseID: kase.ID,
 		})
 		if err != nil {
 			return err
@@ -477,8 +483,12 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 		var rr dbq.ReviewRequest
 		action := "review_request.create"
 		if pr.ReviewRequestID == nil {
+			kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title})
+			if err != nil {
+				return err
+			}
 			if rr, err = q.InsertReviewRequest(ctx, dbq.InsertReviewRequestParams{
-				RepoID: pr.RepoID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head,
+				RepoID: pr.RepoID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head, CaseID: kase.ID,
 			}); err != nil {
 				return err
 			}
@@ -493,6 +503,9 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 			if rr, err = q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
 				ID: *pr.ReviewRequestID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head,
 			}); err != nil {
+				return err
+			}
+			if _, err := q.ReopenCase(ctx, rr.CaseID); err != nil {
 				return err
 			}
 		}
@@ -543,6 +556,9 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 			}
 		}
 		if err := core.WriteAudit(ctx, q, core.UserActor(by), "review_request.review_again", rr.ID.String(), nil); err != nil {
+			return err
+		}
+		if _, err := q.ReopenCase(ctx, rr.CaseID); err != nil {
 			return err
 		}
 		now, err := q.DBNow(ctx)
@@ -615,7 +631,7 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 	if err != nil {
 		return ReviewRequest{}, err
 	}
-	out := ReviewRequest{ID: rr.ID, Repo: repo, Title: rr.Title, Description: rr.Description, Base: rr.Base, Head: rr.Head, CreatedAt: rr.CreatedAt}
+	out := ReviewRequest{ID: rr.ID, CaseID: rr.CaseID, Repo: repo, Title: rr.Title, Description: rr.Description, Base: rr.Base, Head: rr.Head, CreatedAt: rr.CreatedAt}
 	runs, err := s.q.RunsForReviewRequest(ctx, &rr.ID)
 	if err != nil {
 		return out, err

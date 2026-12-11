@@ -2,13 +2,14 @@
 
 | Term | Meaning |
 |---|---|
-| **Ack** | A human engineer's approval of an item in the approvals inbox. Nothing is written outside Zunft without one. |
-| **Inbox** | The one place in the UI where everything waiting for a human lands: outbox items, consults, the Engineer's questions, dependency requests, memory entries, catalog guesses, new findings, large work plans. |
+| **Ack** | A human engineer's approval of something an agent wants to write, given in Work. Nothing is written outside Zunft without one. |
+| **Case** | One piece of work from its trigger to done, across agents and repositories: a task, a finding someone takes on, or a review of a person's pull request. It holds the tickets and reviews, goes through stages (audit, implement, ship; review, post) and waits at **gates**, decisions for a person; [Work](architecture.md#work-cases-and-what-waits-for-people) shows them (D101). |
 | **Briefing** | Compact context bundle for one task, put together by the orchestrator: ticket, design, affected services, guidelines, related memory. |
-| **Case file** | The shared working state of one big job: plan, sub-task status, results, open questions and a running summary. |
+| **Job file** | The work organizer's shared working state of one big job: plan, sub-task status, results, open questions and a running summary. |
 | **Change set** | Code changes an agent produced in its sandbox (diff, test results, summary). Stays in Zunft until acked. |
 | **Consult** | A generic question from an agent. An engineer answers it directly, or, after automatic checks and approval, sends it to an external model. |
 | **Dependency request** | An agent asking Zunft to run a command that installs dependencies, with the files it reads. A fetch sandbox with internet but none of the code runs it; a new command or changed files wait for a person (D99). |
+| **Gate** | A decision a case waits for: an ack of a push or of a fix for failing checks, a review to post, the Engineer's question, dependencies to approve. Worked out from the outbox, change sets and dependency requests, not stored (D101). |
 | **Derived state** | Data regenerated from the source systems and never edited by hand in Zunft. |
 | **Finding** | A structured issue flagged by a sweep or an agent, with evidence and a proposed fix. |
 | **Outbox** | Holds every write meant for GitHub or Jira until it is acked, then carries it out. The only component that writes to other systems. |

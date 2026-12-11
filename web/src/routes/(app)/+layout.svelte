@@ -28,7 +28,7 @@
 
 {#if me.data}
 	<TopNav me={me.data} />
-	<main class="mx-auto w-full max-w-[1240px] min-w-0 px-[max(5vw,16px)] pt-8 pb-16">
+	<main class="w-full min-w-0 px-[max(2.5vw,16px)] pt-8 pb-16">
 		{@render children()}
 	</main>
 	<NewTaskDialog />

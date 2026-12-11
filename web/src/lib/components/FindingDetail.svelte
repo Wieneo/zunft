@@ -126,7 +126,7 @@
 	</div>
 	<div class="mt-4 flex flex-wrap gap-2">
 		{#if open}
-			<Button disabled={busy} onclick={makeTask}>Make it a task</Button>
+			<Button disabled={busy} onclick={makeTask}>Open a case</Button>
 			{#if f.status === 'new'}
 				<Button variant="outline" disabled={busy} onclick={() => decide('acknowledged')}>
 					Acknowledge

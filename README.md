@@ -15,7 +15,7 @@ Zunft runs in your Kubernetes cluster and puts a model you host yourself (any Op
 
 It's built for teams whose code must stay on internal models. Two rules hold everywhere:
 
-- **Nothing is written without an engineer's ack.** Pushes, pull requests, reviews and memory shared with the team wait in one Inbox until someone acks them. Agents hold no write credentials, so this doesn't depend on prompts.
+- **Nothing is written without an engineer's ack.** Pushes, pull requests, reviews and memory shared with the team wait in Work, inside the case they belong to, until someone acks them. Agents hold no write credentials, so this doesn't depend on prompts.
 - **Nothing internal leaves your organisation.** Agents use only the model you configure, in sandboxes without internet. Their web searches pass automatic checks for secrets, internal names, personal data and your own code. A question for an external model needs an engineer's approval, and the engineer sends it by hand.
 
 ## What works today
@@ -72,7 +72,7 @@ To run Zunft in a cluster, see [deployment](docs/deployment.md).
 
 | | |
 |---|---|
-| [Architecture](docs/architecture.md) | Components, the Inbox, the task lifecycle, capacity |
+| [Architecture](docs/architecture.md) | Components, cases and Work, the task lifecycle, capacity |
 | [Agent roles](docs/roles.md) | Engineer, QA, Indexer, Auditor, Compactor, and the planned Architect and SRE |
 | [Context layer](docs/context-layer.md) | What Zunft knows about the team's repositories, services and work, and how agents get it |
 | [Memory](docs/memory.md) | Kinds of memory, scopes, review, Mem0 |

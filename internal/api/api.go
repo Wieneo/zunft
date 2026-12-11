@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/auth"
+	"zunft/internal/cases"
 	"zunft/internal/catalog"
 	"zunft/internal/compactor"
 	"zunft/internal/consult"
@@ -56,6 +57,7 @@ type server struct {
 	consults  *consult.Service
 	sources   *sources.Service
 	jira      *jira.Service
+	cases     *cases.Service
 	repoSync  func(ctx context.Context, id uuid.UUID) error
 	sm        *scs.SessionManager
 	version   string
@@ -81,6 +83,8 @@ type Services struct {
 	Sources *sources.Service
 	// Jira: Jira projects whose issues Zunft reads (step 9d).
 	Jira *jira.Service
+	// Cases: pieces of work from their trigger to done (D101).
+	Cases *cases.Service
 	// RepoSync queues fetching a repository into the repo cache.
 	RepoSync func(ctx context.Context, id uuid.UUID) error
 	// GitHubWebhook receives GitHub's webhooks at /webhooks/github (D36), outside the API.
@@ -113,7 +117,7 @@ type AuditInput struct {
 
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)
@@ -125,6 +129,7 @@ func Register(a huma.API, svc Services) {
 	registerConsults(a, s)
 	registerDependencies(a, s)
 	registerAnswers(a, s)
+	registerCases(a, s)
 	registerSources(a, s)
 	registerJira(a, s)
 	registerAudits(a, s)

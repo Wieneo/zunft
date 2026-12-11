@@ -66,7 +66,13 @@
 	{@const st = taskState(w)}
 	<PageHeader band title={w.title}>
 		{#snippet crumbs()}
-			<a href={resolve('/(app)/work')} class="text-primary hover:underline">Work</a> / Task
+			<a href={resolve('/(app)/work')} class="text-primary hover:underline">Work</a> /
+			<a
+				href={resolve('/(app)/work/cases/[id]', { id: w.caseId })}
+				class="text-primary hover:underline"
+			>
+				Case
+			</a> / Task
 		{/snippet}
 		{#snippet lead()}<AgentBadge role="engineer" size="lg" />{/snippet}
 		{#snippet meta()}

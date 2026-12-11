@@ -25,8 +25,8 @@ DELETE FROM repos r WHERE r.id = @id
   AND NOT EXISTS (SELECT 1 FROM runs ru WHERE ru.repo_id = r.id);
 
 -- name: InsertReviewRequest :one
-INSERT INTO review_requests (repo_id, title, description, base, head, created_by)
-VALUES (@repo_id, @title, @description, @base, @head, @created_by)
+INSERT INTO review_requests (repo_id, title, description, base, head, created_by, case_id)
+VALUES (@repo_id, @title, @description, @base, @head, @created_by, @case_id)
 RETURNING *;
 
 -- name: GetReviewRequest :one
@@ -114,8 +114,8 @@ WHERE (status = 'running' AND deadline < now()) OR (status = 'queued' AND create
 RETURNING id;
 
 -- name: InsertWorkItem :one
-INSERT INTO work_items (repo_id, title, description, base, created_by, finding_id)
-VALUES (@repo_id, @title, @description, @base, @created_by, @finding_id)
+INSERT INTO work_items (repo_id, title, description, base, created_by, finding_id, case_id)
+VALUES (@repo_id, @title, @description, @base, @created_by, @finding_id, @case_id)
 RETURNING *;
 
 -- name: GetWorkItem :one
@@ -123,6 +123,10 @@ SELECT * FROM work_items WHERE id = @id;
 
 -- name: ListWorkItems :many
 SELECT * FROM work_items ORDER BY created_at DESC LIMIT @max_rows;
+
+-- name: AllRunsForReviewRequest :many
+-- All the request's runs, its split's parts included, for a case's timeline.
+SELECT * FROM runs WHERE review_request_id = @review_request_id ORDER BY created_at DESC;
 
 -- name: RunsForWorkItem :many
 SELECT * FROM runs WHERE work_item_id = @work_item_id ORDER BY created_at DESC;

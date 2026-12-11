@@ -41,6 +41,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/auth"
 	"zunft/internal/briefing"
+	"zunft/internal/cases"
 	"zunft/internal/catalog"
 	"zunft/internal/codeprint"
 	"zunft/internal/compactor"
@@ -201,6 +202,7 @@ func run(args []string) error {
 	findingStore := findings.New(pool)
 	compactorSvc := &compactor.Service{Runs: runSvc, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
 	outboxSvc := outbox.New(pool, runSvc, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
+	casesSvc := cases.New(pool, runSvc, outboxSvc, findingStore, log)
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL)
 	}
@@ -261,7 +263,7 @@ func run(args []string) error {
 	g.Go(func() error { return serveOps(ctx, cfg.OpsAddr, reg, log) })
 	if cmd == "serve" || cmd == "dev" {
 		svc := api.Services{
-			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Runs: runSvc, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Compactor: compactorSvc, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Version: version,
+			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Runs: runSvc, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Compactor: compactorSvc, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Version: version,
 			RepoSync:      worker.RunQueue{Client: queue}.EnqueueRepoSync,
 			GitHubWebhook: &pulls.Receiver{Pool: pool, Secret: cfg.GitHubWebhookSecret, Queue: worker.RunQueue{Client: queue}, Log: log},
 		}
@@ -281,7 +283,7 @@ func run(args []string) error {
 		retry := runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}
 		g.Go(func() error {
 			return worker.Run(ctx, pool, worker.Deps{
-				Core: c, Memory: mem, LLM: store, Runs: runSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
+				Core: c, Memory: mem, LLM: store, Runs: runSvc, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
 				Cache: cache, RepoSyncInterval: cfg.RepoSyncInterval,
 				AfterSync: afterSync(runSvc, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,

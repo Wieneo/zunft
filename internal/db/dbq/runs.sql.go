@@ -13,6 +13,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const allRunsForReviewRequest = `-- name: AllRunsForReviewRequest :many
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE review_request_id = $1 ORDER BY created_at DESC
+`
+
+// All the request's runs, its split's parts included, for a case's timeline.
+func (q *Queries) AllRunsForReviewRequest(ctx context.Context, reviewRequestID *uuid.UUID) ([]Run, error) {
+	rows, err := q.db.Query(ctx, allRunsForReviewRequest, reviewRequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Status,
+			&i.RepoID,
+			&i.ReviewRequestID,
+			&i.TokenHash,
+			&i.TokenBudget,
+			&i.TokensUsed,
+			&i.Backend,
+			&i.Harness,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.SubmittedAt,
+			&i.FinishedAt,
+			&i.Deadline,
+			&i.Error,
+			&i.WorkItemID,
+			&i.WebRequests,
+			&i.ReviewPartID,
+			&i.Supervisor,
+			&i.SupervisedUntil,
+			&i.TimeLimitSeconds,
+			&i.ContinuesRunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cancelRun = `-- name: CancelRun :one
 UPDATE runs SET status = 'cancelled', finished_at = now(), error = $1
 WHERE id = $2 AND status IN ('queued', 'running')
@@ -465,7 +515,7 @@ func (q *Queries) GetReview(ctx context.Context, id uuid.UUID) (Review, error) {
 }
 
 const getReviewRequest = `-- name: GetReviewRequest :one
-SELECT id, repo_id, title, description, base, head, created_by, created_at FROM review_requests WHERE id = $1
+SELECT id, repo_id, title, description, base, head, created_by, created_at, case_id FROM review_requests WHERE id = $1
 `
 
 func (q *Queries) GetReviewRequest(ctx context.Context, id uuid.UUID) (ReviewRequest, error) {
@@ -480,6 +530,7 @@ func (q *Queries) GetReviewRequest(ctx context.Context, id uuid.UUID) (ReviewReq
 		&i.Head,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CaseID,
 	)
 	return i, err
 }
@@ -557,7 +608,7 @@ func (q *Queries) GetRunByTokenHash(ctx context.Context, tokenHash []byte) (Run,
 }
 
 const getWorkItem = `-- name: GetWorkItem :one
-SELECT id, repo_id, title, description, base, created_by, created_at, finding_id FROM work_items WHERE id = $1
+SELECT id, repo_id, title, description, base, created_by, created_at, finding_id, case_id FROM work_items WHERE id = $1
 `
 
 func (q *Queries) GetWorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {
@@ -572,6 +623,7 @@ func (q *Queries) GetWorkItem(ctx context.Context, id uuid.UUID) (WorkItem, erro
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.FindingID,
+		&i.CaseID,
 	)
 	return i, err
 }
@@ -753,9 +805,9 @@ func (q *Queries) InsertReview(ctx context.Context, arg InsertReviewParams) (Rev
 }
 
 const insertReviewRequest = `-- name: InsertReviewRequest :one
-INSERT INTO review_requests (repo_id, title, description, base, head, created_by)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, repo_id, title, description, base, head, created_by, created_at
+INSERT INTO review_requests (repo_id, title, description, base, head, created_by, case_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, repo_id, title, description, base, head, created_by, created_at, case_id
 `
 
 type InsertReviewRequestParams struct {
@@ -765,6 +817,7 @@ type InsertReviewRequestParams struct {
 	Base        string
 	Head        string
 	CreatedBy   *uuid.UUID
+	CaseID      uuid.UUID
 }
 
 func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewRequestParams) (ReviewRequest, error) {
@@ -775,6 +828,7 @@ func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewReque
 		arg.Base,
 		arg.Head,
 		arg.CreatedBy,
+		arg.CaseID,
 	)
 	var i ReviewRequest
 	err := row.Scan(
@@ -786,6 +840,7 @@ func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewReque
 		&i.Head,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CaseID,
 	)
 	return i, err
 }
@@ -871,9 +926,9 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const insertWorkItem = `-- name: InsertWorkItem :one
-INSERT INTO work_items (repo_id, title, description, base, created_by, finding_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, repo_id, title, description, base, created_by, created_at, finding_id
+INSERT INTO work_items (repo_id, title, description, base, created_by, finding_id, case_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, repo_id, title, description, base, created_by, created_at, finding_id, case_id
 `
 
 type InsertWorkItemParams struct {
@@ -883,6 +938,7 @@ type InsertWorkItemParams struct {
 	Base        string
 	CreatedBy   *uuid.UUID
 	FindingID   *uuid.UUID
+	CaseID      uuid.UUID
 }
 
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) (WorkItem, error) {
@@ -893,6 +949,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.Base,
 		arg.CreatedBy,
 		arg.FindingID,
+		arg.CaseID,
 	)
 	var i WorkItem
 	err := row.Scan(
@@ -904,6 +961,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.FindingID,
+		&i.CaseID,
 	)
 	return i, err
 }
@@ -1040,7 +1098,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 }
 
 const listReviewRequests = `-- name: ListReviewRequests :many
-SELECT id, repo_id, title, description, base, head, created_by, created_at FROM review_requests ORDER BY created_at DESC LIMIT $1
+SELECT id, repo_id, title, description, base, head, created_by, created_at, case_id FROM review_requests ORDER BY created_at DESC LIMIT $1
 `
 
 func (q *Queries) ListReviewRequests(ctx context.Context, maxRows int32) ([]ReviewRequest, error) {
@@ -1061,6 +1119,7 @@ func (q *Queries) ListReviewRequests(ctx context.Context, maxRows int32) ([]Revi
 			&i.Head,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.CaseID,
 		); err != nil {
 			return nil, err
 		}
@@ -1158,7 +1217,7 @@ func (q *Queries) ListRuns(ctx context.Context, maxRows int32) ([]Run, error) {
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, repo_id, title, description, base, created_by, created_at, finding_id FROM work_items ORDER BY created_at DESC LIMIT $1
+SELECT id, repo_id, title, description, base, created_by, created_at, finding_id, case_id FROM work_items ORDER BY created_at DESC LIMIT $1
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context, maxRows int32) ([]WorkItem, error) {
@@ -1179,6 +1238,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, maxRows int32) ([]WorkItem,
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.FindingID,
+			&i.CaseID,
 		); err != nil {
 			return nil, err
 		}
@@ -1601,7 +1661,7 @@ func (q *Queries) UpdateReviewDraft(ctx context.Context, arg UpdateReviewDraftPa
 
 const updateReviewRequestHead = `-- name: UpdateReviewRequestHead :one
 UPDATE review_requests SET title = $1, description = $2, base = $3, head = $4
-WHERE id = $5 RETURNING id, repo_id, title, description, base, head, created_by, created_at
+WHERE id = $5 RETURNING id, repo_id, title, description, base, head, created_by, created_at, case_id
 `
 
 type UpdateReviewRequestHeadParams struct {
@@ -1630,6 +1690,7 @@ func (q *Queries) UpdateReviewRequestHead(ctx context.Context, arg UpdateReviewR
 		&i.Head,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CaseID,
 	)
 	return i, err
 }

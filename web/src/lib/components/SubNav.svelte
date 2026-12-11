@@ -10,7 +10,7 @@
 		vertical = false
 	}: {
 		label: string;
-		items: { label: string; href: ResolvedPathname; exact?: boolean }[];
+		items: { label: string; href: ResolvedPathname; exact?: boolean; count?: number }[];
 		vertical?: boolean;
 	} = $props();
 
@@ -32,6 +32,13 @@
 			)}
 		>
 			{i.label}
+			{#if i.count}
+				<span
+					class="ml-1 rounded-full bg-attention px-1.5 text-xs font-semibold text-attention-foreground tabular-nums"
+				>
+					{i.count}<span class="sr-only"> waiting</span>
+				</span>
+			{/if}
 		</a>
 	{/each}
 </nav>

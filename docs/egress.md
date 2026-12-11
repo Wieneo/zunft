@@ -71,7 +71,7 @@ If consult volume grows, Zunft could switch to a provider's API. The gate would 
 
 - **Drafting:** by agents only: engineers' laptop agents with `draft_consult` (and `get_consult` for the answer). A draft names why it's asked, for the team only; the context is never sent.
 - **Checks:** all eight of the [review](egress-review.md#the-checks) run at once: the consult is *blocked* (with the reasons, to rewrite it) or *waits for an engineer*. They run again when it's approved.
-- **Approval:** in the Inbox (*Questions*) or on Knowledge → Consults, by any engineer (D73). The approver copies the exact text, sends it to a model from their own seat, and pastes the answer back with the model's name. Or any engineer answers it directly, edits it (the checks run again) or rejects it with a reason.
+- **Approval:** in Work › Needs you (in the asking run's case, or on their own for consults from laptops) or on Knowledge → Consults, by any engineer (D73). The approver copies the exact text, sends it to a model from their own seat, and pastes the answer back with the model's name. Or any engineer answers it directly, edits it (the checks run again) or rejects it with a reason.
 - **Limits and audit:** at most `ZUNFT_CONSULT_DAILY_LIMIT` (20) approvals in 24 hours; Knowledge → Consults shows how many left the organisation. Drafts, edits, approvals with the exact text and its check results, answers with their model, and rejections go into the audit log.
 - **Not built yet:** consults drafted by agent runs (the Architect, step 8), and agents continuing with the answer.
 

@@ -36,7 +36,8 @@ type WorkItemBody struct {
 		Description string     `json:"description,omitempty" maxLength:"20000"`
 		Base        string     `json:"base,omitempty" maxLength:"200" doc:"Branch to start from; the repository's default branch if empty"`
 		Start       bool       `json:"start,omitempty" doc:"Start the Engineer right away"`
-		FindingID   *uuid.UUID `json:"findingId,omitempty" format:"uuid" doc:"The finding it's made from: a new one is acknowledged with it, so it leaves the Inbox"`
+		FindingID   *uuid.UUID `json:"findingId,omitempty" format:"uuid" doc:"The finding it's made from: a new one is acknowledged with it, so it leaves the new findings"`
+		CaseID      *uuid.UUID `json:"caseId,omitempty" format:"uuid" doc:"The open case the ticket joins; without one, the ticket opens a case of its own (D101)"`
 	}
 }
 
@@ -250,7 +251,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		b := in.Body
 		return out(s.runs.CreateWorkItem(ctx, u, runs.WorkItemInput{
-			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID,
+			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID, Case: b.CaseID,
 		}))
 	})
 	huma.Register(a, huma.Operation{

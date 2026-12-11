@@ -35,11 +35,11 @@ and click **Add**. A personal entry is usable right away, and only Lena sees it.
 
 ## 3. Share it with the team
 
-Click **Share…** on the entry, keep *Team* and click **Propose**. The **Inbox** now shows the entry with *You proposed it, so a second engineer confirms it.* Nobody confirms their own entry (D52).
+Click **Share…** on the entry, keep *Team* and click **Propose**. **Knowledge › To review** now shows the entry with *You proposed it, so a second engineer confirms it.* Nobody confirms their own entry (D52).
 
 ## 4. Confirm it as Jonas
 
-Open a private browser window (it has its own login), go to http://localhost:5175 and log in as `jonas`. **Inbox** in the top bar has a count: open the entry and click **Keep in memory**.
+Open a private browser window (it has its own login), go to http://localhost:5175 and log in as `jonas`. **Knowledge** in the top bar has a count: open **To review**, then the entry, and click **Keep in memory**.
 
 Under **Knowledge → Team memory → Team** the entry now reads *Confirmed by Jonas Weber · expires …*. Agents and tools use it from now on. It expires unless someone confirms it again.
 
@@ -110,7 +110,7 @@ crush run "Propose this to Zunft's team memory: billing-api is never deployed on
 
 This takes longer, up to two minutes on a laptop: Mem0 has the model extract the facts from what Crush sends. It may split the text into several entries, or rephrase it.
 
-As Jonas, the **Inbox** shows what Mem0 extracted, proposed by Lena, with the source *MCP (crush)*. Confirm or reject it. Until someone confirms it, no agent or tool relies on it.
+As Jonas, **Knowledge › To review** shows what Mem0 extracted, proposed by Lena, with the source *MCP (crush)*. Confirm or reject it. Until someone confirms it, no agent or tool relies on it.
 
 ## 8. Revoke the token
 
@@ -125,9 +125,9 @@ make runner-image   # Crush, git, Go, Python and language servers; a few minutes
 ```
 
 1. Open **Settings** (the gear at the top right) → **Sources** and add the repository: a name, and as remote the absolute path to the repository (e.g. `/Users/you/src/billing-api`). On a laptop, Zunft reads local repositories; in a cluster only https remotes are allowed.
-2. Click **New task**, choose **QA**, pick the repository, give it a title, and set base (`main`) and the branch to review.
+2. Click **New case**, choose **QA**, pick the repository, give it a title, and set base (`main`) and the branch to review.
 3. QA starts at once. The review's page updates by itself, and **Open run** shows each step live: what the agent was told, the commands it ran, and its calls to Zunft's tools.
-4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in the Inbox and the GitHub App posts it after an ack ([technical architecture](technical-architecture.md#pr-review-qa)).
+4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in **Work › Needs you** and the GitHub App posts it after an ack ([technical architecture](technical-architecture.md#pr-review-qa)).
 
 What happens underneath: Zunft starts a container from that image, on a Docker network without internet. Its only way out is a gateway to Zunft's internal port. In it, `zunft run` clones the repository through Zunft's read-only git proxy and runs Crush with Zunft as its only model provider and MCP server. Crush's web tools are off, and for QA its file-editing tools too. The run's token works only while the run is active; afterwards the container is removed.
 
@@ -137,12 +137,12 @@ Or, without the UI, `make e2e` runs the same QA review headlessly: it logs in as
 
 ## 10. Let the Engineer work on a task
 
-1. Click **New task**, keep **Engineer**, pick the repository and the branch to start from, and describe what to change. **Start the Engineer** starts it at once.
+1. Click **New case**, keep **Engineer**, pick the repository and the branch to start from, and describe what to change. **Start the Engineer** starts it at once.
 2. The task's page updates by itself; **Open run** shows each step live. The Engineer works on its own branch `zunft/<task>-…`, commits as the bot, and submits a summary. If the task is unclear, it asks a question instead.
 3. The runner then commits anything the agent left uncommitted and uploads the new commits. Zunft checks them: they build on the starting commit and contain no secrets.
 4. The change set shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone, e.g. `git fetch cs-1cc02f02.bundle zunft/…:zunft/…`.
 
-5. Once the checks pass, the **Inbox** shows *Push zunft/… to your repository*, with the same summary, checks and diff. Click **Ack and push**: Zunft pushes the branch to the repository, as the bot. In your repository, `git branch --list 'zunft/*'` shows it, and your CI checks it like any other branch. **Reject…** asks for a reason instead, which stays with the item.
+5. Once the checks pass, **Work › Needs you** shows *Ack the push to …* inside the case, with the same summary, checks and diff. Click **Ack and push**: Zunft pushes the branch to the repository, as the bot. In your repository, `git branch --list 'zunft/*'` shows it, and your CI checks it like any other branch. **Reject…** asks for a reason instead, which stays with the item.
 
 The run itself can't push: its token only reads. Zunft pushes after an ack, only `zunft/` branches, and the task shows who acked it.
 
@@ -163,13 +163,13 @@ On a laptop, the web search runs on SearXNG with DuckDuckGo, which answers autom
 1. In **Knowledge → Jira**, connect a project: server `http://localhost:8071/fake-jira`, key `PAY`, any token; leave *Read issues finished since* a year back, which reads all of them.
 2. The worker reads its 19 issues within seconds. Search them, e.g. *double postings*, and open one to see it as agents read it.
 3. Agents find them with `search_jira` and `get_jira_issue`, in runs and in Crush on your laptop. `PAY-101` in a web search is now refused as an internal name.
-4. Within 5 minutes the local model reads the finished issues and proposes what's worth keeping. The facts wait in the **Inbox** under *Knowledge*, each with its issue as the source; confirm them as Jonas. With `qwen3.5:4b` this takes a few minutes, and the facts are rougher than with a larger model.
+4. Within 5 minutes the local model reads the finished issues and proposes what's worth keeping. The facts wait in **Knowledge › To review**, each with its issue as the source; confirm them as Jonas. With `qwen3.5:4b` this takes a few minutes, and the facts are rougher than with a larger model.
 5. Ask Crush for a briefing on an issue: `get_briefing` with ticket `PAY-117`.
 
 ## Look around
 
 - **Settings → Audit log** lists every step above: who proposed, confirmed or shared what, and which tokens were created and revoked.
-- **Home** shows what waits for you, what each agent is doing, and what finished lately; it warns when no worker or no memory engine is running.
+- **Work** shows what waits for you inside each case, what each agent is doing right now, every open case by stage, and what ended this week.
 - **Guild → Model capacity** shows how many model calls Zunft allows at once, and every call Mem0 and the QA runs made through Zunft's model proxy: how long it waited, how long it took, and how many tokens it used.
 - **Guild → Runs** lists every agent run, with its status, duration and tokens, and each run's transcript.
 

@@ -19,7 +19,9 @@ import (
 // Tickets (work items): what the Engineer implements
 
 type WorkItem struct {
-	ID          uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// CaseID is the case the ticket belongs to (D101).
+	CaseID      uuid.UUID  `json:"caseId"`
 	Repo        Repo       `json:"repo"`
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
@@ -72,6 +74,8 @@ type WorkItemInput struct {
 	Start bool
 	// Finding is the finding the task is made from, if any: a new one is acknowledged with it.
 	Finding *uuid.UUID
+	// Case is the open case the ticket joins; none: the ticket opens a case of its own (D101).
+	Case *uuid.UUID
 }
 
 func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemInput) (WorkItem, error) {
@@ -93,8 +97,12 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 	}
 	var id uuid.UUID
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		caseID, err := s.caseFor(ctx, q, by, in)
+		if err != nil {
+			return err
+		}
 		wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
-			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, CreatedBy: &by.ID, FindingID: in.Finding,
+			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, CreatedBy: &by.ID, FindingID: in.Finding, CaseID: caseID,
 		})
 		if err != nil {
 			return err
@@ -125,6 +133,53 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 	return s.WorkItem(ctx, id)
 }
 
+// WorkItemRuns lists a ticket's runs, newest first.
+func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+	rows, err := s.q.RunsForWorkItem(ctx, &id)
+	out := make([]Run, len(rows))
+	for i, r := range rows {
+		out[i] = runFrom(r)
+	}
+	return out, err
+}
+
+// ReviewRequestRuns lists all of a review request's runs, its split's parts included, newest first.
+func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+	rows, err := s.q.AllRunsForReviewRequest(ctx, &id)
+	out := make([]Run, len(rows))
+	for i, r := range rows {
+		out[i] = runFrom(r)
+	}
+	return out, err
+}
+
+// caseFor is the case a new ticket belongs to: the open case it joins, or a new one with the
+// ticket's title, made from the finding if there is one.
+func (s *Service) caseFor(ctx context.Context, q *dbq.Queries, by core.User, in WorkItemInput) (uuid.UUID, error) {
+	if in.Case != nil {
+		c, err := q.GetCase(ctx, *in.Case)
+		if err != nil {
+			return uuid.Nil, notFound(err)
+		}
+		if c.Status == "closed" {
+			return uuid.Nil, core.Invalid("That case is closed.")
+		}
+		if _, err := q.ReopenCase(ctx, c.ID); err != nil {
+			return uuid.Nil, err
+		}
+		return c.ID, nil
+	}
+	kind := "task"
+	if in.Finding != nil {
+		kind = "finding"
+	}
+	c, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: kind, Title: in.Title, FindingID: in.Finding, CreatedBy: &by.ID})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return c.ID, core.WriteAudit(ctx, q, core.UserActor(by), "case.open", c.ID.String(), map[string]any{"kind": kind, "title": in.Title})
+}
+
 // StartEngineer starts an Engineer run on a ticket; one at a time per ticket.
 func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID) (Run, error) {
 	var out Run
@@ -139,6 +194,9 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 		}
 		if len(runs) > 0 && (runs[0].Status == "queued" || runs[0].Status == "running") {
 			return core.Invalid("The Engineer is working on this ticket already.")
+		}
+		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
+			return err
 		}
 		out, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
 		return err
@@ -203,7 +261,7 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		return WorkItem{}, err
 	}
 	out := WorkItem{
-		ID: wi.ID, Repo: repo, Title: wi.Title, Description: wi.Description, Base: wi.Base, CreatedAt: wi.CreatedAt,
+		ID: wi.ID, CaseID: wi.CaseID, Repo: repo, Title: wi.Title, Description: wi.Description, Base: wi.Base, CreatedAt: wi.CreatedAt,
 		FindingID: wi.FindingID, Automatic: wi.FindingID != nil && wi.CreatedBy == nil,
 	}
 	runs, err := s.q.RunsForWorkItem(ctx, &wi.ID)

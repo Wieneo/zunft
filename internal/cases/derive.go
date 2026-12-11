@@ -1,0 +1,291 @@
+package cases
+
+import (
+	"fmt"
+	"slices"
+
+	"zunft/internal/outbox"
+	"zunft/internal/runs"
+)
+
+// What a case's tickets and reviews tell about where it stands. Plain rules over what Zunft
+// records: no model guesses here.
+
+const (
+	done    = "done"
+	active  = "active"
+	you     = "you"
+	ci      = "ci"
+	failed  = "failed"
+	waiting = "pending"
+)
+
+// ticketGates are the decisions a ticket waits for.
+func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
+	var out []CaseGate
+	id := wi.ID
+	for _, it := range p.pushes[wi.ID] {
+		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: "engineer", Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
+		if it.ChecksFix != nil {
+			g.Kind, g.Title = "fix", fmt.Sprintf("Ack a fix for failing checks on #%d", it.ChecksFix.Number)
+		}
+		out = append(out, g)
+	}
+	if q, ok := p.questions[wi.ID]; ok {
+		out = append(out, CaseGate{Kind: "question", ID: q.ChangeSetID, TicketID: &id, Title: "Answer the Engineer's question", Role: "engineer", Stage: "implement", Repo: wi.Repo.Name, CreatedAt: q.CreatedAt})
+	}
+	for _, d := range p.deps[wi.ID] {
+		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, TicketID: &id, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: "implement", Repo: wi.Repo.Name, CreatedAt: d.CreatedAt})
+	}
+	return out
+}
+
+// reviewGates are the decisions a review of a person's pull request waits for.
+func reviewGates(rr runs.ReviewRequest, p pending) []CaseGate {
+	var out []CaseGate
+	id := rr.ID
+	for _, it := range p.posts[rr.ID] {
+		out = append(out, CaseGate{Kind: "post", ID: it.ID, ReviewID: &id, Title: "Post QA's review", Role: "qa", Stage: "post", Repo: rr.Repo.Name, CreatedAt: it.CreatedAt})
+	}
+	for _, d := range p.depsByRev[rr.ID] {
+		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, ReviewID: &id, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: "review", Repo: rr.Repo.Name, CreatedAt: d.CreatedAt})
+	}
+	return out
+}
+
+func hasKind(gates []CaseGate, kinds ...string) bool {
+	for _, g := range gates {
+		for _, k := range kinds {
+			if g.Kind == k {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// deriveTicket says at which stage a ticket is, its state there, and its status in a few words.
+func deriveTicket(wi runs.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
+	run, cs, pr := wi.LatestRun, wi.ChangeSet, wi.PullRequest
+	prOpen := pr != nil && pr.State == "open"
+	switch {
+	case hasKind(gates, "question"):
+		return "implement", you, "The Engineer asks you something"
+	case hasKind(gates, "dependencies"):
+		return "implement", you, "Dependencies wait for approval"
+	case hasKind(gates, "fix"):
+		return "ship", you, "A fix for failing checks waits for your ack"
+	case hasKind(gates, "ack"):
+		return "ship", you, "The change waits for your ack"
+	case run == nil:
+		return "implement", waiting, "Not started"
+	case run.Status == "queued":
+		return "implement", waiting, "Waits for a model slot"
+	case run.Status == "running" && prOpen:
+		return "ship", active, "The Engineer fixes failing checks"
+	case run.Status == "running":
+		return "implement", active, "The Engineer is at work"
+	}
+	if cs == nil || cs.RunID != run.ID {
+		switch run.Status {
+		case "cancelled":
+			return "implement", failed, "Stopped"
+		case "timed_out":
+			return "implement", failed, "The run took too long"
+		}
+		if prOpen {
+			return shipState(pr)
+		}
+		return "implement", failed, "The run ended without a result"
+	}
+	switch cs.Status {
+	case "pending", "checking":
+		return "implement", active, "Zunft checks the change"
+	case "question":
+		return "implement", you, "The Engineer asks you something"
+	case "paused":
+		return "implement", you, "Dependencies wait for a decision"
+	case "continued":
+		return "implement", active, "Goes on in a new run"
+	case "empty":
+		return done, done, "No change needed"
+	case "rejected":
+		return "implement", failed, "The change failed Zunft's checks"
+	case "missing":
+		return "implement", failed, "The change wasn't uploaded"
+	}
+	// ready: the change is checked; the outbox and GitHub take it from here.
+	if ob == nil {
+		return "ship", active, "Proposing the push"
+	}
+	switch ob.Status {
+	case "acked", "running":
+		return "ship", active, "Pushing"
+	case "failed":
+		return "ship", failed, "The push failed"
+	case "rejected":
+		return done, done, "The push was rejected"
+	case "superseded":
+		return "implement", active, "A newer change replaces it"
+	}
+	if pr == nil {
+		return done, done, "Pushed"
+	}
+	return shipState(pr)
+}
+
+// shipState is where a pushed change stands on GitHub.
+func shipState(pr *runs.PullRequest) (string, string, string) {
+	switch pr.State {
+	case "merged":
+		return done, done, fmt.Sprintf("#%d merged", pr.Number)
+	case "closed":
+		return done, done, fmt.Sprintf("#%d closed without merging", pr.Number)
+	}
+	switch {
+	case pr.Checks == nil:
+		return "ship", ci, fmt.Sprintf("#%d waits for CI", pr.Number)
+	case pr.Checks.Status == "failed":
+		return "ship", failed, fmt.Sprintf("Checks failed on #%d", pr.Number)
+	}
+	return "ship", ci, fmt.Sprintf("#%d waits for a merge", pr.Number)
+}
+
+// deriveReview says where a review of a person's pull request stands.
+func deriveReview(rr runs.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
+	run := rr.LatestRun
+	splitRunning := rr.Split != nil && rr.Split.Status == "running"
+	switch {
+	case hasKind(gates, "post"):
+		return "post", you, "QA's review waits to be posted"
+	case hasKind(gates, "dependencies"):
+		return "review", you, "Dependencies wait for approval"
+	case splitRunning:
+		return "review", active, "QA reviews it in parts"
+	case run != nil && run.Status == "running":
+		return "review", active, "QA is at work"
+	case run != nil && run.Status == "queued":
+		return "review", waiting, "Waits for a model slot"
+	case rr.Review == nil && run == nil:
+		return "review", waiting, "Being planned"
+	case rr.Review == nil:
+		return "review", failed, "The review failed"
+	}
+	if ob == nil {
+		return done, done, "Reviewed"
+	}
+	switch ob.Status {
+	case "done":
+		return done, done, "Posted"
+	case "rejected":
+		return done, done, "Not posted"
+	case "failed":
+		return "post", failed, "Posting failed"
+	case "acked", "running":
+		return "post", active, "Posting"
+	}
+	return "post", you, "QA's review waits to be posted"
+}
+
+// stageDef is a stage a case of its kind has.
+type stageDef struct{ name, label, role string }
+
+var (
+	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"ship", "Ship", "github"}}
+	reviewStages = []stageDef{{"review", "Review", "qa"}, {"post", "Post", "github"}}
+	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, done: 9}
+)
+
+// deriveCase works out the case's stages, column, state and summary from its tickets and reviews.
+func (c *Case) deriveCase() {
+	type item struct{ stage, state, status string }
+	var items []item
+	for _, t := range c.Tickets {
+		items = append(items, item{t.Stage, t.State, t.Status})
+	}
+	for _, r := range c.Reviews {
+		items = append(items, item{r.Stage, r.State, r.Status})
+	}
+	defs := ticketStages
+	if c.Kind == "review" {
+		defs = reviewStages
+	}
+	if c.Kind == "finding" && c.Finding != nil {
+		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: "auditor", State: done, Note: c.Finding.Severity + " finding"})
+	}
+	for _, d := range defs {
+		st := CaseStage{Name: d.name, Label: d.label, Role: d.role, State: waiting}
+		counts := map[string]int{}
+		past := 0
+		for _, it := range items {
+			switch {
+			case it.stage == done || order[it.stage] > order[d.name]:
+				past++
+			case it.stage == d.name:
+				counts[it.state]++
+			}
+		}
+		for _, s := range []string{you, failed, active, ci, waiting} {
+			if counts[s] > 0 {
+				st.State = s
+				break
+			}
+		}
+		if len(items) > 0 && past == len(items) {
+			st.State = done
+		}
+		if len(items) > 1 {
+			st.Note = fmt.Sprintf("%d of %d done", past, len(items))
+		}
+		c.Stages = append(c.Stages, st)
+	}
+
+	c.Column = done
+	for _, it := range items {
+		col := it.stage
+		if col == "post" {
+			col = "review"
+		}
+		if col != done && (c.Column == done || order[col] < order[c.Column]) {
+			c.Column = col
+		}
+	}
+	c.State = done
+	for _, s := range []string{you, failed, active, ci, waiting} {
+		if slices.ContainsFunc(items, func(it item) bool { return it.state == s && it.stage != done }) {
+			c.State = s
+			break
+		}
+	}
+	if len(items) == 0 {
+		c.State, c.Column = waiting, "implement"
+	}
+	if c.Status == "closed" {
+		c.State = "closed"
+	}
+	switch {
+	case len(c.Gates) > 0:
+		c.Summary = c.Gates[0].Title
+		if len(c.Gates) > 1 {
+			c.Summary += fmt.Sprintf(", and %d more", len(c.Gates)-1)
+		}
+	default:
+		for _, s := range []string{failed, active, ci, waiting, done} {
+			for _, it := range items {
+				if it.state == s {
+					c.Summary = it.status
+					break
+				}
+			}
+			if c.Summary != "" {
+				break
+			}
+		}
+	}
+	if c.Status == "closed" {
+		c.Summary = "Closed"
+		if c.ClosedBy != "" {
+			c.Summary += " by " + c.ClosedBy
+		}
+	}
+}

@@ -1,0 +1,155 @@
+package cases
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"zunft/internal/outbox"
+	"zunft/internal/runs"
+)
+
+// CaseEvent is something that happened in a case, for its timeline.
+type CaseEvent struct {
+	At     time.Time  `json:"at"`
+	Role   string     `json:"role" doc:"Whose it is: an agent's role, person, github or zunft"`
+	Who    string     `json:"who"`
+	Text   string     `json:"text"`
+	Detail string     `json:"detail"`
+	RunID  *uuid.UUID `json:"runId,omitempty"`
+}
+
+// CaseDetail is a case with its timeline, newest first.
+type CaseDetail struct {
+	Case
+	Timeline []CaseEvent `json:"timeline"`
+}
+
+var roleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor", "architect": "Architect"}
+
+// Detail returns a case with what happened in it.
+func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return CaseDetail{}, err
+	}
+	d := CaseDetail{Case: c, Timeline: []CaseEvent{}}
+	add := func(e CaseEvent) { d.Timeline = append(d.Timeline, e) }
+
+	opener, role := c.CreatedBy, "person"
+	if opener == "" {
+		opener, role = "Zunft", "zunft"
+	}
+	add(CaseEvent{At: c.CreatedAt, Role: role, Who: opener, Text: "opened the case"})
+	if f := c.Finding; f != nil {
+		add(CaseEvent{At: f.FirstSeen, Role: "auditor", Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
+	}
+	for _, t := range c.Tickets {
+		rs, err := s.runs.WorkItemRuns(ctx, t.ID)
+		if err != nil {
+			return d, err
+		}
+		for _, r := range rs {
+			runEvents(add, r, t.Repo.Name)
+		}
+		if cs := t.ChangeSet; cs != nil {
+			if cs.Question != "" {
+				add(CaseEvent{At: cs.CreatedAt, Role: "engineer", Who: "Engineer", Text: "asked: " + clip(cs.Question, 200), Detail: t.Repo.Name, RunID: &cs.RunID})
+			}
+			if cs.AnsweredAt != nil {
+				who := "An engineer"
+				if full, err := s.runs.ChangeSet(ctx, cs.ID); err == nil && full.AnsweredBy != "" {
+					who = full.AnsweredBy
+				}
+				add(CaseEvent{At: *cs.AnsweredAt, Role: "person", Who: who, Text: "answered: " + clip(cs.Answer, 200), Detail: t.Repo.Name})
+			}
+		}
+		outboxEvents(add, t.Outbox, "the push to "+t.Repo.Name)
+		if pr := t.PullRequest; pr != nil {
+			switch pr.State {
+			case "merged":
+				add(CaseEvent{At: pr.UpdatedAt, Role: "github", Who: "GitHub", Text: fmt.Sprintf("#%d was merged", pr.Number), Detail: t.Repo.Name})
+			case "closed":
+				add(CaseEvent{At: pr.UpdatedAt, Role: "github", Who: "GitHub", Text: fmt.Sprintf("#%d was closed without merging", pr.Number), Detail: t.Repo.Name})
+			}
+		}
+	}
+	for _, v := range c.Reviews {
+		rs, err := s.runs.ReviewRequestRuns(ctx, v.ID)
+		if err != nil {
+			return d, err
+		}
+		for _, r := range rs {
+			runEvents(add, r, v.Repo.Name)
+		}
+		outboxEvents(add, v.Outbox, "QA's review")
+	}
+	if c.EndedAt != nil {
+		switch c.Status {
+		case "closed":
+			text := "closed the case"
+			if c.CloseReason != "" {
+				text += ": " + c.CloseReason
+			}
+			add(CaseEvent{At: *c.EndedAt, Role: "person", Who: cmp.Or(c.ClosedBy, "Someone"), Text: text})
+		case "done":
+			add(CaseEvent{At: *c.EndedAt, Role: "zunft", Who: "Zunft", Text: "marked the case done: everything in it shipped or was decided"})
+		}
+	}
+	slices.SortStableFunc(d.Timeline, func(a, b CaseEvent) int { return b.At.Compare(a.At) })
+	return d, nil
+}
+
+func runEvents(add func(CaseEvent), r runs.Run, repo string) {
+	who := cmp.Or(roleNames[r.Role], r.Role)
+	id := r.ID
+	if r.PartID != nil {
+		repo += " · a part of the split review"
+	}
+	if r.StartedAt != nil {
+		add(CaseEvent{At: *r.StartedAt, Role: r.Role, Who: who, Text: "started work", Detail: repo, RunID: &id})
+	}
+	if r.FinishedAt == nil {
+		return
+	}
+	text := map[string]string{
+		"succeeded": "finished", "failed": "failed", "cancelled": "was stopped", "timed_out": "ran out of time",
+	}[r.Status]
+	detail := repo
+	if r.Status == "failed" && r.Error != "" {
+		detail += " · " + clip(r.Error, 160)
+	}
+	add(CaseEvent{At: *r.FinishedAt, Role: r.Role, Who: who, Text: cmp.Or(text, r.Status), Detail: detail, RunID: &id})
+}
+
+func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
+	if ob == nil {
+		return
+	}
+	if ob.DecidedAt != nil {
+		switch {
+		case ob.ApprovedOnGitHub != "":
+			add(CaseEvent{At: *ob.DecidedAt, Role: "zunft", Who: "Zunft", Text: "let " + what + " go without an ack: @" + ob.ApprovedOnGitHub + " approved the pull request"})
+		case ob.Status == "rejected":
+			add(CaseEvent{At: *ob.DecidedAt, Role: "person", Who: cmp.Or(ob.DecidedBy, "Someone"), Text: "rejected " + what, Detail: ob.Reason})
+		default:
+			add(CaseEvent{At: *ob.DecidedAt, Role: "person", Who: cmp.Or(ob.DecidedBy, "Someone"), Text: "acked " + what})
+		}
+	}
+	if ob.FinishedAt != nil && ob.Status == "done" {
+		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "carried out " + what, Detail: ob.Result})
+	}
+}
+
+func clip(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

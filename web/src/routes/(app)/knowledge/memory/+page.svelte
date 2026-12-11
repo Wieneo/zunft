@@ -78,7 +78,7 @@
 	}
 </script>
 
-<div class="max-w-5xl">
+<div>
 	<PageHeader
 		title="Memory"
 		description="Knowledge recorded by agents and engineers. Agents use shared memories only after confirmation."

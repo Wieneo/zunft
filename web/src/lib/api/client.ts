@@ -50,6 +50,13 @@ export type ReviewRequest = Omit<Schemas['ReviewRequest'], 'latestRun' | 'review
 export type ChangeSet = Schemas['ChangeSet'];
 export type DependencyRequest = Schemas['DependencyRequest'];
 export type EngineerQuestion = Schemas['EngineerQuestion'];
+export type Case = Schemas['Case'];
+export type CaseDetail = Schemas['CaseDetail'];
+export type CaseGate = Schemas['CaseGate'];
+export type CaseStage = Schemas['CaseStage'];
+export type CaseTicket = Schemas['CaseTicket'];
+export type CaseReview = Schemas['CaseReview'];
+export type CaseEvent = Schemas['CaseEvent'];
 export type FileChange = Schemas['FileChange'];
 export type RunItem = Omit<Schemas['RunItem'], 'review' | 'changeSet'> & {
 	review: Review | null;

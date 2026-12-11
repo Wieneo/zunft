@@ -1,6 +1,6 @@
 import type { Role } from '#lib/agents.js';
 
-// The "New task" dialog lives in the app's layout, so any page can open it, filled in or not.
+// The "New case" dialog lives in the app's layout, so any page can open it, filled in or not.
 export type NewTaskPreset = {
 	role?: Role;
 	repoId?: string;
@@ -8,8 +8,11 @@ export type NewTaskPreset = {
 	repoName?: string;
 	title?: string;
 	description?: string;
-	/** The finding an Engineer task is made from: acknowledged with it, so it leaves the Inbox. */
+	/** The finding an Engineer task is made from: acknowledged with it, so it leaves New findings. */
 	findingId?: string;
+	/** The open case the Engineer's ticket joins (D101); only the Engineer can be picked then. */
+	caseId?: string;
+	caseTitle?: string;
 };
 
 export const newTask = $state<{ open: boolean; preset: NewTaskPreset }>({

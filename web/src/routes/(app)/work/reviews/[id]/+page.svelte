@@ -44,7 +44,13 @@
 	{@const st = reviewState(r)}
 	<PageHeader band title={r.title}>
 		{#snippet crumbs()}
-			<a href={resolve('/(app)/work')} class="text-primary hover:underline">Work</a> / Review
+			<a href={resolve('/(app)/work')} class="text-primary hover:underline">Work</a> /
+			<a
+				href={resolve('/(app)/work/cases/[id]', { id: r.caseId })}
+				class="text-primary hover:underline"
+			>
+				Case
+			</a> / Review
 		{/snippet}
 		{#snippet lead()}<AgentBadge role="qa" size="lg" />{/snippet}
 		{#snippet meta()}

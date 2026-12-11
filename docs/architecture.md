@@ -12,7 +12,7 @@ The concept: what Zunft is made of and how work flows through it. Parts of it ar
  Alertmanager ──────►│                   Sweeps               │ too big               │ Agent runs │
  Kubernetes ────────►│                      │                 ▼                       │     │      │
                      │                      ▼           Work organizer ── work plan ──┘     │      │
-                     │                  Findings         (case file) ◄──── results ─────────┤      │
+                     │                  Findings         (job file) ◄──── results ─────────┤      │
                      │                                                                      ▼      │
                      │                                        change sets, reviews,      Outbox ───│──► GitHub, Jira
                      │                                        comments, tickets        (human ack) │
@@ -20,7 +20,7 @@ The concept: what Zunft is made of and how work flows through it. Parts of it ar
                      │  Used by agent runs: Memory (MCP) · Guidelines · Git proxy · LiteLLM        │
                      │                                                                             │
                      │  Consults ──► an engineer answers, or: checks ──► approval ──► a model      │
-                     │  Web UI: catalog · runs · findings · case files · approvals inbox · audit   │
+                     │  Web UI: catalog · runs · findings · job files · approvals inbox · audit   │
                      └─────────────────────────────────────────────────────────────────────────────┘
  Engineers' laptops (OpenCode, Crush → internal LiteLLM) ──MCP──► memory · guidelines · briefings
 ```
@@ -32,7 +32,7 @@ The concept: what Zunft is made of and how work flows through it. Parts of it ar
 | **Webhook receiver** | Receives GitHub webhooks, checks their signatures and queues the events. Reached through the shared ingress. | Ours (small, does nothing else) |
 | **Context layer** | Store of derived state: service catalog (with engineers' corrections), work in flight, health, structure, repo summaries | Ours (Postgres) |
 | **Orchestrator** | Turn triggers into tasks, estimate their size, build briefings, enqueue runs, check and execute work plans, collect proposals | Ours. Plain code, not an LLM: routing follows rules (labels, paths). |
-| **Work organizer** | Split work too big for one context window into sub-tasks, keep the shared case file, merge the results ([work organizer](work-organizer.md)) | Ours |
+| **Work organizer** | Split work too big for one context window into sub-tasks, keep the shared job file, merge the results ([work organizer](work-organizer.md)) | Ours |
 | **Job queue** | Priorities, a concurrency limit per agent type, retries, dependencies between sub-tasks | River (Go/Postgres) for execution; dependency tracking in our own tables (no separate workflow engine) |
 | **Agent runtime** | Execute agent runs in sandboxed pods | Crush, run headless, for every role; Zunft provides the tools over MCP ([technical architecture](technical-architecture.md#how-a-run-works)) |
 | **Memory service** | MCP server for shared memory, with scopes and review | Mem0 on our Postgres with pgvector, see [memory](memory.md); SSO, scopes and review are ours |
@@ -40,29 +40,35 @@ The concept: what Zunft is made of and how work flows through it. Parts of it ar
 | **Outbox** | Holds every write meant for GitHub or Jira (change sets, reviews, comments, tickets) until a human engineer acks it, then carries it out as the bot (the GitHub App and the Jira service account) | Ours. **The only component that writes to other systems.** |
 | **LiteLLM** | Model gateway; **internal models only** | Brought by you: LiteLLM or any OpenAI-compatible endpoint |
 | **Egress gate** | Runs automatic checks on consult questions and holds them for approval before an engineer sends them to an external model | Ours, built from Presidio, gitleaks and similar tools |
-| **Web UI** | Home, **Inbox**, Work, Knowledge (the map of how repositories relate, repositories, services, memory, Jira, findings, consults), Guild (agents, runs, capacity), Settings | Ours |
+| **Web UI** | **Work** (every case, and what waits for people inside it), Knowledge (the map of how repositories relate, repositories, services, memory, Jira, findings, consults, what waits for a review), Guild (agents, runs, capacity), Settings | Ours |
 | **Audit log** | Append-only record of runs, acks, memory reviews and consults | Ours (Postgres) |
 
-## Inbox
+## Work: cases and what waits for people
 
-Everything that waits for a human lands in one place in the UI:
+Work is organised in **cases** (D101). A case is one piece of work from its trigger to done, across agents and repositories: a task someone gives the Engineer, a finding someone (or an automatic fix) takes on, or a review of a person's pull request. Its tickets and reviews belong to it, a ticket can join an open case, and a case goes through stages: the audit that found its finding, then implement and ship for each ticket, or review and post for a review. Where each stage stands, and what the case waits for, is worked out from the runs, change sets, the outbox and pull requests; nothing about it is kept twice. The worker marks a case done once everything in it shipped or was decided, and opens it again when something new starts in it; an engineer can close a case with a reason.
 
-| Item | What the ack does |
+Everything that waits for a human lands in **Work**, inside the case it belongs to:
+
+| Decision (gate) | What the ack does |
 |---|---|
 | Change set (Engineer, SRE) | The outbox pushes a branch and opens a draft PR |
+| Fix for failing checks (Engineer) | The outbox pushes it onto the same pull request |
 | Drafted review (QA, Architect) | The outbox posts the review on the PR |
+| The Engineer's question | The answer starts a run that continues the ticket ([D100](decisions.md)) |
+| Dependencies an agent asked for | Zunft fetches them and the ticket continues ([D99](decisions.md)) |
 | Drafted Jira ticket or comment | The outbox creates it in Jira |
 | Design proposal (Architect) | The outbox opens a PR to the docs repo |
-| Consult question | The engineer answers it directly, or approves sending it and pastes back the external model's answer ([egress](egress.md)) |
-| Memory entry | The entry becomes confirmed and can be used in briefings ([memory](memory.md)) |
-| Unconfirmed catalog link | The link is confirmed or corrected in the service catalog ([context layer](context-layer.md#service-catalog)) |
 | Large work plan | The orchestrator starts the sub-tasks ([work organizer](work-organizer.md)) |
+
+Work has four tabs: **Needs you** (each decision inside its case, next to the case's stages and tickets), **New findings** (risks no case covers yet: open a case for one, or dismiss it with a reason), **Pipeline** (every open case in the column of its earliest unfinished stage) and **Done this week**; above them, what the agents are doing right now. Each case has its page with its stages, decisions, tickets, reviews and a timeline of what happened.
+
+Two things wait outside cases: **consult questions** from agents on engineers' laptops wait in *Needs you* on their own (a run's consult belongs to its case), and **knowledge** waits in Knowledge › *To review*: proposed memory entries ([memory](memory.md)) and unconfirmed catalog links ([context layer](context-layer.md#service-catalog)).
 
 - **Any engineer on the team** can ack.
 - Each item shows exactly what will happen: the diff, the comment text, the ticket fields. It can be edited before the ack.
 - One ack covers one bundle, e.g. a whole review or a whole change set (D31).
 - Rejecting an item asks for a short reason, which feeds back into agent tuning.
-- Built so far: change sets (pushed as a `zunft/` branch, with a draft pull request where the GitHub App is installed), QA's reviews of pull requests, consults, memory entries, new findings and the Compactor's proposals. Jira tickets, design proposals and work plans come with their agents.
+- Built so far: cases for tasks, findings (also automatic fixes) and reviews; change sets (pushed as a `zunft/` branch, with a draft pull request where the GitHub App is installed), fixes for failing checks, QA's reviews of pull requests, the Engineer's questions, dependency requests, consults, memory entries, new findings and the Compactor's proposals. Jira tickets, design proposals and work plans come with their agents.
 
 ## Task lifecycle: a new feature
 

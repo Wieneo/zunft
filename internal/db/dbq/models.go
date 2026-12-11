@@ -40,6 +40,19 @@ type BlocklistTerm struct {
 	CreatedAt time.Time
 }
 
+type Case struct {
+	ID          uuid.UUID
+	Kind        string
+	Title       string
+	FindingID   *uuid.UUID
+	Status      string
+	CreatedBy   *uuid.UUID
+	CreatedAt   time.Time
+	EndedAt     *time.Time
+	ClosedBy    *uuid.UUID
+	CloseReason string
+}
+
 type ChangeSet struct {
 	ID          uuid.UUID
 	RunID       uuid.UUID
@@ -507,6 +520,7 @@ type ReviewRequest struct {
 	Head        string
 	CreatedBy   *uuid.UUID
 	CreatedAt   time.Time
+	CaseID      uuid.UUID
 }
 
 type ReviewSplit struct {
@@ -635,6 +649,7 @@ type WorkItem struct {
 	CreatedBy   *uuid.UUID
 	CreatedAt   time.Time
 	FindingID   *uuid.UUID
+	CaseID      uuid.UUID
 }
 
 type WorkerHeartbeat struct {

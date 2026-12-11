@@ -1,7 +1,9 @@
-// Where the pages of the old layout moved (December 2026), so bookmarks and links that agents
+// Where the pages of the old layouts moved (December 2026; Home and the Inbox went into Work with D101), so bookmarks and links that agents
 // were given keep working. Longest prefixes first.
 const moved: [RegExp, string][] = [
-	[/^\/approvals(?=\/|$)/, '/inbox'],
+	[/^\/$/, '/work'],
+	[/^\/approvals(?=\/|$)/, '/work'],
+	[/^\/inbox(?=\/|$)/, '/work'],
 	[/^\/work-items\/tickets(?=\/|$)/, '/work/tasks'],
 	[/^\/work-items(?=\/[^/]+$)/, '/work/reviews'],
 	[/^\/work-items(?=\/|$)/, '/work'],

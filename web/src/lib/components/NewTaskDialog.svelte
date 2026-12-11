@@ -58,7 +58,7 @@
 		engineer: [
 			'Plans the change and makes it in a sandbox, on a new branch.',
 			'Runs the tests and submits the change with its diff.',
-			'Nothing is pushed until a person acks it in the Inbox.'
+			'Nothing is pushed until a person acks it in Work.'
 		],
 		qa: [
 			'Reads the change between base and head, the code around it and team memory.',
@@ -68,7 +68,7 @@
 		auditor: [
 			'Reads the repository at its newest commit.',
 			'Reports only findings it can show in a file; Zunft checks each one.',
-			'Findings appear in the Inbox, where you turn them into tasks or dismiss them.'
+			'Findings appear in Work, where you open a case for them or dismiss them.'
 		],
 		indexer: [
 			'Reads the repository at its newest commit.',
@@ -78,7 +78,7 @@
 		compactor: [
 			'Checks the open findings a related repository could handle: security, reliability, operations, configuration.',
 			'Reads the related repositories from the map, and shows the file that handles each one it finds.',
-			'You decide in the Inbox; nothing is dismissed before.'
+			'You decide in Work; nothing is dismissed before.'
 		]
 	};
 	const submitLabel: Record<Role, string> = {
@@ -104,17 +104,20 @@
 							base: form.base,
 							description: form.description,
 							start: true,
-							findingId: newTask.preset.findingId
+							findingId: newTask.preset.findingId,
+							caseId: newTask.preset.caseId
 						}
 					})
 				)) as WorkItem;
 				toast.success(
-					newTask.preset.findingId
-						? 'Task created, the finding acknowledged. The Engineer has started.'
-						: 'Task created. The Engineer has started.'
+					newTask.preset.caseId
+						? 'Ticket added to the case. The Engineer has started.'
+						: newTask.preset.findingId
+							? 'Case opened, the finding acknowledged. The Engineer has started.'
+							: 'Case opened. The Engineer has started.'
 				);
 				newTask.open = false;
-				await goto(resolve('/(app)/work/tasks/[id]', { id: w.id }));
+				await goto(resolve('/(app)/work/cases/[id]', { id: w.caseId }));
 			} else if (role === 'qa') {
 				const rr = (await unwrap(
 					api.POST('/api/review-requests', {
@@ -129,7 +132,7 @@
 				)) as ReviewRequest;
 				toast.success('Review requested. QA has started.');
 				newTask.open = false;
-				await goto(resolve('/(app)/work/reviews/[id]', { id: rr.id }));
+				await goto(resolve('/(app)/work/cases/[id]', { id: rr.caseId }));
 			} else if (role === 'compactor') {
 				const c = await unwrap(
 					api.POST('/api/repos/{id}/check-findings', { params: { path: { id: repo.id } } })
@@ -181,14 +184,17 @@
 			<div class="flex flex-col gap-5 overflow-y-auto px-7 pt-6 pb-5">
 				<Dialog.Header>
 					<Dialog.Title class="font-display text-3xl font-bold tracking-tight">
-						Give the guild a task
+						{newTask.preset.caseId ? 'Add a ticket to the case' : 'Give the guild a task'}
 					</Dialog.Title>
+					{#if newTask.preset.caseTitle}
+						<p class="text-sm text-muted-foreground">{newTask.preset.caseTitle}</p>
+					{/if}
 					<Dialog.Description class="sr-only">
 						Choose an agent and a repository, then describe the task.
 					</Dialog.Description>
 				</Dialog.Header>
 
-				<fieldset class="flex flex-col gap-2">
+				<fieldset class={cn('flex flex-col gap-2', newTask.preset.caseId && 'hidden')}>
 					<legend class="mb-2 text-sm font-semibold">Who takes it?</legend>
 					<div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
 						{#each agents as a (a.role)}

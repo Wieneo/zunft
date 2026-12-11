@@ -370,6 +370,599 @@
         ],
         "type": "object"
       },
+      "Case": {
+        "additionalProperties": false,
+        "properties": {
+          "closeReason": {
+            "type": "string"
+          },
+          "closedBy": {
+            "type": "string"
+          },
+          "column": {
+            "enum": [
+              "design",
+              "implement",
+              "review",
+              "ship",
+              "done"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "Who opened it; empty when Zunft did",
+            "type": "string"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finding": {
+            "$ref": "#/components/schemas/Finding"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/CaseGate"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "What started it: a person's request, a finding, or a person's pull request",
+            "enum": [
+              "task",
+              "finding",
+              "review"
+            ],
+            "type": "string"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/CaseReview"
+            },
+            "type": "array"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/CaseStage"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "you: it waits for a person; active: agents at work; ci: waits for CI or a merge",
+            "enum": [
+              "you",
+              "active",
+              "ci",
+              "failed",
+              "pending",
+              "done",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/CaseTicket"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Its latest activity",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "status",
+          "state",
+          "column",
+          "summary",
+          "repos",
+          "finding",
+          "stages",
+          "tickets",
+          "reviews",
+          "gates",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "endedAt",
+          "closedBy",
+          "closeReason"
+        ],
+        "type": "object"
+      },
+      "CaseDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "closeReason": {
+            "type": "string"
+          },
+          "closedBy": {
+            "type": "string"
+          },
+          "column": {
+            "enum": [
+              "design",
+              "implement",
+              "review",
+              "ship",
+              "done"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "Who opened it; empty when Zunft did",
+            "type": "string"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finding": {
+            "$ref": "#/components/schemas/Finding"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/CaseGate"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "What started it: a person's request, a finding, or a person's pull request",
+            "enum": [
+              "task",
+              "finding",
+              "review"
+            ],
+            "type": "string"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/CaseReview"
+            },
+            "type": "array"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/CaseStage"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "you: it waits for a person; active: agents at work; ci: waits for CI or a merge",
+            "enum": [
+              "you",
+              "active",
+              "ci",
+              "failed",
+              "pending",
+              "done",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/CaseTicket"
+            },
+            "type": "array"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/CaseEvent"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Its latest activity",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeline",
+          "id",
+          "kind",
+          "title",
+          "status",
+          "state",
+          "column",
+          "summary",
+          "repos",
+          "finding",
+          "stages",
+          "tickets",
+          "reviews",
+          "gates",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "endedAt",
+          "closedBy",
+          "closeReason"
+        ],
+        "type": "object"
+      },
+      "CaseEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "role": {
+            "description": "Whose it is: an agent's role, person, github or zunft",
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "role",
+          "who",
+          "text",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "CaseGate": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "ack",
+              "fix",
+              "post",
+              "question",
+              "dependencies"
+            ],
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "reviewId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "The agent that asks",
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "ticketId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "What to decide, in a few words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "ticketId",
+          "reviewId",
+          "title",
+          "role",
+          "stage",
+          "repo",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "CaseReview": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "description": "Branch, tag or commit the change starts from",
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "head": {
+            "description": "Branch, tag or commit with the change",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "latestRun": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "outbox": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "pullRequest": {
+            "$ref": "#/components/schemas/PullRequest"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/Repo"
+          },
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "split": {
+            "$ref": "#/components/schemas/Split"
+          },
+          "stage": {
+            "enum": [
+              "review",
+              "post",
+              "done"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "active",
+              "you",
+              "ci",
+              "failed",
+              "pending"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outbox",
+          "stage",
+          "state",
+          "status",
+          "id",
+          "caseId",
+          "repo",
+          "title",
+          "description",
+          "base",
+          "head",
+          "createdAt",
+          "latestRun",
+          "split",
+          "review",
+          "pullRequest"
+        ],
+        "type": "object"
+      },
+      "CaseStage": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "enum": [
+              "audit",
+              "design",
+              "implement",
+              "review",
+              "ship",
+              "post"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "description": "The agent whose stage it is, or github",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "active",
+              "you",
+              "ci",
+              "failed",
+              "pending"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "role",
+          "state",
+          "note"
+        ],
+        "type": "object"
+      },
+      "CaseTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "description": "Zunft made it from a finding on its own, when the model had room (D95)",
+            "type": "boolean"
+          },
+          "base": {
+            "description": "Branch the change starts from",
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "changeSet": {
+            "$ref": "#/components/schemas/ChangeSet"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "findingId": {
+            "description": "The finding it's made from, if any",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "latestRun": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "outbox": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "pullRequest": {
+            "$ref": "#/components/schemas/PullRequest"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/Repo"
+          },
+          "stage": {
+            "enum": [
+              "implement",
+              "review",
+              "ship",
+              "done"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "active",
+              "you",
+              "ci",
+              "failed",
+              "pending"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Where it stands, in a few words",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outbox",
+          "stage",
+          "state",
+          "status",
+          "id",
+          "caseId",
+          "repo",
+          "title",
+          "description",
+          "base",
+          "createdAt",
+          "automatic",
+          "latestRun",
+          "changeSet",
+          "pullRequest"
+        ],
+        "type": "object"
+      },
       "CatalogRepo": {
         "additionalProperties": false,
         "properties": {
@@ -833,6 +1426,17 @@
           "url",
           "checks"
         ],
+        "type": "object"
+      },
+      "CloseCaseBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why nobody works on it any more",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Comment": {
@@ -3669,6 +4273,9 @@
             "description": "Branch, tag or commit the change starts from",
             "type": "string"
           },
+          "caseId": {
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3704,6 +4311,7 @@
         },
         "required": [
           "id",
+          "caseId",
           "repo",
           "title",
           "description",
@@ -4936,6 +5544,9 @@
             "description": "Branch the change starts from",
             "type": "string"
           },
+          "caseId": {
+            "type": "string"
+          },
           "changeSet": {
             "$ref": "#/components/schemas/ChangeSet"
           },
@@ -4968,6 +5579,7 @@
         },
         "required": [
           "id",
+          "caseId",
           "repo",
           "title",
           "description",
@@ -4988,12 +5600,17 @@
             "maxLength": 200,
             "type": "string"
           },
+          "caseId": {
+            "description": "The open case the ticket joins; without one, the ticket opens a case of its own (D101)",
+            "format": "uuid",
+            "type": "string"
+          },
           "description": {
             "maxLength": 20000,
             "type": "string"
           },
           "findingId": {
-            "description": "The finding it's made from: a new one is acknowledged with it, so it leaves the Inbox",
+            "description": "The finding it's made from: a new one is acknowledged with it, so it leaves the new findings",
             "format": "uuid",
             "type": "string"
           },
@@ -5025,6 +5642,9 @@
           },
           "base": {
             "description": "Branch the change starts from",
+            "type": "string"
+          },
+          "caseId": {
             "type": "string"
           },
           "changeSet": {
@@ -5063,6 +5683,7 @@
         "required": [
           "outbox",
           "id",
+          "caseId",
           "repo",
           "title",
           "description",
@@ -5280,6 +5901,149 @@
         "summary": "How much of the model Zunft uses",
         "tags": [
           "Capacity"
+        ]
+      }
+    },
+    "/api/cases": {
+      "get": {
+        "operationId": "list-cases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Case"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Open cases and those that ended in the last week, newest first",
+        "tags": [
+          "Cases"
+        ]
+      }
+    },
+    "/api/cases/{id}": {
+      "get": {
+        "operationId": "get-case",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "A case with its tickets, reviews, decisions and timeline",
+        "tags": [
+          "Cases"
+        ]
+      }
+    },
+    "/api/cases/{id}/close": {
+      "post": {
+        "operationId": "close-case",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseCaseBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Close a case nobody should work on any more",
+        "tags": [
+          "Cases"
         ]
       }
     },

@@ -311,6 +311,19 @@ func (s *Service) ForChangeSet(ctx context.Context, changeSetID uuid.UUID) (*Ite
 	return &it, nil
 }
 
+// ForReview returns the item that posts a review, if one was proposed.
+func (s *Service) ForReview(ctx context.Context, reviewID uuid.UUID) (*Item, error) {
+	o, err := s.q.OutboxItemForReview(ctx, &reviewID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	it := s.itemFrom(ctx, o)
+	return &it, nil
+}
+
 // List returns items, newest first; status "" lists all.
 func (s *Service) List(ctx context.Context, status string, limit int) ([]Item, error) {
 	var st *string

@@ -1,0 +1,45 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query';
+	import OutboxDetail from '#lib/components/OutboxDetail.svelte';
+	import ReviewPost from '#lib/components/ReviewPost.svelte';
+	import DependencyRequestDetail from '#lib/components/DependencyRequestDetail.svelte';
+	import EngineerQuestionDetail from '#lib/components/EngineerQuestionDetail.svelte';
+	import type { CaseGate, Finding } from '#lib/api/client.js';
+	import { dependencyRequestsQuery, engineerQuestionsQuery, outboxQuery } from '#lib/queries.js';
+
+	// One decision a case waits for, with what to decide it on: each kind keeps the component it
+	// always had (the push and its diff, the review to post, the question, the dependencies).
+	let { gate, finding = null }: { gate: CaseGate; finding?: Finding | null } = $props();
+
+	const outbox = createQuery(() => ({
+		...outboxQuery('pending'),
+		enabled: gate.kind === 'ack' || gate.kind === 'fix' || gate.kind === 'post'
+	}));
+	const deps = createQuery(() => ({
+		...dependencyRequestsQuery(),
+		enabled: gate.kind === 'dependencies'
+	}));
+	const questions = createQuery(() => ({
+		...engineerQuestionsQuery(),
+		enabled: gate.kind === 'question'
+	}));
+
+	const item = $derived((outbox.data ?? []).find((o) => o.id === gate.id));
+	const dep = $derived((deps.data ?? []).find((d) => d.id === gate.id));
+	const question = $derived((questions.data ?? []).find((q) => q.changeSetId === gate.id));
+	const pending = $derived(outbox.isPending || deps.isPending || questions.isPending);
+</script>
+
+{#if (gate.kind === 'ack' || gate.kind === 'fix') && item}
+	<OutboxDetail {item} {finding} />
+{:else if gate.kind === 'post' && item}
+	<ReviewPost {item} />
+{:else if gate.kind === 'dependencies' && dep}
+	<DependencyRequestDetail item={dep} />
+{:else if gate.kind === 'question' && question}
+	<EngineerQuestionDetail item={question} />
+{:else if pending}
+	<p class="p-6 text-muted-foreground">Loading…</p>
+{:else}
+	<p class="p-6 text-muted-foreground">Someone decided this meanwhile.</p>
+{/if}

@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/svelte-query';
 // from Postgres notifications), and this reloads what the open pages show of them. Only queries a
 // page is showing reload; the others are marked stale and load when opened.
 const keysByTable: Record<string, string[][]> = {
+	cases: [['cases'], ['case']],
 	runs: [
 		['runs'],
 		['engineer-questions'],
@@ -14,19 +15,30 @@ const keysByTable: Record<string, string[][]> = {
 		['work-item'],
 		['repo-summary'],
 		['repo-audit'],
-		['catalog-repos']
+		['catalog-repos'],
+		['cases'],
+		['case']
 	],
-	review_requests: [['review-request'], ['review-requests']],
-	reviews: [['review-request'], ['review-requests'], ['run'], ['outbox-review']],
-	review_splits: [['review-request'], ['review-requests']],
+	review_requests: [['review-request'], ['review-requests'], ['cases'], ['case']],
+	reviews: [
+		['review-request'],
+		['review-requests'],
+		['run'],
+		['outbox-review'],
+		['cases'],
+		['case']
+	],
+	review_splits: [['review-request'], ['review-requests'], ['cases'], ['case']],
 	review_parts: [['review-request'], ['review-requests']],
-	work_items: [['work-items'], ['work-item']],
+	work_items: [['work-items'], ['work-item'], ['cases'], ['case']],
 	change_sets: [
 		['work-items'],
 		['work-item'],
 		['change-set'],
 		['engineer-questions'],
-		['approvals-summary']
+		['approvals-summary'],
+		['cases'],
+		['case']
 	],
 	outbox_items: [
 		['outbox'],
@@ -34,16 +46,26 @@ const keysByTable: Record<string, string[][]> = {
 		['work-items'],
 		['work-item'],
 		['change-set'],
-		['outbox-review']
+		['outbox-review'],
+		['cases'],
+		['case']
 	],
-	pull_requests: [['work-items'], ['work-item'], ['review-request']],
-	pull_request_checks: [['work-items'], ['work-item'], ['outbox']],
-	findings: [['findings'], ['finding'], ['catalog-repos'], ['status'], ['finding-judgements']],
+	pull_requests: [['work-items'], ['work-item'], ['review-request'], ['cases'], ['case']],
+	pull_request_checks: [['work-items'], ['work-item'], ['outbox'], ['cases'], ['case']],
+	findings: [
+		['findings'],
+		['finding'],
+		['catalog-repos'],
+		['status'],
+		['finding-judgements'],
+		['cases'],
+		['case']
+	],
 	finding_judgements: [['finding-judgements'], ['findings']],
 	compactions: [['repo-compaction'], ['runs']],
 	memory_entries: [['memory'], ['approvals-summary']],
 	consults: [['consults'], ['approvals-summary']],
-	dependency_requests: [['dependency-requests'], ['approvals-summary']],
+	dependency_requests: [['dependency-requests'], ['approvals-summary'], ['cases'], ['case']],
 	services: [
 		['services'],
 		['service-facts'],

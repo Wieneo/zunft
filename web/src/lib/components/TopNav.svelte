@@ -11,24 +11,23 @@
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Logo from '#lib/components/Logo.svelte';
 	import { api, type User } from '#lib/api/client.js';
-	import { inboxCount } from '#lib/inbox.svelte.js';
+	import { navCounts } from '#lib/counts.svelte.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	let { me }: { me: User } = $props();
 
 	const qc = useQueryClient();
-	const count = inboxCount();
+	const count = navCounts();
 
-	const items = [
-		{ label: 'Home', href: resolve('/(app)') },
-		{ label: 'Inbox', href: resolve('/(app)/inbox') },
-		{ label: 'Work', href: resolve('/(app)/work') },
-		{ label: 'Knowledge', href: resolve('/(app)/knowledge') },
-		{ label: 'Guild', href: resolve('/(app)/guild') }
-	];
-	const isActive = (href: string) =>
-		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
+	// Work holds every case and what waits for people in it; Knowledge what agents know, with the
+	// memories and catalog guesses to review; the Guild the agents themselves (D101).
+	const items = $derived([
+		{ label: 'Work', href: resolve('/(app)/work'), count: count.decisions },
+		{ label: 'Knowledge', href: resolve('/(app)/knowledge'), count: count.review },
+		{ label: 'Guild', href: resolve('/(app)/guild'), count: 0 }
+	]);
+	const isActive = (href: string) => page.url.pathname.startsWith(href);
 
 	const initials = $derived(
 		me.displayName
@@ -47,10 +46,8 @@
 </script>
 
 <header class="sticky top-0 z-30 border-b bg-background/95 backdrop-blur">
-	<div
-		class="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-7 gap-y-2 px-[max(5vw,16px)] py-3"
-	>
-		<a href={resolve('/(app)')} class="flex items-center gap-2.5">
+	<div class="flex flex-wrap items-center gap-x-7 gap-y-2 px-[max(2.5vw,16px)] py-3">
+		<a href={resolve('/(app)/work')} class="flex items-center gap-2.5">
 			<Logo class="size-8" />
 			<span class="font-display text-[1.35rem] font-bold tracking-tight">Zunft</span>
 		</a>
@@ -70,12 +67,19 @@
 					)}
 				>
 					{item.label}
-					{#if item.label === 'Inbox' && count.total}
+					{#if item.count}
 						<span
-							class="rounded-full bg-attention px-1.5 text-xs font-semibold text-attention-foreground tabular-nums"
+							class={cn(
+								'rounded-full px-1.5 text-xs font-semibold tabular-nums',
+								item.label === 'Work'
+									? 'bg-attention text-attention-foreground'
+									: 'bg-muted text-muted-foreground'
+							)}
 						>
-							{count.total}
-							<span class="sr-only">waiting</span>
+							{item.count}
+							<span class="sr-only">
+								{item.label === 'Work' ? 'decisions waiting' : 'to review'}
+							</span>
 						</span>
 					{/if}
 				</a>
@@ -83,7 +87,7 @@
 		</nav>
 		<div class="flex-1"></div>
 		<Button onclick={() => openNewTask()} class="h-10 rounded-xl px-4 max-sm:px-3">
-			<Plus strokeWidth={2.4} /> <span class="max-sm:sr-only">New task</span>
+			<Plus strokeWidth={2.4} /> <span class="max-sm:sr-only">New case</span>
 		</Button>
 		<!-- The team's settings: they apply to everyone, so they aren't under the avatar. -->
 		<a

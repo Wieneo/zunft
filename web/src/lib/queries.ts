@@ -62,7 +62,7 @@ export const findingsQuery = () => ({
 	refetchInterval: 60_000
 });
 
-/** Findings nobody has looked at yet: they wait in the Inbox. */
+/** Findings nobody has looked at yet: they wait in Work's New findings. */
 export const newFindingsQuery = () => ({
 	queryKey: ['findings', 'new'],
 	queryFn: () =>
@@ -128,6 +128,18 @@ export const sourcesQuery = () => ({
 	// Poll while a source waits for its first listing.
 	refetchInterval: (q: { state: { data?: { syncedAt?: string | null; syncError: string }[] } }) =>
 		q.state.data?.some((s) => !s.syncedAt && !s.syncError) ? 3000 : false
+});
+
+export const casesQuery = () => ({
+	queryKey: ['cases'],
+	queryFn: () => unwrap(api.GET('/api/cases')),
+	refetchInterval: 30_000
+});
+
+export const caseQuery = (id: string) => ({
+	queryKey: ['case', id],
+	queryFn: () => unwrap(api.GET('/api/cases/{id}', { params: { path: { id } } })),
+	refetchInterval: 15_000
 });
 
 export const engineerQuestionsQuery = () => ({

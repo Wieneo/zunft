@@ -75,6 +75,57 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/cases': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Open cases and those that ended in the last week, newest first */
+		get: operations['list-cases'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/cases/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** A case with its tickets, reviews, decisions and timeline */
+		get: operations['get-case'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/cases/{id}/close': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Close a case nobody should work on any more */
+		post: operations['close-case'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/catalog/repos': {
 		parameters: {
 			query?: never;
@@ -1676,6 +1727,166 @@ export interface components {
 			/** Format: date-time */
 			since: string;
 		};
+		Case: {
+			closeReason: string;
+			closedBy: string;
+			/** @enum {string} */
+			column: 'design' | 'implement' | 'review' | 'ship' | 'done';
+			/** Format: date-time */
+			createdAt: string;
+			/** @description Who opened it; empty when Zunft did */
+			createdBy: string;
+			/** Format: date-time */
+			endedAt: string | null;
+			finding: components['schemas']['Finding'];
+			gates: components['schemas']['CaseGate'][];
+			id: string;
+			/**
+			 * @description What started it: a person's request, a finding, or a person's pull request
+			 * @enum {string}
+			 */
+			kind: 'task' | 'finding' | 'review';
+			repos: string[];
+			reviews: components['schemas']['CaseReview'][];
+			stages: components['schemas']['CaseStage'][];
+			/**
+			 * @description you: it waits for a person; active: agents at work; ci: waits for CI or a merge
+			 * @enum {string}
+			 */
+			state: 'you' | 'active' | 'ci' | 'failed' | 'pending' | 'done' | 'closed';
+			/** @enum {string} */
+			status: 'open' | 'done' | 'closed';
+			summary: string;
+			tickets: components['schemas']['CaseTicket'][];
+			title: string;
+			/**
+			 * Format: date-time
+			 * @description Its latest activity
+			 */
+			updatedAt: string;
+		};
+		CaseDetail: {
+			closeReason: string;
+			closedBy: string;
+			/** @enum {string} */
+			column: 'design' | 'implement' | 'review' | 'ship' | 'done';
+			/** Format: date-time */
+			createdAt: string;
+			/** @description Who opened it; empty when Zunft did */
+			createdBy: string;
+			/** Format: date-time */
+			endedAt: string | null;
+			finding: components['schemas']['Finding'];
+			gates: components['schemas']['CaseGate'][];
+			id: string;
+			/**
+			 * @description What started it: a person's request, a finding, or a person's pull request
+			 * @enum {string}
+			 */
+			kind: 'task' | 'finding' | 'review';
+			repos: string[];
+			reviews: components['schemas']['CaseReview'][];
+			stages: components['schemas']['CaseStage'][];
+			/**
+			 * @description you: it waits for a person; active: agents at work; ci: waits for CI or a merge
+			 * @enum {string}
+			 */
+			state: 'you' | 'active' | 'ci' | 'failed' | 'pending' | 'done' | 'closed';
+			/** @enum {string} */
+			status: 'open' | 'done' | 'closed';
+			summary: string;
+			tickets: components['schemas']['CaseTicket'][];
+			timeline: components['schemas']['CaseEvent'][];
+			title: string;
+			/**
+			 * Format: date-time
+			 * @description Its latest activity
+			 */
+			updatedAt: string;
+		};
+		CaseEvent: {
+			/** Format: date-time */
+			at: string;
+			detail: string;
+			/** @description Whose it is: an agent's role, person, github or zunft */
+			role: string;
+			runId?: string;
+			text: string;
+			who: string;
+		};
+		CaseGate: {
+			/** Format: date-time */
+			createdAt: string;
+			id: string;
+			/** @enum {string} */
+			kind: 'ack' | 'fix' | 'post' | 'question' | 'dependencies';
+			repo: string;
+			reviewId: string | null;
+			/** @description The agent that asks */
+			role: string;
+			stage: string;
+			ticketId: string | null;
+			/** @description What to decide, in a few words */
+			title: string;
+		};
+		CaseReview: {
+			/** @description Branch, tag or commit the change starts from */
+			base: string;
+			caseId: string;
+			/** Format: date-time */
+			createdAt: string;
+			description: string;
+			/** @description Branch, tag or commit with the change */
+			head: string;
+			id: string;
+			latestRun: components['schemas']['Run'];
+			outbox: components['schemas']['Item'];
+			pullRequest: components['schemas']['PullRequest'];
+			repo: components['schemas']['Repo'];
+			review: components['schemas']['Review'];
+			split: components['schemas']['Split'];
+			/** @enum {string} */
+			stage: 'review' | 'post' | 'done';
+			/** @enum {string} */
+			state: 'done' | 'active' | 'you' | 'ci' | 'failed' | 'pending';
+			status: string;
+			title: string;
+		};
+		CaseStage: {
+			label: string;
+			/** @enum {string} */
+			name: 'audit' | 'design' | 'implement' | 'review' | 'ship' | 'post';
+			note: string;
+			/** @description The agent whose stage it is, or github */
+			role: string;
+			/** @enum {string} */
+			state: 'done' | 'active' | 'you' | 'ci' | 'failed' | 'pending';
+		};
+		CaseTicket: {
+			/** @description Zunft made it from a finding on its own, when the model had room (D95) */
+			automatic: boolean;
+			/** @description Branch the change starts from */
+			base: string;
+			caseId: string;
+			changeSet: components['schemas']['ChangeSet'];
+			/** Format: date-time */
+			createdAt: string;
+			description: string;
+			/** @description The finding it's made from, if any */
+			findingId?: string;
+			id: string;
+			latestRun: components['schemas']['Run'];
+			outbox: components['schemas']['Item'];
+			pullRequest: components['schemas']['PullRequest'];
+			repo: components['schemas']['Repo'];
+			/** @enum {string} */
+			stage: 'implement' | 'review' | 'ship' | 'done';
+			/** @enum {string} */
+			state: 'done' | 'active' | 'you' | 'ci' | 'failed' | 'pending';
+			/** @description Where it stands, in a few words */
+			status: string;
+			title: string;
+		};
 		CatalogRepo: {
 			/** Format: date-time */
 			archivedAt: string | null;
@@ -1816,6 +2027,10 @@ export interface components {
 			number: number;
 			pullId: string;
 			url: string;
+		};
+		CloseCaseBodyBody: {
+			/** @description Why nobody works on it any more */
+			reason?: string;
 		};
 		Comment: {
 			body: string;
@@ -2668,6 +2883,7 @@ export interface components {
 		ReviewRequest: {
 			/** @description Branch, tag or commit the change starts from */
 			base: string;
+			caseId: string;
 			/** Format: date-time */
 			createdAt: string;
 			description: string;
@@ -3052,6 +3268,7 @@ export interface components {
 			automatic: boolean;
 			/** @description Branch the change starts from */
 			base: string;
+			caseId: string;
 			changeSet: components['schemas']['ChangeSet'];
 			/** Format: date-time */
 			createdAt: string;
@@ -3067,10 +3284,15 @@ export interface components {
 		WorkItemBodyBody: {
 			/** @description Branch to start from; the repository's default branch if empty */
 			base?: string;
+			/**
+			 * Format: uuid
+			 * @description The open case the ticket joins; without one, the ticket opens a case of its own (D101)
+			 */
+			caseId?: string;
 			description?: string;
 			/**
 			 * Format: uuid
-			 * @description The finding it's made from: a new one is acknowledged with it, so it leaves the Inbox
+			 * @description The finding it's made from: a new one is acknowledged with it, so it leaves the new findings
 			 */
 			findingId?: string;
 			/** Format: uuid */
@@ -3084,6 +3306,7 @@ export interface components {
 			automatic: boolean;
 			/** @description Branch the change starts from */
 			base: string;
+			caseId: string;
 			changeSet: components['schemas']['ChangeSet'];
 			/** Format: date-time */
 			createdAt: string;
@@ -3220,6 +3443,101 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Capacity'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'list-cases': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Case'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'get-case': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['CaseDetail'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'close-case': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CloseCaseBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Case'];
 				};
 			};
 			/** @description Error */

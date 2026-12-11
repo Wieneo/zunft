@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"zunft/internal/cases"
 	"zunft/internal/changeset"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
@@ -54,6 +55,8 @@ type Deps struct {
 	AfterSync        AfterSync
 	// Fetch configures dependency requests (D99); nil: runs can't get dependencies.
 	Fetch *FetchDeps
+	// Cases are marked done when everything in them shipped (D101); nil: never.
+	Cases *cases.Service
 	// RunWorkers is how many agent runs this worker runs at once.
 	RunWorkers int
 	// Retry is when failed reviews and Engineer runs are started again (D86).
@@ -226,6 +229,14 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 			),
 		)
 	}
+	if d.Cases != nil {
+		river.AddWorker(workers, &caseSettleWorker{cases: d.Cases})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return CaseSettleArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
 	if d.Pulls != nil {
 		river.AddWorker(workers, &gitHubEventWorker{pulls: d.Pulls})
 		river.AddWorker(workers, &pullChecksWorker{pulls: d.Pulls})
@@ -334,4 +345,19 @@ func fetchParallel(f *FetchDeps) int {
 		return 1
 	}
 	return max(f.Parallel, 1)
+}
+
+// CaseSettleArgs marks cases done once everything in them shipped or was decided, and opens done
+// ones again when something new goes on in them (D101).
+type CaseSettleArgs struct{}
+
+func (CaseSettleArgs) Kind() string { return "case_settle" }
+
+type caseSettleWorker struct {
+	river.WorkerDefaults[CaseSettleArgs]
+	cases *cases.Service
+}
+
+func (w *caseSettleWorker) Work(ctx context.Context, _ *river.Job[CaseSettleArgs]) error {
+	return w.cases.Settle(ctx)
 }

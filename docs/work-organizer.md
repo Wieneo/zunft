@@ -16,7 +16,7 @@ Some work doesn't fit into one agent's context window (~120k tokens): large PR r
                   │                                                             │
                   │ follow-ups (bounded)                                        │ structured results
                   │                                                             ▼
-              Synthesis ◄──── case file (Postgres) ◄────────────────────────────┘
+              Synthesis ◄──── job file (Postgres) ◄────────────────────────────┘
                   │
                   ▼
        one proposal for humans
@@ -41,9 +41,9 @@ Some work doesn't fit into one agent's context window (~120k tokens): large PR r
 4. **Report.** Each sub-task returns a **structured result with a size limit** (e.g. at most 3k tokens): findings, facts with evidence links, open questions, confidence. **It never returns its transcript.** Transcripts go only to the audit log.
 5. **Merge.** A synthesis run merges the results: it removes duplicates, resolves or flags contradictions, and writes the overall answer. If the results don't fit into one context, merging happens **in levels**: groups first, then the groups' summaries.
 6. **Follow up.** Synthesis may request extra sub-tasks for open questions, within a fixed number of rounds (e.g. two).
-7. **Deliver.** One proposal for humans: a review, a report or a design proposal. Anything meant for GitHub or Jira goes to the outbox and waits for an ack. The case file is kept as episodic memory.
+7. **Deliver.** One proposal for humans: a review, a report or a design proposal. Anything meant for GitHub or Jira goes to the outbox and waits for an ack. The job file is kept as episodic memory.
 
-## The case file
+## The job file
 
 The shared working state of one job. It is stored in Postgres and shown live in the UI:
 
@@ -53,7 +53,7 @@ The shared working state of one job. It is stored in Postgres and shown live in 
 - a **running summary**, rewritten after each step. New sub-tasks and synthesis read this, not everything.
 - cost so far (tokens, time).
 
-Agents read the parts they need through tools. Nothing requires holding the whole case file in one context.
+Agents read the parts they need through tools. Nothing requires holding the whole job file in one context.
 
 ## Splitting strategies
 
@@ -69,7 +69,7 @@ Agents read the parts they need through tools. Nothing requires holding the whol
 
 If every participant reads the full transcript, a discussion doesn't fit into one context either. Instead:
 
-1. The organizer writes the question and the options known so far into the case file.
+1. The organizer writes the question and the options known so far into the job file.
 2. **Each round,** every participant (a role agent: Architect, SRE, QA, Engineer) reads the **current summary**, not the transcript. It adds arguments, concerns and new options as structured entries with evidence.
 3. After each round, the organizer rewrites the summary: positions, agreements, disagreements.
 4. The discussion stops after a fixed number of rounds (e.g. three), or earlier if a round adds nothing new.
@@ -91,7 +91,7 @@ Fan-out multiplies the load on the model. Every organizer job has a **total toke
 
 ## Build or reuse
 
-All of it is ours: planning prompts, splitting strategies, the case file. The task graph runs on Zunft's own job queue with dependency tracking, not a separate workflow engine (D26 in [decisions](decisions.md)).
+All of it is ours: planning prompts, splitting strategies, the job file. The task graph runs on Zunft's own job queue with dependency tracking, not a separate workflow engine (D26 in [decisions](decisions.md)).
 
 ## Built so far (step 7b): large reviews
 
@@ -101,6 +101,6 @@ What exists today follows the design above, with the plan made by plain code ins
 - **Split.** Up to `ZUNFT_REVIEW_PART_TOKENS` of diff (default: a quarter of `ZUNFT_RUN_CONTEXT_WINDOW`) gets one run. A larger change is split by directory: a directory's files stay in one part unless the directory alone is larger than a part; neighbouring directories, in path order, share a part while it has room. More than `ZUNFT_REVIEW_MAX_PARTS` (10) parts are refused, with the numbers, so the engineer can split the change.
 - **Parts.** Each part is an ordinary QA run (same sandbox, budget and time limit), `ZUNFT_REVIEW_PARALLEL` (3) at a time. Its briefing is the change, the files of every part with their line counts, its own files, and the summaries of the parts finished so far (the running summary). It submits a review of its files with `submit_review`, which is stored in its task, not as the change's review. A part whose run fails is tried once more, then reported as not covered.
 - **Synthesis.** Once every part ended, a QA run gets the parts' reviews (summaries, comments, missing tests; never transcripts) and the overview, checks how the parts fit together where their summaries name shared interfaces, drops duplicates and submits the one review the engineer sees. It names the files no part covered. If it fails twice, or the review's token budget (`ZUNFT_REVIEW_TOKEN_BUDGET`, 10M) is used up, plain code merges the parts' reviews instead, most severe comments first, and says so in the summary.
-- **Case file.** The review request page shows the plan, each part's status, run, attempts and result, the cost so far, and lets an engineer cancel the review. Runs list their part ("Part 2 of 3, ledger"). The worker advances a case when one of its runs ends, and checks every running case once a minute.
+- **Job file.** The review request page shows the plan, each part's status, run, attempts and result, the cost so far, and lets an engineer cancel the review. Runs list their part ("Part 2 of 3, ledger"). The worker advances a split when one of its runs ends, and checks every running split once a minute.
 
 Not built yet: the organizer model's plan by concern, plans that wait for an ack, follow-up rounds, merging in levels, and the other kinds of work (explorations, discussions).

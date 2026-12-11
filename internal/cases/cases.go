@@ -1,0 +1,344 @@
+// Package cases is the read model of cases (D101): a piece of work from its trigger to done, across
+// agents and repositories. Its tickets, reviews and the decisions they wait for each live where they
+// always did (runs, the outbox, dependency requests); this package puts them together per case and
+// works out which stage it's at, what it waits for, and whether it's done.
+package cases
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+	"zunft/internal/findings"
+	"zunft/internal/outbox"
+	"zunft/internal/runs"
+)
+
+type Service struct {
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	runs     *runs.Service
+	outbox   *outbox.Service
+	findings *findings.Store
+	log      *slog.Logger
+}
+
+func New(pool *pgxpool.Pool, r *runs.Service, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), runs: r, outbox: o, findings: f, log: log}
+}
+
+// Case is a case as people see it.
+type Case struct {
+	ID     uuid.UUID `json:"id"`
+	Kind   string    `json:"kind" enum:"task,finding,review" doc:"What started it: a person's request, a finding, or a person's pull request"`
+	Title  string    `json:"title"`
+	Status string    `json:"status" enum:"open,done,closed"`
+	// State is where it stands as a whole; Column is its earliest unfinished stage, where the
+	// pipeline shows it; Summary says it in a few words.
+	State   string   `json:"state" enum:"you,active,ci,failed,pending,done,closed" doc:"you: it waits for a person; active: agents at work; ci: waits for CI or a merge"`
+	Column  string   `json:"column" enum:"design,implement,review,ship,done"`
+	Summary string   `json:"summary"`
+	Repos   []string `json:"repos"`
+	// Finding is what started a case of kind finding.
+	Finding     *findings.Finding `json:"finding"`
+	Stages      []CaseStage       `json:"stages"`
+	Tickets     []CaseTicket      `json:"tickets"`
+	Reviews     []CaseReview      `json:"reviews"`
+	Gates       []CaseGate        `json:"gates"`
+	CreatedBy   string            `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	UpdatedAt   time.Time         `json:"updatedAt" doc:"Its latest activity"`
+	EndedAt     *time.Time        `json:"endedAt"`
+	ClosedBy    string            `json:"closedBy"`
+	CloseReason string            `json:"closeReason"`
+}
+
+// CaseStage is one step of a case, done by one agent, with its state across the case's tickets.
+type CaseStage struct {
+	Name  string `json:"name" enum:"audit,design,implement,review,ship,post"`
+	Label string `json:"label"`
+	Role  string `json:"role" doc:"The agent whose stage it is, or github"`
+	State string `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Note  string `json:"note"`
+}
+
+// CaseTicket is a ticket of the case, with where it stands.
+type CaseTicket struct {
+	runs.WorkItem
+	Outbox *outbox.Item `json:"outbox"`
+	Stage  string       `json:"stage" enum:"implement,review,ship,done"`
+	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string       `json:"status" doc:"Where it stands, in a few words"`
+}
+
+// CaseReview is a review of a person's pull request in the case, with where it stands.
+type CaseReview struct {
+	runs.ReviewRequest
+	Outbox *outbox.Item `json:"outbox"`
+	Stage  string       `json:"stage" enum:"review,post,done"`
+	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string       `json:"status"`
+}
+
+// CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
+// fix, post), the change set (question) or the dependency request (dependencies).
+type CaseGate struct {
+	Kind      string     `json:"kind" enum:"ack,fix,post,question,dependencies"`
+	ID        uuid.UUID  `json:"id"`
+	TicketID  *uuid.UUID `json:"ticketId"`
+	ReviewID  *uuid.UUID `json:"reviewId"`
+	Title     string     `json:"title" doc:"What to decide, in a few words"`
+	Role      string     `json:"role" doc:"The agent that asks"`
+	Stage     string     `json:"stage"`
+	Repo      string     `json:"repo"`
+	CreatedAt time.Time  `json:"createdAt"`
+}
+
+// pending is what waits for people across all cases, read once per listing.
+type pending struct {
+	pushes    map[uuid.UUID][]outbox.Item // by ticket
+	posts     map[uuid.UUID][]outbox.Item // by review request
+	deps      map[uuid.UUID][]runs.DependencyRequest
+	depsByRev map[uuid.UUID][]runs.DependencyRequest
+	questions map[uuid.UUID]runs.EngineerQuestion // by ticket
+}
+
+func (s *Service) pending(ctx context.Context) (pending, error) {
+	p := pending{
+		pushes: map[uuid.UUID][]outbox.Item{}, posts: map[uuid.UUID][]outbox.Item{},
+		deps: map[uuid.UUID][]runs.DependencyRequest{}, depsByRev: map[uuid.UUID][]runs.DependencyRequest{},
+		questions: map[uuid.UUID]runs.EngineerQuestion{},
+	}
+	items, err := s.outbox.List(ctx, "pending", 200)
+	if err != nil {
+		return p, err
+	}
+	for _, it := range items {
+		switch {
+		case it.WorkItemID != nil:
+			p.pushes[*it.WorkItemID] = append(p.pushes[*it.WorkItemID], it)
+		case it.ReviewRequestID != nil:
+			p.posts[*it.ReviewRequestID] = append(p.posts[*it.ReviewRequestID], it)
+		}
+	}
+	deps, err := s.runs.WaitingDependencyRequests(ctx)
+	if err != nil {
+		return p, err
+	}
+	for _, d := range deps {
+		if d.WorkItemID != nil {
+			p.deps[*d.WorkItemID] = append(p.deps[*d.WorkItemID], d)
+			continue
+		}
+		if r, err := s.runs.Run(ctx, d.RunID); err == nil && r.ReviewRequestID != nil {
+			p.depsByRev[*r.ReviewRequestID] = append(p.depsByRev[*r.ReviewRequestID], d)
+		}
+	}
+	qs, err := s.runs.OpenQuestions(ctx)
+	if err != nil {
+		return p, err
+	}
+	for _, q := range qs {
+		p.questions[q.WorkItemID] = q
+	}
+	return p, nil
+}
+
+// recentDays is how long an ended case stays in listings.
+const recentDays = 7
+
+// List returns the open cases and those that ended in the last week, newest first.
+func (s *Service) List(ctx context.Context) ([]Case, error) {
+	rows, err := s.q.ListCases(ctx, recentDays)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Case, 0, len(rows))
+	for _, r := range rows {
+		c, err := s.build(ctx, r, p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Get returns one case.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (Case, error) {
+	r, err := s.q.GetCase(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Case{}, core.ErrNotFound
+	}
+	if err != nil {
+		return Case{}, err
+	}
+	p, err := s.pending(ctx)
+	if err != nil {
+		return Case{}, err
+	}
+	return s.build(ctx, r, p)
+}
+
+func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error) {
+	c := Case{
+		ID: r.ID, Kind: r.Kind, Title: r.Title, Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.CreatedAt,
+		EndedAt: r.EndedAt, CloseReason: r.CloseReason, Tickets: []CaseTicket{}, Reviews: []CaseReview{}, Gates: []CaseGate{}, Repos: []string{},
+	}
+	if r.CreatedBy != nil {
+		c.CreatedBy, _ = s.q.CaseUserName(ctx, *r.CreatedBy)
+	}
+	if r.ClosedBy != nil {
+		c.ClosedBy, _ = s.q.CaseUserName(ctx, *r.ClosedBy)
+	}
+	if r.FindingID != nil {
+		if f, err := s.findings.Get(ctx, *r.FindingID); err == nil {
+			c.Finding = &f
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return c, err
+		}
+	}
+	wis, err := s.q.WorkItemsForCase(ctx, r.ID)
+	if err != nil {
+		return c, err
+	}
+	for _, w := range wis {
+		wi, err := s.runs.WorkItem(ctx, w.ID)
+		if err != nil {
+			return c, err
+		}
+		t := CaseTicket{WorkItem: wi}
+		if wi.ChangeSet != nil {
+			if t.Outbox, err = s.outbox.ForChangeSet(ctx, wi.ChangeSet.ID); err != nil {
+				return c, err
+			}
+		}
+		gates := ticketGates(wi, p)
+		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates)
+		c.Gates = append(c.Gates, gates...)
+		c.Tickets = append(c.Tickets, t)
+		c.addRepo(wi.Repo.Name)
+		c.touch(wi.CreatedAt, wi.LatestRun, t.Outbox)
+	}
+	rrs, err := s.q.ReviewRequestsForCase(ctx, r.ID)
+	if err != nil {
+		return c, err
+	}
+	for _, x := range rrs {
+		rr, err := s.runs.ReviewRequest(ctx, x.ID)
+		if err != nil {
+			return c, err
+		}
+		v := CaseReview{ReviewRequest: rr}
+		if rr.Review != nil {
+			if v.Outbox, err = s.outbox.ForReview(ctx, rr.Review.ID); err != nil {
+				return c, err
+			}
+		}
+		gates := reviewGates(rr, p)
+		v.Stage, v.State, v.Status = deriveReview(rr, v.Outbox, gates)
+		c.Gates = append(c.Gates, gates...)
+		c.Reviews = append(c.Reviews, v)
+		c.addRepo(rr.Repo.Name)
+		c.touch(rr.CreatedAt, rr.LatestRun, v.Outbox)
+	}
+	slices.SortFunc(c.Gates, func(a, b CaseGate) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	c.deriveCase()
+	return c, nil
+}
+
+func (c *Case) addRepo(name string) {
+	if !slices.Contains(c.Repos, name) {
+		c.Repos = append(c.Repos, name)
+	}
+}
+
+// touch moves UpdatedAt to the latest of what happened.
+func (c *Case) touch(created time.Time, run *runs.Run, ob *outbox.Item) {
+	later := func(t *time.Time) {
+		if t != nil && t.After(c.UpdatedAt) {
+			c.UpdatedAt = *t
+		}
+	}
+	later(&created)
+	if run != nil {
+		later(&run.CreatedAt)
+		later(run.StartedAt)
+		later(run.FinishedAt)
+	}
+	if ob != nil {
+		later(&ob.CreatedAt)
+		later(ob.DecidedAt)
+		later(ob.FinishedAt)
+	}
+}
+
+// Close closes a case a person doesn't want worked on any more.
+func (s *Service) Close(ctx context.Context, by core.User, id uuid.UUID, reason string) (Case, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 1000 {
+		return Case{}, core.Invalid("The reason must be at most 1000 characters.")
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.CloseCase(ctx, dbq.CloseCaseParams{ID: id, ClosedBy: &by.ID, CloseReason: reason}); errors.Is(err, pgx.ErrNoRows) {
+			if _, gerr := q.GetCase(ctx, id); gerr != nil {
+				return core.ErrNotFound
+			}
+			return core.Invalid("The case is closed already.")
+		} else if err != nil {
+			return err
+		}
+		return core.WriteAudit(ctx, q, core.UserActor(by), "case.close", id.String(), map[string]any{"reason": reason})
+	})
+	if err != nil {
+		return Case{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// Settle records which cases are done: every ticket shipped and every review posted, or decided
+// otherwise. A case that was done and has something new going on is open again.
+func (s *Service) Settle(ctx context.Context) error {
+	ids, err := s.q.OpenCaseIDs(ctx)
+	if err != nil {
+		return err
+	}
+	p, err := s.pending(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		r, err := s.q.GetCase(ctx, id)
+		if err != nil {
+			return err
+		}
+		c, err := s.build(ctx, r, p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case r.Status == "open" && c.State == "done":
+			_, err = s.q.EndCase(ctx, id)
+		case r.Status == "done" && c.State != "done":
+			_, err = s.q.ReopenCase(ctx, id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
