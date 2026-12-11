@@ -8,3 +8,5 @@ AGENTS.md
 web/node_modules/
 web/build/
 web/.svelte-kit/
+.idea/
+zunft_values.yaml
