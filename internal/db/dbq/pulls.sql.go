@@ -418,7 +418,7 @@ func (q *Queries) PullRequestForWorkItem(ctx context.Context, workItemID *uuid.U
 }
 
 const repoByRemote = `-- name: RepoByRemote :one
-SELECT id, name, remote, default_branch, created_by, created_at, synced_at, head_sha, sync_error, source_id, external_id, archived_at, archived_reason, analysed_sha, go_module, go_requires, python FROM repos WHERE remote = ANY($1::text[]) AND archived_at IS NULL ORDER BY created_at LIMIT 1
+SELECT id, name, remote, default_branch, created_by, created_at, synced_at, head_sha, sync_error, source_id, external_id, archived_at, archived_reason, analysed_sha, go_module, go_requires, python, token, token_hint FROM repos WHERE remote = ANY($1::text[]) AND archived_at IS NULL ORDER BY created_at LIMIT 1
 `
 
 // The repository a pull request's event is about: GitHub names its clone URL, with or without
@@ -444,6 +444,8 @@ func (q *Queries) RepoByRemote(ctx context.Context, remotes []string) (Repo, err
 		&i.GoModule,
 		&i.GoRequires,
 		&i.Python,
+		&i.Token,
+		&i.TokenHint,
 	)
 	return i, err
 }
