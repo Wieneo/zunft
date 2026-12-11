@@ -6,11 +6,14 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import DiffView from '#lib/components/runs/DiffView.svelte';
+	import QuestionAnswer from '#lib/components/runs/QuestionAnswer.svelte';
+	import { timeAgo } from '#lib/format.js';
 	import type { ChangeSet } from '#lib/api/client.js';
 
 	// An Engineer run's result: its summary or question, Zunft's checks, the rerun tests, how to
 	// try it locally, and the diff.
-	let { cs }: { cs: ChangeSet } = $props();
+	// answerable: the question may be answered here (the task's latest result, nothing running).
+	let { cs, answerable = false }: { cs: ChangeSet; answerable?: boolean } = $props();
 
 	const file = $derived(`cs-${cs.id.slice(0, 8)}.bundle`);
 	const fetchCommand = $derived(`git fetch ${file} ${cs.branch}:${cs.branch}`);
@@ -29,9 +32,27 @@
 
 <div class="flex flex-col gap-6 text-sm">
 	{#if cs.status === 'question'}
-		<div class="rounded-lg border border-attention/60 bg-attention/10 p-4">
-			<p class="font-medium">The Engineer needs a decision</p>
+		<div class="flex flex-col gap-4 rounded-lg border border-attention/60 bg-attention/10 p-4">
+			<div>
+				<p class="font-medium">The Engineer needs a decision</p>
+				<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.question}</p>
+			</div>
+			{#if answerable}
+				<QuestionAnswer changeSetId={cs.id} commits={cs.bundleSize > 0} />
+			{/if}
+		</div>
+	{:else if cs.question}
+		<div class="rounded-lg border p-4">
+			<p class="font-medium">The Engineer asked</p>
 			<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.question}</p>
+			{#if cs.answer}
+				<p class="mt-3 font-medium">
+					{cs.answeredBy || 'An engineer'} answered{cs.answeredAt
+						? ` ${timeAgo(cs.answeredAt)}`
+						: ''}
+				</p>
+				<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.answer}</p>
+			{/if}
 		</div>
 	{/if}
 
@@ -56,7 +77,7 @@
 			decision is in, a new run continues from this change.
 		</p>
 	{:else if cs.status === 'continued'}
-		<p class="text-muted-foreground">A later run continued from this change.</p>
+		<p class="text-muted-foreground">A later run continued from here.</p>
 	{/if}
 
 	{#if cs.checks.length}

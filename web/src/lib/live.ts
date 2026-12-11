@@ -6,6 +6,7 @@ import type { QueryClient } from '@tanstack/svelte-query';
 const keysByTable: Record<string, string[][]> = {
 	runs: [
 		['runs'],
+		['engineer-questions'],
 		['run'],
 		['review-request'],
 		['review-requests'],
@@ -20,7 +21,13 @@ const keysByTable: Record<string, string[][]> = {
 	cases: [['review-request'], ['review-requests']],
 	case_tasks: [['review-request'], ['review-requests']],
 	work_items: [['work-items'], ['work-item']],
-	change_sets: [['work-items'], ['work-item'], ['change-set']],
+	change_sets: [
+		['work-items'],
+		['work-item'],
+		['change-set'],
+		['engineer-questions'],
+		['approvals-summary']
+	],
 	outbox_items: [
 		['outbox'],
 		['approvals-summary'],

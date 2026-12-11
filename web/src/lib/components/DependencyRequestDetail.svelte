@@ -38,9 +38,7 @@
 		<div class="flex min-w-0 flex-col gap-1">
 			<span class="flex flex-wrap items-center gap-2">
 				<AgentBadge role={item.role} size="sm" />
-				<Badge class="bg-attention text-attention-foreground">
-					Waits for you
-				</Badge>
+				<Badge class="bg-attention text-attention-foreground">Waits for you</Badge>
 				<span class="text-sm text-muted-foreground">
 					{item.repo} · asked {timeAgo(item.createdAt)}
 				</span>

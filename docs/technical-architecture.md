@@ -219,7 +219,7 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
 
 ### Out of the run: the new commits as one file
 
-1. The runner checks out `zunft/<ticket>-<words of its title>` from the ticket's base and sets the bot as author and committer (`ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL`). The agent commits there and finishes with `submit_result`: a summary, or a question when the ticket is unclear.
+1. The runner checks out `zunft/<ticket>-<words of its title>` from the ticket's base and sets the bot as author and committer (`ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL`). The agent commits there and finishes with `submit_result`: a summary, or a question when it can't go on without a decision. A question's commits are uploaded too and kept unchecked; an engineer's answer, in the task or the Inbox, starts a run that continues from them with the question and the answer in its briefing (D100), as a run whose dependencies waited for a person continues once they're decided (D99).
 2. After the submit, the runner commits what the agent left uncommitted, moves the agent's commits onto the run's branch if it switched branches, and packs only the new commits into a git bundle (`git bundle create change.bundle zunft-base..zunft/…`). It uploads the bundle as a change set. Until the repo cache exists, Zunft keeps the bundle in Postgres, at most 10 MB (`ZUNFT_CHANGE_SET_MAX_MB`).
 3. The worker checks it before anyone sees it, in a fresh partial clone of the repository:
    - it must build on the commit the run started from,

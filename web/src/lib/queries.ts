@@ -130,6 +130,12 @@ export const sourcesQuery = () => ({
 		q.state.data?.some((s) => !s.syncedAt && !s.syncError) ? 3000 : false
 });
 
+export const engineerQuestionsQuery = () => ({
+	queryKey: ['engineer-questions'],
+	queryFn: () => unwrap(api.GET('/api/engineer-questions')),
+	refetchInterval: 30_000
+});
+
 export const dependencyRequestsQuery = () => ({
 	queryKey: ['dependency-requests'],
 	queryFn: () => unwrap(api.GET('/api/dependency-requests')),

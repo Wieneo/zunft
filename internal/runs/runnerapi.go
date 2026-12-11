@@ -31,8 +31,9 @@ func (s *Service) RunnerAPI() http.Handler {
 				http.Error(w, "Couldn't read the run's state.", http.StatusInternalServerError)
 				return
 			}
-			// A paused change uploads its commits too, for the run that continues it (D99).
-			upload = cs != nil && (cs.Status == "pending" || (cs.Status == "paused" && cs.UploadedAt == nil))
+			// A paused change (D99) and a question (D100) upload their commits too, for the run
+			// that continues them.
+			upload = cs != nil && (cs.Status == "pending" || ((cs.Status == "paused" || cs.Status == "question") && cs.UploadedAt == nil))
 		}
 		writeJSON(w, map[string]any{"status": run.Status, "submitted": run.SubmittedAt != nil, "upload": upload})
 	}))

@@ -305,7 +305,7 @@ func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, 
 			out.Note = "Result submitted. Your change waits for an engineer's decision on the dependencies you asked for; Zunft continues the task in a new run once they decided. Your task is done: stop now."
 		}
 		if cs.Status == "question" {
-			out.Note = "Question submitted. An engineer answers it. Your task is done: stop now."
+			out.Note = "Question submitted. Zunft keeps your commits; once an engineer answers, a new run continues the task from them, with the answer. Your task is done: stop now."
 		}
 	}
 	s.record(ctx, run, "submit_result", in, out, err)

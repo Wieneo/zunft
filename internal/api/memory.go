@@ -60,6 +60,8 @@ type ApprovalsSummary struct {
 	Consults int `json:"consults"`
 	// Dependency requests that wait for a decision (D99).
 	Dependencies int `json:"dependencies"`
+	// The Engineer's questions that wait for an answer (D100).
+	Questions int `json:"questions"`
 }
 
 func registerMemory(a huma.API, s *server) {
@@ -183,12 +185,15 @@ func registerMemory(a huma.API, s *server) {
 				return nil, err
 			}
 		}
-		deps := 0
+		deps, qs := 0, 0
 		if s.runs != nil {
 			if deps, err = s.runs.CountWaitingDependencyRequests(ctx); err != nil {
 				return nil, err
 			}
+			if qs, err = s.runs.CountOpenQuestions(ctx); err != nil {
+				return nil, err
+			}
 		}
-		return out(ApprovalsSummary{Total: n + o + k + cs + deps, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps}, nil)
+		return out(ApprovalsSummary{Total: n + o + k + cs + deps + qs, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps, Questions: qs}, nil)
 	})
 }

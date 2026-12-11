@@ -3,7 +3,7 @@
 | Term | Meaning |
 |---|---|
 | **Ack** | A human engineer's approval of an item in the approvals inbox. Nothing is written outside Zunft without one. |
-| **Inbox** | The one place in the UI where everything waiting for a human lands: outbox items, consults, memory entries, catalog guesses, new findings, large work plans. |
+| **Inbox** | The one place in the UI where everything waiting for a human lands: outbox items, consults, the Engineer's questions, dependency requests, memory entries, catalog guesses, new findings, large work plans. |
 | **Briefing** | Compact context bundle for one task, put together by the orchestrator: ticket, design, affected services, guidelines, related memory. |
 | **Case file** | The shared working state of one big job: plan, sub-task status, results, open questions and a running summary. |
 | **Change set** | Code changes an agent produced in its sandbox (diff, test results, summary). Stays in Zunft until acked. |

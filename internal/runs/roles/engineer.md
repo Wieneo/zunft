@@ -60,4 +60,4 @@ Fix what makes these checks fail, with new commits on the branch. Change nothing
 7. Commit with a message that says what changed and why, e.g. `git add -A && git commit -m "stats: add Median"`. Don't push; you can't.
 8. Finish by calling `{{.Tools}}submit_result` exactly once, with a `summary`: what you changed and why, and how you tested it, in a few sentences.
 
-If the ticket is unclear or can't be done as described, don't guess: call `{{.Tools}}submit_result` with a `question` saying what an engineer should decide, and a `summary` of what you found.
+If the ticket is unclear or can't be done as described, don't guess: commit what you have, then call `{{.Tools}}submit_result` with a `question` saying what an engineer should decide, and a `summary` of what you found and where you got to. Zunft keeps your commits; once an engineer answers, a new run continues the task from them, with the answer.

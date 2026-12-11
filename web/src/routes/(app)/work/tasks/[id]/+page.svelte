@@ -107,7 +107,7 @@
 						{#if w.outbox && w.outbox.changeSetId === cs.data.id}
 							<OutboxDecision item={w.outbox} changeSet={cs.data} class="mb-6" />
 						{/if}
-						<ChangeSetView cs={cs.data} />
+						<ChangeSetView cs={cs.data} answerable={!active} />
 					{:else if !run}
 						<p class="text-muted-foreground">
 							No Engineer run yet. Start the Engineer to work on this task.

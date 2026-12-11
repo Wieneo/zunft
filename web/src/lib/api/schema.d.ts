@@ -126,6 +126,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/change-sets/{id}/answer': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Answer the question a change set asks, and continue the task in a new run */
+		post: operations['answer-change-set'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/change-sets/{id}/bundle': {
 		parameters: {
 			query?: never;
@@ -314,6 +331,23 @@ export interface paths {
 		put?: never;
 		/** Reject a dependency request; the agent goes on without it */
 		post: operations['reject-dependency-request'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/engineer-questions': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The Engineer's questions nobody answered yet, oldest first */
+		get: operations['list-engineer-questions'];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1543,6 +1577,10 @@ export interface components {
 			/** @description The server; empty for github.com */
 			url?: string;
 		};
+		AnswerBodyBody: {
+			/** @description What the Engineer should do; the run that continues the task reads it */
+			answer: string;
+		};
 		AnswerConsultBodyBody: {
 			answer: string;
 			/** @description The model that answered, after an approval; empty for your own answer */
@@ -1559,6 +1597,8 @@ export interface components {
 			memory: number;
 			/** Format: int64 */
 			outbox: number;
+			/** Format: int64 */
+			questions: number;
 			/** Format: int64 */
 			total: number;
 		};
@@ -1734,6 +1774,10 @@ export interface components {
 			workloads: string[];
 		};
 		ChangeSet: {
+			answer: string;
+			/** Format: date-time */
+			answeredAt: string | null;
+			answeredBy: string;
 			baseSha: string;
 			branch: string;
 			/** Format: int64 */
@@ -1750,7 +1794,7 @@ export interface components {
 			question: string;
 			runId: string;
 			/**
-			 * @description paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)
+			 * @description paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)
 			 * @enum {string}
 			 */
 			status:
@@ -1970,6 +2014,20 @@ export interface components {
 			 */
 			scope?: 'repo' | 'team' | 'global';
 			scopeRef?: string;
+		};
+		EngineerQuestion: {
+			changeSetId: string;
+			commits: boolean;
+			/** Format: date-time */
+			createdAt: string;
+			question: string;
+			repo: string;
+			runId: string;
+			/** @description Where the run got to */
+			summary: string;
+			/** @description The ticket's title */
+			title: string;
+			workItemId: string;
 		};
 		Entry: {
 			content: string;
@@ -3264,6 +3322,41 @@ export interface operations {
 			};
 		};
 	};
+	'answer-change-set': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['AnswerBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Run'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
 	'download-change-set': {
 		parameters: {
 			query?: never;
@@ -3643,6 +3736,35 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['DependencyRequest'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'list-engineer-questions': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['EngineerQuestion'][];
 				};
 			};
 			/** @description Error */

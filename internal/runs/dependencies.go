@@ -1,7 +1,6 @@
 package runs
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -746,46 +745,6 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 	}
 	s.Note(ctx, runID, "Every decision on the dependencies is in: run "+next.ID.String()[:8]+" continues the task.")
 	return nil
-}
-
-// continuationText tells a run that continues a paused task where the previous run left off and
-// what people decided on its dependencies.
-func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string, error) {
-	cs, err := s.q.ChangeSetForRun(ctx, prev)
-	if err != nil {
-		return "", err
-	}
-	decided, err := s.q.DecidedDependencyRequestsForRun(ctx, prev)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	b.WriteString("Your previous run on this ticket stopped to wait for an engineer's decision on dependencies.")
-	if cs.BundleSize > 0 {
-		b.WriteString(" Its commits are on the branch already.")
-	} else {
-		b.WriteString(" It made no commits.")
-	}
-	fmt.Fprintf(&b, " Its summary:\n\n%s\n\nWhat the engineers decided:\n", strings.TrimSpace(cs.Summary))
-	for _, d := range decided {
-		who := cmp.Or(d.DecidedByName, "an engineer")
-		files := strings.Join(d.Paths, ", ")
-		switch {
-		case d.Status == "rejected":
-			fmt.Fprintf(&b, "- `%s` with %s: rejected by %s.", d.Command, files, who)
-			if r := strings.TrimSpace(d.DecisionReason); r != "" {
-				fmt.Fprintf(&b, " Their reason: %s", r)
-			}
-			b.WriteString(" Do without it.\n")
-		case d.Status == "failed":
-			fmt.Fprintf(&b, "- `%s` with %s: approved by %s, but it failed: %s\n", d.Command, files, who, strings.TrimSpace(d.Error))
-		case d.ExitCode != nil && *d.ExitCode != 0:
-			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, tailString(d.Output, 3000))
-		default:
-			fmt.Fprintf(&b, "- `%s` with %s: approved by %s. The command ran, and what it wrote is in your sandbox.\n", d.Command, files, who)
-		}
-	}
-	return b.String(), nil
 }
 
 // SweepDependencies cancels requests whose run ended before it sent their files, and fails

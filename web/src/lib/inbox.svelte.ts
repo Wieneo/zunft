@@ -2,6 +2,7 @@ import { createQuery } from '@tanstack/svelte-query';
 import type {
 	Consult,
 	DependencyRequest,
+	EngineerQuestion,
 	Finding,
 	MemoryEntry,
 	OutboxItem,
@@ -12,6 +13,7 @@ import {
 	approvalsSummaryQuery,
 	consultsQuery,
 	dependencyRequestsQuery,
+	engineerQuestionsQuery,
 	memoryQuery,
 	newFindingsQuery,
 	outboxQuery,
@@ -32,6 +34,7 @@ export type InboxKind =
 	| 'fix'
 	| 'review'
 	| 'dependencies'
+	| 'ask'
 	| 'memory'
 	| 'question'
 	| 'catalog'
@@ -43,6 +46,7 @@ export const kindLabels: Record<InboxKind, string> = {
 	fix: 'Fix',
 	review: 'Review',
 	dependencies: 'Dependencies',
+	ask: 'Question',
 	memory: 'Knowledge',
 	question: 'Question',
 	catalog: 'Catalog',
@@ -63,6 +67,7 @@ export type InboxEntry = {
 	| { kind: 'fix'; item: OutboxItem; finding: Finding | null }
 	| { kind: 'review'; item: OutboxItem }
 	| { kind: 'dependencies'; item: DependencyRequest }
+	| { kind: 'ask'; item: EngineerQuestion }
 	| { kind: 'memory'; item: MemoryEntry }
 	| { kind: 'question'; item: Consult }
 	| { kind: 'catalog'; item: ServiceFact }
@@ -82,6 +87,7 @@ export function inboxData() {
 	const facts = createQuery(() => unconfirmedFactsQuery());
 	const consults = createQuery(() => consultsQuery());
 	const deps = createQuery(() => dependencyRequestsQuery());
+	const asks = createQuery(() => engineerQuestionsQuery());
 	const findings = createQuery(() => newFindingsQuery());
 	const handled = createQuery(() => pendingJudgementsQuery());
 
@@ -127,6 +133,19 @@ export function inboxData() {
 				sub: w.checksFix
 					? `Fixes failing checks of #${w.checksFix.number} · push to ${w.target}`
 					: `Push to ${w.target}`
+			});
+		}
+		// Questions the Engineer ended a run with; answering continues the task (D100).
+		for (const q of asks.data ?? []) {
+			out.push({
+				kind: 'ask',
+				id: q.changeSetId,
+				item: q,
+				at: q.createdAt,
+				role: 'engineer',
+				repo: q.repo,
+				title: q.question,
+				sub: `Question on ${q.title}`
 			});
 		}
 		// Dependencies an agent asked for, that a person decides on (D99).
@@ -223,6 +242,7 @@ export function inboxData() {
 				facts.isPending ||
 				consults.isPending ||
 				deps.isPending ||
+				asks.isPending ||
 				findings.isPending ||
 				handled.isPending
 			);

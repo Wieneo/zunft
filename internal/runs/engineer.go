@@ -256,21 +256,25 @@ func BranchName(workItem uuid.UUID, title string) string {
 // Change sets
 
 type ChangeSet struct {
-	ID          uuid.UUID `json:"id"`
-	RunID       uuid.UUID `json:"runId"`
-	WorkItemID  uuid.UUID `json:"workItemId"`
-	Status      string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)"`
-	Summary     string    `json:"summary"`
-	Question    string    `json:"question"`
-	Branch      string    `json:"branch"`
-	BaseSHA     string    `json:"baseSha"`
-	HeadSHA     string    `json:"headSha"`
-	BundleSize  int       `json:"bundleSize"`
-	TestCommand string    `json:"testCommand"`
-	TestExit    *int      `json:"testExit" doc:"Exit code of the test command; null if it didn't run"`
-	TestOutput  string    `json:"testOutput"`
-	Files       []File    `json:"files"`
-	Checks      []Check   `json:"checks"`
+	ID         uuid.UUID `json:"id"`
+	RunID      uuid.UUID `json:"runId"`
+	WorkItemID uuid.UUID `json:"workItemId"`
+	Status     string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)"`
+	Summary    string    `json:"summary"`
+	Question   string    `json:"question"`
+	// Answer to the question, and who gave it when (D100); a later run continues from it.
+	Answer      string     `json:"answer"`
+	AnsweredBy  string     `json:"answeredBy"`
+	AnsweredAt  *time.Time `json:"answeredAt"`
+	Branch      string     `json:"branch"`
+	BaseSHA     string     `json:"baseSha"`
+	HeadSHA     string     `json:"headSha"`
+	BundleSize  int        `json:"bundleSize"`
+	TestCommand string     `json:"testCommand"`
+	TestExit    *int       `json:"testExit" doc:"Exit code of the test command; null if it didn't run"`
+	TestOutput  string     `json:"testOutput"`
+	Files       []File     `json:"files"`
+	Checks      []Check    `json:"checks"`
 	// The diff, only where one change set is shown.
 	Diff       string     `json:"diff,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
@@ -293,6 +297,7 @@ type Check struct {
 func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
 	out := ChangeSet{
 		ID: c.ID, RunID: c.RunID, WorkItemID: c.WorkItemID, Status: c.Status, Summary: c.Summary, Question: c.Question,
+		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
 		Files: []File{}, Checks: []Check{},
@@ -314,7 +319,13 @@ func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error
 	if err != nil {
 		return ChangeSet{}, notFound(err)
 	}
-	return changeSetFrom(c, true), nil
+	out := changeSetFrom(c, true)
+	if c.AnsweredBy != nil {
+		if out.AnsweredBy, err = s.q.UserDisplayName(ctx, *c.AnsweredBy); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*ChangeSet, error) {
@@ -338,7 +349,7 @@ func (s *Service) Bundle(ctx context.Context, id uuid.UUID) ([]byte, error) {
 // ResultInput is the submit_result tool's input.
 type ResultInput struct {
 	Summary  string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences"`
-	Question string `json:"question,omitempty" jsonschema:"only if you couldn't do the task because something is unclear: what an engineer should answer. Leave it out otherwise"`
+	Question string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
 }
 
 func (in ResultInput) Check() error {
@@ -450,7 +461,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
 			return err
 		}
-		if c.Status == "paused" {
+		if c.Status == "paused" || c.Status == "question" {
 			return nil // kept for the run that continues it, unchecked
 		}
 		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)

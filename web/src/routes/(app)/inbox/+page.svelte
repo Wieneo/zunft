@@ -10,6 +10,7 @@
 	import ReviewPost from '#lib/components/ReviewPost.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
 	import DependencyRequestDetail from '#lib/components/DependencyRequestDetail.svelte';
+	import EngineerQuestionDetail from '#lib/components/EngineerQuestionDetail.svelte';
 	import FactApproval from '#lib/components/catalog/FactApproval.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import RepoFilter from '#lib/components/RepoFilter.svelte';
@@ -51,9 +52,11 @@
 			(e) => shows(e.repo) && (!q || `${e.title} ${e.sub} ${e.repo}`.toLowerCase().includes(q))
 		);
 	});
-	const count = (k: InboxKind | 'all') =>
-		k === 'all' ? matching.length : matching.filter((e) => e.kind === k).length;
-	const shown = $derived(filter === 'all' ? matching : matching.filter((e) => e.kind === filter));
+	// A filter shows its own kind; Questions shows the Engineer's questions as well as consults.
+	const inFilter = (kind: InboxKind, f: InboxKind | 'all') =>
+		f === 'all' || kind === f || (f === 'question' && kind === 'ask');
+	const count = (k: InboxKind | 'all') => matching.filter((e) => inFilter(e.kind, k)).length;
+	const shown = $derived(matching.filter((e) => inFilter(e.kind, filter)));
 	const narrowed = $derived(filtering() || text.trim() !== '');
 	function clearFilters() {
 		showAll();
@@ -138,9 +141,10 @@
 			<Empty.Title>Nothing waits for you</Empty.Title>
 			<Empty.Description>
 				Branches wait here before Zunft pushes them, reviews before Zunft posts them on pull
-				requests, dependencies agents ask for before Zunft fetches them, proposed shared memories
-				before agents use them, consults before anything goes to an external model, catalog guesses
-				before they count, and new findings until someone looks at them.
+				requests, the Engineer's questions until someone answers them, dependencies agents ask for
+				before Zunft fetches them, proposed shared memories before agents use them, consults before
+				anything goes to an external model, catalog guesses before they count, and new findings
+				until someone looks at them.
 			</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>
@@ -193,6 +197,8 @@
 						<OutboxDetail item={current.item} finding={current.finding} />
 					{:else if current.kind === 'review'}
 						<ReviewPost item={current.item} />
+					{:else if current.kind === 'ask'}
+						<EngineerQuestionDetail item={current.item} />
 					{:else if current.kind === 'dependencies'}
 						<DependencyRequestDetail item={current.item} />
 					{:else if current.kind === 'memory'}

@@ -1,0 +1,173 @@
+package runs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+)
+
+// The Engineer's questions (D100). An Engineer run that can't go on without a decision ends with a
+// question, and its commits are kept with it. An engineer answers in the task or the Inbox, and a
+// new run continues the task from those commits, told the question and the answer.
+
+// EngineerQuestion is a question nobody answered yet.
+type EngineerQuestion struct {
+	ChangeSetID uuid.UUID `json:"changeSetId"`
+	RunID       uuid.UUID `json:"runId"`
+	WorkItemID  uuid.UUID `json:"workItemId"`
+	Title       string    `json:"title" doc:"The ticket's title"`
+	Repo        string    `json:"repo"`
+	Question    string    `json:"question"`
+	Summary     string    `json:"summary" doc:"Where the run got to"`
+	// Commits: the run committed something before it asked; the next run goes on from there.
+	Commits   bool      `json:"commits"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// OpenQuestions lists the questions nobody answered, oldest first: each the latest result of its
+// ticket, with no run on the ticket since.
+func (s *Service) OpenQuestions(ctx context.Context) ([]EngineerQuestion, error) {
+	rows, err := s.q.OpenQuestions(ctx)
+	out := make([]EngineerQuestion, len(rows))
+	for i, r := range rows {
+		out[i] = EngineerQuestion{
+			ChangeSetID: r.ID, RunID: r.RunID, WorkItemID: r.WorkItemID, Title: r.WorkItemTitle, Repo: r.RepoName,
+			Question: r.Question, Summary: r.Summary, Commits: r.BundleSize > 0, CreatedAt: r.CreatedAt,
+		}
+	}
+	return out, err
+}
+
+// CountOpenQuestions is how many questions wait for an answer.
+func (s *Service) CountOpenQuestions(ctx context.Context) (int, error) {
+	n, err := s.q.CountOpenQuestions(ctx)
+	return int(n), err
+}
+
+const maxAnswer = 4000
+
+// AnswerQuestion records an engineer's answer to the question a change set asks, and starts the
+// run that continues the ticket with it.
+func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uuid.UUID, answer string) (Run, error) {
+	answer = strings.TrimSpace(answer)
+	if answer == "" || len(answer) > maxAnswer {
+		return Run{}, core.Invalid(fmt.Sprintf("The answer must be 1 to %d characters.", maxAnswer))
+	}
+	var next Run
+	var asked uuid.UUID
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		cs, err := q.GetChangeSet(ctx, changeSet)
+		if err != nil {
+			return notFound(err)
+		}
+		if cs.Status != "question" {
+			return core.Invalid("This result doesn't ask a question, or it was answered already.")
+		}
+		latest, err := q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
+		if err != nil {
+			return err
+		}
+		runs, err := q.RunsForWorkItem(ctx, &cs.WorkItemID)
+		if err != nil {
+			return err
+		}
+		if latest.ID != cs.ID || (len(runs) > 0 && runs[0].ID != cs.RunID) {
+			return core.Invalid("A later run took the task on since; answer its question, if it asks one.")
+		}
+		wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
+		if err != nil {
+			return err
+		}
+		if _, err := q.AnswerChangeSet(ctx, dbq.AnswerChangeSetParams{ID: cs.ID, Answer: answer, AnsweredBy: &by.ID}); err != nil {
+			return err
+		}
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "change_set.answer", cs.ID.String(), map[string]any{
+			"question": cs.Question, "answer": answer,
+		}); err != nil {
+			return err
+		}
+		if next, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
+			return err
+		}
+		next.ContinuesRunID, asked = &cs.RunID, cs.RunID
+		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &cs.RunID})
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	s.Note(ctx, asked, fmt.Sprintf("%s answered the question: run %s continues the task.", by.DisplayName, next.ID.String()[:8]))
+	return next, nil
+}
+
+// continuationText tells a run that continues another where that run left off: the question it
+// asked and the answer (D100), or what people decided on the dependencies it waited for (D99).
+func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string, error) {
+	cs, err := s.q.ChangeSetForRun(ctx, prev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	decided, err := s.q.DecidedDependencyRequestsForRun(ctx, prev)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if cs.Answer != "" {
+		who := "An engineer"
+		if cs.AnsweredBy != nil {
+			if name, err := s.q.UserDisplayName(ctx, *cs.AnsweredBy); err == nil && name != "" {
+				who = name
+			}
+		}
+		fmt.Fprintf(&b, "Your previous run on this ticket stopped to ask an engineer:\n\n%s\n\n%s answered:\n\n%s\n\nGo on with the ticket as the answer says.",
+			strings.TrimSpace(cs.Question), who, cs.Answer)
+	} else {
+		b.WriteString("Your previous run on this ticket stopped to wait for an engineer's decision on dependencies.")
+	}
+	if cs.BundleSize > 0 {
+		b.WriteString(" Its commits are on the branch already.")
+	} else {
+		b.WriteString(" It made no commits.")
+	}
+	fmt.Fprintf(&b, " Its summary:\n\n%s\n", strings.TrimSpace(cs.Summary))
+	if len(decided) == 0 {
+		return b.String(), nil
+	}
+	b.WriteString("\nWhat the engineers decided on the dependencies it asked for:\n")
+	for _, d := range decided {
+		who := cmpOr(d.DecidedByName, "an engineer")
+		files := strings.Join(d.Paths, ", ")
+		switch {
+		case d.Status == "rejected":
+			fmt.Fprintf(&b, "- `%s` with %s: rejected by %s.", d.Command, files, who)
+			if r := strings.TrimSpace(d.DecisionReason); r != "" {
+				fmt.Fprintf(&b, " Their reason: %s", r)
+			}
+			b.WriteString(" Do without it.\n")
+		case d.Status == "failed":
+			fmt.Fprintf(&b, "- `%s` with %s: approved by %s, but it failed: %s\n", d.Command, files, who, strings.TrimSpace(d.Error))
+		case d.ExitCode != nil && *d.ExitCode != 0:
+			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, tailString(d.Output, 3000))
+		default:
+			fmt.Fprintf(&b, "- `%s` with %s: approved by %s. The command ran, and what it wrote is in your sandbox.\n", d.Command, files, who)
+		}
+	}
+	return b.String(), nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

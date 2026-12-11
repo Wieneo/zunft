@@ -88,6 +88,9 @@ type ChangeSet struct {
 	CreatedAt   time.Time
 	UploadedAt  *time.Time
 	CheckedAt   *time.Time
+	Answer      string
+	AnsweredBy  *uuid.UUID
+	AnsweredAt  *time.Time
 }
 
 type ChangeSetBundle struct {

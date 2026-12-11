@@ -80,6 +80,21 @@
         ],
         "type": "object"
       },
+      "AnswerBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the Engineer should do; the run that continues the task reads it",
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "type": "object"
+      },
       "AnswerConsultBodyBody": {
         "additionalProperties": false,
         "properties": {
@@ -121,6 +136,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "questions": {
+            "format": "int64",
+            "type": "integer"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -132,7 +151,8 @@
           "outbox",
           "catalog",
           "consults",
-          "dependencies"
+          "dependencies",
+          "questions"
         ],
         "type": "object"
       },
@@ -660,6 +680,19 @@
       "ChangeSet": {
         "additionalProperties": false,
         "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "answeredAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredBy": {
+            "type": "string"
+          },
           "baseSha": {
             "type": "string"
           },
@@ -709,7 +742,7 @@
             "type": "string"
           },
           "status": {
-            "description": "paused: the run waits for a person's decision on its dependencies; continued: a later run took it on (D99)",
+            "description": "paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)",
             "enum": [
               "pending",
               "checking",
@@ -758,6 +791,9 @@
           "status",
           "summary",
           "question",
+          "answer",
+          "answeredBy",
+          "answeredAt",
           "branch",
           "baseSha",
           "headSha",
@@ -1446,6 +1482,53 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "EngineerQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "changeSetId": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "summary": {
+            "description": "Where the run got to",
+            "type": "string"
+          },
+          "title": {
+            "description": "The ticket's title",
+            "type": "string"
+          },
+          "workItemId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "changeSetId",
+          "runId",
+          "workItemId",
+          "title",
+          "repo",
+          "question",
+          "summary",
+          "commits",
+          "createdAt"
+        ],
         "type": "object"
       },
       "Entry": {
@@ -5326,6 +5409,63 @@
         ]
       }
     },
+    "/api/change-sets/{id}/answer": {
+      "post": {
+        "operationId": "answer-change-set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Answer the question a change set asks, and continue the task in a new run",
+        "tags": [
+          "Change sets"
+        ]
+      }
+    },
     "/api/change-sets/{id}/bundle": {
       "get": {
         "description": "Fetch it into a clone: git fetch \u003cfile\u003e \u003cbranch\u003e:\u003cbranch\u003e.",
@@ -5951,6 +6091,45 @@
         "summary": "Reject a dependency request; the agent goes on without it",
         "tags": [
           "Dependencies"
+        ]
+      }
+    },
+    "/api/engineer-questions": {
+      "get": {
+        "operationId": "list-engineer-questions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EngineerQuestion"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The Engineer's questions nobody answered yet, oldest first",
+        "tags": [
+          "Change sets"
         ]
       }
     },

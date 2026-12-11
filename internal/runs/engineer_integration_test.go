@@ -115,8 +115,13 @@ func TestEngineerQuestionAndMissingUpload(t *testing.T) {
 	if err != nil || cs.Status != "question" || cs.Question != "Which endpoint is slow?" {
 		t.Fatalf("question = %+v, %v", cs, err)
 	}
+	// A question's commits are uploaded once, for the run that continues after an answer (D100);
+	// it stays a question.
+	if cs, err := e.svc.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil || cs.Status != "question" {
+		t.Errorf("a question's upload: %+v, %v", cs, err)
+	}
 	if _, err := e.svc.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); !errors.Is(err, runs.ErrNothingToUpload) {
-		t.Errorf("a question takes no upload: %v", err)
+		t.Errorf("a question takes one upload: %v", err)
 	}
 	if missing, _ := e.svc.MarkChangeSetMissing(t.Context(), run.ID); missing {
 		t.Error("a question isn't a missing upload")

@@ -143,10 +143,11 @@ SELECT * FROM change_sets WHERE work_item_id = @work_item_id ORDER BY created_at
 
 -- name: UploadChangeSet :one
 -- The runner's upload, once, while the change set waits for it. A paused change (its run's
--- dependencies wait for a person) stays paused: it's kept for the run that continues it.
-UPDATE change_sets SET status = CASE WHEN status = 'paused' THEN 'paused' ELSE @status END,
+-- dependencies wait for a person, D99) and a question (D100) keep their status: their commits are
+-- kept for the run that continues them.
+UPDATE change_sets SET status = CASE WHEN status IN ('paused', 'question') THEN status ELSE @status END,
   branch = @branch, base_sha = @base_sha, head_sha = @head_sha, bundle_size = @bundle_size, uploaded_at = now()
-WHERE run_id = @run_id AND (status = 'pending' OR (status = 'paused' AND uploaded_at IS NULL))
+WHERE run_id = @run_id AND (status = 'pending' OR (status IN ('paused', 'question') AND uploaded_at IS NULL))
 RETURNING *;
 
 -- name: FinishChangeSetCheck :one
