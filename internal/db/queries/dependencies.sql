@@ -96,7 +96,10 @@ WHERE status = 'fetching' AND fetch_started_at < now() - make_interval(secs => @
 RETURNING run_id;
 
 -- name: WaitingDependencyRequests :many
-SELECT d.*, r.role AS run_role, r.status AS run_status, r.work_item_id AS run_work_item_id, re.name AS repo_name
+-- A QA run on a change set before the ack belongs to the change set's ticket (D102).
+SELECT d.*, r.role AS run_role, r.status AS run_status,
+  coalesce(r.work_item_id, (SELECT cs.work_item_id FROM change_sets cs WHERE cs.id = r.change_set_id)) AS run_work_item_id,
+  re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
 WHERE d.status = 'waiting'
 ORDER BY d.created_at;

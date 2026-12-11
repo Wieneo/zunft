@@ -21,8 +21,10 @@ import (
 type Review struct {
 	ID uuid.UUID `json:"id"`
 	// RunID is empty for a review merged from parts by plain code, when the synthesis run failed.
-	RunID           *uuid.UUID `json:"runId"`
-	ReviewRequestID uuid.UUID  `json:"reviewRequestId"`
+	RunID *uuid.UUID `json:"runId"`
+	// What it reviews: a review request, or a change set of Zunft's own before the ack (D102).
+	ReviewRequestID *uuid.UUID `json:"reviewRequestId"`
+	ChangeSetID     *uuid.UUID `json:"changeSetId"`
 	// SplitID is set for a review merged from parts (work-organizer.md).
 	SplitID *uuid.UUID `json:"splitId"`
 	// Uncovered are the files no part reviewed: their runs failed twice.
@@ -121,7 +123,7 @@ var ErrAlreadySubmitted = errors.New("this run has submitted its result already"
 
 // SubmitReview stores a QA run's review. A run submits once.
 func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
-	if run.Role != "qa" || run.ReviewRequestID == nil {
+	if run.Role != "qa" || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
 		return Review{}, core.Forbidden("Only QA runs submit reviews.")
 	}
 	if err := in.Check(); err != nil {
@@ -153,7 +155,7 @@ func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Re
 			return ErrAlreadySubmitted
 		}
 		rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
-			RunID: &run.ID, ReviewRequestID: *run.ReviewRequestID, Verdict: in.Verdict,
+			RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, ChangeSetID: run.ChangeSetID, Verdict: in.Verdict,
 			Summary: strings.TrimSpace(in.Summary), Comments: comments, MissingTests: missing, Uncovered: []string{},
 		})
 		if err != nil {
@@ -170,7 +172,7 @@ func ReviewFrom(r dbq.Review) Review { return reviewFrom(r) }
 
 func reviewFrom(r dbq.Review) Review {
 	out := Review{
-		ID: r.ID, RunID: r.RunID, ReviewRequestID: r.ReviewRequestID, SplitID: r.SplitID, Uncovered: r.Uncovered,
+		ID: r.ID, RunID: r.RunID, ReviewRequestID: r.ReviewRequestID, ChangeSetID: r.ChangeSetID, SplitID: r.SplitID, Uncovered: r.Uncovered,
 		Verdict: r.Verdict, Summary: r.Summary, CreatedAt: r.CreatedAt, EditedAt: r.EditedAt,
 		Comments: []Comment{}, MissingTests: []string{},
 	}

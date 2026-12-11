@@ -76,6 +76,7 @@ type ChangeSet struct {
 	Answer      string
 	AnsweredBy  *uuid.UUID
 	AnsweredAt  *time.Time
+	QaRounds    int32
 }
 
 type ChangeSetBundle struct {
@@ -484,7 +485,7 @@ type RepoSummary struct {
 type Review struct {
 	ID              uuid.UUID
 	RunID           *uuid.UUID
-	ReviewRequestID uuid.UUID
+	ReviewRequestID *uuid.UUID
 	Verdict         string
 	Summary         string
 	Comments        []byte
@@ -494,6 +495,7 @@ type Review struct {
 	Uncovered       []string
 	EditedBy        *uuid.UUID
 	EditedAt        *time.Time
+	ChangeSetID     *uuid.UUID
 }
 
 type ReviewPart struct {
@@ -561,6 +563,7 @@ type Run struct {
 	SupervisedUntil  *time.Time
 	TimeLimitSeconds int32
 	ContinuesRunID   *uuid.UUID
+	ChangeSetID      *uuid.UUID
 }
 
 type RunEvent struct {

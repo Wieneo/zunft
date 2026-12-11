@@ -1,4 +1,6 @@
 <script lang="ts">
+	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import ReviewView from '#lib/components/runs/ReviewView.svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
 	import Check from '@lucide/svelte/icons/check';
@@ -50,6 +52,11 @@
 	}
 
 	const chip = 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5';
+	const qaVerdicts: Record<string, string> = {
+		approve: 'approved',
+		comment: 'comments',
+		request_changes: 'asks for changes'
+	};
 </script>
 
 <header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-4 backdrop-blur">
@@ -97,6 +104,20 @@
 				>
 					{#if cs.testExit === 0}<Check class="size-3" /> tests passed{:else}<X class="size-3" />
 						tests failed{/if}
+				</span>
+			{/if}
+			{#if cs.qa?.review}
+				<span
+					class={cn(
+						chip,
+						cs.qa.review.verdict === 'request_changes'
+							? 'border-attention/60 text-warning'
+							: 'border-primary/30 text-primary'
+					)}
+				>
+					QA: {qaVerdicts[cs.qa.review.verdict]}{cs.qaRounds
+						? `, after ${cs.qaRounds} ${cs.qaRounds === 1 ? 'revision' : 'revisions'}`
+						: ''}
 				</span>
 			{/if}
 			<span class={chip}>
@@ -167,6 +188,29 @@
 			</section>
 		{/if}
 		<p class="leading-relaxed whitespace-pre-wrap">{cs.summary}</p>
+		{#if cs.qa?.review}
+			<!-- QA reviewed the change before the ack (D102). -->
+			<details
+				open={cs.qa.review.verdict !== 'approve'}
+				class={cn(
+					'rounded-xl border text-sm',
+					cs.qa.review.verdict === 'request_changes' && 'border-attention/60'
+				)}
+			>
+				<summary class="flex cursor-pointer items-center gap-2 px-4 py-2.5">
+					<AgentBadge role="qa" size="sm" />
+					<span class="font-semibold">QA's review before the ack</span>
+					<span class="text-muted-foreground">
+						{cs.qa.review.verdict === 'request_changes'
+							? `still asks for changes after ${cs.qaRounds} ${cs.qaRounds === 1 ? 'revision' : 'revisions'}`
+							: qaVerdicts[cs.qa.review.verdict]}
+					</span>
+				</summary>
+				<div class="border-t px-4 py-4"><ReviewView review={cs.qa.review} /></div>
+			</details>
+		{:else if cs.qa}
+			<p class="text-sm text-muted-foreground">QA couldn't review this change.</p>
+		{/if}
 		{#if cs.diff}<DiffView diff={cs.diff} />{/if}
 		<details class="rounded-lg border text-sm">
 			<summary class="cursor-pointer px-4 py-2.5 text-muted-foreground hover:text-foreground">

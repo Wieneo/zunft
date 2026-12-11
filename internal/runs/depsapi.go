@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/core"
+	"zunft/internal/db/dbq"
 )
 
 // dependencyAPI serves the runner's side of dependency requests (D99): sending a request's files,
@@ -101,13 +102,20 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 		}
 		writeJSON(w, d)
 	}))
-	// The paused change a continuing run starts from: its git bundle.
+	// The change a run starts from, as a git bundle: the paused change a continuing run goes on
+	// with, or the change QA reviews before the ack (D102).
 	mux.HandleFunc("GET /run/v1/previous-change", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
-		if run.ContinuesRunID == nil {
+		var cs dbq.ChangeSet
+		var err error
+		switch {
+		case run.ChangeSetID != nil:
+			cs, err = s.q.GetChangeSet(r.Context(), *run.ChangeSetID)
+		case run.ContinuesRunID != nil:
+			cs, err = s.q.ChangeSetForRun(r.Context(), *run.ContinuesRunID)
+		default:
 			http.Error(w, "This run doesn't continue another.", http.StatusNotFound)
 			return
 		}
-		cs, err := s.q.ChangeSetForRun(r.Context(), *run.ContinuesRunID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
 			http.Error(w, "The run it continues left no commits.", http.StatusNotFound)
 			return

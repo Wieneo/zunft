@@ -231,7 +231,8 @@ export function reviewBusy(rr?: ReviewRequest | null): boolean {
 }
 
 /** A change set that waits for its upload or its checks. */
-export const changeSetBusy = (status?: string) => status === 'pending' || status === 'checking';
+export const changeSetBusy = (status?: string) =>
+	status === 'pending' || status === 'checking' || status === 'reviewing';
 
 /** An outbox item that's being carried out. */
 export const outboxBusy = (status?: string) => status === 'acked' || status === 'running';

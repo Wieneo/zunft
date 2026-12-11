@@ -4,11 +4,13 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -229,6 +231,14 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 			),
 		)
 	}
+	if d.Runs != nil {
+		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return QASweepArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
 	if d.Cases != nil {
 		river.AddWorker(workers, &caseSettleWorker{cases: d.Cases})
 		periodic = append(periodic, river.NewPeriodicJob(
@@ -360,4 +370,44 @@ type caseSettleWorker struct {
 
 func (w *caseSettleWorker) Work(ctx context.Context, _ *river.Job[CaseSettleArgs]) error {
 	return w.cases.Settle(ctx)
+}
+
+// QASweepArgs moves on the change sets QA reviewed before the ack whose runs ended without the
+// worker seeing it, e.g. because they expired (D102).
+type QASweepArgs struct{}
+
+func (QASweepArgs) Kind() string { return "qa_sweep" }
+
+type qaSweepWorker struct {
+	river.WorkerDefaults[QASweepArgs]
+	runs   *runs.Service
+	outbox *outbox.Service
+	log    *slog.Logger
+}
+
+func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) error {
+	ids, err := w.runs.ReviewedChangeSets(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		moveReviewed(ctx, w.runs, w.outbox, w.log, id)
+	}
+	return nil
+}
+
+// moveReviewed moves a change set on once QA's runs on it ended: its push waits for the ack now,
+// or the Engineer revises it (D102).
+func moveReviewed(ctx context.Context, r *runs.Service, ob *outbox.Service, log *slog.Logger, id uuid.UUID) {
+	cs, err := r.MoveReviewedChangeSet(ctx, id)
+	if err != nil {
+		log.Warn("qa: move the reviewed change set on", "changeSet", id, "err", err)
+		return
+	}
+	if cs == nil || ob == nil {
+		return
+	}
+	if _, err := ob.ProposeChangeSet(ctx, *cs); err != nil && !errors.Is(err, outbox.ErrNotLatest) {
+		log.Warn("outbox: propose the reviewed change set", "changeSet", id, "err", err)
+	}
 }

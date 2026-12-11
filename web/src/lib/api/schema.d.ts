@@ -1955,17 +1955,22 @@ export interface components {
 			files: components['schemas']['File'][];
 			headSha: string;
 			id: string;
+			qa: components['schemas']['ChangeSetQA'];
+			/** Format: int64 */
+			qaRounds: number;
 			question: string;
 			runId: string;
 			/**
-			 * @description paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)
+			 * @description paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)
 			 * @enum {string}
 			 */
 			status:
 				| 'pending'
 				| 'checking'
+				| 'reviewing'
 				| 'ready'
 				| 'rejected'
+				| 'revised'
 				| 'question'
 				| 'empty'
 				| 'missing'
@@ -1982,6 +1987,11 @@ export interface components {
 			/** Format: date-time */
 			uploadedAt: string | null;
 			workItemId: string;
+		};
+		ChangeSetQA: {
+			review: components['schemas']['Review'];
+			runId: string;
+			runStatus: string;
 		};
 		ChangedFile: {
 			/** Format: int64 */
@@ -2849,6 +2859,7 @@ export interface components {
 			runId?: string;
 		};
 		Review: {
+			changeSetId: string | null;
 			comments: components['schemas']['Comment'][];
 			/** Format: date-time */
 			createdAt: string;
@@ -2856,7 +2867,7 @@ export interface components {
 			editedAt: string | null;
 			id: string;
 			missingTests: string[];
-			reviewRequestId: string;
+			reviewRequestId: string | null;
 			runId: string | null;
 			splitId: string | null;
 			summary: string;
@@ -2909,6 +2920,7 @@ export interface components {
 		};
 		Run: {
 			backend: string;
+			changeSetId: string | null;
 			continuesRunId: string | null;
 			/** Format: date-time */
 			createdAt: string;
@@ -2945,6 +2957,7 @@ export interface components {
 			backend: string;
 			/** @description The run's result, for Engineer runs that submitted */
 			changeSet: components['schemas']['ChangeSet'];
+			changeSetId: string | null;
 			continuesRunId: string | null;
 			/** Format: date-time */
 			createdAt: string;

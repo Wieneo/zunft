@@ -430,8 +430,17 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 			it.Task = "Summary at commit " + sum.Commit[:min(8, len(sum.Commit))]
 		}
 	}
-	if r.WorkItemID != nil {
-		wi, err := s.runs.WorkItem(ctx, *r.WorkItemID)
+	ticket := r.WorkItemID
+	if r.ChangeSetID != nil {
+		// QA on a change set before the ack (D102): the change set's ticket.
+		cs, err := s.runs.ChangeSet(ctx, *r.ChangeSetID)
+		if err != nil {
+			return it, err
+		}
+		ticket, it.Task = &cs.WorkItemID, "The change before the ack"
+	}
+	if ticket != nil {
+		wi, err := s.runs.WorkItem(ctx, *ticket)
 		if err != nil {
 			return it, err
 		}

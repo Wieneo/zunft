@@ -48,7 +48,7 @@ func setup(t *testing.T) env {
 	}
 	svc := runs.New(pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
-		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true,
+		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true,
 	}, queue{}, slog.Default())
 	svc.WithDependencies(queue{})
 	repo := func(name string) runs.Repo {
@@ -220,5 +220,68 @@ func TestReviewCase(t *testing.T) {
 	}
 	if len(c.Stages) != 2 || c.Stages[0].Name != "review" || c.Stages[1].Name != "post" {
 		t.Errorf("stages = %+v", c.Stages)
+	}
+}
+
+// QA reviews a ticket's change before the ack (D102): the case is in its Review stage until QA's
+// verdict is in.
+func TestTicketInReview(t *testing.T) {
+	e := setup(t)
+	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added Median."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.UploadChangeSet(t.Context(), run, runs.Upload{
+		Branch: runs.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if cs, err = e.runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
+		t.Fatalf("checked = %+v, %v", cs, err)
+	}
+	c := e.only(t)
+	if c.Column != "review" || c.State != "pending" || c.Summary != "QA waits for a model slot" || stage(c, "implement").State != "done" || stage(c, "review").State != "pending" {
+		t.Errorf("in review: column %s, state %s, summary %q, stages %+v", c.Column, c.State, c.Summary, c.Stages)
+	}
+	full, err := e.runs.ChangeSet(t.Context(), cs.ID)
+	if err != nil || full.QA == nil {
+		t.Fatalf("QA = %+v, %v", full.QA, err)
+	}
+	qa, _, err := e.runs.Start(t.Context(), full.QA.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); c.State != "active" || c.Summary != "QA reviews the change" {
+		t.Errorf("QA at work: %s, %q", c.State, c.Summary)
+	}
+	if _, err := e.runs.SubmitReview(t.Context(), qa, runs.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(t.Context(), qa.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.cases.Detail(t.Context(), c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qaEvents []string
+	for _, ev := range d.Timeline {
+		if ev.Role == "qa" {
+			qaEvents = append(qaEvents, ev.Text)
+		}
+	}
+	if got := strings.Join(qaEvents, "; "); !strings.Contains(got, "commented on the change") || !strings.Contains(got, "started work") {
+		t.Errorf("QA in the timeline: %s", got)
 	}
 }

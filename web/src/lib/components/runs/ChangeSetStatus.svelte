@@ -7,6 +7,8 @@
 	const labels: Record<string, string> = {
 		pending: 'Uploading',
 		checking: 'Checking',
+		reviewing: 'QA reviews it',
+		revised: 'Revised after QA',
 		ready: 'Ready for review',
 		rejected: 'Rejected',
 		question: 'Question',
@@ -17,7 +19,7 @@
 	};
 </script>
 
-{#if status === 'pending' || status === 'checking'}
+{#if status === 'pending' || status === 'checking' || status === 'reviewing'}
 	<Badge variant="secondary" class="gap-1 text-primary">
 		<LoaderCircle class="size-3 animate-spin" aria-hidden="true" />{labels[status]}
 	</Badge>

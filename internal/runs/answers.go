@@ -108,7 +108,8 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 }
 
 // continuationText tells a run that continues another where that run left off: the question it
-// asked and the answer (D100), or what people decided on the dependencies it waited for (D99).
+// asked and the answer (D100), what people decided on the dependencies it waited for (D99), or
+// what QA asked to change (D102).
 func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string, error) {
 	cs, err := s.q.ChangeSetForRun(ctx, prev)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -116,6 +117,10 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 	}
 	if err != nil {
 		return "", err
+	}
+	// QA sent the change back: the run revises it (D102).
+	if cs.Status == "revised" {
+		return s.revisionText(ctx, cs)
 	}
 	decided, err := s.q.DecidedDependencyRequestsForRun(ctx, prev)
 	if err != nil {

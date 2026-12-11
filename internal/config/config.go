@@ -77,9 +77,11 @@ type Config struct {
 	// container per run without internet; process: the runner on this machine, only for working
 	// on the runner; none: runs are off), their token budget and time limits. The harness is
 	// Crush (D68).
-	RunBackend         string        `env:"RUN_BACKEND" envDefault:"docker"`
-	RunTokenBudget     int           `env:"RUN_TOKEN_BUDGET" envDefault:"2000000"`
-	RunQATimeout       time.Duration `env:"RUN_QA_TIMEOUT" envDefault:"60m"`
+	RunBackend     string        `env:"RUN_BACKEND" envDefault:"docker"`
+	RunTokenBudget int           `env:"RUN_TOKEN_BUDGET" envDefault:"2000000"`
+	RunQATimeout   time.Duration `env:"RUN_QA_TIMEOUT" envDefault:"60m"`
+	// QA reviews each of Zunft's own checked change sets before it waits for the ack (D102).
+	QABeforeAck        bool          `env:"QA_BEFORE_ACK" envDefault:"true"`
 	RunEngineerTimeout time.Duration `env:"RUN_ENGINEER_TIMEOUT" envDefault:"90m"`
 	// How many runs one worker runs at once.
 	RunWorkers int `env:"RUN_WORKERS" envDefault:"4"`

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -28,6 +30,15 @@ func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
 		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: "engineer", Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
 			g.Kind, g.Title = "fix", fmt.Sprintf("Ack a fix for failing checks on #%d", it.ChecksFix.Number)
+		}
+		// QA's review before the ack (D102), when it didn't approve.
+		if cs := wi.ChangeSet; cs != nil && cs.QA != nil && cs.QA.Review != nil && cs.ID == derefID(it.ChangeSetID) {
+			switch cs.QA.Review.Verdict {
+			case "request_changes":
+				g.Title += ": QA still asks for changes"
+			case "comment":
+				g.Title += ": QA has comments"
+			}
 		}
 		out = append(out, g)
 	}
@@ -101,6 +112,13 @@ func deriveTicket(wi runs.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, s
 	switch cs.Status {
 	case "pending", "checking":
 		return "implement", active, "Zunft checks the change"
+	case "reviewing":
+		if cs.QA != nil && cs.QA.RunStatus == "queued" {
+			return "review", waiting, "QA waits for a model slot"
+		}
+		return "review", active, "QA reviews the change"
+	case "revised":
+		return "implement", active, "The Engineer revises it after QA's review"
 	case "question":
 		return "implement", you, "The Engineer asks you something"
 	case "paused":
@@ -191,7 +209,7 @@ func deriveReview(rr runs.ReviewRequest, ob *outbox.Item, gates []CaseGate) (sta
 type stageDef struct{ name, label, role string }
 
 var (
-	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"ship", "Ship", "github"}}
+	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"review", "Review", "qa"}, {"ship", "Ship", "github"}}
 	reviewStages = []stageDef{{"review", "Review", "qa"}, {"post", "Post", "github"}}
 	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, done: 9}
 )
@@ -288,4 +306,11 @@ func (c *Case) deriveCase() {
 			c.Summary += " by " + c.ClosedBy
 		}
 	}
+}
+
+func derefID(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
 }

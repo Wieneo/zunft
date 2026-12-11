@@ -153,7 +153,7 @@ func run(args []string) error {
 		return err
 	}
 	runSvc := runs.New(pool, runs.Config{
-		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout,
+		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck,
 		EngineerTimeout: cfg.RunEngineerTimeout, MaxChangeSetBytes: cfg.ChangeSetMaxMB << 20,
 		GitAuthorName: cfg.GitAuthorName, GitAuthorEmail: cfg.GitAuthorEmail,
 		AllowLocalRepos: cfg.AllowLocalRepos, Model: cfg.LLMModel, ContextWindow: cfg.RunContextWindow,

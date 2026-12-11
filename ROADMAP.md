@@ -48,7 +48,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 - [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](docs/roles.md#engineer)).
 - [ ] **11. Cases** (D101), in steps:
   - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
-  - [ ] **11b. QA before the ack:** QA reviews Zunft's own change sets before an engineer acks them.
+  - [x] **11b. QA before the ack** (D102): QA reviews each of Zunft's own change sets that passed its checks; when it asks for changes, the Engineer revises the change, at most twice; then it waits for the ack with QA's review next to it.
   - [ ] **11c. Tickets across repositories** (D92), acked all or none.
   - [ ] **11d. The Architect, plan mode:** a design with tickets for a case, approved by an engineer.
   - [ ] **11e. Closing cases by checking the finding again** once everything in them is merged.

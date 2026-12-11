@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,11 +137,21 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 // WorkItemRuns lists a ticket's runs, newest first.
 func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
 	rows, err := s.q.RunsForWorkItem(ctx, &id)
+	if err != nil {
+		return nil, err
+	}
+	// QA's runs on the ticket's change sets before the ack (D102).
+	qa, err := s.q.ReviewRunsForWorkItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, qa...)
+	slices.SortFunc(rows, func(a, b dbq.Run) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	out := make([]Run, len(rows))
 	for i, r := range rows {
 		out[i] = runFrom(r)
 	}
-	return out, err
+	return out, nil
 }
 
 // ReviewRequestRuns lists all of a review request's runs, its split's parts included, newest first.
@@ -279,6 +290,9 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		return out, err
 	default:
 		c := changeSetFrom(cs, false)
+		if err := s.changeSetQA(ctx, &c); err != nil {
+			return out, err
+		}
 		out.ChangeSet = &c
 	}
 	pr, err := s.q.PullRequestForWorkItem(ctx, &wi.ID)
@@ -317,7 +331,7 @@ type ChangeSet struct {
 	ID         uuid.UUID `json:"id"`
 	RunID      uuid.UUID `json:"runId"`
 	WorkItemID uuid.UUID `json:"workItemId"`
-	Status     string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)"`
+	Status     string    `json:"status" enum:"pending,checking,reviewing,ready,rejected,revised,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)"`
 	Summary    string    `json:"summary"`
 	Question   string    `json:"question"`
 	// Answer to the question, and who gave it when (D100); a later run continues from it.
@@ -338,6 +352,9 @@ type ChangeSet struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	UploadedAt *time.Time `json:"uploadedAt"`
 	CheckedAt  *time.Time `json:"checkedAt"`
+	// QA's review before the ack (D102), and how often QA asked for changes before this version.
+	QA       *ChangeSetQA `json:"qa"`
+	QARounds int          `json:"qaRounds"`
 }
 
 type File struct {
@@ -358,7 +375,7 @@ func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
 		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
-		Files: []File{}, Checks: []Check{},
+		Files: []File{}, Checks: []Check{}, QARounds: int(c.QaRounds),
 	}
 	if c.TestExit != nil {
 		n := int(*c.TestExit)
@@ -383,7 +400,7 @@ func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error
 			return out, err
 		}
 	}
-	return out, nil
+	return out, s.changeSetQA(ctx, &out)
 }
 
 func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*ChangeSet, error) {
@@ -455,8 +472,13 @@ func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (Ch
 				status = "paused"
 			}
 		}
+		rounds, err := qaRoundsFor(ctx, q, run)
+		if err != nil {
+			return err
+		}
 		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
 			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: strings.TrimSpace(in.Summary), Question: question,
+			QaRounds: rounds,
 		})
 		if err != nil {
 			return err
@@ -551,7 +573,8 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 	return ToCheck{ChangeSet: c, Repo: repo, Bundle: b}, err
 }
 
-// FinishCheck stores the checks' outcome: ready when all passed, else rejected.
+// FinishCheck stores the checks' outcome: rejected when one failed; else ready, or reviewing while
+// QA reviews it before the ack (D102).
 func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check, files []File, diff string) (ChangeSet, error) {
 	status := "ready"
 	for _, c := range checks {
@@ -559,18 +582,26 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 			status = "rejected"
 		}
 	}
+	if status == "ready" && s.QABeforeAck() {
+		status = "reviewing"
+	}
 	if files == nil {
 		files = []File{}
 	}
 	fb, _ := json.Marshal(files)
 	cb, _ := json.Marshal(checks)
 	var out ChangeSet
-	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Diff: diff, Files: fb, Checks: cb})
 		if err != nil {
 			return notFound(err)
 		}
 		out = changeSetFrom(c, false)
+		if status == "reviewing" {
+			if _, err := s.insertChangeSetQA(ctx, tx, q, c); err != nil {
+				return err
+			}
+		}
 		return core.WriteAudit(ctx, q, core.SystemActor(), "change_set.check", id.String(), map[string]any{"status": status})
 	})
 	if err == nil {
@@ -582,6 +613,9 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 func checkNote(status string, checks []Check) string {
 	if status == "ready" {
 		return "Change set checked: all checks passed."
+	}
+	if status == "reviewing" {
+		return "Change set checked: all checks passed. QA reviews it before the ack."
 	}
 	var failed []string
 	for _, c := range checks {

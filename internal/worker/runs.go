@@ -351,7 +351,12 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 			}
 		}
 	}
-	// A review of a pull request on GitHub is done: posting it waits in the Inbox (step 5b).
+	// QA reviewed a change of Zunft's own before the ack: its push waits for the ack now, or the
+	// Engineer revises it (D102).
+	if run.Role == "qa" && run.ChangeSetID != nil {
+		moveReviewed(bg, w.runs, w.outbox, w.log, *run.ChangeSetID)
+	}
+	// A review of a pull request on GitHub is done: posting it waits in its case (step 5b).
 	if run.Role == "qa" && run.ReviewRequestID != nil && w.outbox != nil {
 		if _, err := w.outbox.ProposeReview(bg, *run.ReviewRequestID); err != nil {
 			w.log.Warn("outbox: propose the review", "reviewRequest", *run.ReviewRequestID, "err", err)

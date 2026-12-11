@@ -93,7 +93,7 @@ func (q *Queries) CancelDependencyFilesOfEndedRuns(ctx context.Context) (int64, 
 
 const continueChangeSet = `-- name: ContinueChangeSet :one
 UPDATE change_sets SET status = 'continued' WHERE run_id = $1 AND status = 'paused'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
 `
 
 // The paused change goes on in a new run, once.
@@ -123,6 +123,7 @@ func (q *Queries) ContinueChangeSet(ctx context.Context, runID uuid.UUID) (Chang
 		&i.Answer,
 		&i.AnsweredBy,
 		&i.AnsweredAt,
+		&i.QaRounds,
 	)
 	return i, err
 }
@@ -1026,7 +1027,9 @@ func (q *Queries) UnsettledDependencyRequestsForRun(ctx context.Context, runID u
 }
 
 const waitingDependencyRequests = `-- name: WaitingDependencyRequests :many
-SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, r.role AS run_role, r.status AS run_status, r.work_item_id AS run_work_item_id, re.name AS repo_name
+SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, r.role AS run_role, r.status AS run_status,
+  coalesce(r.work_item_id, (SELECT cs.work_item_id FROM change_sets cs WHERE cs.id = r.change_set_id)) AS run_work_item_id,
+  re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
 WHERE d.status = 'waiting'
 ORDER BY d.created_at
@@ -1066,6 +1069,7 @@ type WaitingDependencyRequestsRow struct {
 	RepoName       string
 }
 
+// A QA run on a change set before the ack belongs to the change set's ticket (D102).
 func (q *Queries) WaitingDependencyRequests(ctx context.Context) ([]WaitingDependencyRequestsRow, error) {
 	rows, err := q.db.Query(ctx, waitingDependencyRequests)
 	if err != nil {

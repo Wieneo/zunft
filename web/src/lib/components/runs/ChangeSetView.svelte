@@ -7,6 +7,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import DiffView from '#lib/components/runs/DiffView.svelte';
 	import QuestionAnswer from '#lib/components/runs/QuestionAnswer.svelte';
+	import ReviewView from '#lib/components/runs/ReviewView.svelte';
+	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import { timeAgo } from '#lib/format.js';
 	import type { ChangeSet } from '#lib/api/client.js';
 
@@ -73,11 +75,33 @@
 		<p class="text-destructive">The run ended before the runner uploaded the change.</p>
 	{:else if cs.status === 'paused'}
 		<p class="text-muted-foreground">
-			The run asked for dependencies that wait for an engineer's decision in the Inbox. Once every
+			The run asked for dependencies that wait for an engineer's decision in its case. Once every
 			decision is in, a new run continues from this change.
 		</p>
 	{:else if cs.status === 'continued'}
 		<p class="text-muted-foreground">A later run continued from here.</p>
+	{:else if cs.status === 'reviewing'}
+		<p class="text-muted-foreground">
+			QA reviews the change before it waits for an ack. When QA asks for changes, the Engineer
+			revises it first.
+		</p>
+	{:else if cs.status === 'revised'}
+		<p class="text-muted-foreground">
+			QA asked for changes; a later run revised the change from here.
+		</p>
+	{/if}
+
+	{#if cs.qa?.review}
+		<section class="flex flex-col gap-2">
+			<h3 class="flex items-center gap-2 font-medium text-muted-foreground">
+				<AgentBadge role="qa" size="sm" /> QA's review before the ack
+				{#if cs.qaRounds}<span class="font-normal">
+						· version {cs.qaRounds + 1}, after {cs.qaRounds}
+						{cs.qaRounds === 1 ? 'revision' : 'revisions'}
+					</span>{/if}
+			</h3>
+			<div class="rounded-lg border p-4"><ReviewView review={cs.qa.review} /></div>
+		</section>
 	{/if}
 
 	{#if cs.checks.length}

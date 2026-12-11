@@ -41,6 +41,8 @@ type Config struct {
 	TokenBudget     int           // model tokens per run
 	QATimeout       time.Duration // time limit of a QA run
 	EngineerTimeout time.Duration // time limit of an Engineer run
+	// QABeforeAck: QA reviews each checked change set before it waits for the ack (D102).
+	QABeforeAck bool
 	// The largest git bundle an Engineer run may upload.
 	MaxChangeSetBytes int64
 	// Author and committer of the commits runs make, e.g. the GitHub App's bot.
@@ -658,7 +660,7 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	rv, err := s.q.LatestReviewForRequest(ctx, rr.ID)
+	rv, err := s.q.LatestReviewForRequest(ctx, &rr.ID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -697,6 +699,8 @@ type Run struct {
 	// ContinuesRunID: the Engineer run whose paused task this one continues, once people decided
 	// on that run's dependencies (D99).
 	ContinuesRunID *uuid.UUID `json:"continuesRunId"`
+	// ChangeSetID: the change set a QA run reviews before the ack (D102).
+	ChangeSetID *uuid.UUID `json:"changeSetId"`
 }
 
 func runFrom(r dbq.Run) Run {
@@ -705,6 +709,7 @@ func runFrom(r dbq.Run) Run {
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
 		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
+		ChangeSetID: r.ChangeSetID,
 	}
 }
 
@@ -806,6 +811,10 @@ func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head st
 	case run.Role == "compactor":
 		c, err := s.q.CompactionForRun(ctx, &run.ID)
 		return repo, c.CommitSha, c.CommitSha, err
+	case run.ChangeSetID != nil:
+		// QA on a change set of Zunft's own: its commits are put on top of its base (D102).
+		cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
+		return repo, cs.BaseSha, cs.BaseSha, err
 	case run.ReviewRequestID != nil:
 		rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
 		return repo, rr.Base, rr.Head, err
@@ -1067,6 +1076,11 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 		b.Base, b.Head = c.Commit, c.Commit
 		b.Title = "Findings of " + repo.Name + " against related repositories"
 		vars["Commit"], vars["DefaultBranch"] = c.Commit, repo.DefaultBranch
+	case run.ChangeSetID != nil:
+		// QA reviews a change of Zunft's own before the ack (D102).
+		if err := s.qaChangeBriefing(ctx, run, &b, vars); err != nil {
+			return b, err
+		}
 	case run.ReviewRequestID != nil:
 		rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
 		if err != nil {
@@ -1130,6 +1144,9 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 		return b, err
 	}
 	name := run.Role + ".md"
+	if run.ChangeSetID != nil {
+		name = "qa-change.md"
+	}
 	if run.PartID != nil {
 		if name, err = s.partBriefing(ctx, run, vars); err != nil {
 			return b, err

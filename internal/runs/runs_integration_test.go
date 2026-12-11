@@ -100,6 +100,12 @@ type env struct {
 
 func setup(t *testing.T, budget int) *env {
 	t.Helper()
+	return setupWith(t, budget, func(*runs.Config) {})
+}
+
+// setupWith is setup with the configuration changed first.
+func setupWith(t *testing.T, budget int, change func(*runs.Config)) *env {
+	t.Helper()
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	u, err := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
@@ -107,11 +113,13 @@ func setup(t *testing.T, budget int) *env {
 		t.Fatal(err)
 	}
 	q := &queue{}
-	svc := runs.New(pool, runs.Config{
+	cfg := runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: budget, QATimeout: 15 * time.Minute,
 		EngineerTimeout: 30 * time.Minute, MaxChangeSetBytes: 1 << 20, GitAuthorName: "Zunft", GitAuthorEmail: "zunft@localhost",
 		AllowLocalRepos: true, Model: "qwen", ContextWindow: 32000,
-	}, q, slog.Default())
+	}
+	change(&cfg)
+	svc := runs.New(pool, cfg, q, slog.Default())
 	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: gitRepo(t)})
 	if err != nil {
 		t.Fatal(err)

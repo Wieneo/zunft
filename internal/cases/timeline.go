@@ -30,6 +30,12 @@ type CaseDetail struct {
 	Timeline []CaseEvent `json:"timeline"`
 }
 
+var qaVerdicts = map[string]string{
+	"approve":         "approved the change for the ack",
+	"comment":         "commented on the change",
+	"request_changes": "asked the Engineer for changes",
+}
+
 var roleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor", "architect": "Architect"}
 
 // Detail returns a case with what happened in it.
@@ -56,6 +62,13 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 		}
 		for _, r := range rs {
 			runEvents(add, r, t.Repo.Name)
+			// QA's verdict on the change before the ack (D102).
+			if r.ChangeSetID != nil {
+				if rv, err := s.runs.ReviewForRun(ctx, r.ID); err == nil && rv != nil {
+					id := r.ID
+					add(CaseEvent{At: rv.CreatedAt, Role: "qa", Who: "QA", Text: qaVerdicts[rv.Verdict], Detail: clip(rv.Summary, 200), RunID: &id})
+				}
+			}
 		}
 		if cs := t.ChangeSet; cs != nil {
 			if cs.Question != "" {

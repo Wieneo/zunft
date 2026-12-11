@@ -41,6 +41,7 @@ data:
       "ZUNFT_COMPACTOR_TIMEOUT" ($limits.compactor | toString)
       "ZUNFT_RUN_QA_TIMEOUT" ($limits.qa | toString)
       "ZUNFT_RUN_ENGINEER_TIMEOUT" ($limits.engineer | toString)
+      "ZUNFT_QA_BEFORE_ACK" (.Values.runs.qaBeforeAck | toString)
       "ZUNFT_RUN_TOKEN_BUDGET" ($budgets.run | int64 | toString)
       "ZUNFT_SUMMARY_TOKEN_BUDGET" ($budgets.indexer | int64 | toString)
       "ZUNFT_AUDIT_TOKEN_BUDGET" ($budgets.auditor | int64 | toString)

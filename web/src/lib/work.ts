@@ -31,6 +31,8 @@ export function taskState(w: WorkItem): TaskState {
 	if (!run) return { group: 'queued', label: 'Not started', tone: 'quiet' };
 	if (run.status === 'queued') return { group: 'queued', label: 'Waits for a slot', tone: 'quiet' };
 	if (runActive(run.status)) return { group: 'progress', label: 'Engineer at work', tone: 'live' };
+	if (cs?.status === 'reviewing')
+		return { group: 'progress', label: 'QA reviews the change', tone: 'live' };
 	if (changeSetBusy(cs?.status))
 		return { group: 'progress', label: 'Checking the change', tone: 'live' };
 	if (cs?.status === 'question')

@@ -90,6 +90,9 @@ runs:
       - { port: 53, protocol: TCP }
   # How many runs the worker runs at once.
   workers: 4
+  # QA reviews each change of Zunft's own before it waits for an engineer's ack; when QA asks for
+  # changes, the Engineer revises it, at most twice (D102).
+  qaBeforeAck: true
   # Each kind of run's time limit, as working time from its start: time its model calls wait for
   # a slot is added, up to three times the limit (D84). Go durations, e.g. 90m or 2h.
   timeLimits:

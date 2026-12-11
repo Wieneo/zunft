@@ -351,7 +351,7 @@ func (s *Service) CancelSplit(ctx context.Context, by core.User, id uuid.UUID) e
 // synthesis' as the review request's review.
 func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
 	out := Review{
-		RunID: &run.ID, ReviewRequestID: *run.ReviewRequestID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary),
+		RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary),
 		Comments: in.Comments, MissingTests: in.MissingTests, Uncovered: []string{}, CreatedAt: time.Now(),
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -387,7 +387,7 @@ func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput)
 		comments, _ := json.Marshal(in.Comments)
 		missing, _ := json.Marshal(in.MissingTests)
 		rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
-			RunID: &run.ID, ReviewRequestID: *run.ReviewRequestID, Verdict: in.Verdict, Summary: out.Summary,
+			RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, Verdict: in.Verdict, Summary: out.Summary,
 			Comments: comments, MissingTests: missing, SplitID: &t.SplitID, Uncovered: out.Uncovered,
 		})
 		if err != nil {
@@ -451,7 +451,7 @@ func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.ReviewSp
 		text = text[:20000] + "…"
 	}
 	rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
-		ReviewRequestID: rr.ID, Verdict: verdict, Summary: text, Comments: rawComments, MissingTests: rawMissing,
+		ReviewRequestID: &rr.ID, Verdict: verdict, Summary: text, Comments: rawComments, MissingTests: rawMissing,
 		SplitID: &c.ID, Uncovered: uncovered(tasks),
 	})
 	if err != nil {

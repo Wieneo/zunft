@@ -37,10 +37,10 @@ SELECT * FROM review_requests ORDER BY created_at DESC LIMIT @max_rows;
 
 -- name: InsertRun :one
 -- The deadline is set again when the run starts; until then it bounds nothing.
-INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, token_budget, backend, harness, created_by,
-  time_limit_seconds, deadline)
-VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @review_part_id, @token_budget, @backend, @harness, @created_by,
-  @time_limit_seconds, now() + make_interval(secs => @time_limit_seconds::integer))
+INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, change_set_id, token_budget, backend, harness,
+  created_by, time_limit_seconds, deadline)
+VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @review_part_id, sqlc.narg(change_set_id), @token_budget, @backend, @harness,
+  @created_by, @time_limit_seconds, now() + make_interval(secs => @time_limit_seconds::integer))
 RETURNING *;
 
 -- name: GetRun :one
@@ -95,8 +95,8 @@ INSERT INTO run_events (run_id, kind, data) VALUES (@run_id, @kind, @data);
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
 -- name: InsertReview :one
-INSERT INTO reviews (run_id, review_request_id, verdict, summary, comments, missing_tests, split_id, uncovered)
-VALUES (@run_id, @review_request_id, @verdict, @summary, @comments, @missing_tests, @split_id, @uncovered)
+INSERT INTO reviews (run_id, review_request_id, change_set_id, verdict, summary, comments, missing_tests, split_id, uncovered)
+VALUES (@run_id, sqlc.narg(review_request_id), sqlc.narg(change_set_id), @verdict, @summary, @comments, @missing_tests, @split_id, @uncovered)
 RETURNING *;
 
 -- name: ReviewForRun :one
@@ -132,8 +132,8 @@ SELECT * FROM runs WHERE review_request_id = @review_request_id ORDER BY created
 SELECT * FROM runs WHERE work_item_id = @work_item_id ORDER BY created_at DESC;
 
 -- name: InsertChangeSet :one
-INSERT INTO change_sets (run_id, work_item_id, status, summary, question)
-VALUES (@run_id, @work_item_id, @status, @summary, @question)
+INSERT INTO change_sets (run_id, work_item_id, status, summary, question, qa_rounds)
+VALUES (@run_id, @work_item_id, @status, @summary, @question, @qa_rounds)
 RETURNING *;
 
 -- name: GetChangeSet :one
@@ -271,3 +271,28 @@ SELECT * FROM reviews WHERE id = @id;
 UPDATE reviews SET verdict = @verdict, summary = @summary, comments = @comments, missing_tests = @missing_tests,
 	edited_by = @edited_by, edited_at = now()
 WHERE id = @id RETURNING *;
+
+-- QA before the ack (D102)
+
+-- name: RunsForChangeSet :many
+-- QA's runs on a change set, newest first.
+SELECT * FROM runs WHERE change_set_id = @change_set_id ORDER BY created_at DESC;
+
+-- name: ReviewRunsForWorkItem :many
+-- QA's runs on the ticket's change sets, newest first.
+SELECT r.* FROM runs r JOIN change_sets cs ON cs.id = r.change_set_id
+WHERE cs.work_item_id = @work_item_id ORDER BY r.created_at DESC;
+
+-- name: ReviewForChangeSet :one
+SELECT * FROM reviews WHERE change_set_id = @change_set_id ORDER BY created_at DESC LIMIT 1;
+
+-- name: MoveChangeSet :one
+-- A change set QA reviewed goes on: ready for the ack, or revised by a new Engineer run.
+UPDATE change_sets SET status = @status WHERE id = @id AND status = 'reviewing'
+RETURNING *;
+
+-- name: ChangeSetsReviewed :many
+-- Change sets in review whose QA runs all ended: the worker moves them on.
+SELECT cs.id FROM change_sets cs
+WHERE cs.status = 'reviewing'
+  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.change_set_id = cs.id AND r.status IN ('queued', 'running'));

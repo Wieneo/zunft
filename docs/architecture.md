@@ -68,6 +68,7 @@ Two things wait outside cases: **consult questions** from agents on engineers' l
 - Each item shows exactly what will happen: the diff, the comment text, the ticket fields. It can be edited before the ack.
 - One ack covers one bundle, e.g. a whole review or a whole change set (D31).
 - Rejecting an item asks for a short reason, which feeds back into agent tuning.
+- Before a change set of Zunft's own waits for the ack, QA reviews it; when QA asks for changes, the Engineer revises it first, at most twice (D102).
 - Built so far: cases for tasks, findings (also automatic fixes) and reviews; change sets (pushed as a `zunft/` branch, with a draft pull request where the GitHub App is installed), fixes for failing checks, QA's reviews of pull requests, the Engineer's questions, dependency requests, consults, memory entries, new findings and the Compactor's proposals. Jira tickets, design proposals and work plans come with their agents.
 
 ## Task lifecycle: a new feature
@@ -77,7 +78,7 @@ Two things wait outside cases: **consult questions** from agents on engineers' l
 3. **Architect (plan mode)** drafts a design proposal internally. If it would help, it writes generic questions. An engineer answers one directly, or approves sending it to an external model and pastes the answer back. The Architect then revises the design internally.
 4. An engineer reviews the design in the UI. After acks, the outbox opens a PR to the docs repo and creates the drafted tickets in Jira.
 5. A ticket labelled `zunft:ready` starts an **Engineer** run in a sandbox, which produces a **change set** in Zunft.
-6. An engineer reviews the change set (in the UI, or by downloading it and fetching it into their own clone) and acks it. The outbox then pushes a branch and opens a draft PR.
+6. **QA** reviews the change set before anyone else does; when it asks for changes, the Engineer revises it, at most twice (D102). An engineer then reviews the change set (in the UI, or by downloading it and fetching it into their own clone), with QA's review next to it, and acks it. The outbox then pushes a branch and opens a draft PR.
 7. **QA** and **Architect (review mode)** draft reviews. The **work organizer** splits a large PR (by module, for example) and merges the results into one review. After an ack, the outbox posts it.
 8. A human reviews and merges.
 9. Once the rollout shows up in Kubernetes, **SRE** watches the affected services. If something regresses, it writes a finding.

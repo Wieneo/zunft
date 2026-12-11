@@ -1181,6 +1181,13 @@
           "id": {
             "type": "string"
           },
+          "qa": {
+            "$ref": "#/components/schemas/ChangeSetQA"
+          },
+          "qaRounds": {
+            "format": "int64",
+            "type": "integer"
+          },
           "question": {
             "type": "string"
           },
@@ -1188,12 +1195,14 @@
             "type": "string"
           },
           "status": {
-            "description": "paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100)",
+            "description": "paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)",
             "enum": [
               "pending",
               "checking",
+              "reviewing",
               "ready",
               "rejected",
+              "revised",
               "question",
               "empty",
               "missing",
@@ -1251,7 +1260,29 @@
           "checks",
           "createdAt",
           "uploadedAt",
-          "checkedAt"
+          "checkedAt",
+          "qa",
+          "qaRounds"
+        ],
+        "type": "object"
+      },
+      "ChangeSetQA": {
+        "additionalProperties": false,
+        "properties": {
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "runStatus": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId",
+          "runStatus",
+          "review"
         ],
         "type": "object"
       },
@@ -4124,6 +4155,12 @@
       "Review": {
         "additionalProperties": false,
         "properties": {
+          "changeSetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/Comment"
@@ -4151,7 +4188,10 @@
             "type": "array"
           },
           "reviewRequestId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "runId": {
             "type": [
@@ -4187,6 +4227,7 @@
           "id",
           "runId",
           "reviewRequestId",
+          "changeSetId",
           "splitId",
           "uncovered",
           "verdict",
@@ -4365,6 +4406,12 @@
           "backend": {
             "type": "string"
           },
+          "changeSetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "continuesRunId": {
             "type": [
               "string",
@@ -4484,7 +4531,8 @@
           "deadline",
           "timeLimitSeconds",
           "error",
-          "continuesRunId"
+          "continuesRunId",
+          "changeSetId"
         ],
         "type": "object"
       },
@@ -4497,6 +4545,12 @@
           "changeSet": {
             "$ref": "#/components/schemas/ChangeSet",
             "description": "The run's result, for Engineer runs that submitted"
+          },
+          "changeSetId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "continuesRunId": {
             "type": [
@@ -4644,7 +4698,8 @@
           "deadline",
           "timeLimitSeconds",
           "error",
-          "continuesRunId"
+          "continuesRunId",
+          "changeSetId"
         ],
         "type": "object"
       },

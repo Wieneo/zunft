@@ -34,7 +34,7 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 	if err != nil || pr.State != "open" {
 		return nil, err
 	}
-	rv, err := s.q.LatestReviewForRequest(ctx, reviewRequestID)
+	rv, err := s.q.LatestReviewForRequest(ctx, &reviewRequestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
