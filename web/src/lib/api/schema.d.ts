@@ -75,23 +75,6 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	'/api/cases/{id}/cancel': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/** Stop a review in parts and its runs */
-		post: operations['cancel-case'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
 	'/api/catalog/repos': {
 		parameters: {
 			query?: never;
@@ -1178,6 +1161,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/review-splits/{id}/cancel': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Stop a review in parts and its runs */
+		post: operations['cancel-review-split'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/runs': {
 		parameters: {
 			query?: never;
@@ -1675,53 +1675,6 @@ export interface components {
 			settings: components['schemas']['Settings'];
 			/** Format: date-time */
 			since: string;
-		};
-		Case: {
-			/** Format: date-time */
-			createdAt: string;
-			error: string;
-			/** Format: date-time */
-			finishedAt: string | null;
-			id: string;
-			/**
-			 * Format: int64
-			 * @description How many parts run at once
-			 */
-			parallel: number;
-			plan: components['schemas']['Plan'];
-			/** @enum {string} */
-			status: 'running' | 'done' | 'failed' | 'cancelled';
-			summary: string;
-			tasks: components['schemas']['CaseTask'][];
-			/** Format: int64 */
-			tokenBudget: number;
-			/**
-			 * Format: int64
-			 * @description By all of the case's runs, retries included
-			 */
-			tokensUsed: number;
-		};
-		CaseTask: {
-			/** Format: int64 */
-			attempts: number;
-			error: string;
-			files: string[];
-			id: string;
-			/** @enum {string} */
-			kind: 'part' | 'synthesis';
-			result: components['schemas']['ReviewInput'];
-			runId: string | null;
-			runStatus: string;
-			/** Format: int64 */
-			runTokens: number;
-			/** @enum {string} */
-			status: 'pending' | 'running' | 'done' | 'failed';
-			title: string;
-			/**
-			 * Format: int64
-			 * @description Estimated tokens of the part's diff
-			 */
-			tokens: number;
 		};
 		CatalogRepo: {
 			/** Format: date-time */
@@ -2420,6 +2373,28 @@ export interface components {
 			from: string;
 			uses: string;
 		};
+		Part: {
+			/** Format: int64 */
+			attempts: number;
+			error: string;
+			files: string[];
+			id: string;
+			/** @enum {string} */
+			kind: 'part' | 'synthesis';
+			result: components['schemas']['ReviewInput'];
+			runId: string | null;
+			runStatus: string;
+			/** Format: int64 */
+			runTokens: number;
+			/** @enum {string} */
+			status: 'pending' | 'running' | 'done' | 'failed';
+			title: string;
+			/**
+			 * Format: int64
+			 * @description Estimated tokens of the part's diff
+			 */
+			tokens: number;
+		};
 		PendingJudgement: {
 			finding: components['schemas']['Finding'];
 			judgement: components['schemas']['Judgement'];
@@ -2659,7 +2634,6 @@ export interface components {
 			runId?: string;
 		};
 		Review: {
-			caseId: string | null;
 			comments: components['schemas']['Comment'][];
 			/** Format: date-time */
 			createdAt: string;
@@ -2669,6 +2643,7 @@ export interface components {
 			missingTests: string[];
 			reviewRequestId: string;
 			runId: string | null;
+			splitId: string | null;
 			summary: string;
 			uncovered: string[];
 			/** @enum {string} */
@@ -2693,7 +2668,6 @@ export interface components {
 		ReviewRequest: {
 			/** @description Branch, tag or commit the change starts from */
 			base: string;
-			case: components['schemas']['Case'];
 			/** Format: date-time */
 			createdAt: string;
 			description: string;
@@ -2704,6 +2678,7 @@ export interface components {
 			pullRequest: components['schemas']['PullRequest'];
 			repo: components['schemas']['Repo'];
 			review: components['schemas']['Review'];
+			split: components['schemas']['Split'];
 			title: string;
 		};
 		ReviewRequestBodyBody: {
@@ -2718,7 +2693,6 @@ export interface components {
 		};
 		Run: {
 			backend: string;
-			caseTaskId: string | null;
 			continuesRunId: string | null;
 			/** Format: date-time */
 			createdAt: string;
@@ -2729,6 +2703,7 @@ export interface components {
 			finishedAt: string | null;
 			harness: string;
 			id: string;
+			partId: string | null;
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */
@@ -2752,7 +2727,6 @@ export interface components {
 		};
 		RunItem: {
 			backend: string;
-			caseTaskId: string | null;
 			/** @description The run's result, for Engineer runs that submitted */
 			changeSet: components['schemas']['ChangeSet'];
 			continuesRunId: string | null;
@@ -2765,6 +2739,7 @@ export interface components {
 			finishedAt: string | null;
 			harness: string;
 			id: string;
+			partId: string | null;
 			/** @description The other repositories the run may read (D90, D91) */
 			reads?: components['schemas']['ReadRepo'][];
 			repo: string;
@@ -2875,6 +2850,31 @@ export interface components {
 			tokenHint: string;
 			/** @description The server, e.g. https://github.com or https://gitlab.example.com */
 			url: string;
+		};
+		Split: {
+			/** Format: date-time */
+			createdAt: string;
+			error: string;
+			/** Format: date-time */
+			finishedAt: string | null;
+			id: string;
+			/**
+			 * Format: int64
+			 * @description How many parts run at once
+			 */
+			parallel: number;
+			plan: components['schemas']['Plan'];
+			/** @enum {string} */
+			status: 'running' | 'done' | 'failed' | 'cancelled';
+			summary: string;
+			tasks: components['schemas']['Part'][];
+			/** Format: int64 */
+			tokenBudget: number;
+			/**
+			 * Format: int64
+			 * @description By all of the case's runs, retries included
+			 */
+			tokensUsed: number;
 		};
 		Stats: {
 			/** Format: int64 */
@@ -3221,35 +3221,6 @@ export interface operations {
 				content: {
 					'application/json': components['schemas']['Capacity'];
 				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'cancel-case': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description No Content */
-			204: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content?: never;
 			};
 			/** @description Error */
 			default: {
@@ -5468,6 +5439,35 @@ export interface operations {
 				content: {
 					'application/json': components['schemas']['ReviewRequest'];
 				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'cancel-review-split': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Error */
 			default: {

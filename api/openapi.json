@@ -370,153 +370,6 @@
         ],
         "type": "object"
       },
-      "Case": {
-        "additionalProperties": false,
-        "properties": {
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "error": {
-            "type": "string"
-          },
-          "finishedAt": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "parallel": {
-            "description": "How many parts run at once",
-            "format": "int64",
-            "type": "integer"
-          },
-          "plan": {
-            "$ref": "#/components/schemas/Plan"
-          },
-          "status": {
-            "enum": [
-              "running",
-              "done",
-              "failed",
-              "cancelled"
-            ],
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "tasks": {
-            "items": {
-              "$ref": "#/components/schemas/CaseTask"
-            },
-            "type": "array"
-          },
-          "tokenBudget": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "tokensUsed": {
-            "description": "By all of the case's runs, retries included",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "plan",
-          "summary",
-          "error",
-          "tasks",
-          "tokensUsed",
-          "tokenBudget",
-          "parallel",
-          "createdAt",
-          "finishedAt"
-        ],
-        "type": "object"
-      },
-      "CaseTask": {
-        "additionalProperties": false,
-        "properties": {
-          "attempts": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "error": {
-            "type": "string"
-          },
-          "files": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "part",
-              "synthesis"
-            ],
-            "type": "string"
-          },
-          "result": {
-            "$ref": "#/components/schemas/ReviewInput"
-          },
-          "runId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "runStatus": {
-            "type": "string"
-          },
-          "runTokens": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "running",
-              "done",
-              "failed"
-            ],
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "tokens": {
-            "description": "Estimated tokens of the part's diff",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "title",
-          "files",
-          "tokens",
-          "status",
-          "attempts",
-          "runId",
-          "runStatus",
-          "runTokens",
-          "result",
-          "error"
-        ],
-        "type": "object"
-      },
       "CatalogRepo": {
         "additionalProperties": false,
         "properties": {
@@ -2765,6 +2618,82 @@
         ],
         "type": "object"
       },
+      "Part": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "part",
+              "synthesis"
+            ],
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ReviewInput"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runStatus": {
+            "type": "string"
+          },
+          "runTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tokens": {
+            "description": "Estimated tokens of the part's diff",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "files",
+          "tokens",
+          "status",
+          "attempts",
+          "runId",
+          "runStatus",
+          "runTokens",
+          "result",
+          "error"
+        ],
+        "type": "object"
+      },
       "PendingJudgement": {
         "additionalProperties": false,
         "properties": {
@@ -3591,12 +3520,6 @@
       "Review": {
         "additionalProperties": false,
         "properties": {
-          "caseId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/Comment"
@@ -3632,6 +3555,12 @@
               "null"
             ]
           },
+          "splitId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "summary": {
             "type": "string"
           },
@@ -3654,7 +3583,7 @@
           "id",
           "runId",
           "reviewRequestId",
-          "caseId",
+          "splitId",
           "uncovered",
           "verdict",
           "summary",
@@ -3740,9 +3669,6 @@
             "description": "Branch, tag or commit the change starts from",
             "type": "string"
           },
-          "case": {
-            "$ref": "#/components/schemas/Case"
-          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3769,6 +3695,9 @@
           "review": {
             "$ref": "#/components/schemas/Review"
           },
+          "split": {
+            "$ref": "#/components/schemas/Split"
+          },
           "title": {
             "type": "string"
           }
@@ -3782,7 +3711,7 @@
           "head",
           "createdAt",
           "latestRun",
-          "case",
+          "split",
           "review",
           "pullRequest"
         ],
@@ -3828,12 +3757,6 @@
           "backend": {
             "type": "string"
           },
-          "caseTaskId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "continuesRunId": {
             "type": [
               "string",
@@ -3863,6 +3786,12 @@
           },
           "id": {
             "type": "string"
+          },
+          "partId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "repoId": {
             "type": "string"
@@ -3935,7 +3864,7 @@
           "repoId",
           "reviewRequestId",
           "workItemId",
-          "caseTaskId",
+          "partId",
           "tokenBudget",
           "tokensUsed",
           "backend",
@@ -3956,12 +3885,6 @@
         "properties": {
           "backend": {
             "type": "string"
-          },
-          "caseTaskId": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "changeSet": {
             "$ref": "#/components/schemas/ChangeSet",
@@ -3996,6 +3919,12 @@
           },
           "id": {
             "type": "string"
+          },
+          "partId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reads": {
             "description": "The other repositories the run may read (D90, D91)",
@@ -4095,7 +4024,7 @@
           "repoId",
           "reviewRequestId",
           "workItemId",
-          "caseTaskId",
+          "partId",
           "tokenBudget",
           "tokensUsed",
           "backend",
@@ -4368,6 +4297,77 @@
           "syncedAt",
           "syncError",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "Split": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "parallel": {
+            "description": "How many parts run at once",
+            "format": "int64",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array"
+          },
+          "tokenBudget": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokensUsed": {
+            "description": "By all of the case's runs, retries included",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "plan",
+          "summary",
+          "error",
+          "tasks",
+          "tokensUsed",
+          "tokenBudget",
+          "parallel",
+          "createdAt",
+          "finishedAt"
         ],
         "type": "object"
       },
@@ -5280,46 +5280,6 @@
         "summary": "How much of the model Zunft uses",
         "tags": [
           "Capacity"
-        ]
-      }
-    },
-    "/api/cases/{id}/cancel": {
-      "post": {
-        "operationId": "cancel-case",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Stop a review in parts and its runs",
-        "tags": [
-          "Review requests"
         ]
       }
     },
@@ -8725,6 +8685,46 @@
           }
         ],
         "summary": "Review the change again",
+        "tags": [
+          "Review requests"
+        ]
+      }
+    },
+    "/api/review-splits/{id}/cancel": {
+      "post": {
+        "operationId": "cancel-review-split",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Stop a review in parts and its runs",
         "tags": [
           "Review requests"
         ]

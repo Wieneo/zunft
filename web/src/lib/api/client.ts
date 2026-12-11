@@ -39,13 +39,13 @@ export type Review = Schemas['Review'];
 export type ReviewComment = Schemas['Comment'];
 export type Run = Schemas['Run'];
 export type RunEvent = Schemas['Event'];
-export type CaseTask = Schemas['CaseTask'];
-export type ReviewCase = Schemas['Case'];
+export type ReviewPart = Schemas['Part'];
+export type ReviewSplit = Schemas['Split'];
 // The API leaves these null until there's something to show.
-export type ReviewRequest = Omit<Schemas['ReviewRequest'], 'latestRun' | 'review' | 'case'> & {
+export type ReviewRequest = Omit<Schemas['ReviewRequest'], 'latestRun' | 'review' | 'split'> & {
 	latestRun: Run | null;
 	review: Review | null;
-	case: ReviewCase | null;
+	split: ReviewSplit | null;
 };
 export type ChangeSet = Schemas['ChangeSet'];
 export type DependencyRequest = Schemas['DependencyRequest'];

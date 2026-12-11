@@ -8,7 +8,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import RunStatus from '#lib/components/runs/RunStatus.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
-	import CaseFile from '#lib/components/runs/CaseFile.svelte';
+	import ReviewSplit from '#lib/components/runs/ReviewSplit.svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import { api, unwrap } from '#lib/api/client.js';
@@ -70,7 +70,7 @@
 					<RunStatus status={reviewStatus(r)} />
 				</Card.Header>
 				<Card.Content class="flex flex-col gap-4">
-					{#if r.review?.uncovered.length && (mode !== 'case' || r.review.caseId === r.case?.id)}
+					{#if r.review?.uncovered.length && (mode !== 'split' || r.review.splitId === r.split?.id)}
 						<div class="rounded-md border border-warning/50 bg-warning/5 px-3 py-2 text-sm">
 							<p class="font-medium">
 								{r.review.uncovered.length}
@@ -88,16 +88,16 @@
 							Planning the review: the worker counts the change to decide between one QA run and a review
 							in parts.
 						</p>
-					{:else if r.review && (mode !== 'case' || r.review.caseId === r.case?.id)}
+					{:else if r.review && (mode !== 'split' || r.review.splitId === r.split?.id)}
 						<ReviewView review={r.review} />
-					{:else if mode === 'case' && r.case?.status === 'running'}
+					{:else if mode === 'split' && r.split?.status === 'running'}
 						<p class="text-muted-foreground">
 							The change is too large for one QA run, so it is reviewed in parts. The review appears
 							here once the final run has merged them.
 						</p>
-					{:else if mode === 'case'}
+					{:else if mode === 'split'}
 						<p class="text-muted-foreground">
-							No review{r.case?.error ? `: ${r.case.error}` : '.'}
+							No review{r.split?.error ? `: ${r.split.error}` : '.'}
 						</p>
 					{:else if run && runActive(run.status)}
 						<p class="text-muted-foreground">
@@ -111,8 +111,8 @@
 				</Card.Content>
 			</Card.Root>
 
-			{#if mode === 'case' && r.case}
-				<CaseFile item={r.case} requestId={r.id} onAgain={again} {busy} />
+			{#if mode === 'split' && r.split}
+				<ReviewSplit item={r.split} requestId={r.id} onAgain={again} {busy} />
 			{/if}
 		</div>
 

@@ -7,7 +7,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Verdict from '#lib/components/runs/Verdict.svelte';
-	import { api, unwrap, type ReviewCase, type CaseTask } from '#lib/api/client.js';
+	import { api, unwrap, type ReviewSplit, type ReviewPart } from '#lib/api/client.js';
 	import { formatDuration } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
@@ -18,7 +18,7 @@
 		requestId,
 		onAgain,
 		busy = false
-	}: { item: ReviewCase; requestId: string; onAgain: () => void; busy?: boolean } = $props();
+	}: { item: ReviewSplit; requestId: string; onAgain: () => void; busy?: boolean } = $props();
 	const qc = useQueryClient();
 	const parts = $derived(item.tasks.filter((t) => t.kind === 'part'));
 	let cancelling = $state(false);
@@ -28,7 +28,9 @@
 	async function cancel() {
 		cancelling = true;
 		try {
-			await unwrap(api.POST('/api/cases/{id}/cancel', { params: { path: { id: item.id } } }));
+			await unwrap(
+				api.POST('/api/review-splits/{id}/cancel', { params: { path: { id: item.id } } })
+			);
 			void qc.invalidateQueries({ queryKey: ['review-request', requestId] });
 			toast.success('Review in parts cancelled.');
 		} catch (err) {
@@ -38,7 +40,7 @@
 		}
 	}
 
-	function taskState(t: CaseTask): { label: string; class: string; spin?: boolean } {
+	function taskState(t: ReviewPart): { label: string; class: string; spin?: boolean } {
 		switch (t.status) {
 			case 'pending':
 				return { label: 'Waiting', class: 'text-muted-foreground' };

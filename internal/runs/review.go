@@ -23,8 +23,8 @@ type Review struct {
 	// RunID is empty for a review merged from parts by plain code, when the synthesis run failed.
 	RunID           *uuid.UUID `json:"runId"`
 	ReviewRequestID uuid.UUID  `json:"reviewRequestId"`
-	// CaseID is set for a review merged from parts (work-organizer.md).
-	CaseID *uuid.UUID `json:"caseId"`
+	// SplitID is set for a review merged from parts (work-organizer.md).
+	SplitID *uuid.UUID `json:"splitId"`
 	// Uncovered are the files no part reviewed: their runs failed twice.
 	Uncovered    []string  `json:"uncovered"`
 	Verdict      string    `json:"verdict" enum:"approve,comment,request_changes"`
@@ -137,8 +137,8 @@ func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Re
 	if in.MissingTests == nil {
 		in.MissingTests = []string{}
 	}
-	if run.CaseTaskID != nil {
-		return s.submitCaseReview(ctx, run, in)
+	if run.PartID != nil {
+		return s.submitPartReview(ctx, run, in)
 	}
 	comments, _ := json.Marshal(in.Comments)
 	missing, _ := json.Marshal(in.MissingTests)
@@ -170,7 +170,7 @@ func ReviewFrom(r dbq.Review) Review { return reviewFrom(r) }
 
 func reviewFrom(r dbq.Review) Review {
 	out := Review{
-		ID: r.ID, RunID: r.RunID, ReviewRequestID: r.ReviewRequestID, CaseID: r.CaseID, Uncovered: r.Uncovered,
+		ID: r.ID, RunID: r.RunID, ReviewRequestID: r.ReviewRequestID, SplitID: r.SplitID, Uncovered: r.Uncovered,
 		Verdict: r.Verdict, Summary: r.Summary, CreatedAt: r.CreatedAt, EditedAt: r.EditedAt,
 		Comments: []Comment{}, MissingTests: []string{},
 	}

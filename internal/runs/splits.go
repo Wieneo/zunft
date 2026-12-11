@@ -17,16 +17,16 @@ import (
 	"zunft/internal/organizer"
 )
 
-// Case is the work organizer's case file of a review split into parts (work-organizer.md): the
+// Split is the work organizer's case file of a review split into parts (work-organizer.md): the
 // plan, each part's QA run and result, the synthesis that merges them, and the cost so far.
-type Case struct {
+type Split struct {
 	ID     uuid.UUID      `json:"id"`
 	Status string         `json:"status" enum:"running,done,failed,cancelled"`
 	Plan   organizer.Plan `json:"plan"`
 	// Summary is the running summary: what the finished parts found, in a few lines each.
 	Summary     string     `json:"summary"`
 	Error       string     `json:"error"`
-	Tasks       []CaseTask `json:"tasks"`
+	Tasks       []Part     `json:"tasks"`
 	TokensUsed  int        `json:"tokensUsed" doc:"By all of the case's runs, retries included"`
 	TokenBudget int        `json:"tokenBudget"`
 	Parallel    int        `json:"parallel" doc:"How many parts run at once"`
@@ -34,7 +34,7 @@ type Case struct {
 	FinishedAt  *time.Time `json:"finishedAt"`
 }
 
-type CaseTask struct {
+type Part struct {
 	ID       uuid.UUID `json:"id"`
 	Kind     string    `json:"kind" enum:"part,synthesis"`
 	Title    string    `json:"title"`
@@ -68,7 +68,7 @@ func (s *Service) Limits() organizer.Limits {
 // case. since is when the review was asked for: if one started since, the call does nothing.
 func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.UUID, since time.Time, plan *organizer.Plan) error {
 	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		if started, err := q.CaseStartedSince(ctx, dbq.CaseStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
+		if started, err := q.SplitStartedSince(ctx, dbq.SplitStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
 			return err
 		}
 		rr, err := q.GetReviewRequest(ctx, reviewRequestID)
@@ -89,19 +89,19 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 			return err
 		}
 		raw, _ := json.Marshal(plan)
-		c, err := q.InsertCase(ctx, dbq.InsertCaseParams{ReviewRequestID: &rr.ID, Status: "running", Plan: raw, CreatedBy: by})
+		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &rr.ID, Status: "running", Plan: raw, CreatedBy: by})
 		if err != nil {
 			return err
 		}
 		for i, p := range plan.Parts {
-			if _, err := q.InsertCaseTask(ctx, dbq.InsertCaseTaskParams{
-				CaseID: c.ID, Idx: int32(i), Kind: "part", Title: p.Title, Files: p.Files, Tokens: int32(p.Tokens),
+			if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
+				SplitID: c.ID, Idx: int32(i), Kind: "part", Title: p.Title, Files: p.Files, Tokens: int32(p.Tokens),
 			}); err != nil {
 				return err
 			}
 		}
-		if _, err := q.InsertCaseTask(ctx, dbq.InsertCaseTaskParams{
-			CaseID: c.ID, Idx: int32(len(plan.Parts)), Kind: "synthesis", Title: "Merge the parts' reviews and check how the parts fit together", Files: []string{},
+		if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
+			SplitID: c.ID, Idx: int32(len(plan.Parts)), Kind: "synthesis", Title: "Merge the parts' reviews and check how the parts fit together", Files: []string{},
 		}); err != nil {
 			return err
 		}
@@ -118,7 +118,7 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 // the review request says why.
 func (s *Service) RefuseReview(ctx context.Context, reviewRequestID, userID uuid.UUID, since time.Time, plan organizer.Plan, reason string) error {
 	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		if started, err := q.CaseStartedSince(ctx, dbq.CaseStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
+		if started, err := q.SplitStartedSince(ctx, dbq.SplitStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
 			return err
 		}
 		raw, _ := json.Marshal(plan)
@@ -126,7 +126,7 @@ func (s *Service) RefuseReview(ctx context.Context, reviewRequestID, userID uuid
 		if userID != uuid.Nil {
 			by = &userID
 		}
-		c, err := q.InsertCase(ctx, dbq.InsertCaseParams{ReviewRequestID: &reviewRequestID, Status: "failed", Plan: raw, Error: reason, CreatedBy: by})
+		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &reviewRequestID, Status: "failed", Plan: raw, Error: reason, CreatedBy: by})
 		if err != nil {
 			return err
 		}
@@ -134,19 +134,19 @@ func (s *Service) RefuseReview(ctx context.Context, reviewRequestID, userID uuid
 	})
 }
 
-// CaseOfTask returns the case a task belongs to.
-func (s *Service) CaseOfTask(ctx context.Context, taskID uuid.UUID) (uuid.UUID, error) {
-	t, err := s.q.GetCaseTask(ctx, taskID)
-	return t.CaseID, err
+// SplitOfPart returns the case a task belongs to.
+func (s *Service) SplitOfPart(ctx context.Context, taskID uuid.UUID) (uuid.UUID, error) {
+	t, err := s.q.GetPart(ctx, taskID)
+	return t.SplitID, err
 }
 
-// TaskLabel names a case's task for people: "Part 2 of 5, internal/api", or "Synthesis of 5 parts".
-func (s *Service) TaskLabel(ctx context.Context, taskID uuid.UUID) (string, error) {
-	t, err := s.q.GetCaseTask(ctx, taskID)
+// PartLabel names a case's task for people: "Part 2 of 5, internal/api", or "Synthesis of 5 parts".
+func (s *Service) PartLabel(ctx context.Context, taskID uuid.UUID) (string, error) {
+	t, err := s.q.GetPart(ctx, taskID)
 	if err != nil {
 		return "", err
 	}
-	tasks, err := s.q.ListCaseTasks(ctx, t.CaseID)
+	tasks, err := s.q.ListParts(ctx, t.SplitID)
 	if err != nil {
 		return "", err
 	}
@@ -157,19 +157,19 @@ func (s *Service) TaskLabel(ctx context.Context, taskID uuid.UUID) (string, erro
 	return fmt.Sprintf("Part %d of %d, %s", t.Idx+1, parts, t.Title), nil
 }
 
-// RunningCases lists the cases still at work, for the worker to advance.
-func (s *Service) RunningCases(ctx context.Context) ([]uuid.UUID, error) {
-	return s.q.RunningCases(ctx)
+// RunningSplits lists the cases still at work, for the worker to advance.
+func (s *Service) RunningSplits(ctx context.Context) ([]uuid.UUID, error) {
+	return s.q.RunningSplits(ctx)
 }
 
-// AdvanceCase moves a case on after its runs changed: settles finished tasks, retries failed
+// AdvanceSplit moves a case on after its runs changed: settles finished tasks, retries failed
 // ones, starts parts up to the parallel limit, then the synthesis, then finishes the case.
-func (s *Service) AdvanceCase(ctx context.Context, id uuid.UUID) error {
+func (s *Service) AdvanceSplit(ctx context.Context, id uuid.UUID) error {
 	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error { return s.advance(ctx, tx, q, id) })
 }
 
 func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID) error {
-	c, err := q.LockCase(ctx, id)
+	c, err := q.LockSplit(ctx, id)
 	if err != nil {
 		return notFound(err)
 	}
@@ -180,29 +180,29 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	if err != nil {
 		return err
 	}
-	tasks, err := q.ListCaseTasks(ctx, id)
+	tasks, err := q.ListParts(ctx, id)
 	if err != nil {
 		return err
 	}
-	used, err := q.CaseTokensUsed(ctx, id)
+	used, err := q.SplitTokensUsed(ctx, id)
 	if err != nil {
 		return err
 	}
 	over := used >= int64(s.cfg.CaseTokenBudget)
 
-	settle := func(t *dbq.ListCaseTasksRow, status, reason string) error {
+	settle := func(t *dbq.ListPartsRow, status, reason string) error {
 		t.Status, t.Error = status, reason
-		return q.SettleCaseTask(ctx, dbq.SettleCaseTaskParams{ID: t.ID, Status: status, Error: reason})
+		return q.SettlePart(ctx, dbq.SettlePartParams{ID: t.ID, Status: status, Error: reason})
 	}
-	start := func(t *dbq.ListCaseTasksRow) error {
+	start := func(t *dbq.ListPartsRow) error {
 		r, err := s.insertQARun(ctx, tx, q, c.CreatedBy, organizerActor, rr, &t.ID)
 		if err != nil {
 			return err
 		}
 		t.Status, t.RunID, t.Attempts, t.Error = "running", &r.ID, t.Attempts+1, ""
-		return q.StartCaseTask(ctx, dbq.StartCaseTaskParams{ID: t.ID, RunID: &r.ID})
+		return q.StartPart(ctx, dbq.StartPartParams{ID: t.ID, RunID: &r.ID})
 	}
-	retry := func(t *dbq.ListCaseTasksRow, reason string) error {
+	retry := func(t *dbq.ListPartsRow, reason string) error {
 		if t.Attempts < maxAttempts && !over {
 			return start(t)
 		}
@@ -269,12 +269,12 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 		running++
 	}
 
-	if err := q.UpdateCaseSummary(ctx, dbq.UpdateCaseSummaryParams{ID: id, Summary: runningSummary(tasks)}); err != nil {
+	if err := q.UpdateSplitSummary(ctx, dbq.UpdateSplitSummaryParams{ID: id, Summary: runningSummary(tasks)}); err != nil {
 		return err
 	}
 
 	// Once every part ended: the synthesis, then the end.
-	var syn *dbq.ListCaseTasksRow
+	var syn *dbq.ListPartsRow
 	done := 0
 	for i := range tasks {
 		t := &tasks[i]
@@ -291,7 +291,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 		return errors.New("case without a synthesis task")
 	}
 	finish := func(status, reason string) error {
-		if err := q.FinishCase(ctx, dbq.FinishCaseParams{ID: id, Status: status, Error: reason}); err != nil {
+		if err := q.FinishSplit(ctx, dbq.FinishSplitParams{ID: id, Status: status, Error: reason}); err != nil {
 			return err
 		}
 		return core.WriteAudit(ctx, q, organizerActor, "case."+status, id.String(), map[string]any{"tokens": used})
@@ -320,10 +320,10 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	return nil
 }
 
-// CancelCase stops a case and its runs.
-func (s *Service) CancelCase(ctx context.Context, by core.User, id uuid.UUID) error {
+// CancelSplit stops a case and its runs.
+func (s *Service) CancelSplit(ctx context.Context, by core.User, id uuid.UUID) error {
 	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		c, err := q.LockCase(ctx, id)
+		c, err := q.LockSplit(ctx, id)
 		if err != nil {
 			return notFound(err)
 		}
@@ -331,10 +331,10 @@ func (s *Service) CancelCase(ctx context.Context, by core.User, id uuid.UUID) er
 			return core.Invalid("The review in parts has ended already.")
 		}
 		reason := "Cancelled by " + by.DisplayName + "."
-		if err := q.FinishCase(ctx, dbq.FinishCaseParams{ID: id, Status: "cancelled", Error: reason}); err != nil {
+		if err := q.FinishSplit(ctx, dbq.FinishSplitParams{ID: id, Status: "cancelled", Error: reason}); err != nil {
 			return err
 		}
-		ids, err := q.ActiveCaseRuns(ctx, id)
+		ids, err := q.ActiveSplitRuns(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -347,16 +347,16 @@ func (s *Service) CancelCase(ctx context.Context, by core.User, id uuid.UUID) er
 	})
 }
 
-// submitCaseReview stores what a case's run submits: a part's review in its task, the
+// submitPartReview stores what a case's run submits: a part's review in its task, the
 // synthesis' as the review request's review.
-func (s *Service) submitCaseReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
+func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
 	out := Review{
 		RunID: &run.ID, ReviewRequestID: *run.ReviewRequestID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary),
 		Comments: in.Comments, MissingTests: in.MissingTests, Uncovered: []string{}, CreatedAt: time.Now(),
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		t, err := q.GetCaseTask(ctx, *run.CaseTaskID)
+		t, err := q.GetPart(ctx, *run.PartID)
 		if err != nil {
 			return err
 		}
@@ -370,16 +370,16 @@ func (s *Service) submitCaseReview(ctx context.Context, run Run, in ReviewInput)
 		if n == 0 {
 			return ErrAlreadySubmitted
 		}
-		out.CaseID = &t.CaseID
+		out.SplitID = &t.SplitID
 		if t.Kind == "part" {
 			in.Summary = out.Summary
 			raw, _ := json.Marshal(in)
-			if err := q.SetCaseTaskResult(ctx, dbq.SetCaseTaskResultParams{ID: t.ID, Result: raw}); err != nil {
+			if err := q.SetPartResult(ctx, dbq.SetPartResultParams{ID: t.ID, Result: raw}); err != nil {
 				return err
 			}
 			return core.WriteAudit(ctx, q, run.Actor(), "case.part.submit", t.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)})
 		}
-		tasks, err := q.ListCaseTasks(ctx, t.CaseID)
+		tasks, err := q.ListParts(ctx, t.SplitID)
 		if err != nil {
 			return err
 		}
@@ -388,13 +388,13 @@ func (s *Service) submitCaseReview(ctx context.Context, run Run, in ReviewInput)
 		missing, _ := json.Marshal(in.MissingTests)
 		rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
 			RunID: &run.ID, ReviewRequestID: *run.ReviewRequestID, Verdict: in.Verdict, Summary: out.Summary,
-			Comments: comments, MissingTests: missing, CaseID: &t.CaseID, Uncovered: out.Uncovered,
+			Comments: comments, MissingTests: missing, SplitID: &t.SplitID, Uncovered: out.Uncovered,
 		})
 		if err != nil {
 			return err
 		}
 		out = reviewFrom(rv)
-		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments), "case": t.CaseID.String()})
+		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments), "case": t.SplitID.String()})
 	})
 	return out, err
 }
@@ -403,7 +403,7 @@ var severityRank = map[string]int{"blocker": 0, "major": 1, "minor": 2, "nit": 3
 
 // mergeParts writes the review by plain code when the synthesis can't: the parts' reviews as they
 // are, most severe comments first. Nothing they found is dropped.
-func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.Case, rr dbq.ReviewRequest, tasks []dbq.ListCaseTasksRow, why string) error {
+func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.ReviewSplit, rr dbq.ReviewRequest, tasks []dbq.ListPartsRow, why string) error {
 	verdict := "approve"
 	var comments []Comment
 	var missing []string
@@ -452,7 +452,7 @@ func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.Case, rr
 	}
 	rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
 		ReviewRequestID: rr.ID, Verdict: verdict, Summary: text, Comments: rawComments, MissingTests: rawMissing,
-		CaseID: &c.ID, Uncovered: uncovered(tasks),
+		SplitID: &c.ID, Uncovered: uncovered(tasks),
 	})
 	if err != nil {
 		return err
@@ -460,7 +460,7 @@ func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.Case, rr
 	return core.WriteAudit(ctx, q, organizerActor, "review.merge", rv.ID.String(), map[string]any{"case": c.ID.String(), "why": why})
 }
 
-func taskResult(t dbq.ListCaseTasksRow) *ReviewInput {
+func taskResult(t dbq.ListPartsRow) *ReviewInput {
 	if t.Result == nil {
 		return nil
 	}
@@ -472,7 +472,7 @@ func taskResult(t dbq.ListCaseTasksRow) *ReviewInput {
 }
 
 // uncovered: the files of the parts that failed.
-func uncovered(tasks []dbq.ListCaseTasksRow) []string {
+func uncovered(tasks []dbq.ListPartsRow) []string {
 	out := []string{}
 	for _, t := range tasks {
 		if t.Kind == "part" && t.Status == "failed" {
@@ -483,7 +483,7 @@ func uncovered(tasks []dbq.ListCaseTasksRow) []string {
 }
 
 // runningSummary: what the finished parts found, a few lines each, for the parts after them.
-func runningSummary(tasks []dbq.ListCaseTasksRow) string {
+func runningSummary(tasks []dbq.ListPartsRow) string {
 	var b strings.Builder
 	for _, t := range tasks {
 		r := taskResult(t)
@@ -510,9 +510,9 @@ func deref(s *string) string {
 	return *s
 }
 
-func (s *Service) caseFrom(ctx context.Context, c dbq.Case) (Case, error) {
-	out := Case{
-		ID: c.ID, Status: c.Status, Summary: c.Summary, Error: c.Error, Tasks: []CaseTask{},
+func (s *Service) splitFrom(ctx context.Context, c dbq.ReviewSplit) (Split, error) {
+	out := Split{
+		ID: c.ID, Status: c.Status, Summary: c.Summary, Error: c.Error, Tasks: []Part{},
 		TokenBudget: s.cfg.CaseTokenBudget, Parallel: s.cfg.ReviewParallel, CreatedAt: c.CreatedAt, FinishedAt: c.FinishedAt,
 	}
 	_ = json.Unmarshal(c.Plan, &out.Plan)
@@ -525,12 +525,12 @@ func (s *Service) caseFrom(ctx context.Context, c dbq.Case) (Case, error) {
 	if out.Plan.Parts == nil {
 		out.Plan.Parts = []organizer.PlanPart{}
 	}
-	tasks, err := s.q.ListCaseTasks(ctx, c.ID)
+	tasks, err := s.q.ListParts(ctx, c.ID)
 	if err != nil {
 		return out, err
 	}
 	for _, t := range tasks {
-		ct := CaseTask{
+		ct := Part{
 			ID: t.ID, Kind: t.Kind, Title: t.Title, Files: t.Files, Tokens: int(t.Tokens), Status: t.Status,
 			Attempts: int(t.Attempts), RunID: t.RunID, RunStatus: deref(t.RunStatus), Result: taskResult(t), Error: t.Error,
 		}
@@ -542,24 +542,24 @@ func (s *Service) caseFrom(ctx context.Context, c dbq.Case) (Case, error) {
 		}
 		out.Tasks = append(out.Tasks, ct)
 	}
-	used, err := s.q.CaseTokensUsed(ctx, c.ID)
+	used, err := s.q.SplitTokensUsed(ctx, c.ID)
 	out.TokensUsed = int(used)
 	return out, err
 }
 
-// caseBriefing fills the prompt of a case task's run and names its template.
-func (s *Service) caseBriefing(ctx context.Context, run Run, vars map[string]string) (string, error) {
-	t, err := s.q.GetCaseTask(ctx, *run.CaseTaskID)
+// partBriefing fills the prompt of a case task's run and names its template.
+func (s *Service) partBriefing(ctx context.Context, run Run, vars map[string]string) (string, error) {
+	t, err := s.q.GetPart(ctx, *run.PartID)
 	if err != nil {
 		return "", err
 	}
-	c, err := s.q.GetCase(ctx, t.CaseID)
+	c, err := s.q.GetSplit(ctx, t.SplitID)
 	if err != nil {
 		return "", err
 	}
 	var plan organizer.Plan
 	_ = json.Unmarshal(c.Plan, &plan)
-	tasks, err := s.q.ListCaseTasks(ctx, c.ID)
+	tasks, err := s.q.ListParts(ctx, c.ID)
 	if err != nil {
 		return "", err
 	}

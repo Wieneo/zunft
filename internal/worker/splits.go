@@ -103,12 +103,12 @@ type caseSweepWorker struct {
 }
 
 func (w *caseSweepWorker) Work(ctx context.Context, _ *river.Job[CaseSweepArgs]) error {
-	ids, err := w.runs.RunningCases(ctx)
+	ids, err := w.runs.RunningSplits(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := w.runs.AdvanceCase(ctx, id); err != nil {
+		if err := w.runs.AdvanceSplit(ctx, id); err != nil {
 			w.log.Warn("case: advance", "case", id, "err", err)
 		}
 	}

@@ -127,7 +127,7 @@ func (e *env) request(t *testing.T) runs.ReviewRequest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rr.LatestRun != nil || rr.Case != nil {
+	if rr.LatestRun != nil || rr.Split != nil {
 		t.Fatalf("the worker plans a review; creating the request starts nothing: %+v", rr)
 	}
 	e.startReviews(t)

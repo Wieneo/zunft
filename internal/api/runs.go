@@ -207,14 +207,14 @@ func registerRuns(a huma.API, s *server) {
 		return out(s.runs.ReviewAgain(ctx, u, in.ID))
 	})
 	huma.Register(a, huma.Operation{
-		OperationID: "cancel-case", Method: http.MethodPost, Path: "/api/cases/{id}/cancel",
+		OperationID: "cancel-review-split", Method: http.MethodPost, Path: "/api/review-splits/{id}/cancel",
 		Summary: "Stop a review in parts and its runs", Tags: rrTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.runs.CancelCase(ctx, u, in.ID)
+		return nil, s.runs.CancelSplit(ctx, u, in.ID)
 	})
 
 	wiTags := []string{"Tickets"}
@@ -409,8 +409,8 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		}
 		it.ReviewRequestTitle = rr.Title
 	}
-	if r.CaseTaskID != nil {
-		if it.Task, err = s.runs.TaskLabel(ctx, *r.CaseTaskID); err != nil {
+	if r.PartID != nil {
+		if it.Task, err = s.runs.PartLabel(ctx, *r.PartID); err != nil {
 			return it, err
 		}
 	}

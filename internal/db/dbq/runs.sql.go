@@ -16,7 +16,7 @@ import (
 const cancelRun = `-- name: CancelRun :one
 UPDATE runs SET status = 'cancelled', finished_at = now(), error = $1
 WHERE id = $2 AND status IN ('queued', 'running')
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type CancelRunParams struct {
@@ -47,7 +47,7 @@ func (q *Queries) CancelRun(ctx context.Context, arg CancelRunParams) (Run, erro
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -291,7 +291,7 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 const finishRun = `-- name: FinishRun :one
 UPDATE runs SET status = $1, finished_at = now(), error = $2
 WHERE id = $3 AND status IN ('queued', 'running')
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type FinishRunParams struct {
@@ -324,7 +324,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -441,7 +441,7 @@ func (q *Queries) GetRepoByName(ctx context.Context, name string) (Repo, error) 
 }
 
 const getReview = `-- name: GetReview :one
-SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, case_id, uncovered, edited_by, edited_at FROM reviews WHERE id = $1
+SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, split_id, uncovered, edited_by, edited_at FROM reviews WHERE id = $1
 `
 
 func (q *Queries) GetReview(ctx context.Context, id uuid.UUID) (Review, error) {
@@ -456,7 +456,7 @@ func (q *Queries) GetReview(ctx context.Context, id uuid.UUID) (Review, error) {
 		&i.Comments,
 		&i.MissingTests,
 		&i.CreatedAt,
-		&i.CaseID,
+		&i.SplitID,
 		&i.Uncovered,
 		&i.EditedBy,
 		&i.EditedAt,
@@ -485,7 +485,7 @@ func (q *Queries) GetReviewRequest(ctx context.Context, id uuid.UUID) (ReviewReq
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE id = $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
@@ -511,7 +511,7 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -521,7 +521,7 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 }
 
 const getRunByTokenHash = `-- name: GetRunByTokenHash :one
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE token_hash = $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE token_hash = $1
 `
 
 func (q *Queries) GetRunByTokenHash(ctx context.Context, tokenHash []byte) (Run, error) {
@@ -547,7 +547,7 @@ func (q *Queries) GetRunByTokenHash(ctx context.Context, tokenHash []byte) (Run,
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -707,9 +707,9 @@ func (q *Queries) InsertRepoDoc(ctx context.Context, arg InsertRepoDocParams) er
 }
 
 const insertReview = `-- name: InsertReview :one
-INSERT INTO reviews (run_id, review_request_id, verdict, summary, comments, missing_tests, case_id, uncovered)
+INSERT INTO reviews (run_id, review_request_id, verdict, summary, comments, missing_tests, split_id, uncovered)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, case_id, uncovered, edited_by, edited_at
+RETURNING id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, split_id, uncovered, edited_by, edited_at
 `
 
 type InsertReviewParams struct {
@@ -719,7 +719,7 @@ type InsertReviewParams struct {
 	Summary         string
 	Comments        []byte
 	MissingTests    []byte
-	CaseID          *uuid.UUID
+	SplitID         *uuid.UUID
 	Uncovered       []string
 }
 
@@ -731,7 +731,7 @@ func (q *Queries) InsertReview(ctx context.Context, arg InsertReviewParams) (Rev
 		arg.Summary,
 		arg.Comments,
 		arg.MissingTests,
-		arg.CaseID,
+		arg.SplitID,
 		arg.Uncovered,
 	)
 	var i Review
@@ -744,7 +744,7 @@ func (q *Queries) InsertReview(ctx context.Context, arg InsertReviewParams) (Rev
 		&i.Comments,
 		&i.MissingTests,
 		&i.CreatedAt,
-		&i.CaseID,
+		&i.SplitID,
 		&i.Uncovered,
 		&i.EditedBy,
 		&i.EditedAt,
@@ -791,11 +791,11 @@ func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewReque
 }
 
 const insertRun = `-- name: InsertRun :one
-INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, case_task_id, token_budget, backend, harness, created_by,
+INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, token_budget, backend, harness, created_by,
   time_limit_seconds, deadline)
 VALUES ($1, 'queued', $2, $3, $4, $5, $6, $7, $8, $9,
   $10, now() + make_interval(secs => $10::integer))
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type InsertRunParams struct {
@@ -803,7 +803,7 @@ type InsertRunParams struct {
 	RepoID           uuid.UUID
 	ReviewRequestID  *uuid.UUID
 	WorkItemID       *uuid.UUID
-	CaseTaskID       *uuid.UUID
+	ReviewPartID     *uuid.UUID
 	TokenBudget      int32
 	Backend          string
 	Harness          string
@@ -818,7 +818,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) (Run, erro
 		arg.RepoID,
 		arg.ReviewRequestID,
 		arg.WorkItemID,
-		arg.CaseTaskID,
+		arg.ReviewPartID,
 		arg.TokenBudget,
 		arg.Backend,
 		arg.Harness,
@@ -846,7 +846,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) (Run, erro
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -943,7 +943,7 @@ func (q *Queries) LatestChangeSetForWorkItem(ctx context.Context, workItemID uui
 }
 
 const latestReviewForRequest = `-- name: LatestReviewForRequest :one
-SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, case_id, uncovered, edited_by, edited_at FROM reviews WHERE review_request_id = $1 ORDER BY created_at DESC LIMIT 1
+SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, split_id, uncovered, edited_by, edited_at FROM reviews WHERE review_request_id = $1 ORDER BY created_at DESC LIMIT 1
 `
 
 func (q *Queries) LatestReviewForRequest(ctx context.Context, reviewRequestID uuid.UUID) (Review, error) {
@@ -958,7 +958,7 @@ func (q *Queries) LatestReviewForRequest(ctx context.Context, reviewRequestID uu
 		&i.Comments,
 		&i.MissingTests,
 		&i.CreatedAt,
-		&i.CaseID,
+		&i.SplitID,
 		&i.Uncovered,
 		&i.EditedBy,
 		&i.EditedAt,
@@ -1109,7 +1109,7 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs ORDER BY created_at DESC LIMIT $1
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs ORDER BY created_at DESC LIMIT $1
 `
 
 func (q *Queries) ListRuns(ctx context.Context, maxRows int32) ([]Run, error) {
@@ -1141,7 +1141,7 @@ func (q *Queries) ListRuns(ctx context.Context, maxRows int32) ([]Run, error) {
 			&i.Error,
 			&i.WorkItemID,
 			&i.WebRequests,
-			&i.CaseTaskID,
+			&i.ReviewPartID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
@@ -1264,7 +1264,7 @@ func (q *Queries) ResetRepoAnalysis(ctx context.Context, arg ResetRepoAnalysisPa
 }
 
 const reviewForRun = `-- name: ReviewForRun :one
-SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, case_id, uncovered, edited_by, edited_at FROM reviews WHERE run_id = $1
+SELECT id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, split_id, uncovered, edited_by, edited_at FROM reviews WHERE run_id = $1
 `
 
 func (q *Queries) ReviewForRun(ctx context.Context, runID *uuid.UUID) (Review, error) {
@@ -1279,7 +1279,7 @@ func (q *Queries) ReviewForRun(ctx context.Context, runID *uuid.UUID) (Review, e
 		&i.Comments,
 		&i.MissingTests,
 		&i.CreatedAt,
-		&i.CaseID,
+		&i.SplitID,
 		&i.Uncovered,
 		&i.EditedBy,
 		&i.EditedAt,
@@ -1291,11 +1291,11 @@ const reviewsToRetry = `-- name: ReviewsToRetry :many
 WITH reviews AS (
 	SELECT r.review_request_id AS id, r.created_by, r.created_at, coalesce(r.finished_at, r.created_at) AS ended,
 		r.status IN ('failed', 'timed_out') AS failed
-	FROM runs r WHERE r.role = 'qa' AND r.case_task_id IS NULL AND r.review_request_id IS NOT NULL
+	FROM runs r WHERE r.role = 'qa' AND r.review_part_id IS NULL AND r.review_request_id IS NOT NULL
 	UNION ALL
 	SELECT c.review_request_id, c.created_by, c.created_at, coalesce(c.finished_at, c.created_at),
-		c.status = 'failed' AND EXISTS (SELECT 1 FROM case_tasks t WHERE t.case_id = c.id)
-	FROM cases c WHERE c.review_request_id IS NOT NULL
+		c.status = 'failed' AND EXISTS (SELECT 1 FROM review_parts t WHERE t.split_id = c.id)
+	FROM review_splits c WHERE c.review_request_id IS NOT NULL
 ), marked AS (
 	SELECT reviews.id, reviews.created_by, reviews.created_at, reviews.ended, reviews.failed, row_number() OVER w AS n, count(*) FILTER (WHERE NOT failed) OVER w AS ok_since
 	FROM reviews WINDOW w AS (PARTITION BY id ORDER BY created_at DESC)
@@ -1325,7 +1325,7 @@ type ReviewsToRetryRow struct {
 
 // Review requests whose newest review failed at least @retry_after ago, after at most @retries
 // failures in a row (D86). A review is a QA run of the whole change or a review in parts. One a
-// person cancelled, or one refused before it started (a case without tasks), ends the retries.
+// person cancelled, or one refused before it started (a split without parts), ends the retries.
 func (q *Queries) ReviewsToRetry(ctx context.Context, arg ReviewsToRetryParams) ([]ReviewsToRetryRow, error) {
 	rows, err := q.db.Query(ctx, reviewsToRetry, arg.RetryAfter, arg.Retries)
 	if err != nil {
@@ -1347,10 +1347,10 @@ func (q *Queries) ReviewsToRetry(ctx context.Context, arg ReviewsToRetryParams) 
 }
 
 const runsForReviewRequest = `-- name: RunsForReviewRequest :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE review_request_id = $1 AND case_task_id IS NULL ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE review_request_id = $1 AND review_part_id IS NULL ORDER BY created_at DESC
 `
 
-// The request's own runs, not those of a case's parts.
+// The request's own runs, not those of a split's parts.
 func (q *Queries) RunsForReviewRequest(ctx context.Context, reviewRequestID *uuid.UUID) ([]Run, error) {
 	rows, err := q.db.Query(ctx, runsForReviewRequest, reviewRequestID)
 	if err != nil {
@@ -1380,7 +1380,7 @@ func (q *Queries) RunsForReviewRequest(ctx context.Context, reviewRequestID *uui
 			&i.Error,
 			&i.WorkItemID,
 			&i.WebRequests,
-			&i.CaseTaskID,
+			&i.ReviewPartID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
@@ -1397,7 +1397,7 @@ func (q *Queries) RunsForReviewRequest(ctx context.Context, reviewRequestID *uui
 }
 
 const runsForWorkItem = `-- name: RunsForWorkItem :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE work_item_id = $1 ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id FROM runs WHERE work_item_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) RunsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]Run, error) {
@@ -1429,7 +1429,7 @@ func (q *Queries) RunsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([
 			&i.Error,
 			&i.WorkItemID,
 			&i.WebRequests,
-			&i.CaseTaskID,
+			&i.ReviewPartID,
 			&i.Supervisor,
 			&i.SupervisedUntil,
 			&i.TimeLimitSeconds,
@@ -1477,7 +1477,7 @@ const startRun = `-- name: StartRun :one
 UPDATE runs SET status = 'running', started_at = now(), token_hash = $1,
   deadline = now() + make_interval(secs => time_limit_seconds)
 WHERE id = $2 AND status = 'queued'
-RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, case_task_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
+RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id
 `
 
 type StartRunParams struct {
@@ -1509,7 +1509,7 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.Error,
 		&i.WorkItemID,
 		&i.WebRequests,
-		&i.CaseTaskID,
+		&i.ReviewPartID,
 		&i.Supervisor,
 		&i.SupervisedUntil,
 		&i.TimeLimitSeconds,
@@ -1559,7 +1559,7 @@ func (q *Queries) UpdateRepo(ctx context.Context, arg UpdateRepoParams) (Repo, e
 const updateReviewDraft = `-- name: UpdateReviewDraft :one
 UPDATE reviews SET verdict = $1, summary = $2, comments = $3, missing_tests = $4,
 	edited_by = $5, edited_at = now()
-WHERE id = $6 RETURNING id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, case_id, uncovered, edited_by, edited_at
+WHERE id = $6 RETURNING id, run_id, review_request_id, verdict, summary, comments, missing_tests, created_at, split_id, uncovered, edited_by, edited_at
 `
 
 type UpdateReviewDraftParams struct {
@@ -1591,7 +1591,7 @@ func (q *Queries) UpdateReviewDraft(ctx context.Context, arg UpdateReviewDraftPa
 		&i.Comments,
 		&i.MissingTests,
 		&i.CreatedAt,
-		&i.CaseID,
+		&i.SplitID,
 		&i.Uncovered,
 		&i.EditedBy,
 		&i.EditedAt,

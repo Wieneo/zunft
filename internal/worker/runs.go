@@ -342,10 +342,10 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		}
 	}
 	// A case's part or synthesis ended: move the case on.
-	if run.CaseTaskID != nil {
-		if r, err := w.runs.Run(bg, id); err == nil && r.CaseTaskID != nil {
-			if c, err := w.runs.CaseOfTask(bg, *r.CaseTaskID); err == nil {
-				if err := w.runs.AdvanceCase(bg, c); err != nil {
+	if run.PartID != nil {
+		if r, err := w.runs.Run(bg, id); err == nil && r.PartID != nil {
+			if c, err := w.runs.SplitOfPart(bg, *r.PartID); err == nil {
+				if err := w.runs.AdvanceSplit(bg, c); err != nil {
 					w.log.Warn("case: advance", "case", c, "err", err)
 				}
 			}

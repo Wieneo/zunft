@@ -37,9 +37,9 @@ SELECT * FROM review_requests ORDER BY created_at DESC LIMIT @max_rows;
 
 -- name: InsertRun :one
 -- The deadline is set again when the run starts; until then it bounds nothing.
-INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, case_task_id, token_budget, backend, harness, created_by,
+INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, token_budget, backend, harness, created_by,
   time_limit_seconds, deadline)
-VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @case_task_id, @token_budget, @backend, @harness, @created_by,
+VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @review_part_id, @token_budget, @backend, @harness, @created_by,
   @time_limit_seconds, now() + make_interval(secs => @time_limit_seconds::integer))
 RETURNING *;
 
@@ -53,8 +53,8 @@ SELECT * FROM runs WHERE token_hash = @token_hash;
 SELECT * FROM runs ORDER BY created_at DESC LIMIT @max_rows;
 
 -- name: RunsForReviewRequest :many
--- The request's own runs, not those of a case's parts.
-SELECT * FROM runs WHERE review_request_id = @review_request_id AND case_task_id IS NULL ORDER BY created_at DESC;
+-- The request's own runs, not those of a split's parts.
+SELECT * FROM runs WHERE review_request_id = @review_request_id AND review_part_id IS NULL ORDER BY created_at DESC;
 
 -- name: StartRun :one
 -- The time limit counts from the start, not from when the run was queued.
@@ -95,8 +95,8 @@ INSERT INTO run_events (run_id, kind, data) VALUES (@run_id, @kind, @data);
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
 -- name: InsertReview :one
-INSERT INTO reviews (run_id, review_request_id, verdict, summary, comments, missing_tests, case_id, uncovered)
-VALUES (@run_id, @review_request_id, @verdict, @summary, @comments, @missing_tests, @case_id, @uncovered)
+INSERT INTO reviews (run_id, review_request_id, verdict, summary, comments, missing_tests, split_id, uncovered)
+VALUES (@run_id, @review_request_id, @verdict, @summary, @comments, @missing_tests, @split_id, @uncovered)
 RETURNING *;
 
 -- name: ReviewForRun :one
@@ -213,15 +213,15 @@ UPDATE repos SET analysed_sha = '' WHERE id = @id AND analysed_sha = @head;
 -- name: ReviewsToRetry :many
 -- Review requests whose newest review failed at least @retry_after ago, after at most @retries
 -- failures in a row (D86). A review is a QA run of the whole change or a review in parts. One a
--- person cancelled, or one refused before it started (a case without tasks), ends the retries.
+-- person cancelled, or one refused before it started (a split without parts), ends the retries.
 WITH reviews AS (
 	SELECT r.review_request_id AS id, r.created_by, r.created_at, coalesce(r.finished_at, r.created_at) AS ended,
 		r.status IN ('failed', 'timed_out') AS failed
-	FROM runs r WHERE r.role = 'qa' AND r.case_task_id IS NULL AND r.review_request_id IS NOT NULL
+	FROM runs r WHERE r.role = 'qa' AND r.review_part_id IS NULL AND r.review_request_id IS NOT NULL
 	UNION ALL
 	SELECT c.review_request_id, c.created_by, c.created_at, coalesce(c.finished_at, c.created_at),
-		c.status = 'failed' AND EXISTS (SELECT 1 FROM case_tasks t WHERE t.case_id = c.id)
-	FROM cases c WHERE c.review_request_id IS NOT NULL
+		c.status = 'failed' AND EXISTS (SELECT 1 FROM review_parts t WHERE t.split_id = c.id)
+	FROM review_splits c WHERE c.review_request_id IS NOT NULL
 ), marked AS (
 	SELECT reviews.*, row_number() OVER w AS n, count(*) FILTER (WHERE NOT failed) OVER w AS ok_since
 	FROM reviews WINDOW w AS (PARTITION BY id ORDER BY created_at DESC)

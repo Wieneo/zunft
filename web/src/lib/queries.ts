@@ -183,11 +183,11 @@ export const reviewRequestQuery = (id: string) => ({
 		reviewBusy(q.state.data) ? 3000 : false
 });
 
-/** The review whose state the page shows: a case (in parts) if it's newer than the latest run. */
-export function reviewMode(rr?: ReviewRequest | null): 'planning' | 'run' | 'case' {
+/** The review whose state the page shows: a split (in parts) if it's newer than the latest run. */
+export function reviewMode(rr?: ReviewRequest | null): 'planning' | 'run' | 'split' {
 	const run = rr?.latestRun;
-	const c = rr?.case;
-	if (c && (!run || c.createdAt > run.createdAt)) return 'case';
+	const c = rr?.split;
+	if (c && (!run || c.createdAt > run.createdAt)) return 'split';
 	return run ? 'run' : 'planning';
 }
 
@@ -196,8 +196,8 @@ export function reviewStatus(rr: ReviewRequest): string {
 	switch (reviewMode(rr)) {
 		case 'planning':
 			return 'queued';
-		case 'case': {
-			const s = rr.case?.status ?? 'running';
+		case 'split': {
+			const s = rr.split?.status ?? 'running';
 			return s === 'done' ? 'succeeded' : s;
 		}
 		default:
@@ -211,8 +211,8 @@ export function reviewBusy(rr?: ReviewRequest | null): boolean {
 	switch (reviewMode(rr)) {
 		case 'planning':
 			return true;
-		case 'case':
-			return rr.case?.status === 'running';
+		case 'split':
+			return rr.split?.status === 'running';
 		default:
 			return runActive(rr.latestRun?.status);
 	}

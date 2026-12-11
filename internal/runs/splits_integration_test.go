@@ -52,7 +52,7 @@ func startCase(t *testing.T, e *env) (*runs.Service, runs.ReviewRequest) {
 	return svc, rr
 }
 
-func statuses(c *runs.Case) string {
+func statuses(c *runs.Split) string {
 	var s []string
 	for _, t := range c.Tasks {
 		s = append(s, t.Status)
@@ -61,7 +61,7 @@ func statuses(c *runs.Case) string {
 }
 
 // finish plays a task's run: it submits the review (or doesn't) and ends.
-func finish(t *testing.T, svc *runs.Service, task runs.CaseTask, review *runs.ReviewInput) {
+func finish(t *testing.T, svc *runs.Service, task runs.Part, review *runs.ReviewInput) {
 	t.Helper()
 	run, _, err := svc.Start(t.Context(), *task.RunID)
 	if err != nil {
@@ -77,26 +77,26 @@ func finish(t *testing.T, svc *runs.Service, task runs.CaseTask, review *runs.Re
 	if _, err := svc.Finish(t.Context(), run.ID, status, "The agent ended without submitting its result."); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := svc.CaseOfTask(t.Context(), task.ID)
-	if err := svc.AdvanceCase(t.Context(), c); err != nil {
+	c, _ := svc.SplitOfPart(t.Context(), task.ID)
+	if err := svc.AdvanceSplit(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func current(t *testing.T, svc *runs.Service, id runs.ReviewRequest) *runs.Case {
+func current(t *testing.T, svc *runs.Service, id runs.ReviewRequest) *runs.Split {
 	t.Helper()
 	rr, err := svc.ReviewRequest(t.Context(), id.ID)
-	if err != nil || rr.Case == nil {
+	if err != nil || rr.Split == nil {
 		t.Fatalf("review request: %+v, %v", rr, err)
 	}
-	return rr.Case
+	return rr.Split
 }
 
 func TestReviewInParts(t *testing.T) {
 	e := setup(t, 1000)
 	ctx := t.Context()
 	svc, rr := startCase(t, e)
-	c := rr.Case
+	c := rr.Split
 	if rr.LatestRun != nil || c == nil || len(c.Tasks) != 4 || c.Status != "running" {
 		t.Fatalf("a large review is a case of 3 parts and a synthesis: %+v", rr)
 	}
@@ -159,8 +159,8 @@ func TestReviewInParts(t *testing.T) {
 		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
 	}})
 	got, _ := svc.ReviewRequest(ctx, rr.ID)
-	if got.Case.Status != "done" || got.Review == nil || got.Review.CaseID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
-		t.Fatalf("done: case %s, review %+v", got.Case.Status, got.Review)
+	if got.Split.Status != "done" || got.Review == nil || got.Review.SplitID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
+		t.Fatalf("done: case %s, review %+v", got.Split.Status, got.Review)
 	}
 	if _, err := svc.ReviewAgain(ctx, e.user, rr.ID); err != nil {
 		t.Errorf("once the case ended, the change can be reviewed again: %v", err)
@@ -171,7 +171,7 @@ func TestReviewInParts(t *testing.T) {
 func TestReviewInPartsMerge(t *testing.T) {
 	e := setup(t, 1000)
 	svc, rr := startCase(t, e)
-	c := rr.Case
+	c := rr.Split
 	finish(t, svc, c.Tasks[0], &runs.ReviewInput{Verdict: "comment", Summary: "api ok.", Comments: []runs.Comment{
 		{Path: "api/a.go", Line: 1, Severity: "nit", Body: "Typo."},
 	}})
@@ -188,17 +188,17 @@ func TestReviewInPartsMerge(t *testing.T) {
 
 	got, _ := svc.ReviewRequest(t.Context(), rr.ID)
 	r := got.Review
-	if got.Case.Status != "done" || r == nil || r.RunID != nil || r.Verdict != "request_changes" || len(r.Comments) != 2 ||
+	if got.Split.Status != "done" || r == nil || r.RunID != nil || r.Verdict != "request_changes" || len(r.Comments) != 2 ||
 		r.Comments[0].Body != "Deadlock." || !strings.Contains(r.Summary, "didn't run") || !strings.Contains(r.Summary, "Part 2 of 3 (core): core broken.") {
-		t.Fatalf("merged: case %s, review %+v", got.Case.Status, r)
+		t.Fatalf("merged: case %s, review %+v", got.Split.Status, r)
 	}
 
 	// Cancelling an ended case is refused; a running one stops with its runs.
-	if err := svc.CancelCase(t.Context(), e.user, got.Case.ID); err == nil {
+	if err := svc.CancelSplit(t.Context(), e.user, got.Split.ID); err == nil {
 		t.Error("an ended case can't be cancelled")
 	}
 	_, rr2 := startCase(t, e)
-	if err := svc.CancelCase(t.Context(), e.user, rr2.Case.ID); err != nil {
+	if err := svc.CancelSplit(t.Context(), e.user, rr2.Split.ID); err != nil {
 		t.Fatal(err)
 	}
 	c = current(t, svc, rr2)

@@ -18,8 +18,8 @@ const keysByTable: Record<string, string[][]> = {
 	],
 	review_requests: [['review-request'], ['review-requests']],
 	reviews: [['review-request'], ['review-requests'], ['run'], ['outbox-review']],
-	cases: [['review-request'], ['review-requests']],
-	case_tasks: [['review-request'], ['review-requests']],
+	review_splits: [['review-request'], ['review-requests']],
+	review_parts: [['review-request'], ['review-requests']],
 	work_items: [['work-items'], ['work-item']],
 	change_sets: [
 		['work-items'],

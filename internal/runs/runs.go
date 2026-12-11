@@ -395,7 +395,7 @@ type ReviewRequest struct {
 	// The latest run of its own, the latest case (a review split into parts) and the latest
 	// review, if any. Neither run nor case: the worker is planning the review.
 	LatestRun *Run    `json:"latestRun"`
-	Case      *Case   `json:"case"`
+	Split     *Split  `json:"split"`
 	Review    *Review `json:"review"`
 	// The pull request on GitHub it's for, if any (step 5b).
 	PullRequest *PullRequest `json:"pullRequest"`
@@ -487,7 +487,7 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 			}
 		} else {
 			action = "review_request.review_again"
-			if c, err := q.LatestCaseForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == "running" {
+			if c, err := q.LatestSplitForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == "running" {
 				return core.Invalid("A review of this pull request is running in parts.")
 			}
 			if rr, err = q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
@@ -531,7 +531,7 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 		if err != nil {
 			return notFound(err)
 		}
-		if c, err := q.LatestCaseForRequest(ctx, &rr.ID); err == nil && c.Status == "running" {
+		if c, err := q.LatestSplitForRequest(ctx, &rr.ID); err == nil && c.Status == "running" {
 			return core.Invalid("A review of this change is running in parts. Cancel it first.")
 		}
 		// A pull request on GitHub is reviewed at its head now (step 5b).
@@ -563,7 +563,7 @@ func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by
 		return Run{}, s.offErr("qa")
 	}
 	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "qa", RepoID: rr.RepoID, ReviewRequestID: &rr.ID, CaseTaskID: task, TokenBudget: int32(s.cfg.TokenBudget),
+		Role: "qa", RepoID: rr.RepoID, ReviewRequestID: &rr.ID, ReviewPartID: task, TokenBudget: int32(s.cfg.TokenBudget),
 		Backend: s.cfg.Backend, Harness: s.cfg.Harness, CreatedBy: by,
 		TimeLimitSeconds: int32(s.cfg.QATimeout.Seconds()),
 	})
@@ -575,7 +575,7 @@ func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by
 	}
 	data := map[string]any{"role": "qa", "reviewRequest": rr.ID.String()}
 	if task != nil {
-		data["caseTask"] = task.String()
+		data["part"] = task.String()
 	}
 	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), data); err != nil {
 		return Run{}, err
@@ -624,17 +624,17 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 		r := runFrom(runs[0])
 		out.LatestRun = &r
 	}
-	c, err := s.q.LatestCaseForRequest(ctx, &rr.ID)
+	c, err := s.q.LatestSplitForRequest(ctx, &rr.ID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return out, err
 	default:
-		v, err := s.caseFrom(ctx, c)
+		v, err := s.splitFrom(ctx, c)
 		if err != nil {
 			return out, err
 		}
-		out.Case = &v
+		out.Split = &v
 	}
 	if pr, err := s.q.PullRequestForReviewRequest(ctx, &rr.ID); err == nil {
 		p := PullRequestFrom(pr)
@@ -663,8 +663,8 @@ type Run struct {
 	RepoID          uuid.UUID  `json:"repoId"`
 	ReviewRequestID *uuid.UUID `json:"reviewRequestId"`
 	WorkItemID      *uuid.UUID `json:"workItemId"`
-	// CaseTaskID is set for a run that does a part of split work, e.g. a large review's part.
-	CaseTaskID  *uuid.UUID `json:"caseTaskId"`
+	// PartID is set for a run that does a part of split work, e.g. a large review's part.
+	PartID      *uuid.UUID `json:"partId"`
 	TokenBudget int        `json:"tokenBudget"`
 	TokensUsed  int        `json:"tokensUsed"`
 	Backend     string     `json:"backend"`
@@ -685,7 +685,7 @@ type Run struct {
 
 func runFrom(r dbq.Run) Run {
 	return Run{
-		ID: r.ID, Role: r.Role, Status: r.Status, RepoID: r.RepoID, ReviewRequestID: r.ReviewRequestID, WorkItemID: r.WorkItemID, CaseTaskID: r.CaseTaskID,
+		ID: r.ID, Role: r.Role, Status: r.Status, RepoID: r.RepoID, ReviewRequestID: r.ReviewRequestID, WorkItemID: r.WorkItemID, PartID: r.ReviewPartID,
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
 		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
@@ -1114,8 +1114,8 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 		return b, err
 	}
 	name := run.Role + ".md"
-	if run.CaseTaskID != nil {
-		if name, err = s.caseBriefing(ctx, run, vars); err != nil {
+	if run.PartID != nil {
+		if name, err = s.partBriefing(ctx, run, vars); err != nil {
 			return b, err
 		}
 	}

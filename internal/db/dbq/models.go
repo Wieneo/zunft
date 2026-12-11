@@ -40,34 +40,6 @@ type BlocklistTerm struct {
 	CreatedAt time.Time
 }
 
-type Case struct {
-	ID              uuid.UUID
-	Kind            string
-	ReviewRequestID *uuid.UUID
-	Status          string
-	Plan            []byte
-	Summary         string
-	Error           string
-	CreatedBy       *uuid.UUID
-	CreatedAt       time.Time
-	FinishedAt      *time.Time
-}
-
-type CaseTask struct {
-	ID       uuid.UUID
-	CaseID   uuid.UUID
-	Idx      int32
-	Kind     string
-	Title    string
-	Files    []string
-	Tokens   int32
-	Status   string
-	Attempts int32
-	RunID    *uuid.UUID
-	Result   []byte
-	Error    string
-}
-
 type ChangeSet struct {
 	ID          uuid.UUID
 	RunID       uuid.UUID
@@ -505,10 +477,25 @@ type Review struct {
 	Comments        []byte
 	MissingTests    []byte
 	CreatedAt       time.Time
-	CaseID          *uuid.UUID
+	SplitID         *uuid.UUID
 	Uncovered       []string
 	EditedBy        *uuid.UUID
 	EditedAt        *time.Time
+}
+
+type ReviewPart struct {
+	ID       uuid.UUID
+	SplitID  uuid.UUID
+	Idx      int32
+	Kind     string
+	Title    string
+	Files    []string
+	Tokens   int32
+	Status   string
+	Attempts int32
+	RunID    *uuid.UUID
+	Result   []byte
+	Error    string
 }
 
 type ReviewRequest struct {
@@ -520,6 +507,19 @@ type ReviewRequest struct {
 	Head        string
 	CreatedBy   *uuid.UUID
 	CreatedAt   time.Time
+}
+
+type ReviewSplit struct {
+	ID              uuid.UUID
+	Kind            string
+	ReviewRequestID *uuid.UUID
+	Status          string
+	Plan            []byte
+	Summary         string
+	Error           string
+	CreatedBy       *uuid.UUID
+	CreatedAt       time.Time
+	FinishedAt      *time.Time
 }
 
 type Run struct {
@@ -542,7 +542,7 @@ type Run struct {
 	Error            string
 	WorkItemID       *uuid.UUID
 	WebRequests      int32
-	CaseTaskID       *uuid.UUID
+	ReviewPartID     *uuid.UUID
 	Supervisor       string
 	SupervisedUntil  *time.Time
 	TimeLimitSeconds int32
