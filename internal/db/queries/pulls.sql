@@ -8,7 +8,13 @@ ON CONFLICT (repo_id, number) DO UPDATE SET
 RETURNING *;
 
 -- name: PullRequestForWorkItem :one
-SELECT * FROM pull_requests WHERE work_item_id = @work_item_id ORDER BY updated_at DESC LIMIT 1;
+-- The ticket's pull request in its own repository.
+SELECT p.* FROM pull_requests p JOIN work_items wi ON wi.id = p.work_item_id AND wi.repo_id = p.repo_id
+WHERE p.work_item_id = @work_item_id ORDER BY p.updated_at DESC LIMIT 1;
+
+-- name: PullRequestsForWorkItem :many
+-- All of the ticket's pull requests: its own repository's and the other repositories' (D92).
+SELECT DISTINCT ON (repo_id) * FROM pull_requests WHERE work_item_id = @work_item_id ORDER BY repo_id, updated_at DESC;
 
 -- name: RepoByRemote :one
 -- The repository a pull request's event is about: GitHub names its clone URL, with or without

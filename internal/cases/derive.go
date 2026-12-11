@@ -3,6 +3,7 @@ package cases
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -27,7 +28,7 @@ func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
 	for _, it := range p.pushes[wi.ID] {
-		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: "engineer", Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
+		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + pushRepos(wi), Role: "engineer", Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
 			g.Kind, g.Title = "fix", fmt.Sprintf("Ack a fix for failing checks on #%d", it.ChecksFix.Number)
 		}
@@ -146,10 +147,56 @@ func deriveTicket(wi runs.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, s
 	case "superseded":
 		return "implement", active, "A newer change replaces it"
 	}
-	if pr == nil {
+	if pr == nil && len(wi.PullRequests) == 0 {
 		return done, done, "Pushed"
 	}
-	return shipState(pr)
+	return shipTicket(wi)
+}
+
+// shipTicket is where a ticket's pushed change stands on GitHub: with pull requests in several
+// repositories (D92), where the first one that isn't done stands.
+func shipTicket(wi runs.WorkItem) (string, string, string) {
+	if len(wi.PullRequests) <= 1 {
+		if wi.PullRequest != nil {
+			return shipState(wi.PullRequest)
+		}
+		if len(wi.PullRequests) == 1 {
+			return shipState(&wi.PullRequests[0])
+		}
+		return done, done, "Pushed"
+	}
+	merged := 0
+	for i := range wi.PullRequests {
+		p := &wi.PullRequests[i]
+		stage, state, status := shipState(p)
+		if state != done {
+			return stage, state, fmt.Sprintf("%s in %s", status, repoOf(p))
+		}
+		if p.State == "merged" {
+			merged++
+		}
+	}
+	if merged == len(wi.PullRequests) {
+		return done, done, fmt.Sprintf("All %d pull requests merged", merged)
+	}
+	return done, done, fmt.Sprintf("%d of %d pull requests merged, the others closed", merged, len(wi.PullRequests))
+}
+
+// pushRepos names the repositories a ticket's change goes to.
+func pushRepos(wi runs.WorkItem) string {
+	names := []string{wi.Repo.Name}
+	if cs := wi.ChangeSet; cs != nil {
+		if cs.BundleSize == 0 && len(cs.Repos) > 0 {
+			names = nil
+		}
+		for _, p := range cs.Repos {
+			names = append(names, p.Repo)
+		}
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // shipState is where a pushed change stands on GitHub.
@@ -313,4 +360,13 @@ func derefID(id *uuid.UUID) uuid.UUID {
 		return uuid.Nil
 	}
 	return *id
+}
+
+// repoOf is a pull request's repository, from its address: …/<owner>/<repo>/pull/<number>.
+func repoOf(p *runs.PullRequest) string {
+	parts := strings.Split(strings.TrimRight(p.URL, "/"), "/")
+	if len(parts) >= 4 && parts[len(parts)-2] == "pull" {
+		return parts[len(parts)-3]
+	}
+	return "another repository"
 }

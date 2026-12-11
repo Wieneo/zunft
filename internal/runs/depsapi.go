@@ -116,6 +116,24 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 			http.Error(w, "This run doesn't continue another.", http.StatusNotFound)
 			return
 		}
+		// A part in another repository (D92).
+		if name := r.URL.Query().Get("repo"); name != "" && err == nil {
+			part, bundle, err := s.partBundle(r.Context(), cs.ID, name)
+			if errors.Is(err, pgx.ErrNoRows) {
+				http.Error(w, "The change has no part in "+name+".", http.StatusNotFound)
+				return
+			}
+			if err != nil {
+				s.log.Error("runner api: previous change's part", "run", run.ID, "repo", name, "err", err)
+				http.Error(w, "Couldn't read the part.", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Zunft-Head", part.HeadSHA)
+			w.Header().Set("X-Zunft-Branch", part.Branch)
+			_, _ = w.Write(bundle)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
 			http.Error(w, "The run it continues left no commits.", http.StatusNotFound)
 			return

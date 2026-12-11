@@ -498,13 +498,37 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 		}
 		return nil
 	}
-	res, err := w.checker.Check(ctx, tc.Repo, tc.ChangeSet, tc.Bundle)
-	if err != nil {
-		if job.Attempt < job.MaxAttempts {
-			return err // try again
+	var res changeset.Result
+	if len(tc.Bundle) > 0 {
+		res, err = w.checker.Check(ctx, tc.Repo, tc.ChangeSet, tc.Bundle)
+		if err != nil {
+			if job.Attempt < job.MaxAttempts {
+				return err // try again
+			}
+			w.log.Error("change set check", "changeSet", id, "err", err)
+			res.Checks = append(res.Checks, runs.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
 		}
-		w.log.Error("change set check", "changeSet", id, "err", err)
-		res.Checks = append(res.Checks, runs.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
+	}
+	// The parts in other repositories (D92): each checked against its own repository; the
+	// change set passes only when they all do.
+	for _, p := range tc.Repos {
+		part := tc.ChangeSet
+		part.Branch, part.BaseSHA, part.HeadSHA = p.Part.Branch, p.Part.BaseSHA, p.Part.HeadSHA
+		pr, err := w.checker.Check(ctx, p.Repo, part, p.Bundle)
+		if err != nil {
+			if job.Attempt < job.MaxAttempts {
+				return err
+			}
+			w.log.Error("change set check", "changeSet", id, "repo", p.Repo.Name, "err", err)
+			pr.Checks = append(pr.Checks, runs.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
+		}
+		if err := w.runs.RecordRepoCheck(ctx, id, p.Repo.ID, pr.Checks, pr.Files, pr.Diff); err != nil {
+			return err
+		}
+		for _, c := range pr.Checks {
+			c.Name = p.Repo.Name + ": " + c.Name
+			res.Checks = append(res.Checks, c)
+		}
 	}
 	cs, err := w.runs.FinishCheck(ctx, id, res.Checks, res.Files, res.Diff)
 	if err != nil || cs.Status != "ready" {

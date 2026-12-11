@@ -84,6 +84,20 @@ type ChangeSetBundle struct {
 	Bundle      []byte
 }
 
+type ChangeSetRepo struct {
+	ChangeSetID uuid.UUID
+	RepoID      uuid.UUID
+	Branch      string
+	BaseSha     string
+	HeadSha     string
+	Bundle      []byte
+	BundleSize  int32
+	Files       []byte
+	Checks      []byte
+	Diff        string
+	CreatedAt   time.Time
+}
+
 type CodePrint struct {
 	RepoID    uuid.UUID
 	CommitSha string

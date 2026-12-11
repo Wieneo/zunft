@@ -404,7 +404,7 @@ func TestRunsReadNeighbours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(*wi.LatestRun, "your change must keep them working", "Don't change them: your change holds only demo.")
+	check(*wi.LatestRun, "your change must keep them working", "When one of them has to change with yours, change it too")
 	if !slices.Equal(asked, []string{"qa", "engineer"}) {
 		t.Errorf("asked for %v", asked)
 	}

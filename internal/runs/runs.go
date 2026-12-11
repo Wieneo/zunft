@@ -1006,6 +1006,9 @@ type Briefing struct {
 	// Continue: the run continues a paused task; the runner puts the paused change's commits on
 	// the branch first (GET /run/v1/previous-change).
 	Continue bool `json:"continue,omitempty"`
+	// Parts are the changes in other repositories the run starts from (D92): the runner puts
+	// each on the branch in the repository's checkout (GET /run/v1/previous-change?repo=).
+	Parts []RepoPart `json:"parts,omitempty"`
 }
 
 // reminders tell an agent that stopped without submitting how to do it.
@@ -1126,6 +1129,14 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 				return b, err
 			}
 		}
+		if b.Parts, err = s.partsFor(ctx, run); err != nil {
+			return b, err
+		}
+		var changed []string
+		for _, p := range b.Parts {
+			changed = append(changed, p.Repo)
+		}
+		vars["ChangedRepos"] = strings.Join(changed, ", ")
 		b.Title = wi.Title
 		// The repositories related to this one, which the Engineer may read (D91).
 		if vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {

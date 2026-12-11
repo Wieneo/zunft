@@ -49,7 +49,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 - [ ] **11. Cases** (D101), in steps:
   - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
   - [x] **11b. QA before the ack** (D102): QA reviews each of Zunft's own change sets that passed its checks; when it asks for changes, the Engineer revises the change, at most twice; then it waits for the ack with QA's review next to it.
-  - [ ] **11c. Tickets across repositories** (D92), acked all or none.
+  - [x] **11c. Tickets across repositories** (D92): the Engineer may change the repositories related to its ticket's; each becomes a part of the change set, checked against its own repository and seen by QA, and one ack pushes them all, with a draft pull request in each.
   - [ ] **11d. The Architect, plan mode:** a design with tickets for a case, approved by an engineer.
   - [ ] **11e. Closing cases by checking the finding again** once everything in them is merged.
 
@@ -57,7 +57,6 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 
 - **Jira writes (5c):** tickets and comments drafted by agents, created after an ack.
 - **Observability (8b):** ingestion from Mimir, Loki, Alertmanager and Kubernetes rollouts; then the SRE and the Architect.
-- **One task, several repositories** (D92, decided): the Engineer picks the repositories itself among the task repository's direct neighbours, one change set per repository, acked all or none. Mockups of the task page and the Inbox first.
 - **The rest of the work organizer:** a plan by concern made by the model, plans that wait for an ack, follow-up rounds, merging in levels, explorations and discussions ([work organizer](docs/work-organizer.md)).
 - **Consults from agent runs,** and runs that continue with the answer.
 - **Less parsing in Zunft (D93):** switch what Zunft still parses or matches itself to the Indexer's reports, and remove it:

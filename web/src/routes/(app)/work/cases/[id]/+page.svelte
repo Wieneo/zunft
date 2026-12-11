@@ -196,7 +196,8 @@
 								>
 									<span class="font-semibold">{t.title}</span>
 									<span class="text-sm text-muted-foreground">
-										{t.repo.name} · from <span class="font-mono">{t.base}</span>
+										{[t.repo.name, ...(t.changeSet?.repos ?? []).map((p) => p.repo)].join(' + ')} · from
+										<span class="font-mono">{t.base}</span>
 									</span>
 								</a>
 								<span class="w-24 text-sm text-muted-foreground">

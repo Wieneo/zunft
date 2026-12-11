@@ -296,3 +296,23 @@ RETURNING *;
 SELECT cs.id FROM change_sets cs
 WHERE cs.status = 'reviewing'
   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.change_set_id = cs.id AND r.status IN ('queued', 'running'));
+
+-- Several repositories (D92)
+
+-- name: InsertChangeSetRepo :exec
+INSERT INTO change_set_repos (change_set_id, repo_id, branch, base_sha, head_sha, bundle, bundle_size)
+VALUES (@change_set_id, @repo_id, @branch, @base_sha, @head_sha, @bundle, @bundle_size);
+
+-- name: ChangeSetRepos :many
+-- The other repositories a change set changes, without their bundles.
+SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks, csr.diff
+FROM change_set_repos csr JOIN repos r ON r.id = csr.repo_id
+WHERE csr.change_set_id = @change_set_id
+ORDER BY r.name;
+
+-- name: ChangeSetRepoBundle :one
+SELECT bundle FROM change_set_repos WHERE change_set_id = @change_set_id AND repo_id = @repo_id;
+
+-- name: FinishChangeSetRepoCheck :exec
+UPDATE change_set_repos SET files = @files, checks = @checks, diff = @diff
+WHERE change_set_id = @change_set_id AND repo_id = @repo_id;

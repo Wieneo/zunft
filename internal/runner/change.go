@@ -21,15 +21,19 @@ type change struct {
 	Branch  string `json:"branch"`
 	BaseSHA string `json:"baseSha"`
 	HeadSHA string `json:"headSha"`
+	// Repos are the changes in related repositories (D92).
+	Repos []repoChange `json:"repos,omitempty"`
 }
 
 // upload packs the agent's work as a change set: it commits what the agent left uncommitted,
-// bundles the new commits and sends them to Zunft.
+// bundles the new commits, in its repository and in the related ones it committed in, and sends
+// them to Zunft.
 func (r *runner) upload(ctx context.Context, dir, repo string, b Briefing) error {
 	c, bundle, err := r.pack(ctx, dir, repo, b)
 	if err != nil {
 		return fmt.Errorf("pack the change: %w", err)
 	}
+	c.Repos = r.packNeighbours(ctx, dir, b)
 	return r.send(c, bundle)
 }
 
@@ -66,7 +70,7 @@ func (r *runner) pack(ctx context.Context, dir, repo string, b Briefing) (change
 		return c, "", err
 	}
 	if count == "0" {
-		r.note("The agent made no commits: there's no change to upload.")
+		r.note("The agent made no commits in " + b.Repo + ".")
 		return c, "", nil
 	}
 
@@ -94,17 +98,26 @@ func (r *runner) send(c change, bundle string) error {
 	if err := mw.WriteField("meta", string(meta)); err != nil {
 		return err
 	}
-	if bundle != "" {
-		f, err := os.Open(bundle)
+	attach := func(field, file string) error {
+		f, err := os.Open(file)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		part, err := mw.CreateFormFile("bundle", "change.bundle")
+		part, err := mw.CreateFormFile(field, filepath.Base(file))
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(part, f); err != nil {
+		_, err = io.Copy(part, f)
+		return err
+	}
+	if bundle != "" {
+		if err := attach("bundle", bundle); err != nil {
+			return err
+		}
+	}
+	for _, o := range c.Repos {
+		if err := attach("bundle:"+o.Repo, o.bundle); err != nil {
 			return err
 		}
 	}
@@ -127,9 +140,12 @@ func (r *runner) send(c change, bundle string) error {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1000))
 		return fmt.Errorf("upload the change set: %s: %s", res.Status, strings.TrimSpace(string(msg)))
 	}
-	if bundle == "" {
+	switch {
+	case bundle == "" && len(c.Repos) == 0:
 		r.note("Uploaded the result without a change.")
-	} else {
+	case len(c.Repos) > 0:
+		r.note(fmt.Sprintf("Uploaded the change set, with changes in %d related %s; Zunft checks it now.", len(c.Repos), map[bool]string{true: "repository", false: "repositories"}[len(c.Repos) == 1]))
+	default:
 		r.note("Uploaded the change set; Zunft checks it now.")
 	}
 	return nil

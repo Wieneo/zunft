@@ -13,6 +13,13 @@ Description:
 
 The change is checked out (HEAD). The branch `zunft-base` points at the commit it starts from ({{.Base}}); HEAD is {{.Head}}. Your working directory is the repository's root: paths are relative to it, and {{.Repo}} is the repository's name, not a directory in it.
 
+{{- if .Others}}
+
+The change spans other repositories too; an engineer acks all of it together. Review each:
+
+{{.Others}}
+{{- end}}
+
 The Engineer's summary:
 
 {{.Change}}

@@ -82,6 +82,9 @@
 	</div>
 	<div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
 		<span class={chip}>to {item.target}</span>
+		{#each cs?.repos ?? [] as p (p.repoId)}
+			<span class={cn(chip, 'border-primary/30 text-primary')}>and {p.repo}</span>
+		{/each}
 		{#if cs}
 			<span
 				class={cn(
@@ -212,6 +215,19 @@
 			<p class="text-sm text-muted-foreground">QA couldn't review this change.</p>
 		{/if}
 		{#if cs.diff}<DiffView diff={cs.diff} />{/if}
+		{#each cs.repos as p (p.repoId)}
+			<!-- Another repository the change spans (D92): the ack pushes it too. -->
+			<section class="flex flex-col gap-2">
+				<h3 class="text-sm font-semibold">
+					And in {p.repo}
+					<span class="font-normal text-muted-foreground">
+						· {p.files.length}
+						{p.files.length === 1 ? 'file' : 'files'} · <span class="font-mono">{p.branch}</span>
+					</span>
+				</h3>
+				{#if p.diff}<DiffView diff={p.diff} />{/if}
+			</section>
+		{/each}
 		<details class="rounded-lg border text-sm">
 			<summary class="cursor-pointer px-4 py-2.5 text-muted-foreground hover:text-foreground">
 				Checks, test output and how to try it locally

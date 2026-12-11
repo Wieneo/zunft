@@ -93,6 +93,12 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run,
 		if err != nil {
 			return err
 		}
+		// A fix starts from the ticket's own repository; another repository's pull request from
+		// the same ticket (D92) waits for people.
+		if pr.RepoID != wi.RepoID {
+			note = "The pull request is in another repository than the task's; the Engineer fixes checks only in the task's own."
+			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})
+		}
 		if latest, err := q.RunsForWorkItem(ctx, &wi.ID); err == nil && len(latest) > 0 && (latest[0].Status == "queued" || latest[0].Status == "running") {
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})

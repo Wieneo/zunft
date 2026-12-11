@@ -32,6 +32,10 @@ type zunft struct {
 	notes  []string
 	meta   change
 	bundle []byte
+	// The other repositories' bundles uploaded, and the ones served as the previous change (D92).
+	repos    map[string][]byte
+	previous map[string][]byte
+	heads    map[string]string
 }
 
 func (z *zunft) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +56,22 @@ func (z *zunft) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f, _, err := r.FormFile("bundle"); err == nil {
 			z.bundle, _ = io.ReadAll(f)
 		}
+		z.repos = map[string][]byte{}
+		for _, o := range z.meta.Repos {
+			if f, _, err := r.FormFile("bundle:" + o.Repo); err == nil {
+				z.repos[o.Repo], _ = io.ReadAll(f)
+			}
+		}
 		_, _ = io.WriteString(w, "{}")
+	case "/run/v1/previous-change":
+		name := r.URL.Query().Get("repo")
+		b, ok := z.previous[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("X-Zunft-Head", z.heads[name])
+		_, _ = w.Write(b)
 	default:
 		http.NotFound(w, r)
 	}

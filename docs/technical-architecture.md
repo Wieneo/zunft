@@ -227,8 +227,10 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
    - gitleaks must find no secrets in the lines it adds; a finding names the rule and the file, never the secret.
 
    It stores the diff and the changed files for the UI, and notes the outcome in the run's transcript: ready, or rejected with the failed checks.
+
+   **Several repositories (D92):** the related repositories the run reads are checked out on the run's branch as well. The runner bundles each one the agent committed in (uncommitted edits there don't count) and uploads it with the change set, as `bundle:<repository>`; Zunft accepts only repositories the run may read. Each part is checked against its own repository like the change itself, and the change set passes only when all of them do. A later run on the change (QA before the ack, the next round, an answer) gets each part's commits back in its checkout, on the commit the part started from (`GET /run/v1/previous-change?repo=`), fetched into the shallow clone if the default branch moved on.
 4. The UI shows the diff. To try it locally, an engineer downloads the file and runs `git fetch cs-42.bundle zunft/…:zunft/…` in their own clone.
-5. A change set that passed its checks becomes an outbox item in the approvals inbox; a newer one for the same ticket supersedes it. After the ack, the outbox pushes the branch from the repo cache to GitHub with the App's write token and opens a draft PR. Without GitHub, it pushes to the repository's own remote.
+5. A change set that passed its checks goes to QA (D102), then becomes an outbox item in its case; a newer one for the same ticket supersedes it. After the ack, the outbox pushes the branch from the repo cache to GitHub with the App's write token and opens a draft PR; a change spanning several repositories is pushed to each, with a draft PR in each that names the others (D92). Without GitHub, it pushes to the repository's own remote.
 
 **Built so far (step 5a):** the push to the repository's own remote, from a fresh partial clone until the repo cache exists: only `zunft/` branches, replacing an earlier push of the same branch, and only if the bundle's branch is still at the commit Zunft checked. Up to three attempts; a failed push can be acked again.
 

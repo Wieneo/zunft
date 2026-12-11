@@ -207,8 +207,15 @@ func (s *Service) qaChangeBriefing(ctx context.Context, run Run, b *Briefing, va
 	}
 	c := changeSetFrom(cs, false)
 	// The change's commits aren't on any server: the runner puts them on top of the base.
-	b.Base, b.Head, b.Continue, b.Title = cs.BaseSha, cs.BaseSha, true, wi.Title
-	vars["Title"], vars["Description"], vars["Base"], vars["Head"] = wi.Title, wi.Description, cs.BaseSha, cs.HeadSha
+	b.Base, b.Head, b.Continue, b.Title = cs.BaseSha, cs.BaseSha, cs.BundleSize > 0, wi.Title
+	if cs.BundleSize == 0 {
+		// Only other repositories changed (D92): the ticket's own is at its base.
+		b.Base, b.Head = wi.Base, wi.Base
+	}
+	vars["Title"], vars["Description"], vars["Base"], vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
+	if cs.BundleSize == 0 {
+		vars["Head"] = b.Base
+	}
 	vars["Change"] = strings.TrimSpace(cs.Summary)
 	vars["Round"], vars["Rounds"] = fmt.Sprint(cs.QaRounds+1), fmt.Sprint(maxQARounds+1)
 	var checks []string
@@ -225,6 +232,10 @@ func (s *Service) qaChangeBriefing(ctx context.Context, run Run, b *Briefing, va
 			return err
 		}
 	}
+	if b.Parts, err = s.partsOf(ctx, cs.ID); err != nil {
+		return err
+	}
+	vars["Others"] = reposText(b.Parts)
 	vars["Neighbours"], err = s.readsText(ctx, run.ID)
 	return err
 }

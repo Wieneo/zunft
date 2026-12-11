@@ -388,9 +388,11 @@ func (q *Queries) PullRequestForReviewRequest(ctx context.Context, reviewRequest
 }
 
 const pullRequestForWorkItem = `-- name: PullRequestForWorkItem :one
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes FROM pull_requests WHERE work_item_id = $1 ORDER BY updated_at DESC LIMIT 1
+SELECT p.id, p.repo_id, p.number, p.url, p.title, p.head_branch, p.base_branch, p.head_sha, p.state, p.draft, p.author, p.work_item_id, p.created_at, p.updated_at, p.review_request_id, p.approved_by, p.approved_at, p.auto_pushes FROM pull_requests p JOIN work_items wi ON wi.id = p.work_item_id AND wi.repo_id = p.repo_id
+WHERE p.work_item_id = $1 ORDER BY p.updated_at DESC LIMIT 1
 `
 
+// The ticket's pull request in its own repository.
 func (q *Queries) PullRequestForWorkItem(ctx context.Context, workItemID *uuid.UUID) (PullRequest, error) {
 	row := q.db.QueryRow(ctx, pullRequestForWorkItem, workItemID)
 	var i PullRequest
@@ -415,6 +417,50 @@ func (q *Queries) PullRequestForWorkItem(ctx context.Context, workItemID *uuid.U
 		&i.AutoPushes,
 	)
 	return i, err
+}
+
+const pullRequestsForWorkItem = `-- name: PullRequestsForWorkItem :many
+SELECT DISTINCT ON (repo_id) id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes FROM pull_requests WHERE work_item_id = $1 ORDER BY repo_id, updated_at DESC
+`
+
+// All of the ticket's pull requests: its own repository's and the other repositories' (D92).
+func (q *Queries) PullRequestsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]PullRequest, error) {
+	rows, err := q.db.Query(ctx, pullRequestsForWorkItem, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequest{}
+	for rows.Next() {
+		var i PullRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.Number,
+			&i.Url,
+			&i.Title,
+			&i.HeadBranch,
+			&i.BaseBranch,
+			&i.HeadSha,
+			&i.State,
+			&i.Draft,
+			&i.Author,
+			&i.WorkItemID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ReviewRequestID,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.AutoPushes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const repoByRemote = `-- name: RepoByRemote :one

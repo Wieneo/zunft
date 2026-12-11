@@ -160,7 +160,7 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs runs.ChangeSet) (Item
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
-			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
+			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, pushTargets(tc)), Target: tc.Repo.Name,
 			ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -448,22 +448,41 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		result, err := s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, lease)
-		if err != nil || s.github == nil {
-			return result, err
+		// The ticket's repository, then each other one the change spans (D92): one ack, all of
+		// them; a retry pushes the same commits again.
+		all := []runs.ToCheck{}
+		if len(tc.Bundle) > 0 {
+			all = append(all, runs.ToCheck{ChangeSet: tc.ChangeSet, Repo: tc.Repo, Bundle: tc.Bundle})
 		}
-		r, ok := s.github.Covers(tc.Repo.Remote)
-		if !ok {
-			return result, nil
+		for _, p := range tc.Repos {
+			part := tc.ChangeSet
+			part.Branch, part.BaseSHA, part.HeadSHA = p.Part.Branch, p.Part.BaseSHA, p.Part.HeadSHA
+			all = append(all, runs.ToCheck{ChangeSet: part, Repo: p.Repo, Bundle: p.Bundle})
 		}
-		pr, err := s.openPull(ctx, o, tc, r)
-		if errors.Is(err, githubapp.ErrNotInstalled) {
-			return result, nil
+		var names []string
+		for _, one := range all {
+			names = append(names, one.Repo.Name)
 		}
-		if err != nil {
-			return "", fmt.Errorf("pushed, but the pull request: %w", err)
+		var results []string
+		for i, one := range all {
+			l := ""
+			if one.Repo.ID == tc.Repo.ID {
+				l = lease
+			}
+			result, err := s.push.Push(ctx, one.Repo, one.ChangeSet, one.Bundle, l)
+			if err != nil {
+				return strings.Join(append(results, result), " "), err
+			}
+			results = append(results, result)
+			pr, err := s.pullFor(ctx, o, one, names[:i:i], names[i+1:])
+			if err != nil {
+				return "", fmt.Errorf("pushed to %s, but the pull request: %w", one.Repo.Name, err)
+			}
+			if pr != "" {
+				results = append(results, pr)
+			}
 		}
-		return result + " " + pr, nil
+		return strings.Join(results, " "), nil
 	case "post_review":
 		return s.postReview(ctx, o)
 	}
@@ -472,20 +491,38 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 
 var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
+// pullFor opens or updates the pull request for a pushed change in a repository the GitHub App
+// covers; nothing for others. before and after name the change's other repositories (D92).
+func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck, before, after []string) (string, error) {
+	if s.github == nil {
+		return "", nil
+	}
+	r, ok := s.github.Covers(tc.Repo.Remote)
+	if !ok {
+		return "", nil
+	}
+	pr, err := s.openPull(ctx, o, tc, r, append(append([]string{}, before...), after...))
+	if errors.Is(err, githubapp.ErrNotInstalled) {
+		return "", nil
+	}
+	return pr, err
+}
+
 // openPull opens a draft pull request for a pushed change set, naming the engineer who acked it
 // (D34), or tells the open one what changed.
-func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck, r githubapp.Repo) (string, error) {
+func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck, r githubapp.Repo, others []string) (string, error) {
 	it := s.itemFrom(ctx, o)
 	wi, err := s.runs.WorkItem(ctx, tc.ChangeSet.WorkItemID)
 	if err != nil {
 		return "", err
 	}
 	base := wi.Base
-	if commitLike.MatchString(base) {
+	if commitLike.MatchString(base) || tc.Repo.ID != wi.Repo.ID {
+		// Another repository's change (D92) starts from its default branch.
 		base = tc.Repo.DefaultBranch
 	}
 	cs := tc.ChangeSet
-	pr, created, err := s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy))
+	pr, created, err := s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, others))
 	if err != nil {
 		return "", err
 	}
@@ -529,10 +566,13 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc runs.ToChec
 
 // pullBody describes Zunft's change for the people on GitHub: the task, what the Engineer did,
 // its tests, and who approved pushing it.
-func (s *Service) pullBody(wi runs.WorkItem, cs runs.ChangeSet, by string) string {
+func (s *Service) pullBody(wi runs.WorkItem, cs runs.ChangeSet, by string, others []string) string {
 	var b strings.Builder
 	if d := strings.TrimSpace(wi.Description); d != "" {
 		b.WriteString(clip(d, 6000) + "\n\n")
+	}
+	if len(others) > 0 {
+		fmt.Fprintf(&b, "This change goes together with Zunft's changes on the same branch in %s: they were approved together and belong merged together.\n\n", strings.Join(others, ", "))
 	}
 	if cs.Summary != "" {
 		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, 4000) + "\n\n")
@@ -569,4 +609,23 @@ func clip(s string, n int) string {
 		n--
 	}
 	return s[:n] + "…"
+}
+
+// pushTargets names the repositories a change set's push goes to: its ticket's, and the others
+// it spans (D92).
+func pushTargets(tc runs.ToCheck) string {
+	var names []string
+	if len(tc.Bundle) > 0 {
+		names = append(names, tc.Repo.Name)
+	}
+	for _, p := range tc.Repos {
+		names = append(names, p.Repo.Name)
+	}
+	switch len(names) {
+	case 0:
+		return tc.Repo.Name
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }

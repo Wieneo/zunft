@@ -85,7 +85,8 @@
 				<span class={cn('size-2 rounded-full', toneDot[st.tone])}></span>{st.label}
 			</span>
 			<span class="text-muted-foreground">
-				Engineer · {w.repo.name} · from <span class="font-mono">{w.base}</span>
+				Engineer · {[w.repo.name, ...(w.changeSet?.repos ?? []).map((p) => p.repo)].join(' + ')} · from
+				<span class="font-mono">{w.base}</span>
 			</span>
 		{/snippet}
 		{#snippet actions()}

@@ -24,7 +24,7 @@ How {{.Repo}} hangs together with the team's other repositories, from the servic
 
 {{.Neighbours}}
 
-Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. If it can't, say in your result which of them must change and how. Don't change them: your change holds only {{.Repo}}.
+Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. When one of them has to change with yours, change it too: each checkout is on the branch `{{.Branch}}` as well, and you commit there like in your own, e.g. `git -C neighbours/<name> add -A && git -C neighbours/<name> commit -m "…"`. Only what you commit counts; Zunft takes each repository you committed in as part of your change, and an engineer acks them all together. Change a related repository only where the ticket needs it, and say in your result what you changed in each.{{if .ChangedRepos}} The previous run's commits in {{.ChangedRepos}} are on their branches already.{{end}}
 {{- end}}
 {{- if .Issues}}
 

@@ -35,6 +35,9 @@ type WorkItem struct {
 	ChangeSet *ChangeSet `json:"changeSet"`
 	// The pull request the outbox opened for it on GitHub, if any (step 5b).
 	PullRequest *PullRequest `json:"pullRequest"`
+	// PullRequests are all of the ticket's pull requests: its own repository's and those in the
+	// other repositories its change spans (D92).
+	PullRequests []PullRequest `json:"pullRequests"`
 }
 
 // PullRequest is a pull request on GitHub that Zunft knows.
@@ -293,7 +296,22 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		if err := s.changeSetQA(ctx, &c); err != nil {
 			return out, err
 		}
+		if c.Repos, err = s.changeSetRepos(ctx, c.ID, false); err != nil {
+			return out, err
+		}
 		out.ChangeSet = &c
+	}
+	prs, err := s.q.PullRequestsForWorkItem(ctx, &wi.ID)
+	if err != nil {
+		return out, err
+	}
+	out.PullRequests = []PullRequest{}
+	for _, p := range prs {
+		pp := PullRequestFrom(p)
+		if pp.Checks, err = s.pullChecks(ctx, p.ID); err != nil {
+			return out, err
+		}
+		out.PullRequests = append(out.PullRequests, pp)
 	}
 	pr, err := s.q.PullRequestForWorkItem(ctx, &wi.ID)
 	switch {
@@ -355,6 +373,8 @@ type ChangeSet struct {
 	// QA's review before the ack (D102), and how often QA asked for changes before this version.
 	QA       *ChangeSetQA `json:"qa"`
 	QARounds int          `json:"qaRounds"`
+	// Repos are its parts in other repositories than the ticket's (D92).
+	Repos []ChangeSetRepo `json:"repos"`
 }
 
 type File struct {
@@ -375,7 +395,7 @@ func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
 		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
-		Files: []File{}, Checks: []Check{}, QARounds: int(c.QaRounds),
+		Files: []File{}, Checks: []Check{}, QARounds: int(c.QaRounds), Repos: []ChangeSetRepo{},
 	}
 	if c.TestExit != nil {
 		n := int(*c.TestExit)
@@ -400,6 +420,9 @@ func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error
 			return out, err
 		}
 	}
+	if out.Repos, err = s.changeSetRepos(ctx, id, true); err != nil {
+		return out, err
+	}
 	return out, s.changeSetQA(ctx, &out)
 }
 
@@ -412,6 +435,9 @@ func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*Change
 		return nil, err
 	}
 	out := changeSetFrom(c, false)
+	if out.Repos, err = s.changeSetRepos(ctx, c.ID, false); err != nil {
+		return nil, err
+	}
 	return &out, nil
 }
 
@@ -496,6 +522,8 @@ type Upload struct {
 	BaseSHA string `json:"baseSha"`
 	HeadSHA string `json:"headSha"`
 	Bundle  []byte `json:"-"`
+	// Repos are the changes in other repositories (D92).
+	Repos []RepoUpload `json:"repos"`
 }
 
 var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -514,12 +542,23 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	others, err := s.checkRepoUploads(ctx, run, wi, up.Repos)
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	total := int64(len(up.Bundle))
+	for _, u := range up.Repos {
+		total += int64(len(u.Bundle))
+	}
+	if s.cfg.MaxChangeSetBytes > 0 && total > s.cfg.MaxChangeSetBytes {
+		return ChangeSet{}, core.Invalid(fmt.Sprintf("The bundles are %d bytes together; at most %d are allowed.", total, s.cfg.MaxChangeSetBytes))
+	}
 	status := "checking"
-	if len(up.Bundle) == 0 {
+	if len(up.Bundle) == 0 && len(up.Repos) == 0 {
 		status = "empty"
-	} else if !sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA) {
+	} else if len(up.Bundle) > 0 && (!sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA)) {
 		return ChangeSet{}, core.Invalid("A bundle needs both commits.")
-	} else if want := BranchName(wi.ID, wi.Title); up.Branch != want {
+	} else if want := BranchName(wi.ID, wi.Title); len(up.Bundle) > 0 && up.Branch != want {
 		return ChangeSet{}, core.Invalid("The bundle's branch must be " + want + ".")
 	}
 	var out ChangeSet
@@ -535,11 +574,21 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 			return err
 		}
 		out = changeSetFrom(c, false)
-		if len(up.Bundle) == 0 {
+		if status == "empty" {
 			return nil
 		}
-		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
-			return err
+		if len(up.Bundle) > 0 {
+			if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
+				return err
+			}
+		}
+		for _, u := range up.Repos {
+			if err := q.InsertChangeSetRepo(ctx, dbq.InsertChangeSetRepoParams{
+				ChangeSetID: c.ID, RepoID: others[u.Repo], Branch: u.Branch, BaseSha: u.BaseSHA, HeadSha: u.HeadSHA,
+				Bundle: u.Bundle, BundleSize: int32(len(u.Bundle)),
+			}); err != nil {
+				return err
+			}
 		}
 		if c.Status == "paused" || c.Status == "question" {
 			return nil // kept for the run that continues it, unchecked
@@ -553,7 +602,9 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 type ToCheck struct {
 	ChangeSet ChangeSet
 	Repo      Repo
-	Bundle    []byte
+	// Bundle is empty when the run changed only other repositories (D92).
+	Bundle []byte
+	Repos  []RepoToCheck
 }
 
 func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, error) {
@@ -569,8 +620,24 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 	if err != nil {
 		return ToCheck{}, err
 	}
-	b, err := s.Bundle(ctx, id)
-	return ToCheck{ChangeSet: c, Repo: repo, Bundle: b}, err
+	out := ToCheck{ChangeSet: c, Repo: repo}
+	if c.BundleSize > 0 {
+		if out.Bundle, err = s.Bundle(ctx, id); err != nil {
+			return out, err
+		}
+	}
+	for _, p := range c.Repos {
+		r, err := s.Repo(ctx, p.RepoID)
+		if err != nil {
+			return out, err
+		}
+		b, err := s.q.ChangeSetRepoBundle(ctx, dbq.ChangeSetRepoBundleParams{ChangeSetID: id, RepoID: p.RepoID})
+		if err != nil {
+			return out, err
+		}
+		out.Repos = append(out.Repos, RepoToCheck{Repo: r, Part: p, Bundle: b})
+	}
+	return out, nil
 }
 
 // FinishCheck stores the checks' outcome: rejected when one failed; else ready, or reviewing while

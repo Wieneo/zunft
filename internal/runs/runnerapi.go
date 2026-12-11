@@ -59,6 +59,20 @@ func (s *Service) RunnerAPI() http.Handler {
 				return
 			}
 		}
+		// The other repositories' bundles (D92), as bundle:<repository>.
+		for i, o := range up.Repos {
+			f, _, err := r.FormFile("bundle:" + o.Repo)
+			if err != nil {
+				http.Error(w, "No bundle for "+o.Repo+".", http.StatusBadRequest)
+				return
+			}
+			up.Repos[i].Bundle, err = io.ReadAll(f)
+			f.Close()
+			if err != nil {
+				http.Error(w, "Couldn't read the bundle for "+o.Repo+".", http.StatusBadRequest)
+				return
+			}
+		}
 		cs, err := s.UploadChangeSet(r.Context(), run, up)
 		switch {
 		case errors.Is(err, ErrNothingToUpload):

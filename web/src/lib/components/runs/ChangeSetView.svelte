@@ -188,4 +188,25 @@
 			{#if cs.diff}<DiffView diff={cs.diff} />{/if}
 		</section>
 	{/if}
+
+	<!-- The change's parts in related repositories (D92), acked and pushed together. -->
+	{#each cs.repos as p (p.repoId)}
+		<section class="flex flex-col gap-2">
+			<h3 class="font-medium text-muted-foreground">
+				In <span class="font-semibold text-foreground">{p.repo}</span> too:
+				{p.files.length}
+				{p.files.length === 1 ? 'file' : 'files'} changed ·
+				<span class="text-emerald-700 dark:text-emerald-400">
+					+{p.files.reduce((n, f) => n + f.added, 0)}
+				</span>
+				<span class="text-red-700 dark:text-red-400">
+					−{p.files.reduce((n, f) => n + f.deleted, 0)}
+				</span>
+				· <span class="font-mono">{p.branch}</span>
+			</h3>
+			{#if p.diff}<DiffView diff={p.diff} />{:else}<p class="text-muted-foreground">
+					{Math.ceil(p.bundleSize / 1024)} KB of commits, not checked yet.
+				</p>{/if}
+		</section>
+	{/each}
 </div>

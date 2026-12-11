@@ -231,6 +231,11 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		c.Gates = append(c.Gates, gates...)
 		c.Tickets = append(c.Tickets, t)
 		c.addRepo(wi.Repo.Name)
+		if wi.ChangeSet != nil {
+			for _, p := range wi.ChangeSet.Repos {
+				c.addRepo(p.Repo) // the other repositories its change spans (D92)
+			}
+		}
 		c.touch(wi.CreatedAt, wi.LatestRun, t.Outbox)
 	}
 	rrs, err := s.q.ReviewRequestsForCase(ctx, r.ID)

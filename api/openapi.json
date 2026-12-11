@@ -913,6 +913,12 @@
           "pullRequest": {
             "$ref": "#/components/schemas/PullRequest"
           },
+          "pullRequests": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequest"
+            },
+            "type": "array"
+          },
           "repo": {
             "$ref": "#/components/schemas/Repo"
           },
@@ -959,7 +965,8 @@
           "automatic",
           "latestRun",
           "changeSet",
-          "pullRequest"
+          "pullRequest",
+          "pullRequests"
         ],
         "type": "object"
       },
@@ -1191,6 +1198,12 @@
           "question": {
             "type": "string"
           },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeSetRepo"
+            },
+            "type": "array"
+          },
           "runId": {
             "type": "string"
           },
@@ -1262,7 +1275,8 @@
           "uploadedAt",
           "checkedAt",
           "qa",
-          "qaRounds"
+          "qaRounds",
+          "repos"
         ],
         "type": "object"
       },
@@ -1283,6 +1297,56 @@
           "runId",
           "runStatus",
           "review"
+        ],
+        "type": "object"
+      },
+      "ChangeSetRepo": {
+        "additionalProperties": false,
+        "properties": {
+          "baseSha": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "bundleSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "type": "array"
+          },
+          "diff": {
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/File"
+            },
+            "type": "array"
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "repo",
+          "branch",
+          "baseSha",
+          "headSha",
+          "bundleSize",
+          "files",
+          "checks"
         ],
         "type": "object"
       },
@@ -5625,6 +5689,12 @@
           "pullRequest": {
             "$ref": "#/components/schemas/PullRequest"
           },
+          "pullRequests": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequest"
+            },
+            "type": "array"
+          },
           "repo": {
             "$ref": "#/components/schemas/Repo"
           },
@@ -5643,7 +5713,8 @@
           "automatic",
           "latestRun",
           "changeSet",
-          "pullRequest"
+          "pullRequest",
+          "pullRequests"
         ],
         "type": "object"
       },
@@ -5728,6 +5799,12 @@
           "pullRequest": {
             "$ref": "#/components/schemas/PullRequest"
           },
+          "pullRequests": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequest"
+            },
+            "type": "array"
+          },
           "repo": {
             "$ref": "#/components/schemas/Repo"
           },
@@ -5747,7 +5824,8 @@
           "automatic",
           "latestRun",
           "changeSet",
-          "pullRequest"
+          "pullRequest",
+          "pullRequests"
         ],
         "type": "object"
       },
