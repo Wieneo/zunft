@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"zunft/internal/db/dbq"
@@ -83,6 +84,42 @@ func waitUntil(t *testing.T, cond func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Two limit changes in one gate transaction (the cap drops, then the same call's sample moves
+// the limit) share a timestamp; the capacity page keys rows by id, so both must come back
+// with distinct ids.
+func TestCapacityLimitChangesShareTimestamp(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	q := dbq.New(pool)
+	if err := q.InitLLMGate(ctx, dbq.InitLLMGateParams{AdaptiveLimit: 4, HardCap: 4}); err != nil {
+		t.Fatal(err)
+	}
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		tq := q.WithTx(tx)
+		if err := tq.InsertLLMLimitChange(ctx, dbq.InsertLLMLimitChangeParams{LimitValue: 2, HardCap: 4, Reason: "working hours: lower hard cap"}); err != nil {
+			return err
+		}
+		return tq.InsertLLMLimitChange(ctx, dbq.InsertLLMLimitChangeParams{LimitValue: 1, HardCap: 4, Reason: "slow or failed call"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := llm.NewReports(pool, llm.Settings{})
+	c, err := reports.Capacity(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Limits) != 2 {
+		t.Fatalf("limits = %+v, want both changes of one transaction", c.Limits)
+	}
+	if !c.Limits[0].At.Equal(c.Limits[1].At) {
+		t.Fatalf("limits = %+v, want one timestamp for both", c.Limits)
+	}
+	if c.Limits[0].ID == c.Limits[1].ID {
+		t.Fatalf("limits = %+v, want distinct ids", c.Limits)
 	}
 }
 

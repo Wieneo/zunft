@@ -123,7 +123,7 @@
 									</Table.Row>
 								</Table.Header>
 								<Table.Body>
-									{#each data.limits as l (l.at)}
+									{#each data.limits as l (l.id)}
 										<Table.Row>
 											<Table.Cell class="whitespace-nowrap">{formatTime(l.at)}</Table.Cell>
 											<Table.Cell class="text-right tabular-nums">{l.limit}</Table.Cell>

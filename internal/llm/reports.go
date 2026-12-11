@@ -70,6 +70,7 @@ type CallerUsage struct {
 }
 
 type LimitChange struct {
+	ID      int64     `json:"id" doc:"Unique; two changes in one transaction share a timestamp"`
 	At      time.Time `json:"at"`
 	Limit   int       `json:"limit"`
 	HardCap int       `json:"hardCap"`
@@ -154,7 +155,7 @@ func (r *Reports) Capacity(ctx context.Context, now time.Time) (Capacity, error)
 		return out, err
 	}
 	for _, l := range limits {
-		out.Limits = append(out.Limits, LimitChange{At: l.At, Limit: int(l.LimitValue), HardCap: int(l.HardCap), Reason: l.Reason})
+		out.Limits = append(out.Limits, LimitChange{ID: l.ID, At: l.At, Limit: int(l.LimitValue), HardCap: int(l.HardCap), Reason: l.Reason})
 	}
 
 	recent, err := r.q.RecentLLMCalls(ctx, 50)

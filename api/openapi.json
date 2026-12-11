@@ -2270,6 +2270,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "id": {
+            "description": "Unique; two changes in one transaction share a timestamp",
+            "format": "int64",
+            "type": "integer"
+          },
           "limit": {
             "format": "int64",
             "type": "integer"
@@ -2279,6 +2284,7 @@
           }
         },
         "required": [
+          "id",
           "at",
           "limit",
           "hardCap",

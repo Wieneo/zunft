@@ -2168,6 +2168,11 @@ export interface components {
 			at: string;
 			/** Format: int64 */
 			hardCap: number;
+			/**
+			 * Format: int64
+			 * @description Unique; two changes in one transaction share a timestamp
+			 */
+			id: number;
 			/** Format: int64 */
 			limit: number;
 			reason: string;
