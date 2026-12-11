@@ -371,6 +371,80 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/designs': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Ask the Architect for a design
+		 * @description Opens a case, or joins one, and starts the Architect.
+		 */
+		post: operations['create-design'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/designs/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** A design with its versions, newest first */
+		get: operations['get-design'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/designs/{id}/approve': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Approve an option of the design
+		 * @description Its tickets join the case, and the Engineer starts on each.
+		 */
+		post: operations['approve-design'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/designs/{id}/revise': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Ask the Architect to revise the design */
+		post: operations['revise-design'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/engineer-questions': {
 		parameters: {
 			query?: never;
@@ -1645,6 +1719,8 @@ export interface components {
 			/** Format: int64 */
 			dependencies: number;
 			/** Format: int64 */
+			designs: number;
+			/** Format: int64 */
 			memory: number;
 			/** Format: int64 */
 			outbox: number;
@@ -1652,6 +1728,13 @@ export interface components {
 			questions: number;
 			/** Format: int64 */
 			total: number;
+		};
+		ApproveDesignBodyBody: {
+			/**
+			 * Format: int64
+			 * @description The option to build, counted from 0
+			 */
+			option: number;
 		};
 		AuditEntry: {
 			action: string;
@@ -1736,6 +1819,7 @@ export interface components {
 			createdAt: string;
 			/** @description Who opened it; empty when Zunft did */
 			createdBy: string;
+			design: components['schemas']['CaseDesign'];
 			/** Format: date-time */
 			endedAt: string | null;
 			finding: components['schemas']['Finding'];
@@ -1765,6 +1849,34 @@ export interface components {
 			 */
 			updatedAt: string;
 		};
+		CaseDesign: {
+			ask: string;
+			caseId: string;
+			/** Format: int64 */
+			chosen: number | null;
+			/** Format: date-time */
+			createdAt: string;
+			createdBy: string;
+			/** Format: date-time */
+			decidedAt: string | null;
+			decidedBy: string;
+			findingId: string | null;
+			id: string;
+			latestRun: components['schemas']['Run'];
+			note: string;
+			repo: components['schemas']['Repo'];
+			/** @enum {string} */
+			stage: 'design' | 'done';
+			/** @enum {string} */
+			state: 'done' | 'active' | 'you' | 'failed' | 'pending';
+			/**
+			 * @description drafting: the Architect works on it; proposed: it waits for an engineer
+			 * @enum {string}
+			 */
+			status: 'drafting' | 'proposed' | 'approved' | 'failed';
+			title: string;
+			versions: components['schemas']['DesignVersion'][];
+		};
 		CaseDetail: {
 			closeReason: string;
 			closedBy: string;
@@ -1774,6 +1886,7 @@ export interface components {
 			createdAt: string;
 			/** @description Who opened it; empty when Zunft did */
 			createdBy: string;
+			design: components['schemas']['CaseDesign'];
 			/** Format: date-time */
 			endedAt: string | null;
 			finding: components['schemas']['Finding'];
@@ -1819,7 +1932,7 @@ export interface components {
 			createdAt: string;
 			id: string;
 			/** @enum {string} */
-			kind: 'ack' | 'fix' | 'post' | 'question' | 'dependencies';
+			kind: 'design' | 'ack' | 'fix' | 'post' | 'question' | 'dependencies';
 			repo: string;
 			reviewId: string | null;
 			/** @description The agent that asks */
@@ -2184,6 +2297,92 @@ export interface components {
 			/** Format: date-time */
 			updatedAt: string;
 			workItemId: string | null;
+		};
+		Design: {
+			ask: string;
+			caseId: string;
+			/** Format: int64 */
+			chosen: number | null;
+			/** Format: date-time */
+			createdAt: string;
+			createdBy: string;
+			/** Format: date-time */
+			decidedAt: string | null;
+			decidedBy: string;
+			findingId: string | null;
+			id: string;
+			latestRun: components['schemas']['Run'];
+			repo: components['schemas']['Repo'];
+			/**
+			 * @description drafting: the Architect works on it; proposed: it waits for an engineer
+			 * @enum {string}
+			 */
+			status: 'drafting' | 'proposed' | 'approved' | 'failed';
+			title: string;
+			versions: components['schemas']['DesignVersion'][];
+		};
+		DesignBodyBody: {
+			/**
+			 * Format: uuid
+			 * @description The open case the design joins; without one, it opens a case of its own
+			 */
+			caseId?: string;
+			description?: string;
+			/**
+			 * Format: uuid
+			 * @description The finding it's for: a new one is acknowledged with it
+			 */
+			findingId?: string;
+			/**
+			 * Format: uuid
+			 * @description The repository the change starts from; the Architect reads its related ones too
+			 */
+			repoId: string;
+			title: string;
+		};
+		DesignEvidence: {
+			excerpt?: string;
+			found?: boolean;
+			/** Format: int64 */
+			line: number;
+			note?: string;
+			path: string;
+			quote: string;
+			repo: string;
+		};
+		DesignOption: {
+			approach: string;
+			cons?: string[];
+			evidence: components['schemas']['DesignEvidence'][];
+			pros?: string[];
+			title: string;
+		};
+		DesignTicket: {
+			also?: string[];
+			description: string;
+			done: string[];
+			repo: string;
+			title: string;
+		};
+		DesignVersion: {
+			checked: boolean;
+			/** Format: date-time */
+			createdAt: string;
+			/** @description What an engineer asked to change in this version */
+			feedback: string;
+			/** Format: date-time */
+			feedbackAt: string | null;
+			feedbackBy: string;
+			id: string;
+			options: components['schemas']['DesignOption'][];
+			/** Format: int64 */
+			recommended: number;
+			risks: string[];
+			runId: string;
+			summary: string;
+			tickets: components['schemas']['DesignTicket'][];
+			/** Format: int64 */
+			version: number;
 		};
 		DetectorStats: {
 			detector: string;
@@ -2932,6 +3131,10 @@ export interface components {
 			repoId: string;
 			title: string;
 		};
+		ReviseDesignBodyBody: {
+			/** @description What the Architect should change; empty only to try a failed run again */
+			feedback?: string;
+		};
 		Run: {
 			backend: string;
 			changeSetId: string | null;
@@ -2940,6 +3143,7 @@ export interface components {
 			createdAt: string;
 			/** Format: date-time */
 			deadline: string;
+			designId: string | null;
 			error: string;
 			/** Format: date-time */
 			finishedAt: string | null;
@@ -2977,6 +3181,7 @@ export interface components {
 			createdAt: string;
 			/** Format: date-time */
 			deadline: string;
+			designId: string | null;
 			error: string;
 			/** Format: date-time */
 			finishedAt: string | null;
@@ -4054,6 +4259,140 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['DependencyRequest'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'create-design': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DesignBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Design'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'get-design': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Design'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'approve-design': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ApproveDesignBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Design'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'revise-design': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ReviseDesignBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Design'];
 				};
 			};
 			/** @description Error */

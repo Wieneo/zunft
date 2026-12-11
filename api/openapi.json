@@ -128,6 +128,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "designs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "memory": {
             "format": "int64",
             "type": "integer"
@@ -152,7 +156,23 @@
           "catalog",
           "consults",
           "dependencies",
-          "questions"
+          "questions",
+          "designs"
+        ],
+        "type": "object"
+      },
+      "ApproveDesignBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "option": {
+            "description": "The option to build, counted from 0",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "option"
         ],
         "type": "object"
       },
@@ -397,6 +417,9 @@
             "description": "Who opened it; empty when Zunft did",
             "type": "string"
           },
+          "design": {
+            "$ref": "#/components/schemas/CaseDesign"
+          },
           "endedAt": {
             "format": "date-time",
             "type": [
@@ -492,6 +515,7 @@
           "summary",
           "repos",
           "finding",
+          "design",
           "stages",
           "tickets",
           "reviews",
@@ -502,6 +526,115 @@
           "endedAt",
           "closedBy",
           "closeReason"
+        ],
+        "type": "object"
+      },
+      "CaseDesign": {
+        "additionalProperties": false,
+        "properties": {
+          "ask": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "chosen": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "findingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "latestRun": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "note": {
+            "type": "string"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/Repo"
+          },
+          "stage": {
+            "enum": [
+              "design",
+              "done"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "active",
+              "you",
+              "failed",
+              "pending"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "drafting: the Architect works on it; proposed: it waits for an engineer",
+            "enum": [
+              "drafting",
+              "proposed",
+              "approved",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DesignVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stage",
+          "state",
+          "note",
+          "id",
+          "caseId",
+          "repo",
+          "title",
+          "ask",
+          "findingId",
+          "status",
+          "createdBy",
+          "createdAt",
+          "decidedBy",
+          "decidedAt",
+          "chosen",
+          "latestRun",
+          "versions"
         ],
         "type": "object"
       },
@@ -531,6 +664,9 @@
           "createdBy": {
             "description": "Who opened it; empty when Zunft did",
             "type": "string"
+          },
+          "design": {
+            "$ref": "#/components/schemas/CaseDesign"
           },
           "endedAt": {
             "format": "date-time",
@@ -634,6 +770,7 @@
           "summary",
           "repos",
           "finding",
+          "design",
           "stages",
           "tickets",
           "reviews",
@@ -692,6 +829,7 @@
           },
           "kind": {
             "enum": [
+              "design",
               "ack",
               "fix",
               "post",
@@ -1970,6 +2108,304 @@
           "resultBytes",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "Design": {
+        "additionalProperties": false,
+        "properties": {
+          "ask": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "chosen": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "findingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "latestRun": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/Repo"
+          },
+          "status": {
+            "description": "drafting: the Architect works on it; proposed: it waits for an engineer",
+            "enum": [
+              "drafting",
+              "proposed",
+              "approved",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DesignVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "caseId",
+          "repo",
+          "title",
+          "ask",
+          "findingId",
+          "status",
+          "createdBy",
+          "createdAt",
+          "decidedBy",
+          "decidedAt",
+          "chosen",
+          "latestRun",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "DesignBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "description": "The open case the design joins; without one, it opens a case of its own",
+            "format": "uuid",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "findingId": {
+            "description": "The finding it's for: a new one is acknowledged with it",
+            "format": "uuid",
+            "type": "string"
+          },
+          "repoId": {
+            "description": "The repository the change starts from; the Architect reads its related ones too",
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "title"
+        ],
+        "type": "object"
+      },
+      "DesignEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "excerpt": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "path",
+          "line",
+          "quote"
+        ],
+        "type": "object"
+      },
+      "DesignOption": {
+        "additionalProperties": false,
+        "properties": {
+          "approach": {
+            "type": "string"
+          },
+          "cons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/DesignEvidence"
+            },
+            "type": "array"
+          },
+          "pros": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "approach",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "DesignTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "also": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "repo",
+          "description",
+          "done"
+        ],
+        "type": "object"
+      },
+      "DesignVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "feedback": {
+            "description": "What an engineer asked to change in this version",
+            "type": "string"
+          },
+          "feedbackAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feedbackBy": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/DesignOption"
+            },
+            "type": "array"
+          },
+          "recommended": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "risks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/DesignTicket"
+            },
+            "type": "array"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "version",
+          "summary",
+          "options",
+          "recommended",
+          "risks",
+          "tickets",
+          "checked",
+          "createdAt",
+          "feedback",
+          "feedbackBy",
+          "feedbackAt"
         ],
         "type": "object"
       },
@@ -4464,6 +4900,17 @@
         ],
         "type": "object"
       },
+      "ReviseDesignBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "feedback": {
+            "description": "What the Architect should change; empty only to try a failed run again",
+            "maxLength": 4000,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Run": {
         "additionalProperties": false,
         "properties": {
@@ -4489,6 +4936,12 @@
           "deadline": {
             "format": "date-time",
             "type": "string"
+          },
+          "designId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
             "type": "string"
@@ -4596,7 +5049,8 @@
           "timeLimitSeconds",
           "error",
           "continuesRunId",
-          "changeSetId"
+          "changeSetId",
+          "designId"
         ],
         "type": "object"
       },
@@ -4629,6 +5083,12 @@
           "deadline": {
             "format": "date-time",
             "type": "string"
+          },
+          "designId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
             "type": "string"
@@ -4763,7 +5223,8 @@
           "timeLimitSeconds",
           "error",
           "continuesRunId",
-          "changeSetId"
+          "changeSetId",
+          "designId"
         ],
         "type": "object"
       },
@@ -6948,6 +7409,215 @@
         "summary": "Reject a dependency request; the agent goes on without it",
         "tags": [
           "Dependencies"
+        ]
+      }
+    },
+    "/api/designs": {
+      "post": {
+        "description": "Opens a case, or joins one, and starts the Architect.",
+        "operationId": "create-design",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Design"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Ask the Architect for a design",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/designs/{id}": {
+      "get": {
+        "operationId": "get-design",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Design"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "A design with its versions, newest first",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/designs/{id}/approve": {
+      "post": {
+        "description": "Its tickets join the case, and the Engineer starts on each.",
+        "operationId": "approve-design",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveDesignBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Design"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Approve an option of the design",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/designs/{id}/revise": {
+      "post": {
+        "operationId": "revise-design",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseDesignBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Design"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Ask the Architect to revise the design",
+        "tags": [
+          "Designs"
         ]
       }
     },

@@ -70,6 +70,8 @@ type Deps struct {
 	ApplyAudit ApplyAudit
 	// ApplyCatalog takes an Indexer run's services into the catalog when its summary is done (D81).
 	ApplyCatalog func(ctx context.Context, run runs.Run) error
+	// ApplyDesign checks an Architect run's design when the run ended (D103).
+	ApplyDesign func(ctx context.Context, run runs.Run) error
 	// Compactor starts checks of open findings against related repositories (D90);
 	// ApplyCompaction records one when its run ends. Nil: no Compactor.
 	Compactor       *compactor.Service
@@ -169,7 +171,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	if d.Runs != nil {
 		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
 		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
-		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction}
+		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign}
 		river.AddWorker(workers, rw)
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
 		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})

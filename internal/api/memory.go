@@ -62,6 +62,8 @@ type ApprovalsSummary struct {
 	Dependencies int `json:"dependencies"`
 	// The Engineer's questions that wait for an answer (D100).
 	Questions int `json:"questions"`
+	// The Architect's designs that wait for an engineer (D103).
+	Designs int `json:"designs"`
 }
 
 func registerMemory(a huma.API, s *server) {
@@ -194,6 +196,12 @@ func registerMemory(a huma.API, s *server) {
 				return nil, err
 			}
 		}
-		return out(ApprovalsSummary{Total: n + o + k + cs + deps + qs, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps, Questions: qs}, nil)
+		var ds int
+		if s.runs != nil {
+			if ds, err = s.runs.CountProposedDesigns(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return out(ApprovalsSummary{Total: n + o + k + cs + deps + qs + ds, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps, Questions: qs, Designs: ds}, nil)
 	})
 }

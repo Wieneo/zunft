@@ -7,10 +7,10 @@ export function navCounts() {
 	const summary = createQuery(() => approvalsSummaryQuery());
 	const findings = createQuery(() => newFindingsQuery());
 	return {
-		/** Pushes, reviews, questions, dependencies and consults that wait for a person. */
+		/** Designs, pushes, reviews, questions, dependencies and consults that wait for a person. */
 		get decisions() {
 			const s = summary.data;
-			return s ? s.outbox + s.consults + s.dependencies + s.questions : 0;
+			return s ? s.outbox + s.consults + s.dependencies + s.questions + s.designs : 0;
 		},
 		/** New findings no case covers yet. */
 		get findings() {

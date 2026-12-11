@@ -50,7 +50,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
   - [x] **11b. QA before the ack** (D102): QA reviews each of Zunft's own change sets that passed its checks; when it asks for changes, the Engineer revises the change, at most twice; then it waits for the ack with QA's review next to it.
   - [x] **11c. Tickets across repositories** (D92): the Engineer may change the repositories related to its ticket's; each becomes a part of the change set, checked against its own repository and seen by QA, and one ack pushes them all, with a draft pull request in each.
-  - [ ] **11d. The Architect, plan mode:** a design with tickets for a case, approved by an engineer.
+  - [x] **11d. The Architect, plan mode** (D103): a design for a case with up to 3 options, each with quoted evidence Zunft checks, a recommendation, risks and up to 6 tickets; any engineer approves it and the tickets start, or asks for changes and a new run revises it.
   - [ ] **11e. Closing cases by checking the finding again** once everything in them is merged.
 
 ## Next

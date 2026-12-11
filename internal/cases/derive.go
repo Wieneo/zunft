@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -256,6 +257,7 @@ func deriveReview(rr runs.ReviewRequest, ob *outbox.Item, gates []CaseGate) (sta
 type stageDef struct{ name, label, role string }
 
 var (
+	designStage  = stageDef{"design", "Design", "architect"}
 	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"review", "Review", "qa"}, {"ship", "Ship", "github"}}
 	reviewStages = []stageDef{{"review", "Review", "qa"}, {"post", "Post", "github"}}
 	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, done: 9}
@@ -271,9 +273,15 @@ func (c *Case) deriveCase() {
 	for _, r := range c.Reviews {
 		items = append(items, item{r.Stage, r.State, r.Status})
 	}
+	if d := c.Design; d != nil && (d.Stage != done || len(c.Tickets) == 0) {
+		items = append([]item{{d.Stage, d.State, d.Note}}, items...)
+	}
 	defs := ticketStages
 	if c.Kind == "review" {
 		defs = reviewStages
+	}
+	if c.Design != nil {
+		defs = append([]stageDef{designStage}, defs...)
 	}
 	if c.Kind == "finding" && c.Finding != nil {
 		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: "auditor", State: done, Note: c.Finding.Severity + " finding"})
@@ -369,4 +377,32 @@ func repoOf(p *runs.PullRequest) string {
 		return parts[len(parts)-3]
 	}
 	return "another repository"
+}
+
+// deriveDesign says where the Architect's design stands (D103).
+func deriveDesign(d runs.Design) (stage, state, status string) {
+	run := d.LatestRun
+	switch d.Status {
+	case "approved":
+		return done, done, "Design approved"
+	case "proposed":
+		return "design", you, "The design waits for your approval"
+	case "failed":
+		return "design", failed, "The Architect's run ended without a design"
+	}
+	switch {
+	case run != nil && run.Status == "queued":
+		return "design", waiting, "The Architect waits for a model slot"
+	case run != nil && run.Status == "running":
+		return "design", active, "The Architect is at work"
+	}
+	return "design", active, "Zunft checks the design's evidence"
+}
+
+// designAt is when the design began to wait: its newest version.
+func designAt(d runs.Design) time.Time {
+	if len(d.Versions) > 0 {
+		return d.Versions[0].CreatedAt
+	}
+	return d.CreatedAt
 }

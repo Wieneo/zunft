@@ -38,6 +38,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"zunft/internal/api"
+	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/auth"
 	"zunft/internal/briefing"
@@ -153,7 +154,7 @@ func run(args []string) error {
 		return err
 	}
 	runSvc := runs.New(pool, runs.Config{
-		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck,
+		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck, ArchitectTimeout: cfg.RunArchitectTimeout,
 		EngineerTimeout: cfg.RunEngineerTimeout, MaxChangeSetBytes: cfg.ChangeSetMaxMB << 20,
 		GitAuthorName: cfg.GitAuthorName, GitAuthorEmail: cfg.GitAuthorEmail,
 		AllowLocalRepos: cfg.AllowLocalRepos, Model: cfg.LLMModel, ContextWindow: cfg.RunContextWindow,
@@ -292,6 +293,7 @@ func run(args []string) error {
 				Audits:          runs.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
 				ApplyAudit:      (&audit.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				ApplyCatalog:    (&indexer.CatalogRecorder{Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
+				ApplyDesign:     (&architect.Recorder{Runs: runSvc, Cache: cache, Log: log}).Record,
 				Compactor:       compactorSvc,
 				ApplyCompaction: (&compactor.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				Pulls:           pulls.New(pool, runSvc, log),

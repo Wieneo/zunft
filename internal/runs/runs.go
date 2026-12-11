@@ -43,6 +43,8 @@ type Config struct {
 	EngineerTimeout time.Duration // time limit of an Engineer run
 	// QABeforeAck: QA reviews each checked change set before it waits for the ack (D102).
 	QABeforeAck bool
+	// ArchitectTimeout is the time limit of an Architect run (D103).
+	ArchitectTimeout time.Duration
 	// The largest git bundle an Engineer run may upload.
 	MaxChangeSetBytes int64
 	// Author and committer of the commits runs make, e.g. the GitHub App's bot.
@@ -701,6 +703,8 @@ type Run struct {
 	ContinuesRunID *uuid.UUID `json:"continuesRunId"`
 	// ChangeSetID: the change set a QA run reviews before the ack (D102).
 	ChangeSetID *uuid.UUID `json:"changeSetId"`
+	// DesignID: the design an Architect run drafts (D103).
+	DesignID *uuid.UUID `json:"designId"`
 }
 
 func runFrom(r dbq.Run) Run {
@@ -709,12 +713,12 @@ func runFrom(r dbq.Run) Run {
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
 		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
-		ChangeSetID: r.ChangeSetID,
+		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID,
 	}
 }
 
 // RoleNames are the roles as people read them.
-var RoleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor"}
+var RoleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor", "architect": "Architect"}
 
 // Actor is the run as the author of what it does, in the audit log and in memory.
 func (r Run) Actor() core.Actor {
@@ -811,6 +815,8 @@ func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head st
 	case run.Role == "compactor":
 		c, err := s.q.CompactionForRun(ctx, &run.ID)
 		return repo, c.CommitSha, c.CommitSha, err
+	case run.Role == "architect":
+		return repo, repo.DefaultBranch, repo.DefaultBranch, nil
 	case run.ChangeSetID != nil:
 		// QA on a change set of Zunft's own: its commits are put on top of its base (D102).
 		cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
@@ -1023,6 +1029,7 @@ var reminders = map[string]string{
 	"indexer":   `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
 	"compactor": `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
 	"auditor":   `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
+	"architect": `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
 	"qa":        `You haven't submitted your review yet. Call the %[1]ssubmit_review tool now, once. Its arguments look like this: {"verdict": "comment", "summary": "What the change does and your main points.", "comments": [{"path": "stats/stats.go", "line": 12, "severity": "major", "body": "What to change and why."}], "missingTests": ["Median with an empty slice"]}. comments is a list, and line is one number.`,
 }
 
@@ -1034,7 +1041,7 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	b := Briefing{
 		RunID: run.ID, Role: run.Role, Repo: repo.Name, Harness: run.Harness, Model: s.cfg.Model,
 		ContextWindow: s.cfg.ContextWindow, ReasoningEffort: s.cfg.ReasoningEffort, Deadline: run.Deadline,
-		ReadOnly: run.Role == "qa" || run.Role == "indexer" || run.Role == "auditor" || run.Role == "compactor", Reminder: fmt.Sprintf(reminders[run.Role], crushToolPrefix),
+		ReadOnly: run.Role == "qa" || run.Role == "indexer" || run.Role == "auditor" || run.Role == "compactor" || run.Role == "architect", Reminder: fmt.Sprintf(reminders[run.Role], crushToolPrefix),
 	}
 	vars := map[string]string{"Repo": repo.Name, "Tools": crushToolPrefix, "Summary": s.summaryFor(ctx, repo.ID)}
 	switch {
@@ -1079,6 +1086,10 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 		b.Base, b.Head = c.Commit, c.Commit
 		b.Title = "Findings of " + repo.Name + " against related repositories"
 		vars["Commit"], vars["DefaultBranch"] = c.Commit, repo.DefaultBranch
+	case run.Role == "architect" && run.DesignID != nil:
+		if err := s.architectBriefing(ctx, run, repo, &b, vars); err != nil {
+			return b, err
+		}
 	case run.ChangeSetID != nil:
 		// QA reviews a change of Zunft's own before the ack (D102).
 		if err := s.qaChangeBriefing(ctx, run, &b, vars); err != nil {

@@ -55,6 +55,11 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 	if f := c.Finding; f != nil {
 		add(CaseEvent{At: f.FirstSeen, Role: "auditor", Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
 	}
+	if d := c.Design; d != nil {
+		if err := s.designEvents(ctx, add, d.Design); err != nil {
+			return CaseDetail{}, err
+		}
+	}
 	for _, t := range c.Tickets {
 		rs, err := s.runs.WorkItemRuns(ctx, t.ID)
 		if err != nil {
@@ -165,4 +170,35 @@ func clip(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// designEvents are what happened to the case's design (D103).
+func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d runs.Design) error {
+	rs, err := s.runs.DesignRuns(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		runEvents(add, r, d.Repo.Name)
+	}
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	for _, v := range d.Versions {
+		id := v.RunID
+		add(CaseEvent{At: v.CreatedAt, Role: "architect", Who: "Architect", Text: fmt.Sprintf("proposed %s and %s",
+			plural(len(v.Options), "option", "options"), plural(len(v.Tickets), "ticket", "tickets")), Detail: clip(v.Summary, 200), RunID: &id})
+		if v.FeedbackAt != nil {
+			add(CaseEvent{At: *v.FeedbackAt, Role: "person", Who: cmp.Or(v.FeedbackBy, "An engineer"), Text: "asked the Architect to change: " + clip(v.Feedback, 200)})
+		}
+	}
+	if d.DecidedAt != nil && d.Chosen != nil && len(d.Versions) > 0 && *d.Chosen < len(d.Versions[0].Options) {
+		v := d.Versions[0]
+		add(CaseEvent{At: *d.DecidedAt, Role: "person", Who: cmp.Or(d.DecidedBy, "An engineer"),
+			Text: fmt.Sprintf("approved the design; %s started", plural(len(v.Tickets), "ticket", "tickets")), Detail: "Option: " + v.Options[*d.Chosen].Title})
+	}
+	return nil
 }

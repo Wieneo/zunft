@@ -180,6 +180,38 @@ type DependencyRequest struct {
 	UpdatedAt      time.Time
 }
 
+type Design struct {
+	ID        uuid.UUID
+	CaseID    uuid.UUID
+	RepoID    uuid.UUID
+	Title     string
+	Ask       string
+	FindingID *uuid.UUID
+	Status    string
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+	DecidedBy *uuid.UUID
+	DecidedAt *time.Time
+	Chosen    *int32
+}
+
+type DesignVersion struct {
+	ID          uuid.UUID
+	DesignID    uuid.UUID
+	RunID       uuid.UUID
+	Version     int32
+	Summary     string
+	Options     []byte
+	Recommended int32
+	Risks       []byte
+	Tickets     []byte
+	Checked     bool
+	CreatedAt   time.Time
+	Feedback    string
+	FeedbackBy  *uuid.UUID
+	FeedbackAt  *time.Time
+}
+
 type Finding struct {
 	ID          uuid.UUID
 	Detector    string
@@ -578,6 +610,7 @@ type Run struct {
 	TimeLimitSeconds int32
 	ContinuesRunID   *uuid.UUID
 	ChangeSetID      *uuid.UUID
+	DesignID         *uuid.UUID
 }
 
 type RunEvent struct {

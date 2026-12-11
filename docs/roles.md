@@ -95,17 +95,20 @@ Built: the Engineer, QA, the Indexer, the Auditor and the Compactor, and the wor
 - **Checked again** only when its neighbourhood changes: a related repository's commit, or a link added, confirmed or hidden. A finding an engineer kept is checked again only by *Check findings* (D94).
 - **Capacity:** the lowest priority at the model, `ZUNFT_COMPACTOR_PARALLEL` (1) at once; a run's limit is `ZUNFT_COMPACTOR_TIMEOUT` (45 minutes). Failed checks are tried again as other runs are (D86).
 
-## Architect (planned)
+## Architect
 
-The Architect has two modes.
+The Architect has two modes; plan mode is built (D103).
 
 ### Plan mode
 
 | | |
 |---|---|
-| **Trigger** | Epic labelled `zunft:plan`, or started manually |
-| **Briefing** | Epic, related services, ADRs, catalog, dependencies, related memory |
-| **Output** | Design proposal in the UI: options, recommendation, affected services, risks, ticket breakdown. After acks, the outbox opens a PR to the docs repo and creates the drafted tickets in Jira. |
+| **Purpose** | Plan a change before the Engineer builds it: where it goes, and the tickets for it |
+| **Trigger** | An engineer asks for a design: New case → Architect, or *Ask the Architect* on a case, also for a finding. Later: an epic labelled `zunft:plan` |
+| **Briefing** | The ask, the finding it's for, the repository's summary and its related repositories from the map, checked out next to it (D91), team memory and Jira; for a revision, the last version and what an engineer asked to change |
+| **Tools** | Repo and its related repositories (read, through the git proxy), memory (read), `get_repo_summary`, `search_repos`, Jira search, the web tools, `submit_design`; it doesn't change anything |
+| **Output** | One design: a summary, 1 to 3 options (approach, pros, cons, and 1 to 6 places in the code each rests on: repository, file, line and the quoted text), the recommended option, the risks, and 1 to 6 tickets for it, each in one repository with what makes it done |
+| **Autonomy** | Zunft looks for each quote in its file and marks it found or not. Any engineer approves the design, and its tickets start in the case; or asks for changes, and a new run revises it. Writing it to a docs repository and the tickets to Jira come with step 5c. |
 | **Consults** | May draft generic questions. An engineer answers each one directly, or approves sending it to an external model ([egress](egress.md)). |
 
 ### Review mode

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"zunft/internal/catalog"
+	"zunft/internal/quote"
 	"zunft/internal/relations"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
@@ -128,7 +129,7 @@ func (rec *CatalogRecorder) Record(ctx context.Context, run runs.Run) error {
 // connection to one of them is placed.
 func (rec *CatalogRecorder) connections(ctx context.Context, repo runs.Repo, sum runs.RepoSummary, dir string) error {
 	files := map[string][]string{}
-	find := func(path string, line int, quote string) (int, string, bool) {
+	find := func(path string, line int, q string) (int, string, bool) {
 		lines, ok := files[path]
 		if !ok {
 			b, err := repocache.ReadFile(ctx, dir, sum.Commit, path, maxConnectionFile)
@@ -137,8 +138,8 @@ func (rec *CatalogRecorder) connections(ctx context.Context, repo runs.Repo, sum
 			}
 			files[path] = lines
 		}
-		if quote != "" {
-			line = locate(lines, line, quote)
+		if q != "" {
+			line = quote.Locate(lines, line, q)
 		}
 		if line < 1 || line > len(lines) {
 			return 0, "", false

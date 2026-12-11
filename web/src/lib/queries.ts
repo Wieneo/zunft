@@ -136,6 +136,12 @@ export const casesQuery = () => ({
 	refetchInterval: 30_000
 });
 
+export const designQuery = (id: string) => ({
+	queryKey: ['design', id],
+	queryFn: () => unwrap(api.GET('/api/designs/{id}', { params: { path: { id } } })),
+	refetchInterval: 15_000
+});
+
 export const caseQuery = (id: string) => ({
 	queryKey: ['case', id],
 	queryFn: () => unwrap(api.GET('/api/cases/{id}', { params: { path: { id } } })),

@@ -3,10 +3,11 @@ import ScanSearch from '@lucide/svelte/icons/scan-search';
 import Wrench from '@lucide/svelte/icons/wrench';
 import CheckCheck from '@lucide/svelte/icons/check-check';
 import Shrink from '@lucide/svelte/icons/shrink';
+import DraftingCompass from '@lucide/svelte/icons/drafting-compass';
 
 // The guild's agents as the UI shows them: each has a colour and an icon, so a run, a proposal or
 // a finding shows at a glance who made it. Roles are the runs' `role` values (docs/roles.md).
-export type Role = 'indexer' | 'auditor' | 'compactor' | 'engineer' | 'qa';
+export type Role = 'indexer' | 'auditor' | 'compactor' | 'architect' | 'engineer' | 'qa';
 
 export type Agent = {
 	role: Role;
@@ -47,6 +48,15 @@ export const agents: Agent[] = [
 		text: 'text-agent-compactor',
 		does: 'Checks open findings against the repositories related to theirs, and proposes to dismiss what one of them handles; a person decides.',
 		starts: 'when a related repository changes, or when someone asks'
+	},
+	{
+		role: 'architect',
+		name: 'Architect',
+		icon: DraftingCompass,
+		bg: 'bg-agent-architect',
+		text: 'text-agent-architect',
+		does: 'Plans a change across the repositories it touches: options with the code each rests on, a recommendation, and the tickets; an engineer approves one.',
+		starts: 'when someone asks for a design'
 	},
 	{
 		role: 'engineer',

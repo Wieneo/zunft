@@ -57,7 +57,7 @@ Everything that waits for a human lands in **Work**, inside the case it belongs 
 | The Engineer's question | The answer starts a run that continues the ticket ([D100](decisions.md)) |
 | Dependencies an agent asked for | Zunft fetches them and the ticket continues ([D99](decisions.md)) |
 | Drafted Jira ticket or comment | The outbox creates it in Jira |
-| Design proposal (Architect) | The outbox opens a PR to the docs repo |
+| Design (Architect) | Its tickets start in the case, the Engineer on each (D103); later, the outbox also opens a PR to the docs repo |
 | Large work plan | The orchestrator starts the sub-tasks ([work organizer](work-organizer.md)) |
 
 Work has four tabs: **Needs you** (each decision inside its case, next to the case's stages and tickets), **New findings** (risks no case covers yet: open a case for one, or dismiss it with a reason), **Pipeline** (every open case in the column of its earliest unfinished stage) and **Done this week**; above them, what the agents are doing right now. Each case has its page with its stages, decisions, tickets, reviews and a timeline of what happened.
@@ -69,7 +69,7 @@ Two things wait outside cases: **consult questions** from agents on engineers' l
 - One ack covers one bundle, e.g. a whole review or a whole change set (D31).
 - Rejecting an item asks for a short reason, which feeds back into agent tuning.
 - Before a change set of Zunft's own waits for the ack, QA reviews it; when QA asks for changes, the Engineer revises it first, at most twice (D102).
-- Built so far: cases for tasks, findings (also automatic fixes) and reviews; change sets (pushed as a `zunft/` branch, with a draft pull request where the GitHub App is installed), fixes for failing checks, QA's reviews of pull requests, the Engineer's questions, dependency requests, consults, memory entries, new findings and the Compactor's proposals. Jira tickets, design proposals and work plans come with their agents.
+- Built so far: cases for tasks, findings (also automatic fixes) and reviews; the Architect's designs (D103); change sets (pushed as a `zunft/` branch, with a draft pull request where the GitHub App is installed), fixes for failing checks, QA's reviews of pull requests, the Engineer's questions, dependency requests, consults, memory entries, new findings and the Compactor's proposals. Jira tickets, design proposals and work plans come with their agents.
 
 ## Task lifecycle: a new feature
 

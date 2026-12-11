@@ -12,6 +12,7 @@
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import StageStrip from '#lib/components/cases/StageStrip.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
+	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import { api, unwrap, type CaseEvent } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import { caseOrigin, gateLabels, stateLabels } from '#lib/cases.js';
@@ -115,6 +116,20 @@
 			</span>
 		{/snippet}
 		{#snippet actions()}
+			{#if c.status !== 'closed' && c.kind !== 'review' && !c.design}
+				<Button
+					variant="outline"
+					onclick={() =>
+						openNewTask({
+							role: 'architect',
+							caseId: c.id,
+							caseTitle: c.title,
+							repoName: c.repos[0]
+						})}
+				>
+					Ask the Architect
+				</Button>
+			{/if}
 			{#if c.status !== 'closed' && c.kind !== 'review'}
 				<Button
 					variant="outline"
@@ -160,12 +175,27 @@
 
 	<div class="flex flex-wrap items-start gap-6">
 		<div class="flex min-w-0 flex-[999_1_640px] flex-col gap-6">
-			{#if c.gates.length}
+			{#if c.design}
+				<!-- The Architect's design (D103): decided here when it waits, kept here afterwards. -->
+				<section
+					aria-label="The design"
+					class={cn(
+						'overflow-hidden rounded-2xl border bg-card',
+						c.design.status === 'proposed' && 'border-attention'
+					)}
+				>
+					<DesignView design={c.design} />
+				</section>
+			{/if}
+
+			{#if c.gates.filter((g) => g.kind !== 'design').length}
 				<section aria-labelledby="gates" class="flex flex-col gap-3">
 					<h2 id="gates" class="font-display text-xl font-bold">
-						Waits for you <span class="text-muted-foreground">{c.gates.length}</span>
+						Waits for you <span class="text-muted-foreground">
+							{c.gates.filter((g) => g.kind !== 'design').length}
+						</span>
 					</h2>
-					{#each c.gates as g (g.id)}
+					{#each c.gates.filter((g) => g.kind !== 'design') as g (g.id)}
 						<article class="overflow-hidden rounded-2xl border border-attention bg-card">
 							<p class="flex items-center gap-2 bg-attention-soft px-4 py-2 text-sm">
 								<AgentBadge role={g.role} size="sm" />

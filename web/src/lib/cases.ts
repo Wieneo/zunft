@@ -23,6 +23,7 @@ export function stageColor(role: string): string {
 
 /** What a decision is, in a few words, for the lists. */
 export const gateLabels: Record<CaseGate['kind'], string> = {
+	design: 'Approve a design',
 	ack: 'Ack a push',
 	fix: 'Ack a fix for failing checks',
 	post: 'Post a review',
@@ -38,6 +39,7 @@ export const columns: {
 	role: string;
 }[] = [
 	{ id: 'findings', label: 'New findings', who: 'no case yet', role: 'auditor' },
+	{ id: 'design', label: 'Design', who: 'Architect', role: 'architect' },
 	{ id: 'implement', label: 'Implement', who: 'Engineer', role: 'engineer' },
 	{ id: 'review', label: 'Review', who: 'QA', role: 'qa' },
 	{ id: 'ship', label: 'Ship', who: 'GitHub', role: 'github' },

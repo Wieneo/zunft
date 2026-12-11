@@ -101,6 +101,7 @@ runs:
     compactor: 45m
     qa: 60m
     engineer: 90m
+    architect: 45m
   # Model tokens a run may use: each answer and the new part of each prompt, not the history the
   # harness sends again (D85).
   tokenBudgets:

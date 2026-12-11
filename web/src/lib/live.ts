@@ -5,6 +5,7 @@ import type { QueryClient } from '@tanstack/svelte-query';
 // page is showing reload; the others are marked stale and load when opened.
 const keysByTable: Record<string, string[][]> = {
 	cases: [['cases'], ['case']],
+	designs: [['design'], ['cases'], ['case'], ['approvals-summary']],
 	runs: [
 		['runs'],
 		['engineer-questions'],
@@ -17,7 +18,8 @@ const keysByTable: Record<string, string[][]> = {
 		['repo-audit'],
 		['catalog-repos'],
 		['cases'],
-		['case']
+		['case'],
+		['design']
 	],
 	review_requests: [['review-request'], ['review-requests'], ['cases'], ['case']],
 	reviews: [

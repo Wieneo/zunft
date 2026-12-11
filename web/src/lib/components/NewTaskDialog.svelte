@@ -55,6 +55,11 @@
 	});
 
 	const next: Record<Role, string[]> = {
+		architect: [
+			'Reads the repository, the repositories related to it and team memory.',
+			'Proposes up to three options, each with the code it rests on, and the tickets for the one it recommends.',
+			'You approve an option in Work, or ask for changes; the tickets start when you approve.'
+		],
 		engineer: [
 			'Plans the change and makes it in a sandbox, on a new branch.',
 			'Runs the tests and submits the change with its diff.',
@@ -82,20 +87,36 @@
 		]
 	};
 	const submitLabel: Record<Role, string> = {
+		architect: 'Ask the Architect',
 		engineer: 'Start the Engineer',
 		qa: 'Request the review',
 		auditor: 'Audit now',
 		indexer: 'Summarise now',
 		compactor: 'Check findings now'
 	};
-	const needsTitle = $derived(role === 'engineer' || role === 'qa');
+	const needsTitle = $derived(role === 'engineer' || role === 'qa' || role === 'architect');
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!repo) return;
 		busy = true;
 		try {
-			if (role === 'engineer') {
+			if (role === 'architect') {
+				const d = await unwrap(
+					api.POST('/api/designs', {
+						body: {
+							repoId: repo.id,
+							title: form.title,
+							description: form.description,
+							findingId: newTask.preset.findingId,
+							caseId: newTask.preset.caseId
+						}
+					})
+				);
+				toast.success('Case opened. The Architect has started on a design.');
+				newTask.open = false;
+				await goto(resolve('/(app)/work/cases/[id]', { id: d.caseId }));
+			} else if (role === 'engineer') {
 				const w = (await unwrap(
 					api.POST('/api/work-items', {
 						body: {
@@ -184,7 +205,11 @@
 			<div class="flex flex-col gap-5 overflow-y-auto px-7 pt-6 pb-5">
 				<Dialog.Header>
 					<Dialog.Title class="font-display text-3xl font-bold tracking-tight">
-						{newTask.preset.caseId ? 'Add a ticket to the case' : 'Give the guild a task'}
+						{newTask.preset.caseId
+							? role === 'architect'
+								? 'Ask the Architect for a design'
+								: 'Add a ticket to the case'
+							: 'Give the guild a task'}
 					</Dialog.Title>
 					{#if newTask.preset.caseTitle}
 						<p class="text-sm text-muted-foreground">{newTask.preset.caseTitle}</p>
@@ -194,9 +219,14 @@
 					</Dialog.Description>
 				</Dialog.Header>
 
-				<fieldset class={cn('flex flex-col gap-2', newTask.preset.caseId && 'hidden')}>
+				<fieldset
+					class={cn(
+						'flex flex-col gap-2',
+						newTask.preset.caseId && newTask.preset.role !== 'architect' && 'hidden'
+					)}
+				>
 					<legend class="mb-2 text-sm font-semibold">Who takes it?</legend>
-					<div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+					<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
 						{#each agents as a (a.role)}
 							<button
 								type="button"
@@ -210,15 +240,17 @@
 								<AgentBadge role={a.role} size="sm" />
 								<span class="font-semibold">{a.name}</span>
 								<span class="text-xs text-muted-foreground">
-									{a.role === 'engineer'
-										? 'Change code'
-										: a.role === 'qa'
-											? 'Review a branch'
-											: a.role === 'auditor'
-												? 'Look for risks'
-												: a.role === 'compactor'
-													? 'Check findings'
-													: 'Summarise again'}
+									{a.role === 'architect'
+										? 'Plan a change'
+										: a.role === 'engineer'
+											? 'Change code'
+											: a.role === 'qa'
+												? 'Review a branch'
+												: a.role === 'auditor'
+													? 'Look for risks'
+													: a.role === 'compactor'
+														? 'Check findings'
+														: 'Summarise again'}
 								</span>
 							</button>
 						{/each}
@@ -283,21 +315,29 @@
 							maxlength={200}
 							placeholder={role === 'engineer'
 								? 'Readiness probe for billing-api'
-								: 'Rollout safety of the new probe'}
+								: role === 'architect'
+									? 'Verify webhook signatures'
+									: 'Rollout safety of the new probe'}
 						/>
 					</div>
 					<div class="flex flex-col gap-2">
 						<Label for="nt-desc">
-							{role === 'engineer' ? 'What should change?' : 'What to look at (optional)'}
+							{role === 'engineer'
+								? 'What should change?'
+								: role === 'architect'
+									? 'What should the design solve?'
+									: 'What to look at (optional)'}
 						</Label>
 						<Textarea
 							id="nt-desc"
 							bind:value={form.description}
-							rows={role === 'engineer' ? 5 : 3}
+							rows={role === 'qa' ? 3 : 5}
 							maxlength={20000}
 							placeholder={role === 'engineer'
 								? 'What to change, acceptance criteria, where to look.'
-								: 'For example: can this take billing down during a deploy?'}
+								: role === 'architect'
+									? 'The problem, constraints, what must keep working.'
+									: 'For example: can this take billing down during a deploy?'}
 						/>
 					</div>
 				{/if}

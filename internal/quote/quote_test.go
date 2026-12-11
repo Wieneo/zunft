@@ -1,4 +1,4 @@
-package indexer
+package quote
 
 import "testing"
 
@@ -28,8 +28,8 @@ func TestLocate(t *testing.T) {
 		{1, "ghcr.io/example-org/other", 0},                        // not in the file
 		{9, "---", 0},                                              // too short to stand for a reference
 	} {
-		if got := locate(lines, tc.near, tc.quote); got != tc.want {
-			t.Errorf("locate(%d, %q) = %d, want %d", tc.near, tc.quote, got, tc.want)
+		if got := Locate(lines, tc.near, tc.quote); got != tc.want {
+			t.Errorf("Locate(%d, %q) = %d, want %d", tc.near, tc.quote, got, tc.want)
 		}
 	}
 }

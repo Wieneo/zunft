@@ -48,7 +48,7 @@ func setup(t *testing.T) env {
 	}
 	svc := runs.New(pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
-		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true,
+		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true, ArchitectTimeout: time.Hour,
 	}, queue{}, slog.Default())
 	svc.WithDependencies(queue{})
 	repo := func(name string) runs.Repo {
@@ -283,5 +283,68 @@ func TestTicketInReview(t *testing.T) {
 	}
 	if got := strings.Join(qaEvents, "; "); !strings.Contains(got, "commented on the change") || !strings.Contains(got, "started work") {
 		t.Errorf("QA in the timeline: %s", got)
+	}
+}
+
+// A case with the Architect's design: it waits in its Design stage, then for an engineer's
+// approval, and the approved design's tickets carry it on (D103).
+func TestDesignCase(t *testing.T) {
+	e := setup(t)
+	d, err := e.runs.CreateDesign(t.Context(), e.user, runs.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if c.Design == nil || c.Column != "design" || c.State != "pending" || c.Stages[0].Name != "design" || c.Stages[0].Role != "architect" || stage(c, "implement").State != "pending" {
+		t.Fatalf("drafting: column %s, state %s, stages %+v", c.Column, c.State, c.Stages)
+	}
+	run, _, err := e.runs.Start(t.Context(), d.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.SubmitDesign(t.Context(), run, runs.DesignInput{
+		Summary: "Verify where they arrive.", Recommended: 0,
+		Options: []runs.DesignOption{{Title: "In the handler", Approach: "Check first.", Evidence: []runs.DesignEvidence{{Repo: "billing-api", Path: "h.go", Line: 1, Quote: "func Receive("}}}},
+		Tickets: []runs.DesignTicket{
+			{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}},
+			{Title: "Mount the secret", Repo: "billing-api", Description: "Mount it.", Done: []string{"It's mounted"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := e.runs.DesignRunEnded(t.Context(), run)
+	if err != nil || tc == nil {
+		t.Fatal(err)
+	}
+	if err := e.runs.ProposeDesign(t.Context(), tc.Version.ID, tc.Version.Options); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if len(c.Gates) != 1 || c.Gates[0].Kind != "design" || c.Gates[0].ID != d.ID || c.State != "you" || stage(c, "design").State != "you" {
+		t.Fatalf("proposed: gates %+v, state %s", c.Gates, c.State)
+	}
+	if _, err := e.runs.ApproveDesign(t.Context(), e.user, d.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if len(c.Gates) != 0 || len(c.Tickets) != 2 || stage(c, "design").State != "done" || c.Column != "implement" || c.State != "pending" {
+		t.Errorf("approved: gates %+v, tickets %d, column %s, state %s, stages %+v", c.Gates, len(c.Tickets), c.Column, c.State, c.Stages)
+	}
+	det, err := e.cases.Detail(t.Context(), c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, ev := range det.Timeline {
+		texts = append(texts, ev.Who+" "+ev.Text)
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{"Architect proposed 1 option and 2 tickets", "Lena Hoffmann approved the design; 2 tickets started", "Architect started work"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("timeline lacks %q:\n%s", want, all)
+		}
 	}
 }

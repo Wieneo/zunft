@@ -76,10 +76,11 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_RUN_TOKEN_BUDGET` | `2000000` | Chart: `runs.tokenBudgets.run`. Model tokens per run: each call's answer, and the part of its prompt that's new. Harnesses resend the whole conversation on every call; the history sent before doesn't count again (D85) |
 | `ZUNFT_RUN_QA_TIMEOUT` | `60m` | Chart: `runs.timeLimits.qa`. Time limit of a QA run. Every time limit counts from the run's start; time its model calls wait for a slot is added, up to three times the limit (D84) |
 | `ZUNFT_RUN_ENGINEER_TIMEOUT` | `90m` | Chart: `runs.timeLimits.engineer`. Time limit of an Engineer run |
+| `ZUNFT_RUN_ARCHITECT_TIMEOUT` | `45m` | Chart: `runs.timeLimits.architect`. Time limit of an Architect run (D103) |
 | `ZUNFT_QA_BEFORE_ACK` | `true` | Chart: `runs.qaBeforeAck`. QA reviews each change of Zunft's own after its checks pass and before it waits for an engineer's ack; when QA asks for changes, a new Engineer run revises it, at most twice. Off: checked changes wait for the ack at once (D102) |
 | `ZUNFT_RUN_RETRY_AFTER`, `ZUNFT_RUN_RETRIES` | `1h`, `3` | Chart: `runs.retry.after`, `runs.retry.times`. How long after a failed run ended Zunft starts it again on its own, and how many times in a row: audits and summaries per commit, reviews and Engineer tickets per request. Then a new commit or a person starts it again; cancelled runs aren't retried. `0` retries: never on its own (D86) |
 | `ZUNFT_RUN_WORKERS` | `4` | How many runs one worker runs at once (runs have their own queue) |
-| `ZUNFT_RUN_ROLES` | | The agents whose runs may start, comma-separated (`qa`, `engineer`, `indexer`, `auditor`, `compactor`); empty: all. The others' sweeps start nothing, and asking for one is refused with the reason, e.g. to try one agent on a laptop |
+| `ZUNFT_RUN_ROLES` | | The agents whose runs may start, comma-separated (`qa`, `engineer`, `architect`, `indexer`, `auditor`, `compactor`); empty: all. The others' sweeps start nothing, and asking for one is refused with the reason, e.g. to try one agent on a laptop |
 | `ZUNFT_REVIEW_PART_TOKENS` | `0` | The most diff, in tokens, one QA run reviews; a larger change is reviewed in parts. `0`: a quarter of `ZUNFT_RUN_CONTEXT_WINDOW` ([work organizer](work-organizer.md#built-so-far-step-7b-large-reviews)) |
 | `ZUNFT_REVIEW_MAX_PARTS` | `10` | The most parts a review may have; larger changes are refused |
 | `ZUNFT_REVIEW_PARALLEL` | `3` | How many parts of one review run at once |

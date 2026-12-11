@@ -4,8 +4,14 @@
 	import ReviewPost from '#lib/components/ReviewPost.svelte';
 	import DependencyRequestDetail from '#lib/components/DependencyRequestDetail.svelte';
 	import EngineerQuestionDetail from '#lib/components/EngineerQuestionDetail.svelte';
+	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import type { CaseGate, Finding } from '#lib/api/client.js';
-	import { dependencyRequestsQuery, engineerQuestionsQuery, outboxQuery } from '#lib/queries.js';
+	import {
+		dependencyRequestsQuery,
+		designQuery,
+		engineerQuestionsQuery,
+		outboxQuery
+	} from '#lib/queries.js';
 
 	// One decision a case waits for, with what to decide it on: each kind keeps the component it
 	// always had (the push and its diff, the review to post, the question, the dependencies).
@@ -24,13 +30,25 @@
 		enabled: gate.kind === 'question'
 	}));
 
+	const design = createQuery(() => ({
+		...designQuery(gate.id),
+		enabled: gate.kind === 'design'
+	}));
+
 	const item = $derived((outbox.data ?? []).find((o) => o.id === gate.id));
 	const dep = $derived((deps.data ?? []).find((d) => d.id === gate.id));
 	const question = $derived((questions.data ?? []).find((q) => q.changeSetId === gate.id));
-	const pending = $derived(outbox.isPending || deps.isPending || questions.isPending);
+	const pending = $derived(
+		(gate.kind === 'design' && design.isPending) ||
+			outbox.isPending ||
+			deps.isPending ||
+			questions.isPending
+	);
 </script>
 
-{#if (gate.kind === 'ack' || gate.kind === 'fix') && item}
+{#if gate.kind === 'design' && design.data}
+	<DesignView design={design.data} />
+{:else if (gate.kind === 'ack' || gate.kind === 'fix') && item}
 	<OutboxDetail {item} {finding} />
 {:else if gate.kind === 'post' && item}
 	<ReviewPost {item} />

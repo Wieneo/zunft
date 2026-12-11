@@ -49,17 +49,19 @@ type Case struct {
 	Summary string   `json:"summary"`
 	Repos   []string `json:"repos"`
 	// Finding is what started a case of kind finding.
-	Finding     *findings.Finding `json:"finding"`
-	Stages      []CaseStage       `json:"stages"`
-	Tickets     []CaseTicket      `json:"tickets"`
-	Reviews     []CaseReview      `json:"reviews"`
-	Gates       []CaseGate        `json:"gates"`
-	CreatedBy   string            `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	UpdatedAt   time.Time         `json:"updatedAt" doc:"Its latest activity"`
-	EndedAt     *time.Time        `json:"endedAt"`
-	ClosedBy    string            `json:"closedBy"`
-	CloseReason string            `json:"closeReason"`
+	Finding *findings.Finding `json:"finding"`
+	// Design is the Architect's design for the case, if it has one (D103).
+	Design      *CaseDesign  `json:"design"`
+	Stages      []CaseStage  `json:"stages"`
+	Tickets     []CaseTicket `json:"tickets"`
+	Reviews     []CaseReview `json:"reviews"`
+	Gates       []CaseGate   `json:"gates"`
+	CreatedBy   string       `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
+	CreatedAt   time.Time    `json:"createdAt"`
+	UpdatedAt   time.Time    `json:"updatedAt" doc:"Its latest activity"`
+	EndedAt     *time.Time   `json:"endedAt"`
+	ClosedBy    string       `json:"closedBy"`
+	CloseReason string       `json:"closeReason"`
 }
 
 // CaseStage is one step of a case, done by one agent, with its state across the case's tickets.
@@ -89,10 +91,19 @@ type CaseReview struct {
 	Status string       `json:"status"`
 }
 
+// CaseDesign is the case's design with where it stands; Note says it in a few words (the
+// design's own status stays its status).
+type CaseDesign struct {
+	runs.Design
+	Stage string `json:"stage" enum:"design,done"`
+	State string `json:"state" enum:"done,active,you,failed,pending"`
+	Note  string `json:"note"`
+}
+
 // CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
 // fix, post), the change set (question) or the dependency request (dependencies).
 type CaseGate struct {
-	Kind      string     `json:"kind" enum:"ack,fix,post,question,dependencies"`
+	Kind      string     `json:"kind" enum:"design,ack,fix,post,question,dependencies"`
 	ID        uuid.UUID  `json:"id"`
 	TicketID  *uuid.UUID `json:"ticketId"`
 	ReviewID  *uuid.UUID `json:"reviewId"`
@@ -209,6 +220,24 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 			c.Finding = &f
 		} else if !errors.Is(err, core.ErrNotFound) {
 			return c, err
+		}
+	}
+	// The Architect's design comes first; approving it opens the tickets (D103).
+	d, err := s.runs.DesignForCase(ctx, r.ID)
+	if err != nil {
+		return c, err
+	}
+	if d != nil {
+		cd := &CaseDesign{Design: *d}
+		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
+		c.Design = cd
+		if d.Status == "proposed" {
+			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: "architect", Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(*d)})
+		}
+		c.addRepo(d.Repo.Name)
+		c.touch(d.CreatedAt, d.LatestRun, nil)
+		if d.DecidedAt != nil && d.DecidedAt.After(c.UpdatedAt) {
+			c.UpdatedAt = *d.DecidedAt
 		}
 	}
 	wis, err := s.q.WorkItemsForCase(ctx, r.ID)

@@ -44,6 +44,7 @@
 	--agent-engineer: #6d3fe0;
 	--agent-qa: #c2255c;
 	--agent-compactor: #0369a1;
+	--agent-architect: #8a5a14;
 	--radius: 0.875rem;
 }
 
@@ -78,6 +79,7 @@
 	--agent-engineer: #a78bfa;
 	--agent-qa: #f472b6;
 	--agent-compactor: #38bdf8;
+	--agent-architect: #e0a45a;
 }
 
 @theme inline {
@@ -89,6 +91,7 @@
 	--color-agent-engineer: var(--agent-engineer);
 	--color-agent-qa: var(--agent-qa);
 	--color-agent-compactor: var(--agent-compactor);
+	--color-agent-architect: var(--agent-architect);
 	--color-attention-soft: var(--attention-soft);
 	--color-success: var(--success);
 	--color-success-soft: var(--success-soft);

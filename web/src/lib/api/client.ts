@@ -57,6 +57,9 @@ export type CaseStage = Schemas['CaseStage'];
 export type CaseTicket = Schemas['CaseTicket'];
 export type CaseReview = Schemas['CaseReview'];
 export type CaseEvent = Schemas['CaseEvent'];
+export type Design = Schemas['Design'];
+export type DesignVersion = Schemas['DesignVersion'];
+export type DesignOption = Schemas['DesignOption'];
 export type FileChange = Schemas['FileChange'];
 export type RunItem = Omit<Schemas['RunItem'], 'review' | 'changeSet'> & {
 	review: Review | null;

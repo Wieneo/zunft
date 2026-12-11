@@ -70,6 +70,7 @@ type runWorker struct {
 	applyAudit ApplyAudit
 	// applyCompaction records a Compactor run's judgements once it ended (D90).
 	applyCompaction func(ctx context.Context, run runs.Run) error
+	applyDesign     func(ctx context.Context, run runs.Run) error
 	applyCatalog    func(ctx context.Context, run runs.Run) error
 }
 
@@ -338,6 +339,15 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
 			if _, err := c.Insert(bg, CompactorSweepArgs{}, nil); err != nil {
 				w.log.Warn("compactor: start the next", "err", err)
+			}
+		}
+	}
+	// An Architect run ended: Zunft checks its design's evidence, and the design waits for an
+	// engineer (D103).
+	if run.Role == "architect" && w.applyDesign != nil {
+		if r, err := w.runs.Run(bg, id); err == nil {
+			if err := w.applyDesign(bg, r); err != nil {
+				w.log.Warn("architect: record the design", "run", id, "err", err)
 			}
 		}
 	}

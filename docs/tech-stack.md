@@ -68,7 +68,7 @@ The guild hall (D82, D101), built from shadcn-svelte components. A top bar with 
 | Primary | `#4f3df5` | Actions, links, selection |
 | Ink | `#16133a`, muted `#5b587a` | Text |
 | Surfaces | `#f6f5fd` (bands, panels), `#efedff` (active menu item), lines `#e7e4f4` | |
-| Agents | Indexer `#0b8a7c`, Auditor `#c4500b`, Engineer `#6d3fe0`, QA `#c2255c` | An agent's badge, never its text |
+| Agents | Indexer `#0b8a7c`, Auditor `#c4500b`, Compactor `#0369a1`, Architect `#8a5a14`, Engineer `#6d3fe0`, QA `#c2255c` | An agent's badge, never its text |
 | Attention | `#c2410c` (counts), `#a8430a` (text), `#fff4ec` (background) | Only where something needs a person |
 | Blocking | `#b42318` | Failed checks, destructive actions |
 | Fonts | Bricolage Grotesque (headings), Inter (text), JetBrains Mono (code) | Bundled with the UI; no font is loaded from elsewhere |

@@ -130,6 +130,7 @@ func Register(a huma.API, svc Services) {
 	registerDependencies(a, s)
 	registerAnswers(a, s)
 	registerCases(a, s)
+	registerDesigns(a, s)
 	registerSources(a, s)
 	registerJira(a, s)
 	registerAudits(a, s)

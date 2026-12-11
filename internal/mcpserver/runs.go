@@ -114,6 +114,11 @@ func (s *runServer) server(version, role string) *mcp.Server {
 			Description: "Submit your review of the change. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
 			InputSchema: runs.ReviewInputSchema,
 		}, s.submitReview)
+	case "architect":
+		addTool(srv, &mcp.Tool{
+			Name:        "submit_design",
+			Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+		}, s.submitDesign)
 	case "engineer":
 		addTool(srv, &mcp.Tool{
 			Name:        "submit_result",
@@ -286,6 +291,23 @@ func (s *runServer) submitReview(ctx context.Context, req *mcp.CallToolRequest, 
 		out.Note = "Review submitted. Your task is done: stop now."
 	}
 	s.record(ctx, run, "submit_review", raw, out, err)
+	return nil, out, userError(err)
+}
+
+func (s *runServer) submitDesign(ctx context.Context, req *mcp.CallToolRequest, in runs.DesignInput) (*mcp.CallToolResult, submitOut, error) {
+	run, err := s.runOf(ctx, req)
+	if err != nil {
+		return nil, submitOut{}, err
+	}
+	var out submitOut
+	_, err = s.runs.SubmitDesign(ctx, run, in)
+	if errors.Is(err, runs.ErrAlreadySubmitted) {
+		err = errors.New("you submitted your design already; your task is done")
+	}
+	if err == nil {
+		out.Note = "Design submitted. Zunft checks your evidence, then an engineer decides. Your task is done: stop now."
+	}
+	s.record(ctx, run, "submit_design", in, out, err)
 	return nil, out, userError(err)
 }
 

@@ -1,0 +1,666 @@
+package runs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+)
+
+// The Architect in plan mode (D103): for a case, it proposes a design: up to three options with a
+// recommendation, the risks and up to six tickets. Each claim about the code carries a file, line
+// and quote that Zunft checks after the run. An engineer approves an option, and the tickets
+// start in the case; or asks for changes, and a new run revises the design.
+
+const (
+	maxDesignOptions  = 3
+	maxDesignTickets  = 6
+	maxOptionEvidence = 6
+)
+
+// Design is a case's design with its versions, newest first.
+type Design struct {
+	ID        uuid.UUID  `json:"id"`
+	CaseID    uuid.UUID  `json:"caseId"`
+	Repo      Repo       `json:"repo"`
+	Title     string     `json:"title"`
+	Ask       string     `json:"ask"`
+	FindingID *uuid.UUID `json:"findingId"`
+	Status    string     `json:"status" enum:"drafting,proposed,approved,failed" doc:"drafting: the Architect works on it; proposed: it waits for an engineer"`
+	CreatedBy string     `json:"createdBy"`
+	CreatedAt time.Time  `json:"createdAt"`
+	DecidedBy string     `json:"decidedBy"`
+	DecidedAt *time.Time `json:"decidedAt"`
+	// Chosen is the option an engineer approved, from 0.
+	Chosen    *int            `json:"chosen"`
+	LatestRun *Run            `json:"latestRun"`
+	Versions  []DesignVersion `json:"versions"`
+}
+
+// DesignVersion is one run's proposal.
+type DesignVersion struct {
+	ID          uuid.UUID      `json:"id"`
+	RunID       uuid.UUID      `json:"runId"`
+	Version     int            `json:"version"`
+	Summary     string         `json:"summary"`
+	Options     []DesignOption `json:"options"`
+	Recommended int            `json:"recommended"`
+	Risks       []string       `json:"risks"`
+	Tickets     []DesignTicket `json:"tickets"`
+	// Checked: Zunft looked for each quote in its file.
+	Checked    bool       `json:"checked"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	Feedback   string     `json:"feedback" doc:"What an engineer asked to change in this version"`
+	FeedbackBy string     `json:"feedbackBy"`
+	FeedbackAt *time.Time `json:"feedbackAt"`
+}
+
+type DesignOption struct {
+	Title    string           `json:"title" jsonschema:"a few words, e.g. Verify signatures in billing-api"`
+	Approach string           `json:"approach" jsonschema:"what changes where, in a few sentences"`
+	Pros     []string         `json:"pros,omitempty" jsonschema:"at most 5"`
+	Cons     []string         `json:"cons,omitempty" jsonschema:"at most 5"`
+	Evidence []DesignEvidence `json:"evidence" jsonschema:"1 to 6 places in the code the option rests on"`
+}
+
+// DesignEvidence is a place in the code a claim rests on. Zunft looks for the quote near the line and
+// keeps the line it found it on, or marks it not found.
+type DesignEvidence struct {
+	Repo  string `json:"repo" jsonschema:"the repository, by its name"`
+	Path  string `json:"path" jsonschema:"file path in that repository"`
+	Line  int    `json:"line" jsonschema:"the line number, from 1"`
+	Quote string `json:"quote" jsonschema:"the text on that line, copied exactly"`
+	Note  string `json:"note,omitempty" jsonschema:"what it shows, in a few words"`
+	// Found and Excerpt are Zunft's: whether the quote is in the file, and the line it's on.
+	Found   *bool  `json:"found,omitempty" jsonschema:"leave out: Zunft sets it"`
+	Excerpt string `json:"excerpt,omitempty" jsonschema:"leave out: Zunft sets it"`
+}
+
+type DesignTicket struct {
+	Title       string   `json:"title" jsonschema:"what the ticket does, at most 200 characters"`
+	Repo        string   `json:"repo" jsonschema:"the repository the Engineer works in, by its name"`
+	Description string   `json:"description" jsonschema:"what to change, for the Engineer"`
+	Done        []string `json:"done" jsonschema:"1 to 6 things that are true when it's done"`
+	// Repos the Engineer will likely change with it; it may change the repositories related to Repo (D92).
+	Also []string `json:"also,omitempty" jsonschema:"other repositories the change likely touches, by name"`
+}
+
+// DesignInput is the submit_design tool's input.
+type DesignInput struct {
+	Summary     string         `json:"summary" jsonschema:"the problem and your recommendation, in a few sentences"`
+	Options     []DesignOption `json:"options" jsonschema:"1 to 3 options"`
+	Recommended int            `json:"recommended" jsonschema:"the option you recommend, counted from 0"`
+	Risks       []string       `json:"risks,omitempty" jsonschema:"at most 6"`
+	Tickets     []DesignTicket `json:"tickets" jsonschema:"1 to 6 tickets for the recommended option, in the order to do them"`
+}
+
+// DesignCreate is a person's ask for a design.
+type DesignCreate struct {
+	RepoID      uuid.UUID
+	Title       string
+	Description string
+	Finding     *uuid.UUID
+	Case        *uuid.UUID
+}
+
+// CreateDesign opens a case (or joins one) and starts the Architect on it.
+func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreate) (Design, error) {
+	in.Title, in.Description = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)
+	switch {
+	case in.Title == "" || len(in.Title) > 200:
+		return Design{}, core.Invalid("Title must be 1 to 200 characters.")
+	case len(in.Description) > 20000:
+		return Design{}, core.Invalid("Description must be at most 20,000 characters.")
+	}
+	repo, err := s.Repo(ctx, in.RepoID)
+	if err != nil {
+		return Design{}, err
+	}
+	var id uuid.UUID
+	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		caseID, err := s.caseFor(ctx, q, by, WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
+		if err != nil {
+			return err
+		}
+		d, err := q.InsertDesign(ctx, dbq.InsertDesignParams{
+			CaseID: caseID, RepoID: repo.ID, Title: in.Title, Ask: in.Description, FindingID: in.Finding, CreatedBy: &by.ID,
+		})
+		if err != nil {
+			return err
+		}
+		id = d.ID
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "design.create", d.ID.String(), map[string]any{"repo": repo.Name, "case": caseID.String()}); err != nil {
+			return err
+		}
+		if in.Finding != nil {
+			if _, err := q.AcknowledgeNewFinding(ctx, dbq.AcknowledgeNewFindingParams{ID: *in.Finding, DecidedBy: &by.ID}); err != nil {
+				return err
+			}
+		}
+		_, err = s.startArchitect(ctx, tx, q, &by.ID, core.UserActor(by), d)
+		return err
+	})
+	if err != nil {
+		return Design{}, err
+	}
+	return s.Design(ctx, id)
+}
+
+func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (Run, error) {
+	if s.roleOff("architect") {
+		return Run{}, s.offErr("architect")
+	}
+	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
+		Role: "architect", RepoID: d.RepoID, TokenBudget: int32(s.cfg.TokenBudget), Backend: s.cfg.Backend, Harness: s.cfg.Harness,
+		CreatedBy: by, TimeLimitSeconds: int32(s.cfg.ArchitectTimeout.Seconds()),
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	if err := q.SetRunDesign(ctx, dbq.SetRunDesignParams{ID: r.ID, DesignID: &d.ID}); err != nil {
+		return Run{}, err
+	}
+	if err := s.addReads(ctx, q, r.ID, d.RepoID, "architect"); err != nil {
+		return Run{}, err
+	}
+	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "drafting"}); err != nil {
+		return Run{}, err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": "architect", "design": d.ID.String()}); err != nil {
+		return Run{}, err
+	}
+	return runFrom(r), s.queue.EnqueueRun(ctx, tx, r.ID)
+}
+
+// Design returns a design with its versions.
+func (s *Service) Design(ctx context.Context, id uuid.UUID) (Design, error) {
+	d, err := s.q.GetDesign(ctx, id)
+	if err != nil {
+		return Design{}, notFound(err)
+	}
+	return s.designFrom(ctx, d)
+}
+
+// DesignForCase returns a case's design, or nil.
+func (s *Service) DesignForCase(ctx context.Context, caseID uuid.UUID) (*Design, error) {
+	d, err := s.q.DesignForCase(ctx, caseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.designFrom(ctx, d)
+	return &out, err
+}
+
+func (s *Service) designFrom(ctx context.Context, d dbq.Design) (Design, error) {
+	repo, err := s.Repo(ctx, d.RepoID)
+	if err != nil {
+		return Design{}, err
+	}
+	out := Design{
+		ID: d.ID, CaseID: d.CaseID, Repo: repo, Title: d.Title, Ask: d.Ask, FindingID: d.FindingID, Status: d.Status,
+		CreatedAt: d.CreatedAt, DecidedAt: d.DecidedAt, Versions: []DesignVersion{},
+	}
+	if d.Chosen != nil {
+		c := int(*d.Chosen)
+		out.Chosen = &c
+	}
+	name := func(id *uuid.UUID) string {
+		if id == nil {
+			return ""
+		}
+		n, _ := s.q.UserDisplayName(ctx, *id)
+		return n
+	}
+	out.CreatedBy, out.DecidedBy = name(d.CreatedBy), name(d.DecidedBy)
+	rs, err := s.q.RunsForDesign(ctx, &d.ID)
+	if err != nil {
+		return out, err
+	}
+	if len(rs) > 0 {
+		r := runFrom(rs[0])
+		out.LatestRun = &r
+	}
+	vs, err := s.q.DesignVersions(ctx, d.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, v := range vs {
+		dv := designVersionFrom(v)
+		dv.FeedbackBy = name(v.FeedbackBy)
+		out.Versions = append(out.Versions, dv)
+	}
+	return out, nil
+}
+
+func designVersionFrom(v dbq.DesignVersion) DesignVersion {
+	out := DesignVersion{
+		ID: v.ID, RunID: v.RunID, Version: int(v.Version), Summary: v.Summary, Recommended: int(v.Recommended),
+		Checked: v.Checked, CreatedAt: v.CreatedAt, Feedback: v.Feedback, FeedbackAt: v.FeedbackAt,
+		Options: []DesignOption{}, Risks: []string{}, Tickets: []DesignTicket{},
+	}
+	_ = json.Unmarshal(v.Options, &out.Options)
+	_ = json.Unmarshal(v.Risks, &out.Risks)
+	_ = json.Unmarshal(v.Tickets, &out.Tickets)
+	return out
+}
+
+// Problems returns every problem with the input at once, so the agent can fix them in one go.
+// repos are the repositories the design may name: the design's and the ones the run may read.
+func (in *DesignInput) Problems(repos []string) []string {
+	var p []string
+	known := func(r string) bool {
+		for _, k := range repos {
+			if k == r {
+				return true
+			}
+		}
+		return false
+	}
+	in.Summary = strings.TrimSpace(in.Summary)
+	if in.Summary == "" || len(in.Summary) > 4000 {
+		p = append(p, "summary must be 1 to 4000 characters")
+	}
+	if len(in.Options) < 1 || len(in.Options) > maxDesignOptions {
+		p = append(p, fmt.Sprintf("give 1 to %d options", maxDesignOptions))
+	}
+	if in.Recommended < 0 || in.Recommended >= len(in.Options) {
+		p = append(p, "recommended must be the index of one of your options, counted from 0")
+	}
+	for i := range in.Options {
+		o := &in.Options[i]
+		o.Title, o.Approach = strings.TrimSpace(o.Title), strings.TrimSpace(o.Approach)
+		if o.Title == "" || len(o.Title) > 200 || o.Approach == "" || len(o.Approach) > 4000 {
+			p = append(p, fmt.Sprintf("option %d needs a title (at most 200 characters) and an approach (at most 4000)", i))
+		}
+		if len(o.Pros) > 5 || len(o.Cons) > 5 {
+			p = append(p, fmt.Sprintf("option %d: at most 5 pros and 5 cons", i))
+		}
+		if len(o.Evidence) < 1 || len(o.Evidence) > maxOptionEvidence {
+			p = append(p, fmt.Sprintf("option %d needs 1 to %d pieces of evidence: places in the code it rests on", i, maxOptionEvidence))
+		}
+		for j := range o.Evidence {
+			e := &o.Evidence[j]
+			e.Repo, e.Path, e.Quote, e.Note = strings.TrimSpace(e.Repo), strings.TrimSpace(e.Path), strings.TrimSpace(e.Quote), strings.TrimSpace(e.Note)
+			e.Found, e.Excerpt = nil, ""
+			switch {
+			case !known(e.Repo):
+				p = append(p, fmt.Sprintf("option %d, evidence %d: repo must be one of %s", i, j, strings.Join(repos, ", ")))
+			case e.Path == "" || len(e.Path) > 300 || e.Line < 1:
+				p = append(p, fmt.Sprintf("option %d, evidence %d needs a path and a line (1 or more)", i, j))
+			case len(e.Quote) < 6 || len(e.Quote) > 300:
+				p = append(p, fmt.Sprintf("option %d, evidence %d needs quote: the text on that line, copied exactly, 6 to 300 characters", i, j))
+			}
+		}
+	}
+	if len(in.Risks) > 6 {
+		p = append(p, "at most 6 risks")
+	}
+	if len(in.Tickets) < 1 || len(in.Tickets) > maxDesignTickets {
+		p = append(p, fmt.Sprintf("give 1 to %d tickets", maxDesignTickets))
+	}
+	for i := range in.Tickets {
+		t := &in.Tickets[i]
+		t.Title, t.Repo, t.Description = strings.TrimSpace(t.Title), strings.TrimSpace(t.Repo), strings.TrimSpace(t.Description)
+		switch {
+		case t.Title == "" || len(t.Title) > 200:
+			p = append(p, fmt.Sprintf("ticket %d needs a title of at most 200 characters", i))
+		case !known(t.Repo):
+			p = append(p, fmt.Sprintf("ticket %d: repo must be one of %s", i, strings.Join(repos, ", ")))
+		case t.Description == "" || len(t.Description) > 8000:
+			p = append(p, fmt.Sprintf("ticket %d needs a description of at most 8000 characters", i))
+		case len(t.Done) < 1 || len(t.Done) > 6:
+			p = append(p, fmt.Sprintf("ticket %d needs 1 to 6 things in done", i))
+		}
+	}
+	return p
+}
+
+// SubmitDesign stores an Architect run's proposal; Zunft checks its evidence once the run ended.
+func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (DesignVersion, error) {
+	if run.Role != "architect" || run.DesignID == nil {
+		return DesignVersion{}, core.Forbidden("Only Architect runs submit designs.")
+	}
+	d, err := s.q.GetDesign(ctx, *run.DesignID)
+	if err != nil {
+		return DesignVersion{}, err
+	}
+	repo, err := s.Repo(ctx, d.RepoID)
+	if err != nil {
+		return DesignVersion{}, err
+	}
+	reads, err := s.RunReads(ctx, run.ID)
+	if err != nil {
+		return DesignVersion{}, err
+	}
+	names := []string{repo.Name}
+	for _, r := range reads {
+		names = append(names, r.Name)
+	}
+	if p := in.Problems(names); len(p) > 0 {
+		return DesignVersion{}, core.Invalid("Fix these and submit again: " + strings.Join(p, "; ") + ".")
+	}
+	if in.Risks == nil {
+		in.Risks = []string{}
+	}
+	options, _ := json.Marshal(in.Options)
+	risks, _ := json.Marshal(in.Risks)
+	tickets, _ := json.Marshal(in.Tickets)
+	var out DesignVersion
+	err = s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		n, err := q.MarkRunSubmitted(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrAlreadySubmitted
+		}
+		v, err := q.InsertDesignVersion(ctx, dbq.InsertDesignVersionParams{
+			DesignID: d.ID, RunID: run.ID, Summary: in.Summary, Options: options, Recommended: int32(in.Recommended), Risks: risks, Tickets: tickets,
+		})
+		if err != nil {
+			return err
+		}
+		out = designVersionFrom(v)
+		return core.WriteAudit(ctx, q, run.Actor(), "design.submit", d.ID.String(), map[string]any{"version": v.Version, "options": len(in.Options), "tickets": len(in.Tickets)})
+	})
+	return out, err
+}
+
+// DesignToCheck is an Architect run's proposal, for Zunft to look for its quotes, with the
+// repositories it may name.
+type DesignToCheck struct {
+	Version DesignVersion
+	Repos   map[string]Repo
+}
+
+// DesignRunEnded is called once an Architect run ended: it returns the proposal to check, or nil
+// when the run submitted none, and then marks the design failed.
+func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, error) {
+	if run.Role != "architect" || run.DesignID == nil {
+		return nil, nil
+	}
+	v, err := s.q.DesignVersionForRun(ctx, run.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+			d, err := q.LockDesign(ctx, *run.DesignID)
+			if err != nil || d.Status != "drafting" {
+				return err
+			}
+			if rs, err := q.RunsForDesign(ctx, &d.ID); err != nil || (len(rs) > 0 && rs[0].ID != run.ID) {
+				return err // a newer run works on it
+			}
+			return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "failed"})
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.q.GetDesign(ctx, *run.DesignID)
+	if err != nil {
+		return nil, err
+	}
+	out := &DesignToCheck{Version: designVersionFrom(v), Repos: map[string]Repo{}}
+	repo, err := s.Repo(ctx, d.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	out.Repos[repo.Name] = repo
+	reads, err := s.RunReads(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range reads {
+		if rr, err := s.Repo(ctx, r.ID); err == nil {
+			out.Repos[rr.Name] = rr
+		}
+	}
+	return out, nil
+}
+
+// ProposeDesign stores what Zunft found of a proposal's quotes, and the design waits for an
+// engineer.
+func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options []DesignOption) error {
+	b, _ := json.Marshal(options)
+	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		if err := q.CheckDesignVersion(ctx, dbq.CheckDesignVersionParams{ID: version, Options: b}); err != nil {
+			return err
+		}
+		v, err := q.GetDesignVersionByID(ctx, version)
+		if err != nil {
+			return err
+		}
+		d, err := q.LockDesign(ctx, v.DesignID)
+		if err != nil || d.Status != "drafting" {
+			return err
+		}
+		return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "proposed"})
+	})
+}
+
+// ApproveDesign approves the recommended option of the design's newest version, which its tickets
+// are for: each joins the case, and the Engineer starts on it. Another option needs a revision
+// that plans it.
+func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID, option int) (Design, error) {
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		d, err := q.LockDesign(ctx, id)
+		if err != nil {
+			return notFound(err)
+		}
+		if d.Status != "proposed" {
+			return core.Invalid("The design doesn't wait for a decision.")
+		}
+		vs, err := q.DesignVersions(ctx, d.ID)
+		if err != nil || len(vs) == 0 {
+			return errors.Join(err, errors.New("the design has no version"))
+		}
+		v := designVersionFrom(vs[0])
+		if option < 0 || option >= len(v.Options) {
+			return core.Invalid("Choose one of the design's options.")
+		}
+		if option != v.Recommended {
+			return core.Invalid("The tickets are for the recommended option; to build another, ask the Architect to plan it.")
+		}
+		if _, err := q.ApproveDesign(ctx, dbq.ApproveDesignParams{ID: d.ID, DecidedBy: &by.ID, Chosen: ptr(int32(option))}); err != nil {
+			return err
+		}
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "design.approve", d.ID.String(), map[string]any{
+			"version": v.Version, "option": v.Options[option].Title, "tickets": len(v.Tickets),
+		}); err != nil {
+			return err
+		}
+		repos := map[string]uuid.UUID{}
+		for _, r := range append([]ReadRepo{}, s.mustReads(ctx, v.RunID)...) {
+			repos[r.Name] = r.ID
+		}
+		own, err := s.Repo(ctx, d.RepoID)
+		if err != nil {
+			return err
+		}
+		repos[own.Name] = own.ID
+		for i, t := range v.Tickets {
+			repoID, ok := repos[t.Repo]
+			if !ok {
+				repoID = own.ID
+			}
+			repo, err := s.Repo(ctx, repoID)
+			if err != nil {
+				return err
+			}
+			wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
+				RepoID: repo.ID, Title: t.Title, Description: ticketText(d, v, option, i), Base: repo.DefaultBranch, CreatedBy: &by.ID, CaseID: d.CaseID,
+			})
+			if err != nil {
+				return err
+			}
+			if err := core.WriteAudit(ctx, q, core.UserActor(by), "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
+				return err
+			}
+			if _, err := s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Design{}, err
+	}
+	return s.Design(ctx, id)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func (s *Service) mustReads(ctx context.Context, run uuid.UUID) []ReadRepo {
+	r, _ := s.RunReads(ctx, run)
+	return r
+}
+
+// ticketText is what the Engineer reads about a ticket from a design: the ticket, what makes it
+// done, and the design around it.
+func ticketText(d dbq.Design, v DesignVersion, option, i int) string {
+	t, o := v.Tickets[i], v.Options[option]
+	var b strings.Builder
+	b.WriteString(t.Description)
+	b.WriteString("\n\nDone when:\n")
+	for _, c := range t.Done {
+		fmt.Fprintf(&b, "- %s\n", strings.TrimSpace(c))
+	}
+	if len(t.Also) > 0 {
+		fmt.Fprintf(&b, "\nIt likely changes %s too.\n", strings.Join(t.Also, ", "))
+	}
+	fmt.Fprintf(&b, "\nThis ticket is %d of %d from the design \"%s\", option \"%s\": %s\n", i+1, len(v.Tickets), d.Title, o.Title, o.Approach)
+	if len(v.Tickets) > 1 {
+		b.WriteString("\nThe design's tickets:\n")
+		for j, x := range v.Tickets {
+			fmt.Fprintf(&b, "%d. %s (%s)\n", j+1, x.Title, x.Repo)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// ReviseDesign asks the Architect for a new version: what an engineer wants changed, or, after a
+// failed run, simply again.
+func (s *Service) ReviseDesign(ctx context.Context, by core.User, id uuid.UUID, feedback string) (Design, error) {
+	feedback = strings.TrimSpace(feedback)
+	if len(feedback) > 4000 {
+		return Design{}, core.Invalid("Feedback must be at most 4000 characters.")
+	}
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		d, err := q.LockDesign(ctx, id)
+		if err != nil {
+			return notFound(err)
+		}
+		switch {
+		case d.Status == "failed":
+		case d.Status != "proposed":
+			return core.Invalid("Only a proposed design can be revised.")
+		case feedback == "":
+			return core.Invalid("Say what the Architect should change.")
+		}
+		if feedback != "" {
+			vs, err := q.DesignVersions(ctx, d.ID)
+			if err != nil {
+				return err
+			}
+			if len(vs) > 0 {
+				if err := q.SetDesignFeedback(ctx, dbq.SetDesignFeedbackParams{ID: vs[0].ID, Feedback: feedback, FeedbackBy: &by.ID}); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := q.ReopenCase(ctx, d.CaseID); err != nil {
+			return err
+		}
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "design.revise", d.ID.String(), map[string]any{"feedback": feedback}); err != nil {
+			return err
+		}
+		_, err = s.startArchitect(ctx, tx, q, &by.ID, core.UserActor(by), d)
+		return err
+	})
+	if err != nil {
+		return Design{}, err
+	}
+	return s.Design(ctx, id)
+}
+
+// ProposedDesigns lists the designs that wait for an engineer.
+func (s *Service) CountProposedDesigns(ctx context.Context) (int, error) {
+	n, err := s.q.CountProposedDesigns(ctx)
+	return int(n), err
+}
+
+// architectBriefing fills an Architect run's briefing: the ask, the finding it's for, and for a
+// revision the last version with what an engineer asked to change.
+func (s *Service) architectBriefing(ctx context.Context, run Run, repo Repo, b *Briefing, vars map[string]string) error {
+	d, err := s.q.GetDesign(ctx, *run.DesignID)
+	if err != nil {
+		return err
+	}
+	b.Base, b.Head, b.Title = repo.DefaultBranch, repo.DefaultBranch, d.Title
+	vars["Title"], vars["Description"], vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
+	vars["MaxOptions"], vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
+	if d.FindingID != nil {
+		f, err := s.q.GetFindingBrief(ctx, *d.FindingID)
+		if err == nil {
+			vars["Finding"] = fmt.Sprintf("%s (%s, %s)\n\n%s\n\nHow to fix it, as the Auditor saw it: %s", f.Title, f.Severity, f.Domain, f.Explanation, f.Fix)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	vs, err := s.q.DesignVersions(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	if len(vs) > 0 {
+		v := designVersionFrom(vs[0])
+		vars["Previous"] = designText(v)
+		vars["Feedback"] = v.Feedback
+	}
+	vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	return err
+}
+
+// designText is a version as the next run reads it.
+func designText(v DesignVersion) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Version %d: %s\n", v.Version, v.Summary)
+	for i, o := range v.Options {
+		rec := ""
+		if i == v.Recommended {
+			rec = " (recommended)"
+		}
+		fmt.Fprintf(&b, "\nOption %d%s: %s. %s\n", i, rec, o.Title, o.Approach)
+		for _, e := range o.Evidence {
+			mark := ""
+			if e.Found != nil && !*e.Found {
+				mark = " — Zunft didn't find this quote"
+			}
+			fmt.Fprintf(&b, "- %s %s:%d `%s`%s\n", e.Repo, e.Path, e.Line, e.Quote, mark)
+		}
+	}
+	b.WriteString("\nTickets:\n")
+	for i, t := range v.Tickets {
+		fmt.Fprintf(&b, "%d. %s (%s)\n", i+1, t.Title, t.Repo)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// DesignRuns lists the Architect's runs on a design, newest first.
+func (s *Service) DesignRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+	rows, err := s.q.RunsForDesign(ctx, &id)
+	out := make([]Run, len(rows))
+	for i, r := range rows {
+		out[i] = runFrom(r)
+	}
+	return out, err
+}
