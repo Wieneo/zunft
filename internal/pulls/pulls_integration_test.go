@@ -1,0 +1,288 @@
+package pulls_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"zunft/internal/core"
+	"zunft/internal/githubapp"
+	"zunft/internal/githubapp/githubtest"
+	"zunft/internal/outbox"
+	"zunft/internal/pulls"
+	"zunft/internal/repocache"
+	"zunft/internal/runs"
+	"zunft/internal/testdb"
+)
+
+// queue records what would start in the background.
+type queue struct {
+	mu      sync.Mutex
+	events  []int64
+	reviews []uuid.UUID
+	outbox  []uuid.UUID
+	checks  []string // pull request ID and commit
+}
+
+func (q *queue) EnqueuePullChecks(_ context.Context, id uuid.UUID, sha string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.checks = append(q.checks, id.String()+" "+sha)
+	return nil
+}
+
+func (q *queue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
+func (q *queue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
+func (q *queue) EnqueueReviewStart(_ context.Context, _ pgx.Tx, id, _ uuid.UUID, _ time.Time) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.reviews = append(q.reviews, id)
+	return nil
+}
+func (q *queue) EnqueueOutbox(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.outbox = append(q.outbox, id)
+	return nil
+}
+func (q *queue) EnqueueGitHubEvent(_ context.Context, _ pgx.Tx, id int64) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.events = append(q.events, id)
+	return nil
+}
+
+// handled hands every stored event to the worker's handler, as its jobs would.
+func (q *queue) handled(t *testing.T, svc *pulls.Service) {
+	t.Helper()
+	q.mu.Lock()
+	ids := q.events
+	q.events = nil
+	q.mu.Unlock()
+	for _, id := range ids {
+		if err := svc.Handle(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const secret = "webhook-secret"
+
+type env struct {
+	gh     *githubtest.Server
+	q      *queue
+	svc    *pulls.Service
+	runs   *runs.Service
+	outbox *outbox.Service
+	user   core.User
+	repo   runs.Repo
+}
+
+func setup(t *testing.T) *env {
+	pool := testdb.New(t)
+	q := &queue{}
+	gh, err := githubtest.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghSrv := httptest.NewServer(http.StripPrefix("/gh", gh))
+	t.Cleanup(ghSrv.Close)
+	gh.BaseURL = ghSrv.URL + "/gh"
+	hook := httptest.NewServer(&pulls.Receiver{Pool: pool, Secret: secret, Queue: q, Log: slog.Default()})
+	t.Cleanup(hook.Close)
+	gh.Webhook, gh.Secret = hook.URL, secret
+	if _, err := gh.AddRepo("example-org", "payments-api", map[string]string{
+		"amount.go": "package main\n\nfunc Format(c int64) string {\n\treturn \"\"\n}\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app, err := githubapp.New(githubapp.Config{AppID: gh.AppID, Key: gh.KeyPEM(), Server: gh.BaseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := core.New(pool, slog.Default())
+	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
+	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, q, slog.Default())
+	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/payments-api", Remote: gh.CloneURL("example-org", "payments-api")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
+	ob.WithGitHub(app, "https://zunft.example.com")
+	return &env{gh: gh, q: q, svc: pulls.New(pool, svc, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
+}
+
+// A person's pull request is reviewed when it's opened, or once a draft is ready; new pushes
+// aren't reviewed on their own (decided 2026-12-11). The review waits in the Inbox, an engineer
+// edits it, and after the ack the App posts it as a review that only comments.
+func TestReviewPullRequest(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "refs/heads/main", map[string]string{
+		"amount.go": "package main\n\nfunc Format(c int64) string {\n\treturn fmt.Sprint(c / 100)\n}\n",
+	}, "Format euros"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.gh.OpenPull("example-org", "payments-api", "lena/rounding", "main", "Format euros", "Shows amounts in euros.", "lena", true); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	if len(e.q.reviews) != 0 {
+		t.Fatalf("a draft was reviewed: %v", e.q.reviews)
+	}
+	if err := e.gh.SetPull("example-org", "payments-api", 1, "ready_for_review"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	if len(e.q.reviews) != 1 {
+		t.Fatalf("review starts after ready_for_review: %v", e.q.reviews)
+	}
+	rrID := e.q.reviews[0]
+	rr, err := e.runs.ReviewRequest(ctx, rrID)
+	head := e.gh.Pull("example-org", "payments-api", 1).HeadSHA
+	if err != nil || rr.Title != "Format euros" || rr.Base != "main" || rr.Head != head || rr.Description != "Shows amounts in euros." {
+		t.Fatalf("review request: %+v, %v", rr, err)
+	}
+
+	// A new push updates the pull request but starts no review.
+	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "", map[string]string{"README.md": "x\n"}, "Readme"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	if len(e.q.reviews) != 1 {
+		t.Fatalf("a push started a review: %v", e.q.reviews)
+	}
+	// Reopening asks for a review again, of the same review request at the new head.
+	if err := e.gh.SetPull("example-org", "payments-api", 1, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.gh.SetPull("example-org", "payments-api", 1, "reopened"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	newHead := e.gh.Pull("example-org", "payments-api", 1).HeadSHA
+	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
+		t.Fatalf("reopened: %v", e.q.reviews)
+	}
+	if rr, _ = e.runs.ReviewRequest(ctx, rrID); rr.Head != newHead {
+		t.Fatalf("head after reopening: %s, want %s", rr.Head, newHead)
+	}
+
+	// QA reviews it: one comment on a changed line, one elsewhere.
+	if err := e.runs.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	rr, _ = e.runs.ReviewRequest(ctx, rrID)
+	run, _, err := e.runs.Start(ctx, rr.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.SubmitReview(ctx, run, runs.ReviewInput{
+		Verdict: "request_changes", Summary: "Formats euros but drops the cents.",
+		Comments: []runs.Comment{
+			{Path: "amount.go", Line: 4, Severity: "major", Body: "The cents are lost: use %d.%02d."},
+			{Path: "service.go", Line: 1, Severity: "nit", Body: "Name the package after the service."},
+		},
+		MissingTests: []string{"Format(1050) shows 10.50"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.outbox.ProposeReview(ctx, rrID)
+	if err != nil || it == nil || it.Kind != "post_review" || it.Status != "pending" || it.Subject != "Format euros" {
+		t.Fatalf("proposed: %+v, %v", it, err)
+	}
+
+	// The engineer softens the summary before posting it.
+	if _, err := e.outbox.EditReview(ctx, e.user, it.ID, runs.ReviewInput{Verdict: "comment", Summary: " "}); err == nil {
+		t.Error("an empty summary must be refused")
+	}
+	rv, err := e.outbox.Review(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := runs.ReviewInput{Verdict: "comment", Summary: "Formats euros; the cents need a look.", Comments: rv.Comments, MissingTests: rv.MissingTests}
+	if rv, err = e.outbox.EditReview(ctx, e.user, it.ID, in); err != nil || rv.EditedAt == nil {
+		t.Fatalf("edit: %+v, %v", rv, err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.EditReview(ctx, e.user, it.ID, in); err == nil {
+		t.Error("an acked review must not change any more")
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	done, _ := e.outbox.Get(ctx, it.ID)
+	if done.Status != "done" || !strings.Contains(done.Result, "Posted QA's review on pull request #1") {
+		t.Fatalf("after posting: %+v", done)
+	}
+	p := e.gh.Pull("example-org", "payments-api", 1)
+	if len(p.Reviews) != 1 {
+		t.Fatalf("reviews on GitHub: %+v", p.Reviews)
+	}
+	got := p.Reviews[0]
+	if got.User != githubtest.Bot || got.State != "COMMENTED" || got.CommitID != newHead {
+		t.Errorf("review: %+v", got)
+	}
+	if len(got.Comments) != 1 || got.Comments[0].Line != 4 || !strings.Contains(got.Comments[0].Body, "major") {
+		t.Errorf("inline comments: %+v", got.Comments)
+	}
+	for _, want := range []string{"comments**", "the cents need a look", "Format(1050) shows 10.50", "`service.go:1` **nit:** Name the package", "Lena Hoffmann approved posting it", "https://zunft.example.com/work/reviews/" + rrID.String()} {
+		if !strings.Contains(got.Body, want) {
+			t.Errorf("the review's text lacks %q:\n%s", want, got.Body)
+		}
+	}
+}
+
+// Webhooks without the secret's signature are refused; a redelivery is stored once.
+func TestReceiverChecksSignature(t *testing.T) {
+	pool := testdb.New(t)
+	q := &queue{}
+	h := &pulls.Receiver{Pool: pool, Secret: secret, Queue: q, Log: slog.Default()}
+	body := []byte(`{"action":"opened"}`)
+	send := func(sig, delivery, event string) int {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/github", bytes.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", sig)
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-GitHub-Event", event)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	good := sign(body)
+	if code := send("sha256=00", "d1", "pull_request"); code != http.StatusUnauthorized {
+		t.Errorf("bad signature: %d", code)
+	}
+	if code := send(good, "d1", "pull_request"); code != http.StatusAccepted {
+		t.Errorf("good signature: %d", code)
+	}
+	if code := send(good, "d1", "pull_request"); code != http.StatusAccepted || len(q.events) != 1 {
+		t.Errorf("redelivery: %d, %d events", code, len(q.events))
+	}
+	if code := send(good, "d2", "issues"); code != http.StatusAccepted || len(q.events) != 1 {
+		t.Errorf("an event Zunft doesn't handle: %d, %d events", code, len(q.events))
+	}
+	h.Secret = ""
+	if code := send(good, "d3", "pull_request"); code != http.StatusServiceUnavailable {
+		t.Errorf("without a secret: %d", code)
+	}
+}
+
+func sign(body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}

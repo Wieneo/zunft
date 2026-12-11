@@ -1,0 +1,446 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"zunft/internal/outbox"
+	"zunft/internal/runs"
+)
+
+type RepoBody struct {
+	Body struct {
+		Name          string `json:"name" maxLength:"200" doc:"e.g. billing-api or example-org/billing-api"`
+		Remote        string `json:"remote" maxLength:"1000" doc:"https URL, or in development an absolute path to a local repository"`
+		DefaultBranch string `json:"defaultBranch,omitempty" maxLength:"200"`
+		Token         string `json:"token,omitempty" doc:"https token for a private repository, stored encrypted; empty for a public one"`
+	}
+}
+
+type RepoUpdate struct {
+	ID   uuid.UUID `path:"id" format:"uuid"`
+	Body struct {
+		DefaultBranch string  `json:"defaultBranch" maxLength:"200"`
+		Token         *string `json:"token,omitempty" doc:"replace the https token (empty to remove it); absent to leave it"`
+	}
+}
+
+type WorkItemBody struct {
+	Body struct {
+		RepoID      uuid.UUID  `json:"repoId" format:"uuid"`
+		Title       string     `json:"title" maxLength:"200"`
+		Description string     `json:"description,omitempty" maxLength:"20000"`
+		Base        string     `json:"base,omitempty" maxLength:"200" doc:"Branch to start from; the repository's default branch if empty"`
+		Start       bool       `json:"start,omitempty" doc:"Start the Engineer right away"`
+		FindingID   *uuid.UUID `json:"findingId,omitempty" format:"uuid" doc:"The finding it's made from: a new one is acknowledged with it, so it leaves the Inbox"`
+	}
+}
+
+// Bundle is a change set's git bundle, as a file download.
+type Bundle struct {
+	ContentType        string `header:"Content-Type"`
+	ContentDisposition string `header:"Content-Disposition"`
+	Body               []byte
+}
+
+type ReviewRequestBody struct {
+	Body struct {
+		RepoID      uuid.UUID `json:"repoId" format:"uuid"`
+		Title       string    `json:"title" maxLength:"200"`
+		Description string    `json:"description,omitempty" maxLength:"20000"`
+		Base        string    `json:"base" maxLength:"200" doc:"Branch, tag or commit the change starts from"`
+		Head        string    `json:"head" maxLength:"200" doc:"Branch, tag or commit with the change"`
+	}
+}
+
+type ListInput struct {
+	Limit int `query:"limit" minimum:"1" maximum:"200" default:"50"`
+}
+
+// RunItem is a run with what it worked on, for lists and the run page.
+type RunItem struct {
+	runs.Run
+	Repo               string          `json:"repo"`
+	ReviewRequestTitle string          `json:"reviewRequestTitle,omitempty"`
+	WorkItemTitle      string          `json:"workItemTitle,omitempty"`
+	Task               string          `json:"task,omitempty" doc:"For a run of a review in parts: which part, or the synthesis"`
+	Review             *runs.Review    `json:"review" doc:"The run's result, for QA runs that submitted"`
+	Reads              []runs.ReadRepo `json:"reads,omitempty" doc:"The other repositories the run may read (D90, D91)"`
+	ChangeSet          *runs.ChangeSet `json:"changeSet" doc:"The run's result, for Engineer runs that submitted"`
+}
+
+// WorkItemOut is a ticket with the outbox item of its change set, if one was proposed.
+type WorkItemOut struct {
+	runs.WorkItem
+	Outbox *outbox.Item `json:"outbox"`
+}
+
+type EventsInput struct {
+	ID    uuid.UUID `path:"id" format:"uuid"`
+	After int64     `query:"after" minimum:"0" doc:"Only events after this one"`
+	Limit int       `query:"limit" minimum:"1" maximum:"1000" default:"500"`
+}
+
+func registerRuns(a huma.API, s *server) {
+	repoTags := []string{"Repositories"}
+	huma.Register(a, huma.Operation{
+		OperationID: "list-repos", Method: http.MethodGet, Path: "/api/repos",
+		Summary: "Repositories agents can work on", Tags: repoTags, Security: sessionOnly,
+	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.Repo], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.runs.ListRepos(ctx))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "add-repo", Method: http.MethodPost, Path: "/api/repos",
+		Summary: "Add a repository", Tags: repoTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *RepoBody) (*Out[runs.Repo], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		repo, err := s.runs.AddRepo(ctx, u, runs.RepoInput{Name: in.Body.Name, Remote: in.Body.Remote, DefaultBranch: in.Body.DefaultBranch})
+		if err != nil {
+			return nil, err
+		}
+		if in.Body.Token != "" {
+			token := in.Body.Token
+			if err := s.sources.SetRepoToken(ctx, u, repo.ID, &token); err != nil {
+				return nil, err
+			}
+			return out(s.runs.Repo(ctx, repo.ID))
+		}
+		return out(repo, nil)
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "update-repo", Method: http.MethodPatch, Path: "/api/repos/{id}",
+		Summary: "Change a repository's default branch and test command", Tags: repoTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *RepoUpdate) (*Out[runs.Repo], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		repo, err := s.runs.UpdateRepo(ctx, u, in.ID, runs.RepoInput{DefaultBranch: in.Body.DefaultBranch})
+		if err != nil {
+			return nil, err
+		}
+		if in.Body.Token != nil {
+			if err := s.sources.SetRepoToken(ctx, u, repo.ID, in.Body.Token); err != nil {
+				return nil, err
+			}
+			return out(s.runs.Repo(ctx, repo.ID))
+		}
+		return out(repo, nil)
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "sync-repo", Method: http.MethodPost, Path: "/api/repos/{id}/sync",
+		Summary: "Fetch a repository into the repo cache now", Tags: repoTags, Security: sessionOnly,
+		DefaultStatus: http.StatusAccepted,
+	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		if s.repoSync == nil {
+			return nil, huma.Error503ServiceUnavailable("The repo cache isn't available here.")
+		}
+		return nil, s.repoSync(ctx, in.ID)
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "delete-repo", Method: http.MethodDelete, Path: "/api/repos/{id}",
+		Summary: "Remove a repository", Description: "Only repositories without review requests, tickets or runs.",
+		Tags: repoTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, apiError(s.runs.DeleteRepo(ctx, u, in.ID))
+	})
+
+	rrTags := []string{"Review requests"}
+	huma.Register(a, huma.Operation{
+		OperationID: "list-review-requests", Method: http.MethodGet, Path: "/api/review-requests",
+		Summary: "Review requests, newest first", Tags: rrTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *ListInput) (*Out[[]runs.ReviewRequest], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.runs.ListReviewRequests(ctx, in.Limit))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "create-review-request", Method: http.MethodPost, Path: "/api/review-requests",
+		Summary: "Request a review", Description: "Stores the request and starts a QA run for it.",
+		Tags: rrTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *ReviewRequestBody) (*Out[runs.ReviewRequest], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b := in.Body
+		return out(s.runs.CreateReviewRequest(ctx, u, runs.ReviewRequestInput{
+			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Head: b.Head,
+		}))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "get-review-request", Method: http.MethodGet, Path: "/api/review-requests/{id}",
+		Summary: "A review request with its latest run and review", Tags: rrTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.ReviewRequest], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.runs.ReviewRequest(ctx, in.ID))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "review-again", Method: http.MethodPost, Path: "/api/review-requests/{id}/review",
+		Summary: "Review the change again", Description: "The worker plans the review: one QA run, or parts for a large change.",
+		Tags: rrTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.ReviewRequest], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.runs.ReviewAgain(ctx, u, in.ID))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "cancel-case", Method: http.MethodPost, Path: "/api/cases/{id}/cancel",
+		Summary: "Stop a review in parts and its runs", Tags: rrTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.runs.CancelCase(ctx, u, in.ID)
+	})
+
+	wiTags := []string{"Tickets"}
+	huma.Register(a, huma.Operation{
+		OperationID: "list-work-items", Method: http.MethodGet, Path: "/api/work-items",
+		Summary: "Tickets, newest first", Tags: wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *ListInput) (*Out[[]WorkItemOut], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		list, err := s.runs.ListWorkItems(ctx, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]WorkItemOut, 0, len(list))
+		for _, w := range list {
+			it, err := s.workItemOut(ctx, w)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, it)
+		}
+		return &Out[[]WorkItemOut]{Body: items}, nil
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "create-work-item", Method: http.MethodPost, Path: "/api/work-items",
+		Summary: "Create a ticket", Description: "Optionally starts the Engineer on it.",
+		Tags: wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *WorkItemBody) (*Out[runs.WorkItem], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b := in.Body
+		return out(s.runs.CreateWorkItem(ctx, u, runs.WorkItemInput{
+			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID,
+		}))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "get-work-item", Method: http.MethodGet, Path: "/api/work-items/{id}",
+		Summary: "A ticket with its latest run and change set", Tags: wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[WorkItemOut], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		w, err := s.runs.WorkItem(ctx, in.ID)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		return out(s.workItemOut(ctx, w))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "start-engineer", Method: http.MethodPost, Path: "/api/work-items/{id}/run",
+		Summary: "Start an Engineer run on a ticket", Tags: wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.Run], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.runs.StartEngineer(ctx, u, in.ID))
+	})
+
+	csTags := []string{"Change sets"}
+	huma.Register(a, huma.Operation{
+		OperationID: "get-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}",
+		Summary: "A change set with its checks and diff", Tags: csTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.ChangeSet], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.runs.ChangeSet(ctx, in.ID))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "download-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}/bundle",
+		Summary: "A change set's git bundle", Description: "Fetch it into a clone: git fetch <file> <branch>:<branch>.",
+		Tags: csTags, Security: sessionOnly,
+		Responses: map[string]*huma.Response{"200": {Description: "The git bundle", Content: map[string]*huma.MediaType{"application/octet-stream": {}}}},
+	}, func(ctx context.Context, in *IDPath) (*Bundle, error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		b, err := s.runs.Bundle(ctx, in.ID)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		return &Bundle{
+			ContentType:        "application/octet-stream",
+			ContentDisposition: fmt.Sprintf(`attachment; filename="cs-%s.bundle"`, in.ID.String()[:8]),
+			Body:               b,
+		}, nil
+	})
+
+	runTags := []string{"Runs"}
+	huma.Register(a, huma.Operation{
+		OperationID: "list-runs", Method: http.MethodGet, Path: "/api/runs",
+		Summary: "Agent runs, newest first", Tags: runTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *ListInput) (*Out[[]RunItem], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		list, err := s.runs.ListRuns(ctx, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]RunItem, 0, len(list))
+		for _, r := range list {
+			it, err := s.runItem(ctx, r, false)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, it)
+		}
+		return &Out[[]RunItem]{Body: items}, nil
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "get-run", Method: http.MethodGet, Path: "/api/runs/{id}",
+		Summary: "A run with its result", Tags: runTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[RunItem], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		r, err := s.runs.Run(ctx, in.ID)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		return out(s.runItem(ctx, r, true))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "list-run-events", Method: http.MethodGet, Path: "/api/runs/{id}/events",
+		Summary: "A run's transcript", Description: "Model input and output, tool calls and notes, oldest first.",
+		Tags: runTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *EventsInput) (*Out[[]runs.Event], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.runs.Events(ctx, in.ID, in.After, in.Limit))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "cancel-run", Method: http.MethodPost, Path: "/api/runs/{id}/cancel",
+		Summary: "Cancel a run", Tags: runTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.Run], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.runs.Cancel(ctx, u, in.ID))
+	})
+	huma.Register(a, huma.Operation{
+		OperationID: "retry-run", Method: http.MethodPost, Path: "/api/runs/{id}/retry",
+		Summary: "Start an ended run's work again",
+		Description: "The repository's summary or audit, the review of the change, or the ticket's Engineer run: " +
+			"a new run, or one queued until a slot is free.",
+		Tags: runTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[runs.RetryResult], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// The Compactor's checks start from its package: they need the map (D90).
+		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Role == "compactor" && r.Status != "queued" && r.Status != "running" {
+			if _, err := s.compactor.CheckNow(ctx, u, r.RepoID); err != nil {
+				return nil, apiError(err)
+			}
+			return out(runs.RetryResult{Note: "The check is queued; it starts when a slot is free."}, nil)
+		}
+		return out(s.runs.RetryRun(ctx, u, in.ID))
+	})
+}
+
+// workItemOut adds the outbox item of the ticket's change set.
+func (s *server) workItemOut(ctx context.Context, w runs.WorkItem) (WorkItemOut, error) {
+	it := WorkItemOut{WorkItem: w}
+	if w.ChangeSet == nil || s.outbox == nil {
+		return it, nil
+	}
+	var err error
+	it.Outbox, err = s.outbox.ForChangeSet(ctx, w.ChangeSet.ID)
+	return it, err
+}
+
+func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunItem, error) {
+	it := RunItem{Run: r}
+	repo, err := s.runs.Repo(ctx, r.RepoID)
+	if err != nil {
+		return it, err
+	}
+	it.Repo = repo.Name
+	if r.ReviewRequestID != nil {
+		rr, err := s.runs.ReviewRequest(ctx, *r.ReviewRequestID)
+		if err != nil {
+			return it, err
+		}
+		it.ReviewRequestTitle = rr.Title
+	}
+	if r.CaseTaskID != nil {
+		if it.Task, err = s.runs.TaskLabel(ctx, *r.CaseTaskID); err != nil {
+			return it, err
+		}
+	}
+	if r.Role == "compactor" {
+		if c, err := s.runs.CompactionOfRun(ctx, r.ID); err == nil {
+			it.Task = fmt.Sprintf("%d findings against related repositories", len(c.Findings))
+		}
+	}
+	if withReview {
+		if it.Reads, err = s.runs.RunReads(ctx, r.ID); err != nil {
+			return it, err
+		}
+	}
+	if r.Role == "indexer" {
+		if sum, err := s.runs.SummaryOfRun(ctx, r.ID); err == nil {
+			it.Task = "Summary at commit " + sum.Commit[:min(8, len(sum.Commit))]
+		}
+	}
+	if r.WorkItemID != nil {
+		wi, err := s.runs.WorkItem(ctx, *r.WorkItemID)
+		if err != nil {
+			return it, err
+		}
+		it.WorkItemTitle = wi.Title
+	}
+	if withReview {
+		if it.Review, err = s.runs.ReviewForRun(ctx, r.ID); err != nil {
+			return it, err
+		}
+		it.ChangeSet, err = s.runs.ChangeSetForRun(ctx, r.ID)
+	}
+	return it, err
+}

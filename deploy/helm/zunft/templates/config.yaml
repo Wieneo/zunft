@@ -1,0 +1,72 @@
+{{- $name := include "zunft.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+data:
+  ZUNFT_BASE_URL: {{ required "baseURL is required" .Values.baseURL | quote }}
+  ZUNFT_TIMEZONE: {{ .Values.timeZone | quote }}
+  ZUNFT_LOG_LEVEL: {{ .Values.logLevel | quote }}
+  ZUNFT_OIDC_ISSUER: {{ required "oidc.issuer is required" .Values.oidc.issuer | quote }}
+  ZUNFT_OIDC_CLIENT_ID: {{ .Values.oidc.clientID | quote }}
+  ZUNFT_OIDC_GROUPS_CLAIM: {{ .Values.oidc.groupsClaim | quote }}
+  ZUNFT_LLM_URL: {{ required "llm.url is required" .Values.llm.url | quote }}
+  ZUNFT_LLM_MODEL: {{ required "llm.model is required" .Values.llm.model | quote }}
+  ZUNFT_LLM_EMBEDDING_MODEL: {{ required "llm.embeddingModel is required" .Values.llm.embeddingModel | quote }}
+  ZUNFT_LLM_MAX_CONCURRENT: {{ .Values.llm.maxConcurrent | quote }}
+  ZUNFT_LLM_MAX_CONCURRENT_NIGHT: {{ .Values.llm.maxConcurrentNight | quote }}
+  ZUNFT_NIGHT: {{ .Values.llm.night | quote }}
+  ZUNFT_MEM0_URL: "http://{{ $name }}-mem0:8000"
+  {{- if .Values.presidio.enabled }}
+  ZUNFT_PRESIDIO_URL: "http://{{ $name }}-presidio:3000"
+  {{- end }}
+  {{- if .Values.searxng.enabled }}
+  ZUNFT_SEARXNG_URL: "http://{{ $name }}-searxng:8080"
+  {{- end }}
+  ZUNFT_GITHUB_URL: {{ .Values.github.url | quote }}
+  ZUNFT_RUN_BACKEND: {{ .Values.runs.backend | quote }}
+  # How runs reach the server's and the worker's internal ports, from their own namespace.
+  ZUNFT_RUN_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
+  ZUNFT_SERVER_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
+  ZUNFT_RUN_GIT_URL: "http://{{ $name }}-worker.{{ .Release.Namespace }}.svc:8071"
+  {{- /* Runs' time limits, token budgets and retries; the same setting in env wins. */}}
+  {{- $limits := .Values.runs.timeLimits }}
+  {{- $budgets := .Values.runs.tokenBudgets }}
+  {{- $retry := .Values.runs.retry }}
+  {{- $runs := dict
+      "ZUNFT_SUMMARY_TIMEOUT" ($limits.indexer | toString)
+      "ZUNFT_AUDIT_TIMEOUT" ($limits.auditor | toString)
+      "ZUNFT_COMPACTOR_TIMEOUT" ($limits.compactor | toString)
+      "ZUNFT_RUN_QA_TIMEOUT" ($limits.qa | toString)
+      "ZUNFT_RUN_ENGINEER_TIMEOUT" ($limits.engineer | toString)
+      "ZUNFT_RUN_TOKEN_BUDGET" ($budgets.run | int64 | toString)
+      "ZUNFT_SUMMARY_TOKEN_BUDGET" ($budgets.indexer | int64 | toString)
+      "ZUNFT_AUDIT_TOKEN_BUDGET" ($budgets.auditor | int64 | toString)
+      "ZUNFT_COMPACTOR_TOKEN_BUDGET" ($budgets.compactor | int64 | toString)
+      "ZUNFT_REVIEW_TOKEN_BUDGET" ($budgets.review | int64 | toString)
+      "ZUNFT_RUN_RETRY_AFTER" ($retry.after | toString)
+      "ZUNFT_RUN_RETRIES" ($retry.times | int64 | toString) }}
+  {{- range $k, $v := $runs }}
+  {{- if not (hasKey $.Values.env $k) }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if eq .Values.runs.backend "kubernetes" }}
+  ZUNFT_RUN_NAMESPACE: {{ .Values.runs.namespace | quote }}
+  ZUNFT_RUN_SERVICE_ACCOUNT: "zunft-run"
+  ZUNFT_RUN_IMAGE: "{{ .Values.runs.image.repository }}:{{ .Values.runs.image.tag | default (include "zunft.tag" .) }}"
+  ZUNFT_RUN_IMAGE_PULL_SECRETS: {{ join "," .Values.runs.imagePullSecrets | quote }}
+  ZUNFT_RUN_CPUS: {{ .Values.runs.cpus | quote }}
+  ZUNFT_RUN_MEMORY_MB: {{ .Values.runs.memoryMB | quote }}
+  ZUNFT_RUN_STORAGE_GB: {{ .Values.runs.storageGB | quote }}
+  ZUNFT_RUN_RUNTIME_CLASS: {{ .Values.runs.runtimeClass | quote }}
+  ZUNFT_RUN_WORKERS: {{ .Values.runs.workers | quote }}
+  {{- end }}
+  # The migration Job migrates; server and worker wait for it.
+  ZUNFT_MIGRATE_ON_START: "false"
+  # Time for the Service to stop sending requests before shutdown.
+  ZUNFT_SHUTDOWN_DELAY: "5s"
+  {{- range $k, $v := .Values.env }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}

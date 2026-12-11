@@ -1,0 +1,70 @@
+-- name: InsertOutboxItem :one
+INSERT INTO outbox_items (kind, status, title, target, change_set_id, work_item_id, run_id)
+VALUES (@kind, 'pending', @title, @target, @change_set_id, @work_item_id, @run_id)
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: SupersedeOutboxItems :many
+-- Older pending proposals for the same ticket, once a newer one exists.
+UPDATE outbox_items SET status = 'superseded', finished_at = now()
+WHERE work_item_id = @work_item_id AND status = 'pending' AND id <> @keep
+RETURNING id;
+
+-- name: GetOutboxItem :one
+SELECT * FROM outbox_items WHERE id = @id;
+
+-- name: OutboxItemForChangeSet :one
+SELECT * FROM outbox_items WHERE change_set_id = @change_set_id;
+
+-- name: ListOutboxItems :many
+SELECT * FROM outbox_items
+WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
+ORDER BY created_at DESC LIMIT @max_rows;
+
+-- name: CountPendingOutbox :one
+SELECT count(*) FROM outbox_items WHERE status = 'pending';
+
+-- name: DecideOutboxItem :one
+-- An engineer's ack or rejection of a pending item; a failed one can be acked again.
+UPDATE outbox_items SET status = @status, decided_by = @decided_by, decided_at = now(), reason = @reason, error = ''
+WHERE id = @id AND (status = 'pending' OR (status = 'failed' AND @status::text = 'acked'))
+RETURNING *;
+
+-- name: StartOutboxItem :one
+UPDATE outbox_items SET status = 'running', attempts = attempts + 1
+WHERE id = @id AND status IN ('acked', 'running')
+RETURNING *;
+
+-- name: FinishOutboxItem :one
+UPDATE outbox_items SET status = @status, result = @result, error = @error, finished_at = now()
+WHERE id = @id AND status = 'running'
+RETURNING *;
+
+-- name: InsertReviewOutboxItem :one
+INSERT INTO outbox_items (kind, status, title, target, review_id, review_request_id, run_id)
+VALUES ('post_review', 'pending', @title, @target, @review_id, @review_request_id, sqlc.narg('run_id'))
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: SupersedeReviewOutboxItems :many
+-- Older pending reviews of the same pull request, once a newer one exists.
+UPDATE outbox_items SET status = 'superseded', finished_at = now()
+WHERE review_request_id = @review_request_id AND kind = 'post_review' AND status = 'pending' AND id <> @keep
+RETURNING id;
+
+-- name: OutboxItemForReview :one
+SELECT * FROM outbox_items WHERE review_id = @review_id AND kind = 'post_review';
+
+-- name: LockOutboxItem :one
+SELECT * FROM outbox_items WHERE id = @id FOR UPDATE;
+
+-- name: AutoAckOutboxItem :one
+-- Zunft acks a follow-up fix itself: a person approved the pull request on GitHub (D98).
+UPDATE outbox_items SET status = 'acked', decided_at = now(), approved_on_github = @approved_on_github
+WHERE id = @id AND status = 'pending'
+RETURNING *;
+
+-- name: PendingPushForWorkItem :one
+SELECT * FROM outbox_items
+WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND status = 'pending'
+ORDER BY created_at DESC LIMIT 1;

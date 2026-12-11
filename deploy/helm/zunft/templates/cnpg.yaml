@@ -1,0 +1,29 @@
+{{- /* The database as a CloudNativePG cluster (postgres.cnpg.enabled). The operator creates the
+       database zunft owned by zunft, its app secret with the URL, and, as superuser at
+       bootstrap, the vector extension, which the app user may not create. */}}
+{{- if .Values.postgres.cnpg.enabled }}
+{{- if not (.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1/Cluster") }}
+{{- fail "postgres.cnpg.enabled needs the CloudNativePG operator in the cluster (the API postgresql.cnpg.io/v1). With helm template, pass --api-versions postgresql.cnpg.io/v1/Cluster." }}
+{{- end }}
+{{- $c := .Values.postgres.cnpg }}
+{{- $spec := dict
+      "instances" $c.instances
+      "imageName" $c.imageName
+      "storage" (dict "size" $c.storage.size)
+      "bootstrap" (dict "initdb" (dict
+          "database" "zunft"
+          "owner" "zunft"
+          "postInitApplicationSQL" (list "CREATE EXTENSION IF NOT EXISTS vector")))
+}}
+{{- with $c.storage.storageClass }}{{ $_ := set $spec.storage "storageClass" . }}{{ end }}
+{{- with $c.resources }}{{ $_ := set $spec "resources" . }}{{ end }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "zunft.dbCluster" . }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+  annotations:
+    # The data outlives the release: helm uninstall leaves the database.
+    helm.sh/resource-policy: keep
+spec: {{- toYaml (mergeOverwrite $spec (deepCopy $c.spec)) | nindent 2 }}
+{{- end }}

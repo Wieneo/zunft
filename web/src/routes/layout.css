@@ -1,0 +1,182 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/jetbrains-mono';
+
+@custom-variant dark (&:is(.dark *));
+
+/* The guild hall (docs/tech-stack.md#look): white working area, deep ink, one violet-blue for
+   actions, a colour and an icon per agent, orange only where something needs a person. */
+:root {
+	--background: #ffffff;
+	--foreground: #16133a;
+	--card: #ffffff;
+	--card-foreground: #16133a;
+	--popover: #ffffff;
+	--popover-foreground: #16133a;
+	--primary: #4f3df5;
+	--primary-foreground: #ffffff;
+	--secondary: #efedff;
+	--secondary-foreground: #3a2bb8;
+	--muted: #f6f5fd;
+	--muted-foreground: #5b587a;
+	--accent: #f1effd;
+	--accent-foreground: #16133a;
+	--destructive: #b42318;
+	--attention: #c2410c;
+	--attention-foreground: #ffffff;
+	--attention-soft: #fff4ec;
+	--warning: #a8430a;
+	--success: #0b6b4a;
+	--success-soft: #e9f7f0;
+	--border: #e7e4f4;
+	--input: #d9d5ec;
+	--ring: #4f3df5;
+	--chart-1: #4f3df5;
+	--chart-2: #0b8a7c;
+	--chart-3: #9c97c4;
+	--chart-4: #c2410c;
+	--chart-5: #d9d5f0;
+	--agent-indexer: #0b8a7c;
+	--agent-auditor: #c4500b;
+	--agent-engineer: #6d3fe0;
+	--agent-qa: #c2255c;
+	--agent-compactor: #0369a1;
+	--radius: 0.875rem;
+}
+
+/* Dark mode is prepared but not switched on yet (see ROADMAP.md). */
+.dark {
+	--background: #0f0e1a;
+	--foreground: #ecebf7;
+	--card: #17162a;
+	--card-foreground: #ecebf7;
+	--popover: #17162a;
+	--popover-foreground: #ecebf7;
+	--primary: #a99dff;
+	--primary-foreground: #120f2e;
+	--secondary: #262350;
+	--secondary-foreground: #d4ceff;
+	--muted: #1c1b33;
+	--muted-foreground: #a7a4c4;
+	--accent: #232141;
+	--accent-foreground: #ecebf7;
+	--destructive: #ff9b91;
+	--attention: #f08a4b;
+	--attention-foreground: #1d0d04;
+	--attention-soft: #2e1c12;
+	--warning: #f0a35e;
+	--success: #5fd3a3;
+	--success-soft: #12291f;
+	--border: #2b2947;
+	--input: #3a3760;
+	--ring: #a99dff;
+	--agent-indexer: #2dd4bf;
+	--agent-auditor: #ff8a4c;
+	--agent-engineer: #a78bfa;
+	--agent-qa: #f472b6;
+	--agent-compactor: #38bdf8;
+}
+
+@theme inline {
+	--font-sans: 'Inter Variable', system-ui, sans-serif;
+	--font-display: 'Bricolage Grotesque Variable', 'Inter Variable', system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+	--color-agent-indexer: var(--agent-indexer);
+	--color-agent-auditor: var(--agent-auditor);
+	--color-agent-engineer: var(--agent-engineer);
+	--color-agent-qa: var(--agent-qa);
+	--color-agent-compactor: var(--agent-compactor);
+	--color-attention-soft: var(--attention-soft);
+	--color-success: var(--success);
+	--color-success-soft: var(--success-soft);
+	--color-chart-5: var(--chart-5);
+	--color-chart-4: var(--chart-4);
+	--color-chart-3: var(--chart-3);
+	--color-chart-2: var(--chart-2);
+	--color-chart-1: var(--chart-1);
+	--color-ring: var(--ring);
+	--color-input: var(--input);
+	--color-border: var(--border);
+	--color-destructive: var(--destructive);
+	--color-attention: var(--attention);
+	--color-attention-foreground: var(--attention-foreground);
+	--color-warning: var(--warning);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-accent: var(--accent);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-muted: var(--muted);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-secondary: var(--secondary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-primary: var(--primary);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-popover: var(--popover);
+	--color-card-foreground: var(--card-foreground);
+	--color-card: var(--card);
+	--color-foreground: var(--foreground);
+	--color-background: var(--background);
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) * 1.4);
+	--radius-2xl: calc(var(--radius) * 1.8);
+	--radius-3xl: calc(var(--radius) * 2.2);
+	--radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	body {
+		@apply bg-background text-foreground;
+	}
+	html {
+		@apply font-sans;
+	}
+	h1,
+	h2 {
+		font-family: var(--font-display);
+		letter-spacing: -0.02em;
+	}
+}
+
+/* A band of colour across the whole window behind a page's header, though the page sits in the
+   centred column: the shadow paints the sides, the clip keeps it from making the page scroll. */
+@utility bleed {
+	box-shadow: 0 0 0 100vmax var(--bleed, var(--muted));
+	clip-path: inset(0 -100vmax);
+}
+
+@keyframes live-pulse {
+	0% {
+		box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 50%, transparent);
+	}
+	70% {
+		box-shadow: 0 0 0 7px transparent;
+	}
+	100% {
+		box-shadow: 0 0 0 0 transparent;
+	}
+}
+
+@utility live-dot {
+	animation: live-pulse 1.6s infinite;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
+
+/* Scroll bars inside a dark box such as a run's transcript: dark and thin, without a track,
+   where the system would draw its light ones (macOS with a mouse, Windows, Linux). */
+@utility dark-scroll {
+	color-scheme: dark;
+	scrollbar-color: var(--color-zinc-700) transparent;
+	scrollbar-width: thin;
+	& * {
+		scrollbar-width: thin;
+	}
+}

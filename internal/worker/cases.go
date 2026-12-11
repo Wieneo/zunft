@@ -1,0 +1,116 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+
+	"zunft/internal/organizer"
+	"zunft/internal/repocache"
+	"zunft/internal/runs"
+)
+
+// ReviewStartArgs plans and starts a review: one QA run, or a case of parts for a large change
+// (work-organizer.md). The worker plans it, because it has the repo cache to count the change.
+type ReviewStartArgs struct {
+	ReviewRequestID uuid.UUID `json:"reviewRequestId"`
+	UserID          uuid.UUID `json:"userId"`
+	Since           time.Time `json:"since"`
+}
+
+func (ReviewStartArgs) Kind() string { return "review_start" }
+
+func (ReviewStartArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
+
+func (q RunQueue) EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewRequestID, userID uuid.UUID, since time.Time) error {
+	_, err := q.Client.InsertTx(ctx, tx, ReviewStartArgs{ReviewRequestID: reviewRequestID, UserID: userID, Since: since}, nil)
+	return err
+}
+
+type reviewStartWorker struct {
+	river.WorkerDefaults[ReviewStartArgs]
+	runs  *runs.Service
+	cache *repocache.Cache
+	log   *slog.Logger
+}
+
+func (w *reviewStartWorker) Timeout(*river.Job[ReviewStartArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
+func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStartArgs]) error {
+	a := job.Args
+	rr, err := w.runs.ReviewRequest(ctx, a.ReviewRequestID)
+	if err != nil {
+		return err
+	}
+	// Without a count (no cache, the refs aren't there yet), one run reviews the change, as
+	// always; it reports what it can't find.
+	var plan *organizer.Plan
+	if w.cache != nil {
+		dir, err := w.cache.Fresh(ctx, repocache.Repo{ID: rr.Repo.ID, Remote: rr.Repo.Remote, DefaultBranch: rr.Repo.DefaultBranch})
+		var files []organizer.ChangedFile
+		if err == nil {
+			files, err = organizer.Count(ctx, dir, rr.Base, rr.Head)
+		}
+		if err != nil {
+			w.log.Warn("review: couldn't count the change; one run reviews it", "reviewRequest", rr.ID, "err", err)
+		} else {
+			p, err := organizer.Split(files, w.runs.Limits())
+			if errors.Is(err, organizer.ErrTooLarge) {
+				return w.runs.RefuseReview(ctx, rr.ID, a.UserID, a.Since, p, sentence(err.Error()))
+			}
+			w.log.Info("review: planned", "reviewRequest", rr.ID, "files", len(files), "tokens", p.Tokens, "parts", len(p.Parts))
+			if len(p.Parts) > 0 {
+				plan = &p
+			}
+		}
+	}
+	return w.runs.StartReview(ctx, rr.ID, a.UserID, a.Since, plan)
+}
+
+// sentence makes an error message read as one: capitalised, with a full stop.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	r[0] = unicode.ToUpper(r[0])
+	s = string(r)
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}
+
+// CaseSweepArgs advances every running case: a backstop for runs that ended without the run
+// worker advancing their case (cancelled in the UI, past their deadline, a worker that died).
+type CaseSweepArgs struct{}
+
+func (CaseSweepArgs) Kind() string { return "case_sweep" }
+
+type caseSweepWorker struct {
+	river.WorkerDefaults[CaseSweepArgs]
+	runs *runs.Service
+	log  *slog.Logger
+}
+
+func (w *caseSweepWorker) Work(ctx context.Context, _ *river.Job[CaseSweepArgs]) error {
+	ids, err := w.runs.RunningCases(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := w.runs.AdvanceCase(ctx, id); err != nil {
+			w.log.Warn("case: advance", "case", id, "err", err)
+		}
+	}
+	return nil
+}

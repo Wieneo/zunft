@@ -1,0 +1,109 @@
+{{- $name := include "zunft.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 8 }}
+      annotations: {{- include "zunft.checksums" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "zunft.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 40
+      {{- with .Values.server.hostAliases }}
+      hostAliases: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: {{ include "zunft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          envFrom: {{- include "zunft.envFrom" . | nindent 12 }}
+          env:
+            - name: ZUNFT_DATABASE_URL
+              valueFrom: {{ include "zunft.databaseURLFrom" . }}
+            {{- if .Values.github.appID }}
+            # GitHub's webhooks: only the server has their secret (security.md).
+            - name: ZUNFT_GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.github.existingSecret | default (printf "%s-github" (include "zunft.fullname" .)) }}
+                  key: webhook-secret
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8070 }
+            - { name: internal, containerPort: 8071 }
+            - { name: ops, containerPort: 9070 }
+          # Until the migration Job is done, the server waits and doesn't listen yet.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if not .Values.server.affinity }}
+      {{- include "zunft.spread" (dict "root" . "component" "server") | nindent 6 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  type: {{ .Values.service.type }}
+  selector: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8070
+      targetPort: http
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
+    # The model proxy (for Mem0), MCP for runs and the runner API: never through the ingress.
+    - { name: internal, port: 8071, targetPort: internal }
+    - { name: ops, port: 9070, targetPort: ops }
+{{- if gt (int .Values.server.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 6 }}
+{{- end }}

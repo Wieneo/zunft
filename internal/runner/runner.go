@@ -1,0 +1,438 @@
+// Package runner is `zunft run`: what runs inside a run's sandbox. It fetches the briefing,
+// clones the repository through Zunft's git proxy, configures the harness to use Zunft's
+// model proxy and MCP server, and runs it until the agent has submitted its result.
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"zunft/internal/gitx"
+)
+
+// Env is the runner's configuration, from environment variables the sandbox sets.
+type Env struct {
+	Token  string // ZUNFT_RUN_TOKEN
+	URL    string // ZUNFT_RUN_URL: the server's internal address (model proxy, MCP, runner API)
+	GitURL string // ZUNFT_RUN_GIT_URL: the worker's internal address (git proxy)
+	Dir    string // ZUNFT_RUN_DIR: where to work; a new temporary directory if empty
+	Crush  string // ZUNFT_RUN_CRUSH: the crush binary
+	// Probe is a public address (host:port) the sandbox must not reach: the runner checks its
+	// isolation before anything else (ZUNFT_RUN_ISOLATION_PROBE). Empty skips the check.
+	Probe string
+}
+
+func EnvFromOS() Env {
+	e := Env{
+		Token: os.Getenv("ZUNFT_RUN_TOKEN"), URL: strings.TrimRight(os.Getenv("ZUNFT_RUN_URL"), "/"),
+		GitURL: strings.TrimRight(os.Getenv("ZUNFT_RUN_GIT_URL"), "/"), Dir: os.Getenv("ZUNFT_RUN_DIR"),
+		Crush: os.Getenv("ZUNFT_RUN_CRUSH"), Probe: os.Getenv("ZUNFT_RUN_ISOLATION_PROBE"),
+	}
+	if e.GitURL == "" {
+		e.GitURL = e.URL
+	}
+	if e.Crush == "" {
+		e.Crush = "crush"
+	}
+	return e
+}
+
+// Briefing is what Zunft tells the runner (runs.Briefing on the server's side).
+type Briefing struct {
+	RunID           string    `json:"runId"`
+	Role            string    `json:"role"`
+	Reads           []string  `json:"reads,omitempty"`
+	Title           string    `json:"title"`
+	Repo            string    `json:"repo"`
+	Base            string    `json:"base"`
+	Head            string    `json:"head"`
+	Prompt          string    `json:"prompt"`
+	Harness         string    `json:"harness"`
+	Model           string    `json:"model"`
+	ContextWindow   int       `json:"contextWindow"`
+	ReasoningEffort string    `json:"reasoningEffort"`
+	Deadline        time.Time `json:"deadline"`
+	ReadOnly        bool      `json:"readOnly"`
+	Reminder        string    `json:"reminder"`
+	// Engineer runs.
+	Branch         string `json:"branch"`
+	GitAuthorName  string `json:"gitAuthorName"`
+	GitAuthorEmail string `json:"gitAuthorEmail"`
+}
+
+// state is what Zunft knows about the run: whether the agent submitted, and whether the
+// runner should upload its change.
+type state struct {
+	Submitted bool `json:"submitted"`
+	Upload    bool `json:"upload"`
+}
+
+// Crush's tools that reach the internet: off in every run (egress, D66).
+var networkTools = []string{"web_search", "web_fetch", "fetch", "agentic_fetch", "sourcegraph", "download"}
+
+// Crush's tools that change files: off for read-only roles such as QA.
+var editTools = []string{"edit", "multiedit", "write", "lsp_rename", "lsp_replace_symbol"}
+
+// nudges is how often the runner reminds an agent that stopped without submitting.
+const nudges = 2
+
+type runner struct {
+	env  Env
+	http *http.Client
+	log  *slog.Logger
+}
+
+// Run does one run. It returns an error when the agent didn't submit its result.
+func Run(ctx context.Context, env Env, log *slog.Logger) error {
+	if env.Token == "" || env.URL == "" {
+		return errors.New("ZUNFT_RUN_TOKEN and ZUNFT_RUN_URL are required")
+	}
+	r := &runner{env: env, http: &http.Client{Timeout: 30 * time.Second}, log: log}
+	err := r.run(ctx)
+	if err != nil {
+		r.note(fmt.Sprintf("Runner failed: %v", err))
+	}
+	return err
+}
+
+func (r *runner) run(ctx context.Context) error {
+	if r.env.Probe != "" {
+		if err := Isolated(ctx, r.env.Probe, 30*time.Second); err != nil {
+			return err
+		}
+	}
+	var b Briefing
+	if err := r.get("/run/v1/briefing", &b); err != nil {
+		return fmt.Errorf("briefing: %w", err)
+	}
+	if b.Harness != "crush" {
+		return fmt.Errorf("harness %q isn't supported yet", b.Harness)
+	}
+	dir := r.env.Dir
+	if dir == "" {
+		d, err := os.MkdirTemp("", "zunft-run-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(d)
+		dir = d
+	}
+	repo := filepath.Join(dir, "repo")
+	if err := r.clone(ctx, b, repo); err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	r.cloneNeighbours(ctx, dir, b.Reads)
+	if b.Branch != "" {
+		r.note(fmt.Sprintf("Cloned %s; %s checked out on the branch %s.", b.Repo, b.Base, b.Branch))
+	} else {
+		r.note(fmt.Sprintf("Cloned %s; base %s, head %s checked out.", b.Repo, b.Base, b.Head))
+	}
+	// The repository's addresses, which fetch_page may load as they are: reported now, before
+	// the agent starts, because later the agent could report its own.
+	if urls := repoURLs(ctx, repo); len(urls) > 0 {
+		if err := r.post("/run/v1/urls", map[string]any{"urls": urls}); err != nil {
+			r.log.Warn("runner: report the repository's addresses", "err", err)
+		}
+	}
+	if err := r.writeCrushConfig(dir, b); err != nil {
+		return err
+	}
+	reminder := b.Reminder
+	if reminder == "" {
+		reminder = "You haven't called your submit tool yet. Call it now, once, with your result."
+	}
+	crushErr := r.crush(ctx, dir, repo, b.Prompt, false)
+	var st state
+	for i := 1; ; i++ {
+		var err error
+		if st, err = r.state(); err != nil {
+			return err
+		}
+		if st.Submitted {
+			break // whatever Crush did afterwards doesn't matter
+		}
+		if crushErr != nil {
+			return crushErr
+		}
+		if i > nudges {
+			return fmt.Errorf("the agent didn't submit its result, even after %d reminders", nudges)
+		}
+		r.note(fmt.Sprintf("The agent stopped without submitting; reminder %d of %d.", i, nudges))
+		crushErr = r.crush(ctx, dir, repo, reminder, true)
+	}
+	if st.Upload {
+		return r.upload(ctx, dir, repo, b)
+	}
+	return nil
+}
+
+// cloneNeighbours checks out the other repositories the run may read (D90, D91) next to its own,
+// under neighbours/<name>: shallow, at their default branch's newest commit, through the git
+// proxy like its own. One that can't be fetched is noted and left out.
+func (r *runner) cloneNeighbours(ctx context.Context, dir string, names []string) {
+	header := "Authorization: Bearer " + r.env.Token
+	for _, name := range names {
+		dest := filepath.Join(dir, "neighbours", name)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			r.note(fmt.Sprintf("Couldn't fetch %s: %v", name, err))
+			continue
+		}
+		url := fmt.Sprintf("%s/git/%s.git", r.env.GitURL, name)
+		if _, err := gitx.Git(ctx, "", header, "clone", "--quiet", "--depth", "1", url, dest); err != nil {
+			r.note(fmt.Sprintf("Couldn't fetch %s: %v", name, err))
+		}
+	}
+}
+
+// clone fetches the repository through the git proxy and checks out the change. The token
+// goes in a header for each command and is never stored in the clone.
+func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
+	header := "Authorization: Bearer " + r.env.Token
+	if err := gitx.Clone(ctx, fmt.Sprintf("%s/git/%s.git", r.env.GitURL, b.Repo), repo, header); err != nil {
+		return err
+	}
+	base, err := gitx.Resolve(ctx, repo, header, b.Base)
+	if err != nil {
+		return err
+	}
+	head, err := gitx.Resolve(ctx, repo, header, b.Head)
+	if err != nil {
+		return err
+	}
+	if _, err := gitx.Git(ctx, repo, "", "branch", "-f", "zunft-base", base); err != nil {
+		return err
+	}
+	if b.Branch != "" {
+		// The Engineer works on its own branch from the base, and commits as the bot.
+		if _, err := gitx.Git(ctx, repo, "", "checkout", "--quiet", "-B", b.Branch, base); err != nil {
+			return err
+		}
+		for k, v := range map[string]string{"user.name": b.GitAuthorName, "user.email": b.GitAuthorEmail} {
+			if _, err := gitx.Git(ctx, repo, "", "config", k, v); err != nil {
+				return err
+			}
+		}
+	} else if _, err := gitx.Git(ctx, repo, "", "checkout", "--quiet", "-B", "zunft-head", head); err != nil {
+		return err
+	}
+	// A repository could configure Crush itself (other providers, MCP servers): only the
+	// runner's configuration counts.
+	for _, f := range []string{"crush.json", ".crush.json"} {
+		if err := os.Remove(filepath.Join(repo, f)); err == nil {
+			r.note("Ignored the repository's " + f + ".")
+		}
+	}
+	return nil
+}
+
+// requestTimeout is Crush's request_timeout for runs, in seconds.
+const requestTimeout = 20 * 60
+
+func (r *runner) writeCrushConfig(dir string, b Briefing) error {
+	provider := map[string]any{
+		"name": "Zunft", "type": "openai-compat", "base_url": r.env.URL + "/llm/v1", "api_key": r.env.Token,
+		"models": []map[string]any{{"id": b.Model, "name": b.Model, "context_window": b.ContextWindow, "default_max_tokens": 8192}},
+	}
+	if b.ReasoningEffort != "" {
+		provider["extra_body"] = map[string]any{"reasoning_effort": b.ReasoningEffort}
+	}
+	model := map[string]string{"model": b.Model, "provider": "zunft"}
+	disabled := networkTools
+	if b.ReadOnly {
+		disabled = append(append([]string{}, networkTools...), editTools...)
+	}
+	cfg := map[string]any{
+		"$schema": "https://charm.land/crush.json",
+		"options": map[string]any{
+			"disable_metrics":              true,
+			"disable_provider_auto_update": true,
+			"disable_default_providers":    true,
+			"disabled_tools":               disabled,
+			"data_directory":               filepath.Join(dir, "crush-data"),
+			// Seconds Crush waits for a call's first token, and between tokens. Its default
+			// gives up after 5 minutes without a first token, but a call can wait longer than
+			// that at Zunft's model gate on a busy model; the run's time limit bounds it.
+			"request_timeout": requestTimeout,
+		},
+		"providers": map[string]any{"zunft": provider},
+		"models":    map[string]any{"large": model, "small": model},
+		"mcp": map[string]any{"zunft": map[string]any{
+			"type": "http", "url": r.env.URL + "/run/mcp",
+			"headers": map[string]string{"Authorization": "Bearer " + r.env.Token},
+		}},
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "config", "crush", "crush.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// crush runs the harness headless until the agent stops. With cont, it continues the last
+// session instead of starting a new one.
+func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool) error {
+	args := []string{"run", "--quiet", "--yolo", "--cwd", repo, "--data-dir", filepath.Join(dir, "crush-data")}
+	if cont {
+		args = append(args, "--continue")
+	}
+	cmd := exec.CommandContext(ctx, r.env.Crush, append(args, prompt)...)
+	cmd.Dir = repo
+	cmd.Env = r.toolEnv(dir)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = 10 * time.Second
+	err := cmd.Run()
+	if s := strings.TrimSpace(stdout.String()); s != "" {
+		r.note("Crush's last answer: " + tail(s, 4000))
+	}
+	if err != nil {
+		return fmt.Errorf("crush: %v: %s", err, tail(strings.TrimSpace(stderr.String()), 2000))
+	}
+	return nil
+}
+
+// toolEnv is the environment of Crush and of the commands the runner runs for the agent.
+func (r *runner) toolEnv(dir string) []string {
+	return append(os.Environ(),
+		"XDG_CONFIG_HOME="+filepath.Join(dir, "config"),
+		"XDG_DATA_HOME="+filepath.Join(dir, "data"),
+		"CRUSH_DISABLE_METRICS=1",
+		// Go modules only through Zunft's module proxy, with checksums checked through it too
+		// (D65); never a toolchain download.
+		"GOPROXY="+r.env.GitURL+"/goproxy/"+r.env.Token,
+		"GOSUMDB=sum.golang.org", "GOPRIVATE=", "GONOPROXY=", "GONOSUMDB=", "GOTOOLCHAIN=local",
+	)
+}
+
+func (r *runner) state() (state, error) {
+	var st state
+	err := r.get("/run/v1/state", &st)
+	return st, err
+}
+
+func (r *runner) get(path string, out any) error {
+	req, err := http.NewRequest(http.MethodGet, r.env.URL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.env.Token)
+	res, err := r.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+		return fmt.Errorf("%s: %s", res.Status, strings.TrimSpace(string(msg)))
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}
+
+// repoURLs returns the https addresses in the checked-out files, at most 5000.
+func repoURLs(ctx context.Context, repo string) []string {
+	out, err := gitx.Output(ctx, repo, "", "grep", "-h", "-o", "-I", "-E", `https://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+`, "HEAD")
+	if err != nil {
+		return nil // also when there are none
+	}
+	seen := map[string]bool{}
+	var urls []string
+	for u := range strings.SplitSeq(out, "\n") {
+		u = strings.TrimRight(strings.TrimSpace(u), ".,;:!?*")
+		if len(u) > len("https://") && !seen[u] && len(urls) < 5000 {
+			seen[u] = true
+			urls = append(urls, u)
+		}
+	}
+	return urls
+}
+
+// post sends JSON to the runner API.
+func (r *runner) post(path string, body any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, r.env.URL+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.env.Token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := r.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+		return fmt.Errorf("%s: %s", res.Status, strings.TrimSpace(string(msg)))
+	}
+	return nil
+}
+
+// note adds a line to the run's transcript; failures only go to the log.
+func (r *runner) note(text string) {
+	body, _ := json.Marshal(map[string]string{"text": text})
+	req, err := http.NewRequest(http.MethodPost, r.env.URL+"/run/v1/notes", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+r.env.Token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := r.http.Do(req)
+	if err != nil {
+		r.log.Warn("runner: note", "err", err)
+		return
+	}
+	res.Body.Close()
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
+}
+
+// Isolated checks that the sandbox can't reach the internet: a connection to probe, a public
+// address, must fail. Some network policy engines let a new pod's first connections through until
+// they know the pod, so it waits until the connection fails, up to wait; a sandbox that still
+// reaches the internet then isn't one, and the run doesn't start. Nothing is sent to the probe.
+func Isolated(ctx context.Context, probe string, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		d := net.Dialer{Timeout: 2 * time.Second}
+		c, err := d.DialContext(ctx, "tcp", probe)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return nil
+		}
+		_ = c.Close()
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the sandbox reaches the internet (%s): the runs' network isn't isolated, so the run doesn't start; check that the cluster enforces the runs' NetworkPolicy", probe)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}

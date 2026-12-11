@@ -1,0 +1,9 @@
+apiVersion: v2
+name: zunft
+description: "Zunft, the team's AI hub: memory over MCP, agent runs, approvals and the model proxy."
+type: application
+version: 0.1.0
+# The image tag the chart uses unless image.tag is set; CI publishes images for git tags (v0.1.0
+# becomes 0.1.0), for main and for every commit (sha-<commit>).
+appVersion: "0.1.0"
+home: https://github.com/Wieneo/zunft

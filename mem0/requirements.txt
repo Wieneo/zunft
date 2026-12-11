@@ -1,0 +1,6 @@
+# Direct dependencies of Zunft's memory engine, pinned. constraints.txt pins everything else.
+mem0ai==2.2.1
+fastapi==0.165.0
+uvicorn==0.54.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3

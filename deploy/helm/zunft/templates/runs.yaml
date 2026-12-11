@@ -1,0 +1,96 @@
+{{- if eq .Values.runs.backend "kubernetes" }}
+{{- $name := include "zunft.fullname" . -}}
+{{- $ns := .Values.runs.namespace -}}
+{{- if .Values.runs.createNamespace }}
+# Agent runs' namespace: only their Jobs, at the restricted Pod Security level.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+{{- end }}
+# The run pods' service account: no API access, no token in the pod.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zunft-run
+  namespace: {{ $ns }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The worker starts, watches and removes runs' Jobs, and reads their logs. Nothing else, and only
+# in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-worker
+  namespace: {{ $ns }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-worker
+  namespace: {{ $ns }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-worker
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}-worker
+    namespace: {{ .Release.Namespace }}
+---
+# Run pods take no connections and reach only DNS and Zunft's internal ports: the server's (model
+# proxy, MCP, runner API) and the worker's (git and module proxy). No internet, nothing else in
+# the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zunft-runs
+  namespace: {{ $ns }}
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    # DNS (runs.dns): the cluster's resolvers, nothing else on those ports.
+    - to: {{- toYaml .Values.runs.dns.to | nindent 8 }}
+      ports: {{- toYaml .Values.runs.dns.ports | nindent 8 }}
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Release.Namespace }} }
+          podSelector:
+            matchLabels: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 14 }}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Release.Namespace }} }
+          podSelector:
+            matchLabels: {{- include "zunft.selector" (dict "root" . "component" "worker") | nindent 14 }}
+      ports:
+        - { port: 8071, protocol: TCP }
+---
+# The worker's own service account: with the Kubernetes API token the Role above is bound to.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-worker
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+automountServiceAccountToken: true
+{{- end }}

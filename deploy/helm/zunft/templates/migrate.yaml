@@ -1,0 +1,32 @@
+{{- /* One Job per release revision: it migrates the database, server and worker wait for it.
+       Helm removes the previous revision's Job on the next upgrade. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "zunft.fullname" . }}-migrate-{{ .Release.Revision }}
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "zunft.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "zunft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          envFrom: {{- include "zunft.envFrom" . | nindent 12 }}
+          env:
+            - name: ZUNFT_DATABASE_URL
+              valueFrom: {{ include "zunft.databaseURLFrom" . }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.migrations.resources | nindent 12 }}

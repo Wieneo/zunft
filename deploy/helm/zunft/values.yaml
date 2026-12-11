@@ -1,0 +1,281 @@
+# Zunft's Helm chart. Everything needed is in docs/deployment.md; the settings are described in
+# docs/configuration.md.
+
+image:
+  repository: ghcr.io/wieneo/zunft
+  # Defaults to the chart's appVersion, which exists once that version is tagged (v0.1.0); until
+  # then main or sha-<commit>. Mem0's and the runner's images follow this tag unless set below.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# For private registries, e.g. GHCR packages of a private repository.
+imagePullSecrets: []
+
+# Public URL of the UI (ZUNFT_BASE_URL). Required.
+baseURL: ""
+
+# IANA time zone for the night window of the model proxy, e.g. Europe/Berlin.
+timeZone: UTC
+
+logLevel: info
+
+oidc:
+  # Your identity provider (OIDC). Required.
+  issuer: ""
+  clientID: zunft
+  groupsClaim: groups
+
+# The internal model gateway (LiteLLM), OpenAI-compatible. Internal models only (D4).
+llm:
+  url: ""
+  model: ""
+  embeddingModel: ""
+  # The size of the embedding model's vectors, for Mem0's vector table: it must match what the model
+  # returns (Qwen3-Embedding 0.6B: 1024, jina-embeddings-v2-base-de: 768). Mem0 creates the table
+  # at its first start and never resizes it: after changing this, drop mem0.facts (with its
+  # memories) and restart Mem0.
+  embeddingDims: 1024
+  maxConcurrent: 4
+  maxConcurrentNight: 8
+  night: "22:00-06:00"
+
+# The GitHub App (D33): Zunft fetches with its read-only tokens, and after an ack pushes, opens
+# draft pull requests and posts reviews with its tokens that can write. Its webhooks reach the
+# server at /webhooks/github (D36). The App's private key and the webhook's secret are in a Secret
+# of their own: only the worker mounts the key, only the server gets the secret. Name an existing
+# Secret with the keys private-key.pem and webhook-secret, or set them here and the chart creates
+# it. Without appID, Zunft works without the App.
+github:
+  appID: ""
+  url: https://github.com
+  existingSecret: ""
+  privateKey: ""
+  webhookSecret: ""
+
+# Agent runs. kubernetes: each run is a Job in its own namespace, whose pods reach only Zunft's
+# internal ports. The cluster must enforce NetworkPolicies; where it doesn't, the runner finds the
+# internet reachable and refuses the run. Installing needs the right to create that namespace and
+# a Role in it (or createNamespace: false and a namespace made by someone who may). none: starting
+# a review or an Engineer run is refused; memory, approvals and everything else work.
+runs:
+  backend: kubernetes
+  namespace: zunft-runs
+  # Create the namespace, with the restricted Pod Security level. Off if it's managed elsewhere;
+  # the chart's Role, ServiceAccount and NetworkPolicy still go into it.
+  createNamespace: true
+  image:
+    repository: ghcr.io/wieneo/zunft-runner
+    # Default: image.tag.
+    tag: ""
+  imagePullSecrets: []
+  # Each run's limits.
+  cpus: 2
+  memoryMB: 4096
+  storageGB: 10
+  # A stronger sandbox, if the cluster has one, e.g. gvisor or kata.
+  runtimeClass: ""
+  # Where run pods may resolve names: their only way out besides Zunft's internal ports. The
+  # default fits CoreDNS (kube-dns) in kube-system and NodeLocal DNSCache. If runs fail with
+  # "lookup zunft.<namespace>.svc: i/o timeout", the cluster's DNS is elsewhere: on OpenShift,
+  # namespace openshift-dns, pods dns.operator.openshift.io/daemonset-dns: default, port 5353;
+  # elsewhere see `kubectl get pods -A -l k8s-app=kube-dns` and a pod's /etc/resolv.conf.
+  dns:
+    to:
+      - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        podSelector: { matchLabels: { k8s-app: kube-dns } }
+      # NodeLocal DNSCache's address on every node.
+      - ipBlock: { cidr: 169.254.20.10/32 }
+    ports:
+      - { port: 53, protocol: UDP }
+      - { port: 53, protocol: TCP }
+  # How many runs the worker runs at once.
+  workers: 4
+  # Each kind of run's time limit, as working time from its start: time its model calls wait for
+  # a slot is added, up to three times the limit (D84). Go durations, e.g. 90m or 2h.
+  timeLimits:
+    indexer: 30m
+    auditor: 45m
+    compactor: 45m
+    qa: 60m
+    engineer: 90m
+  # Model tokens a run may use: each answer and the new part of each prompt, not the history the
+  # harness sends again (D85).
+  tokenBudgets:
+    # Every run, unless set below.
+    run: 2000000
+    # 0: the same as run.
+    indexer: 0
+    auditor: 0
+    compactor: 0
+    # All runs of a review in parts together.
+    review: 10000000
+  # Failed runs are started again on their own (D86): this long after they ended, at most this
+  # many times in a row. Then a new commit or a person starts them again. 0 times: never.
+  retry:
+    after: 1h
+    times: 3
+
+# Sensitive settings. Either name an existing Secret with these keys, or set them here and the
+# chart creates the Secret. Tokens left empty are generated once and kept on upgrades.
+#   ZUNFT_DATABASE_URL        postgres://user:password@host:5432/zunft (Postgres with pgvector);
+#                             not with postgres.cnpg.enabled
+#   ZUNFT_OIDC_CLIENT_SECRET
+#   ZUNFT_LLM_API_KEY         LiteLLM key
+#   ZUNFT_MEM0_TOKEN          between Zunft and Mem0
+#   ZUNFT_LLM_MEM0_TOKEN      Mem0's token for Zunft's model proxy
+#   ZUNFT_BRAVE_API_KEY       optional (D70)
+#   SEARXNG_SECRET            SearXNG's secret key
+#   ZUNFT_SECRET_KEY          encrypts git sources' tokens in the database: 32 random bytes,
+#                             base64 (openssl rand -base64 32). Back it up: without it, the
+#                             tokens have to be entered again
+existingSecret: ""
+
+# The database: bring your own Postgres with pgvector (ZUNFT_DATABASE_URL above), or let the chart
+# create a CloudNativePG cluster. The CloudNativePG operator must be installed in the cluster;
+# server, worker, migrations and Mem0 then read the URL from the cluster's app secret, which the
+# operator writes. The Cluster is kept on helm uninstall, so the data isn't deleted with Zunft.
+postgres:
+  cnpg:
+    enabled: false
+    instances: 2
+    # CloudNativePG's "standard" images include pgvector.
+    imageName: ghcr.io/cloudnative-pg/postgresql:18-standard-trixie
+    storage:
+      size: 20Gi
+      # The cluster's default when empty.
+      storageClass: ""
+    resources: {}
+    # Merged into the Cluster's spec, for anything else: backup (set one for production),
+    # affinity, monitoring, postgresql.parameters, ... See cloudnative-pg.io.
+    spec: {}
+secrets:
+  databaseURL: ""
+  oidcClientSecret: ""
+  llmAPIKey: ""
+  mem0Token: ""
+  llmMem0Token: ""
+  braveAPIKey: ""
+  searxngSecret: ""
+  secretKey: ""
+
+# More ZUNFT_* settings, e.g. ZUNFT_WEB_BUDGET: "20". A run time limit, token budget or retry
+# setting here wins over runs.timeLimits, runs.tokenBudgets and runs.retry.
+env: {}
+
+serviceAccount:
+  create: true
+  name: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+server:
+  replicas: 2
+  # Extra /etc/hosts entries, e.g. to reach the identity provider under its public name.
+  hostAliases: []
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  # High availability: replicas are spread over nodes where possible, and a disruption budget keeps
+  # one up during drains. A running run is watched by one worker; when that worker stops or dies,
+  # another one watches it on. Each worker runs up to runs.workers runs at once.
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 1Gi }
+  # The repo cache: each worker's clone of each repository it needed, in a volume per worker with
+  # persistence, else fetched again after every restart. Switching persistence on or off changes
+  # the StatefulSet's volumes, which Kubernetes doesn't allow in place: delete the StatefulSet
+  # first (kubectl delete statefulset <release>-worker --cascade=orphan), then upgrade.
+  repoCache:
+    persistence: false
+    size: 20Gi
+    storageClass: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+migrations:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+mem0:
+  image:
+    repository: ghcr.io/wieneo/zunft-mem0
+    # Default: image.tag.
+    tag: ""
+  # High availability: replicas are spread over nodes where possible, and a disruption budget keeps
+  # one up during drains. Writes are one at a time across replicas (a Postgres advisory lock).
+  replicas: 2
+  # The model thinks while extracting facts; better facts, slower adds.
+  reasoningEffort: medium
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+presidio:
+  enabled: true
+  image:
+    repository: mcr.microsoft.com/presidio-analyzer
+    tag: "2.2.362"
+  # Stateless; each replica holds its language models in memory (see resources). Without
+  # Presidio, every outbound query is refused.
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 768Mi }
+    limits: { memory: 2Gi }
+
+searxng:
+  enabled: true
+  image:
+    repository: searxng/searxng
+    tag: "2026.11.21-c6ee3e9fd"
+  # Stateless; the search engines rate-limit by address, so more replicas don't search more.
+  replicas: 2
+  # Each engine sees every query the checks let through (D70).
+  engines: [duckduckgo, github, stackoverflow]
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+# The server's Service. NodePort is for local clusters without an ingress controller.
+service:
+  type: ClusterIP
+  nodePort: null
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls: []
+  #  - secretName: zunft-tls
+  #    hosts: [zunft.example.com]
+
+# Ingress rules between Zunft's own pods: Mem0, Presidio and SearXNG take requests only from the
+# server; the internal port only from Mem0.
+networkPolicy:
+  enabled: true
+
+metrics:
+  # A ServiceMonitor for the Prometheus Operator.
+  serviceMonitor:
+    enabled: false
+    interval: 30s

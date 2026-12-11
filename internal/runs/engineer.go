@@ -1,0 +1,525 @@
+package runs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+)
+
+// Tickets (work items): what the Engineer implements
+
+type WorkItem struct {
+	ID          uuid.UUID  `json:"id"`
+	Repo        Repo       `json:"repo"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Base        string     `json:"base" doc:"Branch the change starts from"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	FindingID   *uuid.UUID `json:"findingId,omitempty" doc:"The finding it's made from, if any"`
+	Automatic   bool       `json:"automatic" doc:"Zunft made it from a finding on its own, when the model had room (D95)"`
+	// The latest run and its change set, if any.
+	LatestRun *Run       `json:"latestRun"`
+	ChangeSet *ChangeSet `json:"changeSet"`
+	// The pull request the outbox opened for it on GitHub, if any (step 5b).
+	PullRequest *PullRequest `json:"pullRequest"`
+}
+
+// PullRequest is a pull request on GitHub that Zunft knows.
+type PullRequest struct {
+	ID         uuid.UUID `json:"id"`
+	Number     int       `json:"number"`
+	URL        string    `json:"url"`
+	Title      string    `json:"title"`
+	HeadBranch string    `json:"headBranch"`
+	BaseBranch string    `json:"baseBranch"`
+	HeadSHA    string    `json:"headSha"`
+	State      string    `json:"state" enum:"open,closed,merged"`
+	Draft      bool      `json:"draft"`
+	Author     string    `json:"author" doc:"The GitHub user who opened it"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	// ApprovedBy is the GitHub login of a person whose approval stands, as the webhooks tell;
+	// AutoPushes how many fixes Zunft pushed without an ack because of one (D98).
+	ApprovedBy string `json:"approvedBy"`
+	AutoPushes int    `json:"autoPushes"`
+	// Checks is what CI said last, for Zunft's own pull requests.
+	Checks *Checks `json:"checks"`
+}
+
+func PullRequestFrom(p dbq.PullRequest) PullRequest {
+	return PullRequest{
+		ID: p.ID, Number: int(p.Number), URL: p.Url, Title: p.Title, HeadBranch: p.HeadBranch, BaseBranch: p.BaseBranch,
+		HeadSHA: p.HeadSha, State: p.State, Draft: p.Draft, Author: p.Author, UpdatedAt: p.UpdatedAt,
+		ApprovedBy: p.ApprovedBy, AutoPushes: int(p.AutoPushes),
+	}
+}
+
+type WorkItemInput struct {
+	RepoID      uuid.UUID
+	Title       string
+	Description string
+	Base        string
+	// Start the Engineer right away.
+	Start bool
+	// Finding is the finding the task is made from, if any: a new one is acknowledged with it.
+	Finding *uuid.UUID
+}
+
+func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemInput) (WorkItem, error) {
+	in.Title, in.Description, in.Base = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), strings.TrimSpace(in.Base)
+	repo, err := s.Repo(ctx, in.RepoID)
+	if err != nil {
+		return WorkItem{}, err
+	}
+	if in.Base == "" {
+		in.Base = repo.DefaultBranch
+	}
+	switch {
+	case in.Title == "" || len(in.Title) > 200:
+		return WorkItem{}, core.Invalid("Title must be 1 to 200 characters.")
+	case len(in.Description) > 20000:
+		return WorkItem{}, core.Invalid("Description must be at most 20,000 characters.")
+	case !gitRef.MatchString(in.Base) || strings.HasPrefix(in.Base, "-"):
+		return WorkItem{}, core.Invalid("Base must be a branch, tag or commit.")
+	}
+	var id uuid.UUID
+	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
+			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, CreatedBy: &by.ID, FindingID: in.Finding,
+		})
+		if err != nil {
+			return err
+		}
+		id = wi.ID
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name}); err != nil {
+			return err
+		}
+		if in.Finding != nil {
+			n, err := q.AcknowledgeNewFinding(ctx, dbq.AcknowledgeNewFindingParams{ID: *in.Finding, DecidedBy: &by.ID})
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				if err := core.WriteAudit(ctx, q, core.UserActor(by), "finding.acknowledged", in.Finding.String(), map[string]any{"workItem": wi.ID}); err != nil {
+					return err
+				}
+			}
+		}
+		if in.Start {
+			_, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
+		}
+		return err
+	})
+	if err != nil {
+		return WorkItem{}, err
+	}
+	return s.WorkItem(ctx, id)
+}
+
+// StartEngineer starts an Engineer run on a ticket; one at a time per ticket.
+func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID) (Run, error) {
+	var out Run
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		wi, err := q.GetWorkItem(ctx, id)
+		if err != nil {
+			return notFound(err)
+		}
+		runs, err := q.RunsForWorkItem(ctx, &wi.ID)
+		if err != nil {
+			return err
+		}
+		if len(runs) > 0 && (runs[0].Status == "queued" || runs[0].Status == "running") {
+			return core.Invalid("The Engineer is working on this ticket already.")
+		}
+		out, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
+		return err
+	})
+	return out, err
+}
+
+// startEngineer queues an Engineer run on a ticket for a person, or for nobody (by nil) when
+// Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
+// fixes a finding or tries a failed run again.
+func (s *Service) startEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
+	if s.roleOff("engineer") {
+		return Run{}, s.offErr("engineer")
+	}
+	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
+		Role: "engineer", RepoID: wi.RepoID, WorkItemID: &wi.ID, TokenBudget: int32(s.cfg.TokenBudget),
+		Backend: s.cfg.Backend, Harness: s.cfg.Harness, CreatedBy: by,
+		TimeLimitSeconds: int32(s.cfg.EngineerTimeout.Seconds()),
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	if err := s.addReads(ctx, q, r.ID, wi.RepoID, "engineer"); err != nil {
+		return Run{}, err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": "engineer", "workItem": wi.ID.String()}); err != nil {
+		return Run{}, err
+	}
+	if err := s.queue.EnqueueRun(ctx, tx, r.ID); err != nil {
+		return Run{}, err
+	}
+	return runFrom(r), nil
+}
+
+func (s *Service) WorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {
+	wi, err := s.q.GetWorkItem(ctx, id)
+	if err != nil {
+		return WorkItem{}, notFound(err)
+	}
+	return s.workItemFrom(ctx, wi)
+}
+
+func (s *Service) ListWorkItems(ctx context.Context, limit int) ([]WorkItem, error) {
+	rows, err := s.q.ListWorkItems(ctx, int32(min(max(limit, 1), 200)))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]WorkItem, 0, len(rows))
+	for _, wi := range rows {
+		w, err := s.workItemFrom(ctx, wi)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, error) {
+	repo, err := s.Repo(ctx, wi.RepoID)
+	if err != nil {
+		return WorkItem{}, err
+	}
+	out := WorkItem{
+		ID: wi.ID, Repo: repo, Title: wi.Title, Description: wi.Description, Base: wi.Base, CreatedAt: wi.CreatedAt,
+		FindingID: wi.FindingID, Automatic: wi.FindingID != nil && wi.CreatedBy == nil,
+	}
+	runs, err := s.q.RunsForWorkItem(ctx, &wi.ID)
+	if err != nil {
+		return out, err
+	}
+	if len(runs) > 0 {
+		r := runFrom(runs[0])
+		out.LatestRun = &r
+	}
+	cs, err := s.q.LatestChangeSetForWorkItem(ctx, wi.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return out, err
+	default:
+		c := changeSetFrom(cs, false)
+		out.ChangeSet = &c
+	}
+	pr, err := s.q.PullRequestForWorkItem(ctx, &wi.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return out, err
+	default:
+		p := PullRequestFrom(pr)
+		if p.Checks, err = s.pullChecks(ctx, pr.ID); err != nil {
+			return out, err
+		}
+		out.PullRequest = &p
+	}
+	return out, nil
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// BranchName is the branch an Engineer run commits on: zunft/<ticket>-<words of its title>.
+func BranchName(workItem uuid.UUID, title string) string {
+	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(title), "-"), "-")
+	if len(slug) > 40 {
+		slug = strings.TrimRight(slug[:40], "-")
+	}
+	name := "zunft/" + workItem.String()[:8]
+	if slug != "" {
+		name += "-" + slug
+	}
+	return name
+}
+
+// Change sets
+
+type ChangeSet struct {
+	ID          uuid.UUID `json:"id"`
+	RunID       uuid.UUID `json:"runId"`
+	WorkItemID  uuid.UUID `json:"workItemId"`
+	Status      string    `json:"status" enum:"pending,checking,ready,rejected,question,empty,missing"`
+	Summary     string    `json:"summary"`
+	Question    string    `json:"question"`
+	Branch      string    `json:"branch"`
+	BaseSHA     string    `json:"baseSha"`
+	HeadSHA     string    `json:"headSha"`
+	BundleSize  int       `json:"bundleSize"`
+	TestCommand string    `json:"testCommand"`
+	TestExit    *int      `json:"testExit" doc:"Exit code of the test command; null if it didn't run"`
+	TestOutput  string    `json:"testOutput"`
+	Files       []File    `json:"files"`
+	Checks      []Check   `json:"checks"`
+	// The diff, only where one change set is shown.
+	Diff       string     `json:"diff,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UploadedAt *time.Time `json:"uploadedAt"`
+	CheckedAt  *time.Time `json:"checkedAt"`
+}
+
+type File struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+}
+
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
+	out := ChangeSet{
+		ID: c.ID, RunID: c.RunID, WorkItemID: c.WorkItemID, Status: c.Status, Summary: c.Summary, Question: c.Question,
+		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
+		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
+		Files: []File{}, Checks: []Check{},
+	}
+	if c.TestExit != nil {
+		n := int(*c.TestExit)
+		out.TestExit = &n
+	}
+	_ = json.Unmarshal(c.Files, &out.Files)
+	_ = json.Unmarshal(c.Checks, &out.Checks)
+	if withDiff {
+		out.Diff = c.Diff
+	}
+	return out
+}
+
+func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error) {
+	c, err := s.q.GetChangeSet(ctx, id)
+	if err != nil {
+		return ChangeSet{}, notFound(err)
+	}
+	return changeSetFrom(c, true), nil
+}
+
+func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*ChangeSet, error) {
+	c, err := s.q.ChangeSetForRun(ctx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := changeSetFrom(c, false)
+	return &out, nil
+}
+
+// Bundle returns a change set's git bundle.
+func (s *Service) Bundle(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	b, err := s.q.GetChangeSetBundle(ctx, id)
+	return b, notFound(err)
+}
+
+// ResultInput is the submit_result tool's input.
+type ResultInput struct {
+	Summary  string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences"`
+	Question string `json:"question,omitempty" jsonschema:"only if you couldn't do the task because something is unclear: what an engineer should answer. Leave it out otherwise"`
+}
+
+func (in ResultInput) Check() error {
+	var problems []string
+	if s := strings.TrimSpace(in.Summary); s == "" || len(s) > 4000 {
+		problems = append(problems, "summary must be 1 to 4000 characters")
+	}
+	if len(strings.TrimSpace(in.Question)) > 2000 {
+		problems = append(problems, "question must be at most 2000 characters")
+	}
+	if len(problems) > 0 {
+		return core.Invalid(strings.Join(problems, "; ") + ".")
+	}
+	return nil
+}
+
+// SubmitResult records what an Engineer run did. With a change, the runner then commits,
+// bundles and uploads it; with a question, there's nothing to upload.
+func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (ChangeSet, error) {
+	if run.Role != "engineer" || run.WorkItemID == nil {
+		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
+	}
+	if err := in.Check(); err != nil {
+		return ChangeSet{}, err
+	}
+	status, question := "pending", strings.TrimSpace(in.Question)
+	if question != "" {
+		status = "question"
+	}
+	var out ChangeSet
+	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		n, err := q.MarkRunSubmitted(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrAlreadySubmitted
+		}
+		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
+			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: strings.TrimSpace(in.Summary), Question: question,
+		})
+		if err != nil {
+			return err
+		}
+		out = changeSetFrom(c, false)
+		return core.WriteAudit(ctx, q, run.Actor(), "change_set.submit", c.ID.String(), map[string]any{"status": status})
+	})
+	return out, err
+}
+
+// Upload is what the runner sends after the agent submitted a change: the new commits as a
+// git bundle (none if the agent committed nothing).
+type Upload struct {
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"baseSha"`
+	HeadSHA string `json:"headSha"`
+	Bundle  []byte `json:"-"`
+}
+
+var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// ErrNothingToUpload: the run has no change set waiting for an upload.
+var ErrNothingToUpload = errors.New("no change set waits for an upload")
+
+func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (ChangeSet, error) {
+	if s.cfg.MaxChangeSetBytes > 0 && int64(len(up.Bundle)) > s.cfg.MaxChangeSetBytes {
+		return ChangeSet{}, core.Invalid(fmt.Sprintf("The bundle is %d bytes; at most %d are allowed.", len(up.Bundle), s.cfg.MaxChangeSetBytes))
+	}
+	if run.WorkItemID == nil {
+		return ChangeSet{}, ErrNothingToUpload
+	}
+	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	status := "checking"
+	if len(up.Bundle) == 0 {
+		status = "empty"
+	} else if !sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA) {
+		return ChangeSet{}, core.Invalid("A bundle needs both commits.")
+	} else if want := BranchName(wi.ID, wi.Title); up.Branch != want {
+		return ChangeSet{}, core.Invalid("The bundle's branch must be " + want + ".")
+	}
+	var out ChangeSet
+	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		c, err := q.UploadChangeSet(ctx, dbq.UploadChangeSetParams{
+			RunID: run.ID, Status: status, Branch: up.Branch, BaseSha: up.BaseSHA, HeadSha: up.HeadSHA,
+			BundleSize: int32(len(up.Bundle)),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNothingToUpload
+		}
+		if err != nil {
+			return err
+		}
+		out = changeSetFrom(c, false)
+		if status != "checking" {
+			return nil
+		}
+		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
+			return err
+		}
+		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)
+	})
+	return out, err
+}
+
+// ToCheck is what the worker needs to check a change set.
+type ToCheck struct {
+	ChangeSet ChangeSet
+	Repo      Repo
+	Bundle    []byte
+}
+
+func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, error) {
+	c, err := s.ChangeSet(ctx, id)
+	if err != nil {
+		return ToCheck{}, err
+	}
+	wi, err := s.q.GetWorkItem(ctx, c.WorkItemID)
+	if err != nil {
+		return ToCheck{}, err
+	}
+	repo, err := s.Repo(ctx, wi.RepoID)
+	if err != nil {
+		return ToCheck{}, err
+	}
+	b, err := s.Bundle(ctx, id)
+	return ToCheck{ChangeSet: c, Repo: repo, Bundle: b}, err
+}
+
+// FinishCheck stores the checks' outcome: ready when all passed, else rejected.
+func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check, files []File, diff string) (ChangeSet, error) {
+	status := "ready"
+	for _, c := range checks {
+		if !c.OK {
+			status = "rejected"
+		}
+	}
+	if files == nil {
+		files = []File{}
+	}
+	fb, _ := json.Marshal(files)
+	cb, _ := json.Marshal(checks)
+	var out ChangeSet
+	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Diff: diff, Files: fb, Checks: cb})
+		if err != nil {
+			return notFound(err)
+		}
+		out = changeSetFrom(c, false)
+		return core.WriteAudit(ctx, q, core.SystemActor(), "change_set.check", id.String(), map[string]any{"status": status})
+	})
+	if err == nil {
+		s.Note(ctx, out.RunID, checkNote(out.Status, checks))
+	}
+	return out, err
+}
+
+func checkNote(status string, checks []Check) string {
+	if status == "ready" {
+		return "Change set checked: all checks passed."
+	}
+	var failed []string
+	for _, c := range checks {
+		if !c.OK {
+			failed = append(failed, c.Name+": "+c.Detail)
+		}
+	}
+	return "Change set rejected. " + strings.Join(failed, " ")
+}
+
+// MarkChangeSetMissing marks a change set the run never uploaded.
+func (s *Service) MarkChangeSetMissing(ctx context.Context, runID uuid.UUID) (bool, error) {
+	n, err := s.q.MarkChangeSetMissing(ctx, runID)
+	return n > 0, err
+}
+
+func tailString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
+}

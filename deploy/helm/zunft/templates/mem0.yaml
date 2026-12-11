@@ -1,0 +1,74 @@
+{{- $name := include "zunft.fullname" . -}}
+{{- $secret := include "zunft.secretName" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-mem0
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mem0
+spec:
+  replicas: {{ .Values.mem0.replicas }}
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "mem0") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "mem0") | nindent 8 }}
+      annotations: {{- include "zunft.checksums" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "zunft.spread" (dict "root" . "component" "mem0") | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mem0
+          image: {{ .Values.mem0.image.repository }}:{{ .Values.mem0.image.tag | default (include "zunft.tag" .) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: MEM0_DATABASE_URL
+              valueFrom: {{ include "zunft.databaseURLFrom" . }}
+            - name: MEM0_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: ZUNFT_MEM0_TOKEN } }
+            # The model through Zunft's model proxy, which picks the model and keeps the record.
+            - { name: MEM0_LLM_URL, value: "http://{{ $name }}:8071/llm/v1" }
+            - name: MEM0_LLM_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: ZUNFT_LLM_MEM0_TOKEN } }
+            - { name: MEM0_LLM_MODEL, value: {{ .Values.llm.model | quote }} }
+            - { name: MEM0_LLM_REASONING_EFFORT, value: {{ .Values.mem0.reasoningEffort | quote }} }
+            - { name: MEM0_EMBEDDING_MODEL, value: {{ .Values.llm.embeddingModel | quote }} }
+            - { name: MEM0_EMBEDDING_DIMS, value: {{ .Values.llm.embeddingDims | quote }} }
+            - { name: MEM0_LOG_LEVEL, value: {{ .Values.logLevel | upper | quote }} }
+          ports:
+            - { name: http, containerPort: 8000 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            failureThreshold: 5
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.mem0.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-mem0
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mem0
+spec:
+  selector: {{- include "zunft.selector" (dict "root" . "component" "mem0") | nindent 4 }}
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+{{- include "zunft.pdb" (dict "root" . "component" "mem0" "replicas" .Values.mem0.replicas) }}

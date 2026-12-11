@@ -1,0 +1,269 @@
+package sources_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+	"zunft/internal/secretbox"
+	"zunft/internal/sources"
+	"zunft/internal/testdb"
+)
+
+type queue struct {
+	mu      sync.Mutex
+	sources []uuid.UUID
+	repos   []uuid.UUID
+}
+
+func (q *queue) EnqueueSourceSync(_ context.Context, id uuid.UUID) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.sources = append(q.sources, id)
+	return nil
+}
+
+func (q *queue) EnqueueRepoSync(_ context.Context, id uuid.UUID) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.repos = append(q.repos, id)
+	return nil
+}
+
+type ghRepo struct {
+	ID            int64  `json:"id"`
+	FullName      string `json:"full_name"`
+	CloneURL      string `json:"clone_url"`
+	DefaultBranch string `json:"default_branch"`
+	Archived      bool   `json:"archived"`
+}
+
+// fakeGitHub is GitHub Enterprise's API for one organisation, two repositories per page.
+type fakeGitHub struct {
+	mu    sync.Mutex
+	repos []ghRepo
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer ghp_good" {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+		return
+	}
+	if r.URL.Path != "/api/v3/orgs/example-org/repos" {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		return
+	}
+	f.mu.Lock()
+	repos := slices.Clone(f.repos)
+	f.mu.Unlock()
+	page := 1
+	if r.URL.Query().Get("page") == "2" {
+		page = 2
+	}
+	from, to := (page-1)*2, min(page*2, len(repos))
+	if from > len(repos) {
+		from = len(repos)
+	}
+	if to < len(repos) {
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s/api/v3/orgs/example-org/repos?page=2&per_page=100&type=all>; rel="next"`, r.Host))
+	}
+	_ = json.NewEncoder(w).Encode(repos[from:to])
+}
+
+type glProject struct {
+	ID                int64  `json:"id"`
+	PathWithNamespace string `json:"path_with_namespace"`
+	HTTPURLToRepo     string `json:"http_url_to_repo"`
+	DefaultBranch     string `json:"default_branch"`
+	Archived          bool   `json:"archived"`
+	EmptyRepo         bool   `json:"empty_repo"`
+}
+
+// fakeGitLab is a GitLab's API for one group with a subgroup, one project per page.
+func fakeGitLab(projects []glProject) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Private-Token") != "glpat-good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"401 Unauthorized"}`))
+			return
+		}
+		if !strings.HasPrefix(r.URL.EscapedPath(), "/api/v4/groups/platform%2Fpayments/projects") || r.URL.Query().Get("include_subgroups") != "true" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"404 Group Not Found"}`))
+			return
+		}
+		i := 0
+		if p := r.URL.Query().Get("page"); p != "" && p != "1" {
+			_, _ = fmt.Sscan(p, &i)
+			i--
+		}
+		if i+1 < len(projects) {
+			w.Header().Set("X-Next-Page", fmt.Sprint(i+2))
+		}
+		_ = json.NewEncoder(w).Encode(projects[i : i+1])
+	}
+}
+
+func key() string {
+	k := make([]byte, 32)
+	_, _ = rand.Read(k)
+	return base64.StdEncoding.EncodeToString(k)
+}
+
+func repos(t *testing.T, q *dbq.Queries) map[string]dbq.Repo {
+	t.Helper()
+	all, err := q.ListRepos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]dbq.Repo{}
+	for _, r := range all {
+		out[r.Name] = r
+	}
+	return out
+}
+
+func TestSources(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	q := dbq.New(pool)
+	gh := &fakeGitHub{repos: []ghRepo{
+		{ID: 1, FullName: "example-org/billing-api", CloneURL: "https://github.example.com/example-org/billing-api.git", DefaultBranch: "main"},
+		{ID: 2, FullName: "example-org/ledger-api", CloneURL: "https://github.example.com/example-org/ledger-api.git", DefaultBranch: "master"},
+		{ID: 3, FullName: "example-org/legacy-tool", CloneURL: "https://github.example.com/example-org/legacy-tool.git", DefaultBranch: "main"},
+		{ID: 4, FullName: "example-org/old", CloneURL: "https://github.example.com/example-org/old.git", DefaultBranch: "main", Archived: true},
+	}}
+	ghSrv := httptest.NewServer(gh)
+	defer ghSrv.Close()
+	glSrv := httptest.NewServer(fakeGitLab([]glProject{
+		{ID: 10, PathWithNamespace: "platform/payments/settlement", HTTPURLToRepo: "https://gitlab.example.com/platform/payments/settlement.git", DefaultBranch: "main"},
+		{ID: 11, PathWithNamespace: "platform/payments/infra/charts", HTTPURLToRepo: "https://gitlab.example.com/platform/payments/infra/charts.git", DefaultBranch: "main"},
+		{ID: 12, PathWithNamespace: "platform/payments/new", HTTPURLToRepo: "https://gitlab.example.com/platform/payments/new.git", EmptyRepo: true},
+	}))
+	defer glSrv.Close()
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{
+		Box: box, Queue: qu, AllowHTTP: true,
+	}, slog.Default())
+
+	// A wrong token is refused before anything is stored.
+	_, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_wrong"})
+	if err == nil || !strings.Contains(err.Error(), "refused the token") {
+		t.Fatalf("wrong token: %v", err)
+	}
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good", Excludes: []string{"example-org/legacy-*"}})
+	if err != nil || src.TokenHint != "" || !src.HasToken {
+		t.Fatalf("add: %+v, %v", src, err)
+	}
+	if len(qu.sources) != 1 {
+		t.Errorf("adding a source must queue its listing: %v", qu.sources)
+	}
+	// The token is stored encrypted.
+	var stored []byte
+	_ = pool.QueryRow(ctx, "SELECT token FROM sources WHERE id = $1", src.ID).Scan(&stored)
+	if len(stored) == 0 || bytes.Contains(stored, []byte("ghp_good")) {
+		t.Error("the token must be stored encrypted")
+	}
+
+	// The first listing: two repositories (legacy-tool filtered out, old archived on the server).
+	res, err := svc.Sync(ctx, src.ID)
+	if err != nil || res != (sources.Result{Added: 2}) {
+		t.Fatalf("first sync: %+v, %v", res, err)
+	}
+	got := repos(t, q)
+	billing, ledger := got["example-org/billing-api"], got["example-org/ledger-api"]
+	if billing.Remote != "https://github.example.com/example-org/billing-api.git" || ledger.DefaultBranch != "master" || len(got) != 2 {
+		t.Fatalf("repos: %+v", got)
+	}
+	if len(qu.repos) != 2 {
+		t.Errorf("new repositories must be fetched: %v", qu.repos)
+	}
+	if cred, err := svc.Credential(ctx, billing.ID); err != nil || cred.Token != "ghp_good" || cred.Username != "x-access-token" {
+		t.Errorf("credential: %+v, %v", cred, err)
+	}
+
+	// On the server: billing-api renamed, ledger-api deleted. The same repository keeps its id.
+	gh.mu.Lock()
+	gh.repos[0].FullName, gh.repos[0].CloneURL = "example-org/billing-service", "https://github.example.com/example-org/billing-service.git"
+	gh.repos = slices.Delete(gh.repos, 1, 2)
+	gh.mu.Unlock()
+	if res, err := svc.Sync(ctx, src.ID); err != nil || res != (sources.Result{Updated: 1, Archived: 1}) {
+		t.Fatalf("second sync: %+v, %v", res, err)
+	}
+	got = repos(t, q)
+	if got["example-org/billing-service"].ID != billing.ID || got["example-org/ledger-api"].ArchivedAt == nil ||
+		!strings.Contains(got["example-org/ledger-api"].ArchivedReason, "no longer in example-org") {
+		t.Fatalf("after the rename: %+v", got)
+	}
+
+	// A filter that leaves billing out archives it, with that reason.
+	if _, err := svc.Update(ctx, lena, src.ID, nil, nil, []string{"example-org/billing-*", "example-org/legacy-*"}); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := svc.Sync(ctx, src.ID); res.Archived != 1 {
+		t.Errorf("filtered: %+v", res)
+	}
+	if r := repos(t, q)["example-org/billing-service"]; r.ArchivedAt == nil || !strings.Contains(r.ArchivedReason, "filters") {
+		t.Errorf("filtered: %+v", r)
+	}
+
+	// GitLab: nested groups over two pages; empty projects wait until they have something.
+	gl, err := svc.Add(ctx, lena, sources.Input{Kind: "gitlab", URL: glSrv.URL, Scope: "platform/payments", Token: "glpat-good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := svc.Sync(ctx, gl.ID); err != nil || res.Added != 2 {
+		t.Fatalf("gitlab sync: %+v, %v", res, err)
+	}
+	charts := repos(t, q)["platform/payments/infra/charts"]
+	if cred, _ := svc.Credential(ctx, charts.ID); cred.Username != "oauth2" || cred.Token != "glpat-good" {
+		t.Errorf("gitlab credential: %+v", cred)
+	}
+	// The same organisation twice is refused.
+	if _, err := svc.Add(ctx, lena, sources.Input{Kind: "gitlab", URL: glSrv.URL, Scope: "platform/payments", Token: "glpat-good"}); err == nil {
+		t.Error("a source can be added once")
+	}
+
+	// Removing a source archives its repositories; they lose their token and fetch as public.
+	if err := svc.Remove(ctx, lena, gl.ID); err != nil {
+		t.Fatal(err)
+	}
+	charts = repos(t, q)["platform/payments/infra/charts"]
+	if charts.ArchivedAt == nil || charts.SourceID != nil {
+		t.Errorf("after removing its source: %+v", charts)
+	}
+	if cred, _ := svc.Credential(ctx, charts.ID); cred.Token != "" {
+		t.Errorf("sourceless credential must be empty: %+v", cred)
+	}
+	list, _ := svc.List(ctx)
+	if len(list) != 1 || list[0].Repos != 0 || list[0].Archived != 2 {
+		t.Errorf("sources: %+v", list)
+	}
+
+	// Without a secret key, a token can't be stored; a public source works.
+	nokey, _ := secretbox.New("")
+	plain := sources.New(pool, sources.Config{Box: nokey, Queue: qu, AllowHTTP: true}, slog.Default())
+	if _, err := plain.Add(ctx, lena, sources.Input{Kind: "gitlab", URL: glSrv.URL, Scope: "other", Token: "glpat-good"}); err == nil || !strings.Contains(err.Error(), "ZUNFT_SECRET_KEY") {
+		t.Errorf("without a key: %v", err)
+	}
+}

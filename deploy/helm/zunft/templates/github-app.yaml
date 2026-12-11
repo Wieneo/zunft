@@ -1,0 +1,13 @@
+{{- if and .Values.github.appID (not .Values.github.existingSecret) }}
+{{- /* The GitHub App's private key (the worker mounts it) and the webhook's secret (the server
+       reads it), in a Secret of their own. */}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "zunft.fullname" . }}-github
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+type: Opaque
+data:
+  private-key.pem: {{ required "github.privateKey or github.existingSecret is required with github.appID" .Values.github.privateKey | b64enc | quote }}
+  webhook-secret: {{ required "github.webhookSecret or github.existingSecret is required with github.appID" .Values.github.webhookSecret | b64enc | quote }}
+{{- end }}

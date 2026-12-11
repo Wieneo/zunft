@@ -1,0 +1,193 @@
+package githubapp_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"zunft/internal/gitauth"
+	"zunft/internal/githubapp"
+	"zunft/internal/githubapp/githubtest"
+)
+
+// fake starts a fake GitHub with one repository the App is installed on, and the App for it.
+func fake(t *testing.T) (*githubtest.Server, *githubapp.App) {
+	t.Helper()
+	gh, err := githubtest.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.BaseURL = srv.URL + "/gh"
+	srv.Config.Handler = http.StripPrefix("/gh", gh)
+	if _, err := gh.AddRepo("example-org", "payments-api", map[string]string{"README.md": "hello\n"}); err != nil {
+		t.Fatal(err)
+	}
+	app, err := githubapp.New(githubapp.Config{AppID: gh.AppID, Key: gh.KeyPEM(), Server: gh.BaseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gh, app
+}
+
+func TestCovers(t *testing.T) {
+	_, app := fake(t)
+	server := app.Server()
+	for remote, want := range map[string]string{
+		server + "/example-org/payments-api.git": "example-org/payments-api",
+		server + "/example-org/payments-api":     "example-org/payments-api",
+		server + "/example-org":                  "",
+		server + "/a/b/c.git":                    "",
+		"https://gitlab.com/example-org/x.git":   "",
+		"/local/path":                            "",
+	} {
+		r, ok := app.Covers(remote)
+		if got := map[bool]string{true: r.String(), false: ""}[ok]; got != want {
+			t.Errorf("Covers(%q) = %q, want %q", remote, got, want)
+		}
+	}
+	gh, err := githubapp.New(githubapp.Config{AppID: 1, Key: mustKey(t), Server: "https://github.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := gh.Covers("https://github.com/golang/example.git"); !ok || r.String() != "golang/example" {
+		t.Errorf("github.com: %v %v", r, ok)
+	}
+	if githubapp.APIURL("https://github.com") != "https://api.github.com/" || githubapp.APIURL("https://ghe.example.com/") != "https://ghe.example.com/api/v3/" {
+		t.Error("APIURL")
+	}
+}
+
+func mustKey(t *testing.T) []byte {
+	gh, err := githubtest.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gh.KeyPEM()
+}
+
+func TestTokensAndDraftPull(t *testing.T) {
+	gh, app := fake(t)
+	ctx := context.Background()
+	repo := githubapp.Repo{Owner: "example-org", Name: "payments-api"}
+	remote := gh.CloneURL("example-org", "payments-api")
+
+	// Fetching gets a read-only token, cached.
+	id := uuid.New()
+	lookup := app.Lookup(func(context.Context, uuid.UUID) (string, error) { return remote, nil }, nil)
+	cred, err := lookup(ctx, id)
+	if err != nil || cred.Token == "" {
+		t.Fatalf("lookup: %v %+v", err, cred)
+	}
+	if again, _ := lookup(ctx, id); again.Token != cred.Token {
+		t.Error("the token isn't cached")
+	}
+	if toks := gh.Tokens(); len(toks) != 1 || toks[0].Write {
+		t.Fatalf("tokens: %+v", toks)
+	}
+
+	// Pushing with the read-only token is refused; with the outbox's token it works.
+	work := t.TempDir()
+	run(t, "", "git", "-c", "http.extraHeader="+cred.Header(), "clone", "--quiet", remote, work)
+	if err := os.WriteFile(filepath.Join(work, "fix.txt"), []byte("fixed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, work, "git", "-c", "user.name=Zunft", "-c", "user.email=z@example.com", "add", ".")
+	run(t, work, "git", "-c", "user.name=Zunft", "-c", "user.email=z@example.com", "commit", "--quiet", "-m", "Fix")
+	if out, err := gitOut(work, "-c", "http.extraHeader="+cred.Header(), "push", "--quiet", "origin", "HEAD:refs/heads/zunft/abc-fix"); err == nil {
+		t.Fatalf("a read-only token pushed: %s", out)
+	}
+	wcred, err := app.PushCredential(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := gitOut(work, "-c", "http.extraHeader="+wcred.Header(), "push", "--quiet", "origin", "HEAD:refs/heads/zunft/abc-fix"); err != nil {
+		t.Fatalf("push: %v: %s", err, out)
+	}
+
+	// A draft pull request, once: the second call finds it.
+	p, created, err := app.OpenDraft(ctx, repo, "zunft/abc-fix", "main", "Fix it", "Body")
+	if err != nil || !created || p.Number != 1 || !p.Draft || p.URL == "" {
+		t.Fatalf("OpenDraft: %v %v %+v", err, created, p)
+	}
+	again, created, err := app.OpenDraft(ctx, repo, "zunft/abc-fix", "main", "Fix it", "Body")
+	if err != nil || created || again.Number != 1 {
+		t.Fatalf("OpenDraft again: %v %v %+v", err, created, again)
+	}
+	if err := app.Comment(ctx, repo, 1, "Pushed again"); err != nil {
+		t.Fatal(err)
+	}
+	if fp := gh.Pull("example-org", "payments-api", 1); fp.User != githubtest.Bot || len(fp.Comments) != 1 || fp.HeadSHA == "" {
+		t.Errorf("pull on the fake: %+v", fp)
+	}
+}
+
+func TestNotInstalled(t *testing.T) {
+	gh, app := fake(t)
+	gh.Repo("example-org", "payments-api").Installed = false
+	_, err := app.Token(context.Background(), githubapp.Repo{Owner: "example-org", Name: "payments-api"}, false)
+	if !errors.Is(err, githubapp.ErrNotInstalled) {
+		t.Fatalf("err = %v", err)
+	}
+	// Fetching falls back to the other credentials.
+	fallback := gitauth.Static(gitauth.Credential{Username: "u", Token: "source-token"})
+	lookup := app.Lookup(func(context.Context, uuid.UUID) (string, error) {
+		return gh.CloneURL("example-org", "payments-api"), nil
+	}, fallback)
+	if c, err := lookup(context.Background(), uuid.New()); err != nil || c.Token != "source-token" {
+		t.Fatalf("fallback: %v %+v", err, c)
+	}
+	// Repositories elsewhere aren't the App's business.
+	lookup = app.Lookup(func(context.Context, uuid.UUID) (string, error) { return "https://gitlab.com/a/b.git", nil }, fallback)
+	if c, _ := lookup(context.Background(), uuid.New()); c.Token != "source-token" {
+		t.Fatalf("elsewhere: %+v", c)
+	}
+}
+
+func run(t *testing.T, dir string, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %s: %v: %s", name, strings.Join(args, " "), err, out)
+	}
+}
+
+func gitOut(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestPatchLines(t *testing.T) {
+	patch := "@@ -1,3 +1,4 @@\n package main\n-old\n+new\n+more\n context\n\\ No newline at end of file\n@@ -20,2 +21,2 @@ func x() {\n a\n+b"
+	got := githubapp.PatchLines(patch)
+	for _, n := range []int{1, 2, 3, 4, 21, 22} {
+		if !got[n] {
+			t.Errorf("line %d missing", n)
+		}
+	}
+	if len(got) != 6 {
+		t.Errorf("lines = %v", got)
+	}
+}
+
+func TestLogTail(t *testing.T) {
+	log := "2026-12-11T10:00:00.1234567Z first line\n2026-12-11T10:00:01Z \x1b[31msecond\x1b[0m line\n2026-12-11T10:00:02Z third line\n"
+	if got := githubapp.LogTail(log, 1000); got != "first line\nsecond line\nthird line" {
+		t.Errorf("whole log: %q", got)
+	}
+	if got := githubapp.LogTail(log, 18); got != "…\nthird line" {
+		t.Errorf("tail: %q", got)
+	}
+}

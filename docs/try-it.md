@@ -1,0 +1,188 @@
+# Try Zunft on your laptop
+
+A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let Crush use the team's memory with a local model, and finally let Zunft's agents review a change and implement a ticket. Everything runs on your laptop; nothing leaves it.
+
+You need Go, Node, Docker and Ollama. Steps 6 to 8 also need Crush; steps 9 to 11 bring their own, in the run image.
+
+## 1. Start Zunft
+
+Zunft's memory runs on Mem0, which needs a model. On a laptop, that's Ollama with two small models (about 4.5 GB):
+
+```sh
+brew install ollama
+brew services start ollama
+ollama pull qwen3.5:4b            # extracts facts, and answers in Crush
+ollama pull qwen3-embedding:0.6b  # embeddings for search
+```
+
+Then start Zunft:
+
+```sh
+make dev-services   # Postgres, Keycloak, Mem0, Presidio and SearXNG in Docker (the first run builds Mem0 and pulls about 1.2 GB)
+make dev-api        # terminal 1: server and worker on :8070
+make dev-web        # terminal 2: the UI on http://localhost:5175
+```
+
+Open http://localhost:5175 and log in as `lena` with the password `password`. The overview's *System* card shows whether the memory engine is reachable.
+
+## 2. Remember something for yourself
+
+Open **Knowledge → Team memory**. On the *Personal* tab, under *Add to personal memory*, enter
+
+> billing-api's integration tests need the ledger stub running (make stub-ledger)
+
+and click **Add**. A personal entry is usable right away, and only Lena sees it. What you type in Zunft is stored as you wrote it.
+
+## 3. Share it with the team
+
+Click **Share…** on the entry, keep *Team* and click **Propose**. The **Inbox** now shows the entry with *You proposed it, so a second engineer confirms it.* Nobody confirms their own entry (D52).
+
+## 4. Confirm it as Jonas
+
+Open a private browser window (it has its own login), go to http://localhost:5175 and log in as `jonas`. **Inbox** in the top bar has a count: open the entry and click **Keep in memory**.
+
+Under **Knowledge → Team memory → Team** the entry now reads *Confirmed by Jonas Weber · expires …*. Agents and tools use it from now on. It expires unless someone confirms it again.
+
+## 5. Create a token for Crush
+
+Back as Lena: on the **Team memory** page, click **Connect OpenCode or Crush** (or the avatar at the top right, then **Your tokens**). Name it *Crush on my laptop* and click **Create token**. Copy the token; it's shown only once.
+
+```sh
+export ZUNFT_TOKEN=zft_…
+```
+
+To check that Zunft accepts it (prints `200`; `401` means wrong, expired or revoked):
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:5175/mcp \
+  -H "Authorization: Bearer $ZUNFT_TOKEN" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+```
+
+## 6. Let Crush search the memory
+
+Install Crush (`brew install charmbracelet/tap/crush`). Make an empty folder for the test and put this `crush.json` in it:
+
+```json
+{
+  "$schema": "https://charm.land/crush.json",
+  "options": { "disable_metrics": true },
+  "providers": {
+    "ollama": {
+      "name": "Ollama",
+      "type": "openai-compat",
+      "base_url": "http://localhost:11434/v1",
+      "api_key": "ollama",
+      "extra_body": { "reasoning_effort": "none" },
+      "models": [
+        { "id": "qwen3.5:4b", "name": "Qwen 3.5 4B", "context_window": 32000, "default_max_tokens": 4096 }
+      ]
+    }
+  },
+  "models": {
+    "large": { "model": "qwen3.5:4b", "provider": "ollama" },
+    "small": { "model": "qwen3.5:4b", "provider": "ollama" }
+  },
+  "mcp": {
+    "zunft": {
+      "type": "http",
+      "url": "http://localhost:5175/mcp",
+      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
+    }
+  }
+}
+```
+
+In that folder, with `ZUNFT_TOKEN` set:
+
+```sh
+crush run "Search Zunft's memory: what do you know about the integration tests of billing-api? Answer in one sentence."
+```
+
+After a few seconds to a minute (the first run loads the model), Crush answers that the tests need the ledger stub and `make stub-ledger`. It found that by calling Zunft's `search_memory` tool, which searches by meaning: "how do I run billing's tests" finds the entry too. Plain `crush` starts the interactive session, where you can ask the same.
+
+## 7. Let Crush propose something
+
+```sh
+crush run "Propose this to Zunft's team memory: billing-api is never deployed on Fridays, and its staging database is reset every Sunday night."
+```
+
+This takes longer, up to two minutes on a laptop: Mem0 has the model extract the facts from what Crush sends. It may split the text into several entries, or rephrase it.
+
+As Jonas, the **Inbox** shows what Mem0 extracted, proposed by Lena, with the source *MCP (crush)*. Confirm or reject it. Until someone confirms it, no agent or tool relies on it.
+
+## 8. Revoke the token
+
+As Lena, click **Revoke** next to the token. Zunft refuses it from then on: the check from step 5 prints `401`, and Crush can no longer reach the memory.
+
+## 9. Let QA review a change
+
+Now an agent works on its own. You need a git repository on your laptop with a change on a branch, e.g. a feature branch off `main`, and once the image runs use:
+
+```sh
+make runner-image   # Crush, git, Go, Python and language servers; a few minutes the first time
+```
+
+1. Open **Settings** (the gear at the top right) → **Sources** and add the repository: a name, and as remote the absolute path to the repository (e.g. `/Users/you/src/billing-api`). On a laptop, Zunft reads local repositories; in a cluster only https remotes are allowed.
+2. Click **New task**, choose **QA**, pick the repository, give it a title, and set base (`main`) and the branch to review.
+3. QA starts at once. The review's page updates by itself, and **Open run** shows each step live: what the agent was told, the commands it ran, and its calls to Zunft's tools.
+4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in the Inbox and the GitHub App posts it after an ack ([technical architecture](technical-architecture.md#pr-review-qa)).
+
+What happens underneath: Zunft starts a container from that image, on a Docker network without internet. Its only way out is a gateway to Zunft's internal port. In it, `zunft run` clones the repository through Zunft's read-only git proxy and runs Crush with Zunft as its only model provider and MCP server. Crush's web tools are off, and for QA its file-editing tools too. The run's token works only while the run is active; afterwards the container is removed.
+
+With the small local model, reviews are hit and miss: it sometimes calls Crush's tools wrongly. Zunft is designed for a larger model, such as a 27B Qwen.
+
+## 10. Let the Engineer work on a task
+
+1. Click **New task**, keep **Engineer**, pick the repository and the branch to start from, and describe what to change. **Start the Engineer** starts it at once.
+2. The task's page updates by itself; **Open run** shows each step live. The Engineer works on its own branch `zunft/<task>-…`, commits as the bot, and submits a summary. If the task is unclear, it asks a question instead.
+3. The runner then commits anything the agent left uncommitted and uploads the new commits. Zunft checks them: they build on the starting commit and contain no secrets.
+4. The change set shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone, e.g. `git fetch cs-1cc02f02.bundle zunft/…:zunft/…`.
+
+5. Once the checks pass, the **Inbox** shows *Push zunft/… to your repository*, with the same summary, checks and diff. Click **Ack and push**: Zunft pushes the branch to the repository, as the bot. In your repository, `git branch --list 'zunft/*'` shows it, and your CI checks it like any other branch. **Reject…** asks for a reason instead, which stays with the item.
+
+The run itself can't push: its token only reads. Zunft pushes after an ack, only `zunft/` branches, and the task shows who acked it.
+
+## 11. Watch the web tools
+
+Agents in runs can search the web (`search_web`), search public code on Sourcegraph (`search_code`) and load pages as text (`fetch_page`). Zunft checks every query before it leaves: no secrets, no internal names, no personal data, and the local model judges whether it could be published under your organisation's name.
+
+1. In **Settings → Internal names**, add a codename, e.g. *Project Falcon*. Zunft already knows the repositories, your colleagues' names and email domains (under *Known to Zunft*).
+2. Give the Engineer a task that needs documentation the repository doesn't have, e.g. *Add a doc comment to Median that links the Go documentation of sort.Float64s*.
+3. In the run's transcript, the agent's web calls appear as `zunft · search_web` and `zunft · fetch_page`; a refused query shows which check refused it. **Settings → Audit log** lists every query and address.
+
+On a laptop, the web search runs on SearXNG with DuckDuckGo, which answers automated queries with a CAPTCHA after a few dozen; then `search_web` finds nothing for a while. If that happens too often in production, the Brave Search API is built in as the alternative (D70).
+
+## 12. Connect Jira
+
+`deploy/dev.env` starts a fake Jira Data Center with a made-up project, *Payments* (`PAY`), with issues about billing-api and ledger-api.
+
+1. In **Knowledge → Jira**, connect a project: server `http://localhost:8071/fake-jira`, key `PAY`, any token; leave *Read issues finished since* a year back, which reads all of them.
+2. The worker reads its 19 issues within seconds. Search them, e.g. *double postings*, and open one to see it as agents read it.
+3. Agents find them with `search_jira` and `get_jira_issue`, in runs and in Crush on your laptop. `PAY-101` in a web search is now refused as an internal name.
+4. Within 5 minutes the local model reads the finished issues and proposes what's worth keeping. The facts wait in the **Inbox** under *Knowledge*, each with its issue as the source; confirm them as Jonas. With `qwen3.5:4b` this takes a few minutes, and the facts are rougher than with a larger model.
+5. Ask Crush for a briefing on an issue: `get_briefing` with ticket `PAY-117`.
+
+## Look around
+
+- **Settings → Audit log** lists every step above: who proposed, confirmed or shared what, and which tokens were created and revoked.
+- **Home** shows what waits for you, what each agent is doing, and what finished lately; it warns when no worker or no memory engine is running.
+- **Guild → Model capacity** shows how many model calls Zunft allows at once, and every call Mem0 and the QA runs made through Zunft's model proxy: how long it waited, how long it took, and how many tokens it used.
+- **Guild → Runs** lists every agent run, with its status, duration and tokens, and each run's transcript.
+
+## Start over
+
+```sh
+make reset-db   # deletes all local Zunft data
+```
+
+Then restart `make dev-api`; it sets up the empty database again. Mem0 is restarted with an empty memory; Keycloak's users stay.
+
+## Good to know
+
+- `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. In production, Zunft's Mem0 and your Crush or OpenCode use your internal model gateway instead (D4).
+- The `models` block pins Crush to the local model, so it never falls back to an external provider.
+- OpenCode works the same way; its config is in the [laptop setup](laptop-setup.md).
+- `reasoning_effort: none` turns off the model's thinking. With thinking on, the 4B model is several times slower and sometimes ends without an answer.
+- Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on a scripted fake model: memory works (stored as written), Crush doesn't. Run `make reset-db` when switching between the fake and a real model, since their embeddings don't mix.

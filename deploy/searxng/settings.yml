@@ -1,0 +1,32 @@
+# SearXNG for the agents' search_web tool (D66, D70), development settings. Zunft checks every
+# query before it gets here; SearXNG passes it on to the engines below and nowhere else.
+# Engines that answer without an account or a contact address; each sees every query. Search
+# engines block automated queries: DuckDuckGo answers with a CAPTCHA after a few dozen, and
+# Mojeek and Startpage now ask for proof-of-work CAPTCHAs SearXNG can't solve. Good enough for
+# development; if they block too often, the Brave Search API is the alternative (ZUNFT_BRAVE_API_KEY, D70).
+use_default_settings:
+  engines:
+    keep_only:
+      - duckduckgo
+      - github
+      - stackoverflow
+
+general:
+  instance_name: Zunft search
+  enable_metrics: false
+
+server:
+  # Development only; set a random one in a cluster.
+  secret_key: "zunft-dev-searxng-secret-not-for-production"
+  limiter: false
+  image_proxy: false
+  public_instance: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 6.0

@@ -1,0 +1,10 @@
+/bin/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+.DS_Store
+/zunft
+.claude/settings.local.json
+AGENTS.md
+web/node_modules/
+web/build/
+web/.svelte-kit/

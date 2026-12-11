@@ -1,0 +1,26 @@
+# The Helm chart's values for the kind cluster (make kind-up): images built locally, the fake
+# model, Postgres and Keycloak from services.yaml, agent runs as Jobs in zunft-runs.
+image: { repository: zunft, tag: dev, pullPolicy: Never }
+baseURL: http://localhost:8090
+timeZone: Europe/Berlin
+logLevel: debug
+oidc:
+  issuer: http://keycloak.localtest.me:8190/realms/zunft
+llm: { url: fake, model: fake, embeddingModel: fake, embeddingDims: 1024 }
+secrets:
+  databaseURL: postgres://zunft:zunft@postgres:5432/zunft?sslmode=disable
+  oidcClientSecret: zunft-dev-secret
+server: { replicas: 1 }
+service: { type: NodePort, nodePort: 30090 }
+# Light on one node: one Presidio (the heaviest) and SearXNG; two Mem0s, so the deploy exercises
+# their shared write lock.
+mem0:
+  image: { repository: zunft-mem0, tag: dev }
+  replicas: 2
+presidio: { replicas: 1 }
+searxng: { replicas: 1 }
+runs:
+  backend: kubernetes
+  image: { repository: zunft-runner, tag: dev }
+  cpus: 1
+  memoryMB: 2048

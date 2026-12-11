@@ -1,0 +1,324 @@
+// Package worker runs Zunft's background jobs on River, a job queue in Postgres: the
+// heartbeat that shows the worker is alive, memory expiry, and pruning old model-call records.
+package worker
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"zunft/internal/changeset"
+	"zunft/internal/compactor"
+	"zunft/internal/core"
+	"zunft/internal/fixer"
+	"zunft/internal/gitauth"
+	"zunft/internal/jira"
+	"zunft/internal/llm"
+	"zunft/internal/memory"
+	"zunft/internal/outbox"
+	"zunft/internal/pulls"
+	"zunft/internal/repocache"
+	"zunft/internal/runs"
+	"zunft/internal/sandbox"
+	"zunft/internal/sources"
+)
+
+// Deps are the services the jobs use.
+type Deps struct {
+	Core   *core.Core
+	Memory *memory.Service
+	LLM    *llm.Store // nil: no model-call records to prune
+	// Agent runs; nil: this worker doesn't run agents.
+	Runs    *runs.Service
+	Backend sandbox.Backend
+	// Outbox proposes checked change sets and carries out acked items.
+	Outbox *outbox.Service
+	// GitAuth is each repository's credential for its remote.
+	GitAuth gitauth.Lookup
+	// Sources lists git servers' repositories (D77); nil: no sources.
+	Sources *sources.Service
+	// Jira polls the connected Jira projects (step 9d); nil: no Jira. JiraLearner reads their
+	// finished issues for knowledge worth keeping; nil: it doesn't.
+	Jira        *jira.Service
+	JiraLearner *jira.Learner
+	// Cache is the repo cache, fetched every RepoSyncInterval; AfterSync runs after each fetch.
+	Cache            *repocache.Cache
+	RepoSyncInterval time.Duration
+	AfterSync        AfterSync
+	// GoSum reads the module versions of the run's go.sum files, for the module proxy (D65).
+	// Nil: no Go modules for runs.
+	GoSum func(ctx context.Context, run runs.Run) ([]string, error)
+	// RunWorkers is how many agent runs this worker runs at once.
+	RunWorkers int
+	// Retry is when failed reviews and Engineer runs are started again (D86).
+	Retry runs.Retry
+	// Summaries bounds the Indexer runs that summarise repositories (D77).
+	Summaries runs.SummaryLimits
+	// Audits bounds the Auditor runs (D81); ApplyAudit records an audit when its run ends.
+	Audits     runs.AuditLimits
+	ApplyAudit ApplyAudit
+	// ApplyCatalog takes an Indexer run's services into the catalog when its summary is done (D81).
+	ApplyCatalog func(ctx context.Context, run runs.Run) error
+	// Compactor starts checks of open findings against related repositories (D90);
+	// ApplyCompaction records one when its run ends. Nil: no Compactor.
+	Compactor       *compactor.Service
+	ApplyCompaction func(ctx context.Context, run runs.Run) error
+	// Fixer starts automatic fixes of open findings when the model has room (D95). Nil: none.
+	Fixer *fixer.Service
+	// Pulls handles GitHub's webhooks (step 5b); nil without them.
+	Pulls *pulls.Service
+	// How runs reach the server's and the worker's internal ports.
+	RunURL    string
+	RunGitURL string
+	Version   string
+	Log       *slog.Logger
+
+	// stopping closes when the worker stops (Run sets it): it hands its runs over.
+	stopping <-chan struct{}
+}
+
+// processID names this worker process: in its heartbeat, and as the watcher of its runs. In a
+// StatefulSet the host name is the pod's name (zunft-worker-0).
+var processID = func() string {
+	host, _ := os.Hostname()
+	return fmt.Sprintf("%s-%d", host, os.Getpid())
+}()
+
+var started = time.Now()
+
+type HeartbeatArgs struct{}
+
+func (HeartbeatArgs) Kind() string { return "heartbeat" }
+
+type heartbeatWorker struct {
+	river.WorkerDefaults[HeartbeatArgs]
+	core      *core.Core
+	id        string
+	version   string
+	startedAt time.Time
+}
+
+func (w *heartbeatWorker) Work(ctx context.Context, _ *river.Job[HeartbeatArgs]) error {
+	return w.core.Heartbeat(ctx, w.id, w.version, w.startedAt)
+}
+
+type MemoryExpireArgs struct{}
+
+func (MemoryExpireArgs) Kind() string { return "memory_expire" }
+
+type memoryExpireWorker struct {
+	river.WorkerDefaults[MemoryExpireArgs]
+	memory *memory.Service
+	log    *slog.Logger
+}
+
+func (w *memoryExpireWorker) Work(ctx context.Context, _ *river.Job[MemoryExpireArgs]) error {
+	n, err := w.memory.ExpireDue(ctx)
+	if n > 0 {
+		w.log.Info("memory entries expired", "count", n)
+	}
+	return err
+}
+
+type LLMPruneArgs struct{}
+
+func (LLMPruneArgs) Kind() string { return "llm_prune" }
+
+type llmPruneWorker struct {
+	river.WorkerDefaults[LLMPruneArgs]
+	store *llm.Store
+	log   *slog.Logger
+}
+
+func (w *llmPruneWorker) Work(ctx context.Context, _ *river.Job[LLMPruneArgs]) error {
+	n, err := w.store.Prune(ctx, time.Now().Add(-llm.Retention))
+	if n > 0 {
+		w.log.Info("old model-call records deleted", "count", n)
+	}
+	return err
+}
+
+// New builds the River client with all workers and periodic jobs.
+func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &heartbeatWorker{core: d.Core, id: processID, version: d.Version, startedAt: started})
+	river.AddWorker(workers, &memoryExpireWorker{memory: d.Memory, log: d.Log})
+	periodic := []*river.PeriodicJob{
+		river.NewPeriodicJob(
+			river.PeriodicInterval(core.HeartbeatEvery),
+			func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(6*time.Hour),
+			func() (river.JobArgs, *river.InsertOpts) { return MemoryExpireArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
+	}
+	if d.Runs != nil {
+		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
+		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
+		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, goSum: d.GoSum, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction}
+		river.AddWorker(workers, rw)
+		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
+		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})
+		river.AddWorker(workers, &runExpireWorker{runs: d.Runs, log: d.Log})
+		river.AddWorker(workers, &reviewStartWorker{runs: d.Runs, cache: d.Cache, log: d.Log})
+		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, log: d.Log})
+		river.AddWorker(workers, &summarySweepWorker{runs: d.Runs, limits: d.Summaries, log: d.Log})
+		river.AddWorker(workers, &auditSweepWorker{runs: d.Runs, limits: d.Audits, log: d.Log})
+		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
+		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Compactor, log: d.Log})
+		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
+		periodic = append(periodic,
+			river.NewPeriodicJob(
+				river.PeriodicInterval(runAdoptEvery),
+				func() (river.JobArgs, *river.InsertOpts) { return RunAdoptArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return RunExpireArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return CaseSweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return SummarySweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return AuditSweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return RetrySweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return CompactorSweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			// Often: whether the model has room changes by the minute.
+			river.NewPeriodicJob(
+				river.PeriodicInterval(2*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return FixSweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		)
+	}
+	if d.Pulls != nil {
+		river.AddWorker(workers, &gitHubEventWorker{pulls: d.Pulls})
+		river.AddWorker(workers, &pullChecksWorker{pulls: d.Pulls})
+		river.AddWorker(workers, &gitHubPruneWorker{pulls: d.Pulls, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(24*time.Hour),
+			func() (river.JobArgs, *river.InsertOpts) { return GitHubPruneArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.Sources != nil {
+		river.AddWorker(workers, &sourceSyncWorker{sources: d.Sources, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(15*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return SourceSyncArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.Jira != nil {
+		// Every 5 minutes (D35): Jira may not send webhooks.
+		river.AddWorker(workers, &jiraSyncWorker{jira: d.Jira, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(5*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return JiraSyncArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.JiraLearner != nil {
+		river.AddWorker(workers, &jiraLearnWorker{learner: d.JiraLearner, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(5*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return JiraLearnArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.Runs != nil && d.Cache != nil {
+		river.AddWorker(workers, &repoSyncWorker{runs: d.Runs, cache: d.Cache, after: d.AfterSync, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(d.RepoSyncInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return RepoSyncArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.LLM != nil {
+		river.AddWorker(workers, &llmPruneWorker{store: d.LLM, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(24*time.Hour),
+			func() (river.JobArgs, *river.InsertOpts) { return LLMPruneArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	return river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Logger: d.Log,
+		Queues: map[string]river.QueueConfig{
+			river.QueueDefault: {MaxWorkers: 4},
+			QueueRuns:          {MaxWorkers: max(d.RunWorkers, 1)},
+		},
+		Workers:      workers,
+		PeriodicJobs: periodic,
+	})
+}
+
+// Run starts the worker and stops it gracefully when ctx is cancelled.
+func Run(ctx context.Context, pool *pgxpool.Pool, d Deps) error {
+	log := d.Log
+	d.stopping = ctx.Done()
+	client, err := New(pool, d)
+	if err != nil {
+		return err
+	}
+	// Each worker process reports itself, so the overview counts the workers alive; the
+	// heartbeat job reaches only one of them.
+	go func() {
+		tick := time.NewTicker(core.HeartbeatEvery)
+		defer tick.Stop()
+		for {
+			if err := d.Core.Heartbeat(ctx, processID, d.Version, started); err != nil && ctx.Err() == nil {
+				log.Warn("heartbeat", "err", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	// River's own context stays alive while the worker hands its runs over: the jobs watching runs
+	// see stopping, hand over, and end; then River stops.
+	if err := client.Start(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	log.Info("worker started", "id", processID)
+	<-ctx.Done()
+	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = client.Stop(stopCtx)
+	if ferr := d.Core.Forget(stopCtx, processID); ferr != nil {
+		log.Warn("heartbeat: forget", "err", ferr)
+	}
+	return err
+}

@@ -1,0 +1,11 @@
+# A local Kubernetes cluster for trying the Helm chart: make kind-up (docs/deployment.md).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: zunft
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Zunft's UI: http://localhost:8090
+      - { containerPort: 30090, hostPort: 8090, listenAddress: 127.0.0.1 }
+      # Keycloak: http://keycloak.localtest.me:8190 (localtest.me resolves to 127.0.0.1)
+      - { containerPort: 30190, hostPort: 8190, listenAddress: 127.0.0.1 }

@@ -1,0 +1,374 @@
+# Technical architecture
+
+How Zunft is built: processes, modules, integrations, flows, data and the development setup. The concept is in the other documents. The decisions behind this design are D42–D47 in [decisions](decisions.md); the libraries are in [tech stack](tech-stack.md).
+
+## Principles
+
+- **One Go binary with several roles:** `serve`, `work`, `run`, `dev`, `migrate`, `openapi`.
+- **Integrations are optional adapters.** The core has its own work items, review requests and change sets. Jira and GitHub are sources and targets for them, not requirements. Zunft is useful with neither.
+- **One runtime for every agent role:** Crush, run headless in a sandbox. Zunft supplies the tools over MCP and receives the results through them. There's no second agent framework.
+- **Runs talk only to Zunft:** a run reaches only the Zunft server (API, MCP, model proxy) and the worker (git proxy). That's where limits, permissions and the audit log are enforced.
+- **Everything runs on a laptop:** Docker Compose for the services, fakes for the integrations, Docker for sandboxes, and any OpenAI-compatible model or a scripted fake.
+
+## Runtime view (production)
+
+```
+                      Ingress (one, secured by the team)
+                      / (UI)   /api   /mcp   /webhooks/github
+                                        │
+          ┌── namespace zunft-system ───▼─────────────────────────┐
+          │  zunft server (2+ replicas)                           │
+          │  Web UI · REST API · MCP · webhooks · model proxy ────┼──► LiteLLM ──► chat and embedding models
+          │       │                                               │
+          │       ▼                                               │
+          │  PostgreSQL + pgvector ◄──── zunft worker ────────────┼──► Jira, GitHub, Mimir, Loki, Kubernetes API
+          │  (Zunft data, River,         (River jobs, git proxy,  │
+          │   Mem0 vectors, model gate)   repo cache on a PVC)    │
+          │                                   │                   │
+          │  Mem0 server · Presidio           │ starts run Jobs   │
+          └───────────────────────────────────┼───────────────────┘
+                                              │
+          ┌── namespace zunft-runs ───────────▼───────────────────┐
+          │  run pod (Job): zunft runner + Crush                  │
+          │  no internet; reaches only Zunft (server, worker)     │
+          │  gVisor runtime if the cluster has it                 │
+          └───────────────────────────────────────────────────────┘
+
+  Alertmanager ──► zunft server (webhook, inside the cluster)
+```
+
+| Process | Runs as | Does |
+|---|---|---|
+| `zunft serve` | Deployment, 2+ replicas, stateless | Web UI (embedded SPA), REST API, MCP server, the GitHub webhook receiver; on its internal port, the model proxy |
+| `zunft work` | StatefulSet, 2+ replicas, a volume each | River job workers: ingestion, catalog discovery, orchestrator, work organizer, sandbox supervisor, outbox executor, egress checks, sweeps, repo summaries. Runs the read-only git proxy for runs and keeps a repo cache on its PVC. |
+| `zunft run` | One Kubernetes Job per run, in `zunft-runs` | Inside the run pod: fetches the briefing and the repo, configures and starts Crush, uploads the results |
+| Mem0 service | Deployment | Memory engine: a small Python service around the pinned `mem0ai` library ([`mem0/`](../mem0/README.md)). Reachable only from Zunft, with a token; reaches only Postgres and the server's model proxy. |
+| Presidio analyzer | Deployment | Personal-data detection for everything outbound (Python) |
+| SearXNG | Deployment | The web search behind `search_web` (D70) |
+| PostgreSQL + pgvector | The Postgres you already run, or an operator such as CloudNativePG | Zunft data, River queue, Mem0 vectors (in their own schema) |
+
+Workers share nothing but Postgres. River spreads jobs over them and elects one to insert periodic jobs. Each worker keeps its own repo cache and fetches a repository when it first needs it; the git and module proxies forward to the remotes, so any worker serves any run. A running agent run is watched by one worker under a lease in Postgres (`runs.supervisor`, renewed every 30 s, lapsing after 90 s); a stopping worker hands its runs over at once, and a periodic job lets another worker adopt runs whose lease lapsed. The analysis after a fetch is claimed per head and Zunft version, so each head is analysed once.
+
+## Packages
+
+| Package | Responsibility |
+|---|---|
+| `cmd/zunft` | The one binary: `serve`, `work`, `dev`, `run`, `migrate`, `openapi`, `version` |
+| `internal/config` | Configuration from `ZUNFT_*` variables |
+| `internal/db` | goose migrations, sqlc queries (`dbq`) |
+| `internal/api` | REST API with Huma (OpenAPI) |
+| `internal/auth` | Sessions (scs) and SSO (OIDC) |
+| `internal/webui` | The embedded SvelteKit build |
+| `internal/live` | Live updates for the UI, from Postgres notifications |
+| `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
+| `internal/core` | Users, tokens, workers, the audit log |
+| `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
+| `internal/runs` | Runs, review requests, tickets, case files, briefings for runs, and the role prompts (`roles/`) |
+| `internal/runner` | `zunft run`: inside the sandbox, the briefing, the clone, Crush's configuration, the upload |
+| `internal/sandbox` | Run backends: Kubernetes Jobs, Docker, local process |
+| `internal/organizer` | Plans large reviews in parts (the work organizer) |
+| `internal/changeset` | Checks a change set's bundle before anyone sees it |
+| `internal/outbox` | Writes after an ack: pushes, draft pull requests, reviews |
+| `internal/pulls` | GitHub's webhooks, pull requests, their checks and approvals |
+| `internal/githubapp` | The GitHub App's tokens and API calls; `githubtest` is a fake GitHub |
+| `internal/gitproxy`, `internal/goproxy` | The read-only git proxy and the Go module proxy for runs |
+| `internal/repocache`, `internal/gitauth`, `internal/gitx` | The worker's repo cache, credentials for remotes, git helpers |
+| `internal/sources` | Git servers as sources: GitHub organisations, GitLab groups |
+| `internal/jira` | Jira Data Center as a source; `jiratest` is a fake Jira |
+| `internal/indexer`, `internal/catalog`, `internal/relations` | What the Indexer reported, checked; the service catalog; how repositories relate |
+| `internal/audit`, `internal/findings`, `internal/compactor`, `internal/fixer` | The Auditor's findings, findings and judgements, the Compactor, automatic fixes |
+| `internal/briefing` | `get_briefing` for laptop tools |
+| `internal/memory` | Memory service on top of Mem0: scopes, review, provenance; `memorytest` is an in-memory engine |
+| `internal/egress`, `internal/codeprint`, `internal/consult` | The checks for everything outbound, code fingerprints, consults |
+| `internal/web` | The web tools' requests: SearXNG or Brave, Sourcegraph, pages as Markdown |
+| `internal/secretbox` | Encryption of the secrets Zunft keeps in its database |
+| `internal/worker` | River job workers |
+| `internal/testdb` | A throwaway Postgres for integration tests |
+
+## Integrations as adapters
+
+The core speaks in its own terms. Each port has a production adapter and a way to run without the integration:
+
+| Port | What the core needs | Production | Without the integration, and in dev |
+|---|---|---|---|
+| **Work items** | Tasks to plan and implement | Jira Data Center 11, polled | Work items created in the Zunft UI; a fake Jira (`ZUNFT_FAKE_JIRA`) |
+| **Code host** | Repos, review requests, posting reviews, pushing branches | GitHub.com (App, webhooks) | Any git remote, or a local repository in development; review requests created in the UI (repo, base, head); reviews stay in Zunft; change sets are downloaded or pushed to the repository's remote; a fake GitHub (`ZUNFT_FAKE_GITHUB`) |
+| **Metrics and logs** | PromQL, LogQL | Mimir, Loki (planned) | Off |
+| **Alerts** | Alert events | Alertmanager webhook (planned) | Off |
+| **Cluster** | Workloads, rollouts | Kubernetes API (planned) | Off |
+| **Model** | OpenAI-compatible chat and embeddings | LiteLLM | LiteLLM over VPN, a local model, or the scripted fake |
+| **Sandbox** | Isolated workspaces | Kubernetes Jobs | Docker containers, or local processes |
+| **Memory** | Add and search | Mem0 server | Mem0 in Compose; an in-memory fake in unit tests |
+| **Identity** | SSO | Your OIDC provider | Keycloak in Compose |
+
+Configuration switches each adapter on or off. When one is off, its triggers, tools and outbox targets don't appear.
+
+## How a run works
+
+1. The orchestrator creates a run (role, briefing, scope) and queues a River job in the same transaction. The worker picks it up and starts it with the configured backend.
+2. When it starts, the run gets a **run token**: valid only while the run is running and before its deadline, and only on the internal ports. It is stored as a hash and handed to the sandbox, never to the job queue. Cancelling or ending the run makes it worthless at once.
+3. `zunft run` fetches its briefing from the runner API (`/run/v1/briefing`), clones the repo through Zunft's **git proxy** (the token travels in a header, never in the clone's config), checks out the change (`zunft-base`, `zunft-head`) and writes the harness configuration outside the repo:
+   - model: Zunft's model proxy as the only provider (Crush's built-in providers and catalog updates are off), authenticated with the run token,
+   - MCP: Zunft's MCP for runs (`/run/mcp`), exposing only the role's tools,
+   - instructions: the role's prompt; the harness reads the repo's guidelines (`AGENTS.md`) itself,
+   - the harness's own web tools: off (Crush: `web_search`, `web_fetch`, `fetch`, `agentic_fetch`, `sourcegraph`, `download`); Zunft's web tools come over MCP instead (D66),
+   - a `crush.json` in the repo is removed, so a repo can't bring its own providers or MCP servers,
+   - for read-only roles (QA), the file-editing tools are off too (`edit`, `multiedit`, `write`, the LSP rename tools); the shell stays, for tests and linters.
+4. It starts Crush headless (`crush run --yolo`). The sandbox's environment holds only the run's settings, none of Zunft's secrets.
+5. The agent works in the repo with the harness's own tools (read, edit, shell, language servers, sub-agents) and calls Zunft's MCP tools for context and for the web. Every model call and tool call goes into the run's transcript (`run_events`).
+6. It finishes by calling a **submit tool** (`submit_review`, `submit_result`, …). The tool accepts common slips of models (a list sent as a JSON string, a line range instead of a line) and checks the rest; every problem goes back to the agent at once, to fix and submit again. A run submits once. If the agent stops without submitting, the runner reminds it up to twice, with the exact shape of a valid call.
+7. For code changes, `zunft run` packs the diff as a git bundle and uploads it as a change set. CI checks the branch once it's pushed.
+8. Results land in Zunft as findings, drafts or outbox items, and the sandbox is removed. A run that outlives its deadline (e.g. its worker died) is ended by a job that checks every minute.
+
+**Built so far (steps 4a to 4c):** QA runs on review requests and Engineer runs on tickets, both created in the UI, with Crush in the Docker sandbox; the process backend (`zunft run` as a child process of the worker) stays for working on the runner. The runs page shows each run's transcript live. Crush names Zunft's MCP tools `mcp__zunft__<tool>`, and the briefing and the reminders use those names.
+
+A run that needs a consult ends as "waiting for consult". When the answer arrives, the orchestrator starts a continuation run with the answer in its briefing.
+
+### MCP tools
+
+| Group | Tools | Who gets them |
+|---|---|---|
+| Context | `get_briefing`, `get_service`, `search_catalog`, `get_work_item`, `search_work_items`, `get_review_request`, `get_diff`, `list_rollouts` | All roles; laptops get `get_briefing` and `get_service` |
+| Observability | `query_metrics` (PromQL), `query_logs` (LogQL), `list_alerts`, `get_workload_status` | SRE |
+| Memory and guidelines | `search_memory`, `get_memory`, `propose_memory`, `get_guidelines` | All roles and laptops |
+| Work organizer | `get_case_file`, `update_summary`, `propose_work_plan`, `add_result` | The work organizer and its sub-tasks |
+| Web | `search_code` (public code on Sourcegraph), `search_web`, `fetch_page`: checked automatically, budget per run ([egress](egress.md#web-tools-for-agents), D66) | All roles |
+| Consults | `draft_consult` | Architect (plan mode), work organizer |
+| Results | `submit_review`, `submit_result`, `report_finding`, `draft_work_item`, `draft_comment` | By role |
+
+On laptops, OpenCode and Crush connect with a personal token that an engineer creates in the UI after logging in.
+
+## Model proxy
+
+Every model call from a run, and from Mem0, goes through an OpenAI-compatible endpoint in the server: `/llm/v1` on its internal port, which the ingress never routes to. Crush treats it as an ordinary OpenAI-compatible provider: the runner sets its URL as the base URL and the run token as the API key. The proxy forwards each call to LiteLLM with Zunft's own key, which callers never see.
+
+**One limit across all replicas.** Every server replica runs the proxy, so a run or Mem0 can use any of them. The replicas share one gate in Postgres, so the limit and the hard cap hold for Zunft as a whole (D61):
+
+- Each chat call that waits for a slot or holds one is a row in `llm_slots`, with its priority.
+- Slots are handed out under one advisory lock: whichever replica holds it gives free slots to the waiting rows with the highest priority, oldest first, on any replica.
+- A waiting call moves up one priority class every 30 seconds (`AgingStep`), so a sweep call ranks with alerts after 2.5 minutes. Without it, low-priority calls could wait behind the others indefinitely, and Crush gives up on a call that gets no first token for 5 minutes: on 2026-12-08 that failed four Indexer runs in a row, retried for 20 minutes each. The runner also sets Crush's `request_timeout` to 20 minutes, so a call waiting at the gate isn't given up while it waits. The waiting moves the run's deadline (D84), up to three times its time limit. Crush's session title, generated at the start with a fixed 60-second limit, can still give up in a long queue: harmless, and recorded as an error on the Capacity page.
+- The adaptive limit is one row (`llm_gate`). When a call finishes, its replica updates the limit under the same lock.
+- Waiting replicas wake on a Postgres notification, or by polling once a second if one is missed.
+- A replica refreshes its rows every few seconds. If it dies mid-call, its rows expire after a minute and the slots come free.
+
+This costs a few database round trips per call: milliseconds, against calls that take seconds.
+
+```
+Crush in a run pod, or Mem0
+   │  POST /llm/v1/chat/completions   (API key = run token or service token)
+   ▼
+Zunft model proxy (any server replica)
+   1. Identify       token → caller and priority; for runs: is the run still active?
+   2. Wait           priority queue, adaptive limit, hard cap
+   3. Budget         does the run have tokens left?
+   4. Normalise      set the model; ask for token usage in the stream
+   5. Forward  ────────────────────► LiteLLM (Zunft's key) ──► Qwen
+   6. Stream back    to the caller as it arrives
+   7. Record         tokens, wait, time to first token, duration, errors
+                     → limiter, metrics, llm_calls; for runs also the transcript
+```
+
+| Step | What it does | Why it matters |
+|---|---|---|
+| Identify | Maps the token to a caller and a priority: Mem0's service token; the worker's token, derived from `ZUNFT_SECRET_KEY`, for its own calls such as reading finished Jira issues (lowest priority, as `service/indexer`); and run tokens, refusing calls from runs that have ended or been cancelled. | Cancelling a run in the UI stops its model use at once |
+| Wait | Chat calls queue by priority (below). The adaptive limit decides how many run at once, never above the hard cap. Embeddings don't take a slot: they are short and run on their own model. | Zunft never takes more than its share of Qwen, and urgent work goes first |
+| Budget | Counts each run's tokens from the usage figures and refuses further calls once the run's budget is used up (step 4) | A looping agent can't burn the GPUs |
+| Normalise | Sets the model name to the configured one, and asks for token usage in streamed answers. Everything else passes through unchanged. | Callers can't pick another model, and Zunft always gets exact token counts |
+| Forward and stream | Passes the answer through as it streams. If the caller hangs up, the call to LiteLLM is cancelled. | Harnesses behave exactly as they would against LiteLLM |
+| Record | Records tokens and timings per call (`llm_calls`, kept 90 days) and feeds errors and slow calls back into the limiter. A caller that gives up while waiting for a slot is recorded too, as an error with its wait. Prompts and answers aren't kept there: Mem0's prompts contain people's personal memory. Run transcripts go into `run_events` with step 4. | The capacity page, metrics, and the input the adaptive limit needs |
+
+**Priorities**, highest first: alert investigation, Mem0's fact extraction (an engineer's tool waits for it), PR reviews, Engineer and planning runs, work organizer jobs, sweeps.
+
+**The adaptive limit** uses the AIMD algorithm from go-concurrency-limits; the priority queue around it is Zunft's own, since the library has none. It starts at `ZUNFT_LLM_START_CONCURRENT` (2) when the gate is first set up, and is kept across restarts. It adds one when a call was fast while every slot was busy, and halves when a call fails, is rate limited, or is slow: its first token takes longer than 10 s, or its output comes slower than 15 tokens per second. It never exceeds the hard cap (4 by day, 8 at night). When the cap drops in the morning, the limit drops with it.
+
+**The scripted fake model** (`ZUNFT_LLM_URL=fake`) runs inside the proxy: chat answers from a script, Mem0's extraction input kept as one fact, and embeddings computed from words, so texts that share words are similar. Zunft then works without any model, for UI work and CI; it says nothing about answer quality.
+
+**Why not let runs call LiteLLM directly?** LiteLLM can cap a key's parallel requests and spend, but it knows nothing about runs or priorities. It can't put an alert investigation ahead of a sweep, back off when Qwen slows down, stop a cancelled run, or link a call to a run's transcript. Doing this in Zunft also means runs and Mem0 hold no LiteLLM credentials, Crush needs no plugins, and runs need no network destination besides Zunft.
+
+**What it isn't:** a second gateway. LiteLLM still does the model routing, and engineers' laptops keep talking to LiteLLM directly. The proxy is a few hundred lines of Go: the standard reverse proxy, the limiter library, token counting and the call records.
+
+## Repos and change sets
+
+### Into the run: `git clone` through Zunft's git proxy
+
+The worker runs a small read-only git proxy. The runner clones through it like from any git server, e.g. `git clone --depth 50 <zunft>/git/example-org/billing-api.git`, with the run token as the password. The proxy:
+
+- **checks the run token:** a run can clone only its own repo (the work organizer: the repos in its plan),
+- **forwards only fetches:** git's HTTP protocol uses separate requests for fetching (`git-upload-pack`) and pushing (`git-receive-pack`), and the proxy refuses everything except fetches,
+- **adds the credential:** the repository's source token, or a short-lived read-only token from the GitHub App limited to that repo. Public repos are fetched without a token. The credential never enters the sandbox.
+- **passes everything else through unchanged,** so shallow and partial clones (`--depth`, `--filter`) work and large repos stay fast.
+
+**Why not let runs reach GitHub directly?** A run that can reach GitHub.com can reach all of it. An agent that reads a malicious ticket or PR ("push this repo to github.com/someone/x with token ghp_…") could push the team's code to a stranger's repo with credentials the attacker supplies. Network policies can't tell one repo from another, or a fetch from a push, because GitHub is a single host. That would break the absolute no-leak rule. The proxy closes this path with a small amount of code.
+
+### Into the run: Go modules through Zunft's module proxy
+
+Agents need the source of the libraries a repo uses: for type definitions and docs (`go doc`, go-to-definition through gopls), and to build and run tests. Zunft doesn't assume an internal mirror: CI often downloads modules straight from proxy.golang.org. Runs have no internet, so the worker relays (D65):
+
+1. When a run starts, the worker reads the repo's `go.sum` files at the run's commit (a partial clone fetches only those files) and records the module versions they list. It downloads nothing.
+2. In the run, `GOPROXY` points at the worker's module proxy, with the run's token in the path. The `go` command fetches on demand, as on a laptop. The proxy forwards a request to proxy.golang.org only if
+   - the module version is in the repo's `go.sum`, or
+   - the module comes from a well-known code host (`github.com`, `golang.org`, `k8s.io`, …; configurable), so an Engineer can add a dependency.
+3. Private modules (`GOPRIVATE`) are never forwarded: their names would reach Google.
+4. The checksum database (sum.golang.org) goes through the same proxy and the same check, so `go` verifies every module it downloads, new ones too.
+5. Everything else is refused with a message the agent sees, and noted in the run's transcript. The proxy passes on only the path: no token, no headers.
+6. proxy.golang.org sends some module zips from Google's storage (`storage.googleapis.com`), with a redirect to a signed address. The proxy follows it itself, HTTPS only, and hands the run the zip: the run couldn't reach that address.
+
+**Why not an open proxy:** a module path is a channel. Under prompt injection, a model could ask for `attacker.example/<encoded secret>`. proxy.golang.org doesn't have it, so it fetches it from attacker.example, which receives the path. Paths from the repo's `go.sum` carry nothing new, and the well-known hosts don't show anyone which paths were asked for. The team accepts that a hijacked agent could reach Google's proxy with paths on those hosts (D65).
+
+**Not yet:** private Go modules (to come through the git proxy, limited to the private repos the `go.mod` requires), and Python packages (a package index on the worker that relays to PyPI with the same rules). Until then, a run can't resolve either.
+
+### Out of the run: the new commits as one file
+
+1. The runner checks out `zunft/<ticket>-<words of its title>` from the ticket's base and sets the bot as author and committer (`ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL`). The agent commits there and finishes with `submit_result`: a summary, or a question when the ticket is unclear.
+2. After the submit, the runner commits what the agent left uncommitted, moves the agent's commits onto the run's branch if it switched branches, and packs only the new commits into a git bundle (`git bundle create change.bundle zunft-base..zunft/…`). It uploads the bundle as a change set. Until the repo cache exists, Zunft keeps the bundle in Postgres, at most 10 MB (`ZUNFT_CHANGE_SET_MAX_MB`).
+3. The worker checks it before anyone sees it, in a fresh partial clone of the repository:
+   - it must build on the commit the run started from,
+   - it must contain exactly the run's branch,
+   - gitleaks must find no secrets in the lines it adds; a finding names the rule and the file, never the secret.
+
+   It stores the diff and the changed files for the UI, and notes the outcome in the run's transcript: ready, or rejected with the failed checks.
+4. The UI shows the diff. To try it locally, an engineer downloads the file and runs `git fetch cs-42.bundle zunft/…:zunft/…` in their own clone.
+5. A change set that passed its checks becomes an outbox item in the approvals inbox; a newer one for the same ticket supersedes it. After the ack, the outbox pushes the branch from the repo cache to GitHub with the App's write token and opens a draft PR. Without GitHub, it pushes to the repository's own remote.
+
+**Built so far (step 5a):** the push to the repository's own remote, from a fresh partial clone until the repo cache exists: only `zunft/` branches, replacing an earlier push of the same branch, and only if the bundle's branch is still at the commit Zunft checked. Up to three attempts; a failed push can be acked again.
+
+**Built so far (step 5b, the App and draft pull requests):** the GitHub App signs its own JWTs and asks GitHub for an installation token per repository: read-only (contents, metadata, pull requests, checks, actions, statuses) for the repo cache and the git proxy, and one that can write (contents, pull requests) only in the outbox after an ack. Where the App isn't installed on a repository, fetching falls back to the source's token. After pushing, the outbox opens a draft pull request from the `zunft/` branch into the task's base (the default branch if the base is a commit), with the task's description, the Engineer's summary, the test result, a link to the task in Zunft and the engineer who acked it (D34); a later approved change of the same task replaces the branch and says so in a comment. The task's page shows the pull request. `zunft dev` with `ZUNFT_FAKE_GITHUB` serves a fake GitHub (`internal/githubapp/githubtest`) that checks the App's tokens like GitHub, serves git through `git http-backend`, and signs webhooks.
+
+The run itself can never push: the proxy refuses pushes, and every write needs an ack anyway (D14).
+
+### Repo cache
+
+The worker keeps its own clones on its PVC. It uses them for repo summaries, the code index and code fingerprints, for checking change sets, and for pushing after an ack. Runs never touch it.
+
+**Built (step 7a):** a bare clone per repository with every branch and tag, fetched every 10 minutes (`ZUNFT_REPO_SYNC_INTERVAL`) and on demand from the catalog, which shows when each was fetched and at which commit. Checking and pushing a change set happen in a temporary clone that shares the cache's objects, so they add nothing to it; reading a run's `go.sum` reads the cache. In the chart, the cache is an `emptyDir` unless `worker.repoCache.persistence` asks for a volume claim.
+
+## Key flows
+
+### PR review (QA)
+
+1. GitHub sends a `pull_request` webhook. The server checks the signature and stores the event and a River job in one transaction.
+2. The worker updates the context layer. The orchestrator creates a QA task, builds the briefing and checks its size: one run, or the work organizer.
+3. The run works as above and ends with `submit_review`.
+4. The review becomes an outbox item in the approvals inbox.
+5. An engineer edits and acks it. A River job posts it to GitHub as `zunft[bot]`, naming the engineer. Every step goes into the audit log.
+
+Without GitHub, an engineer creates the review request in the UI (repo, base, head), and the review stays in Zunft, ready to copy.
+
+**Built so far (step 5b, reviews of pull requests):** the server takes GitHub's webhooks at `/webhooks/github`, checks the `X-Hub-Signature-256` signature with `ZUNFT_GITHUB_WEBHOOK_SECRET`, and stores pull request, review and check events with a job, once per delivery; they're kept 30 days. The worker records the pull request and, when a person's pull request is opened, reopened or marked ready for review, makes it a review request at its head commit, one per pull request (D96). When QA's review is done, posting it waits in the Inbox, where an engineer can change it; a newer review of the same pull request supersedes it. After the ack, the App posts it as a comment review at the reviewed commit: comments on lines of the diff inline, the others in the text, all in the text if GitHub refuses a line. *Review again* reviews the pull request's current head.
+
+### Change set (Engineer)
+
+After the ack, the outbox pushes the branch `zunft/<work-item>-<slug>` and opens a draft PR. Without GitHub, it pushes to a configured git remote, or the engineer downloads the bundle and runs `git fetch` on it.
+
+**Built so far (step 5b, CI feedback, D97):** `check_run` and `check_suite` events that complete on the head of one of Zunft's open pull requests queue one look at its checks a minute later (one per pull request and commit). The look lists the latest run of each check with the App's read-only token and, while some still run, looks again every two minutes, for up to three hours. Once all are done it stores the result per commit (`pull_request_checks`): passed, or the failed checks with their summaries and, for GitHub Actions, the last 12 KB of the job's log, without timestamps. A failure on the commit Zunft pushed last starts an Engineer run on the ticket whose briefing checks out that commit on the ticket's branch and lists the failures; its bundle holds only the new commits, and the outbox fetches the commit it starts from before applying it, then pushes with `--force-with-lease` on that commit, so it never pushes over someone else's.
+
+**Built so far (step 5b, pushes after an approval, D98):** `pull_request_review` events record a person's approval of a pull request, and its dismissal or a request for changes. When a fix for failing checks is proposed, or an approval arrives while one waits, the outbox asks GitHub with a read-only token whether the pull request is open, still at the commit that failed, and approved by a person with nobody asking for changes (each person's latest review counts, bots' don't). Then it acks the item itself as *GitHub approval*, at most 3 times per pull request (counted in `pull_requests.auto_pushes`), and the push's comment on the pull request names the approver and the count.
+
+### Memory
+
+1. OpenCode or Crush on a laptop calls `propose_memory` with the engineer's token.
+2. Zunft sends the text to Mem0, which has the model extract facts from it (none, one or several). New text is compared only with facts of the same scope, to avoid duplicates. Text an engineer types into Zunft is stored as written.
+3. Zunft records each fact with scope and provenance. Personal entries are usable right away. Repo, team and global entries go to the approvals inbox as `proposed`.
+4. Searches go to Mem0, which ranks all facts by meaning and keywords. Zunft then checks each hit against its own table, so an unreviewed or someone else's personal entry never reaches anyone.
+
+### Consult
+
+`draft_consult` → checks (gitleaks, Presidio, the blocklist built from the catalog, code fingerprints, the Qwen judge) → approvals inbox → an engineer answers it directly, or approves it, sends it to an external model and pastes the answer → continuation run.
+
+## Data
+
+PostgreSQL holds everything except Mem0's internals.
+
+| Area | Main tables |
+|---|---|
+| Identity | `users`, `sessions` (scs), `api_tokens` |
+| Catalog | `services`, `service_fields` (value, source, confidence, override), `catalog_changes` |
+| Context layer | `repos`, `work_items`, `review_requests`, `rollouts`, `alerts`, `repo_summaries`, `raw_events` |
+| Work | `tasks`, `runs`, `run_events` (transcript, tool calls), `llm_calls`, `work_plans`, `subtasks`, `case_files`, `case_entries` |
+| Output | `change_sets` (bundle, test output), `outbox_items`, `approvals`, `findings` |
+| Memory | `memory_entries` (Mem0 ID, scope, status, provenance, expiry) |
+| Egress | `consults`, `blocklist_terms`, `code_fingerprints` |
+| Audit | `audit_log`: append-only; the application's database role can't update or delete rows |
+| Queue | River's own tables |
+
+- Large blobs (bundles, transcripts) start out in Postgres with size limits, and move to object storage if they grow.
+- Periodic River jobs enforce the retention periods (D25).
+
+## Security mechanics
+
+- **Tokens:** sessions for the UI (OIDC plus scs), personal tokens for MCP on laptops, run tokens for sandboxes. All of them are scoped and expire.
+- **Network policies:**
+  - `zunft-runs` may reach only the Zunft server's internal port (model proxy, MCP for runs, runner API), the worker's internal port (git proxy) and DNS. Run tokens work nowhere else.
+  - `zunft-system` may reach only LiteLLM, Jira, GitHub.com, Mimir, Loki, the Kubernetes API, Mem0 and Presidio. The worker may also reach proxy.golang.org, sum.golang.org and storage.googleapis.com (where proxy.golang.org sends some module zips from), for runs' Go modules (D65); PyPI follows with Python.
+  - Mem0 may reach only Postgres and the server's model proxy, and only Zunft may reach Mem0.
+  - Agents' web tools (D66) go out from the server through an egress proxy (e.g. Stripe's smokescreen): HTTPS only, no internal or cluster addresses, no model providers; the server checks the same itself. With SearXNG instead of Brave (D70), SearXNG may reach its search engines. Nothing else in Zunft reaches the open internet.
+  - Nothing outside the cluster reaches the internal port (`:8071`): the ingress routes only the web port.
+- **Secrets:** the GitHub App key and the Jira token are mounted only into the worker, and the webhook secret only into the server. Runs never get any of them.
+- **Write separation in code:** ingestion requests read-only GitHub tokens; only the outbox executor requests write tokens.
+
+## Observability of Zunft itself
+
+- **Logs:** structured JSON (slog), for whatever collects your logs.
+- **Metrics:** Prometheus (client_golang) on the ops port (`/metrics`), including the model-call metrics (`zunft_llm_*`): calls by outcome, tokens, queue wait, time to first token, duration, and the limit, cap, running and waiting calls.
+- **Profiling:** Go's profiler on the ops port (`/debug/pprof/`).
+- **Runs:** every run's transcript and tool calls are stored in `run_events` and viewable in the UI.
+
+## Development on a laptop
+
+```
+ ┌── your laptop ─────────────────────────────────────────────────────────┐
+ │                                                                        │
+ │  make dev-services   PostgreSQL + pgvector, Keycloak (dev SSO),        │
+ │                      Mem0, Presidio, SearXNG                           │
+ │  make dev-api        zunft server and worker in one process            │
+ │  make dev-web        Vite dev server, proxies to the API               │
+ │                                                                        │
+ │  Runs                Docker containers from the runner image           │
+ │  Integrations        off, or fakes of Jira and GitHub                  │
+ │  Model calls         any OpenAI-compatible endpoint:                   │
+ │                      │                                                 │
+ └──────────────────────┼─────────────────────────────────────────────────┘
+                        ▼
+    your LiteLLM over VPN  ·  a local model (Ollama, llama.cpp)
+    ·  the scripted fake model (no model needed)
+
+
+```
+
+- **Makefile:** `make dev-services`, `make dev-api`, `make dev-web`, `make generate`, `make test`; `make help` lists the rest.
+- **Without any integration:** create work items and review requests in the UI against any local git repo.
+- **With fakes:** `ZUNFT_FAKE_JIRA` and `ZUNFT_FAKE_GITHUB` (both set in `deploy/dev.env`) serve a fake Jira Data Center and a fake GitHub with the App installed on a sample repository. The fake GitHub's page opens pull requests as a person, approves them and fails their checks.
+- **Model:** set `ZUNFT_LLM_URL` to your LiteLLM (over VPN), a local model ([Ollama](laptop-setup.md#test-zunft-with-a-local-model)), or `fake`. The scripted fake answers from a script, stores Mem0's input as one fact, and computes embeddings from words, so UI work and CI need no model at all (`ZUNFT_LLM_URL=fake make dev-api`). Mem0 in Compose calls the model through Zunft's proxy on the host.
+- **Git:** any local repository (`ZUNFT_ALLOW_LOCAL_REPOS`, set in `deploy/dev.env`), or any remote, including GitHub with a token.
+- **Runs:** the Docker backend starts the same runner image as production. The process backend runs the harness directly, for fast iteration.
+- **Never point a dev setup at an external model provider.** Dev data can include internal code.
+- **Tests:** Go unit tests with fakes (an in-memory memory engine instead of Mem0); integration tests with testcontainers (Postgres with pgvector); an opt-in test against a running Mem0; svelte-check for the UI.
+
+## Repository layout
+
+```
+zunft/
+├── cmd/zunft/          one binary: serve, work, run, dev, migrate, openapi, version
+├── internal/           the packages listed above; role prompts in internal/runs/roles/
+├── web/                SvelteKit SPA, embedded into the binary
+├── mem0/               the memory engine: Mem0 behind a small HTTP API (Python)
+├── images/             Dockerfiles: zunft (server and worker), runner (agent runs)
+├── deploy/             docker-compose.yml and dev.env (development), helm/, kind/, keycloak/, searxng/
+├── api/openapi.json    generated
+├── tools/go.mod        sqlc and other tools via `go tool`
+├── docs/               these documents
+└── Makefile
+```
+
+Role prompts are versioned templates, one per role: `internal/runs/roles/qa.md`, `engineer.md`, `indexer.md`, `auditor.md`, `compactor.md`, and the parts and synthesis of a large review.
+
+## Build order
+
+All of this can start before the Jira token, GitHub App and ingress exist:
+
+1. **Skeleton:** the binary with its roles, configuration, Postgres and migrations, SSO with Keycloak, the UI shell, the audit log.
+2. **Memory** (rollout phase 1): Mem0 in Compose, the memory service, the MCP server with personal tokens, review in the Inbox. Usable from laptops right away.
+3. **Model proxy:** adaptive limiter, metering, and the scripted fake model.
+4. **Runs:** runner, harness adapters, Docker backend, run tokens, submit tools. First target: a QA review of a local repo.
+5. **Outbox and approvals:** GitHub and Jira adapters, fakes first, the real ones once access exists.
+6. **The rest, following the [roadmap](../ROADMAP.md):** context layer, catalog discovery and sweeps, then SRE, work organizer, consults, Architect and Engineer.

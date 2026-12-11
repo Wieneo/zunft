@@ -1,0 +1,54 @@
+{{- if .Values.presidio.enabled }}
+{{- $name := include "zunft.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-presidio
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: presidio
+spec:
+  progressDeadlineSeconds: 1200
+  replicas: {{ .Values.presidio.replicas }}
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "presidio") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "presidio") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "zunft.spread" (dict "root" . "component" "presidio") | nindent 6 }}
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: presidio
+          image: {{ .Values.presidio.image.repository }}:{{ .Values.presidio.image.tag }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          # The language models take a while to load.
+          # Presidio loads its language models at start: minutes on a slow or busy node.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.presidio.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-presidio
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: presidio
+spec:
+  selector: {{- include "zunft.selector" (dict "root" . "component" "presidio") | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: http }
+{{- include "zunft.pdb" (dict "root" . "component" "presidio" "replicas" .Values.presidio.replicas) }}
+{{- end }}

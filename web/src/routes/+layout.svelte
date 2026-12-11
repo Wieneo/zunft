@@ -1,0 +1,28 @@
+<script lang="ts">
+	import './layout.css';
+	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { ApiError } from '#lib/api/client.js';
+	import type { LayoutProps } from './$types';
+
+	let { children }: LayoutProps = $props();
+
+	const queryClient = new QueryClient({
+		defaultOptions: {
+			queries: {
+				staleTime: 30_000,
+				refetchOnWindowFocus: true,
+				// Don't retry client errors (401/403/404/422).
+				retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2
+			}
+		}
+	});
+</script>
+
+<QueryClientProvider client={queryClient}>
+	<Tooltip.Provider>
+		{@render children()}
+	</Tooltip.Provider>
+</QueryClientProvider>
+<Toaster richColors position="top-right" />

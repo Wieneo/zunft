@@ -1,0 +1,185 @@
+// Package api is Zunft's JSON API, built with Huma (OpenAPI 3.1 generated from code).
+package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/alexedwards/scs/v2"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"zunft/internal/auth"
+	"zunft/internal/catalog"
+	"zunft/internal/compactor"
+	"zunft/internal/consult"
+	"zunft/internal/core"
+	"zunft/internal/egress"
+	"zunft/internal/findings"
+	"zunft/internal/jira"
+	"zunft/internal/llm"
+	"zunft/internal/memory"
+	"zunft/internal/outbox"
+	"zunft/internal/relations"
+	"zunft/internal/runs"
+	"zunft/internal/sources"
+)
+
+// Config returns the Huma configuration (spec under /api/openapi.json, docs under /api/docs).
+func Config(version string) huma.Config {
+	huma.DefaultArrayNullable = false
+	c := huma.DefaultConfig("Zunft API", version)
+	c.Info.Description = "The team's AI hub: agents, approvals, memory and context."
+	c.OpenAPIPath = "/api/openapi"
+	c.DocsPath = "/api/docs"
+	c.SchemasPath = "/api/schemas"
+	c.CreateHooks = nil // no $schema links in responses
+	c.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		"session": {Type: "apiKey", In: "cookie", Name: "zunft_session", Description: "Browser session after SSO login"},
+	}
+	return c
+}
+
+var sessionOnly = []map[string][]string{{"session": {}}}
+
+type server struct {
+	core      *core.Core
+	memory    *memory.Service
+	capacity  *llm.Reports
+	runs      *runs.Service
+	names     *egress.Store
+	outbox    *outbox.Service
+	catalog   *catalog.Catalog
+	links     *relations.Service
+	compactor *compactor.Service
+	findings  *findings.Store
+	consults  *consult.Service
+	sources   *sources.Service
+	jira      *jira.Service
+	repoSync  func(ctx context.Context, id uuid.UUID) error
+	sm        *scs.SessionManager
+	version   string
+}
+
+// Services are what the API serves. Any may be nil when only the spec is generated.
+type Services struct {
+	Core     *core.Core
+	Memory   *memory.Service
+	Capacity *llm.Reports
+	Runs     *runs.Service
+	Names    *egress.Store
+	Outbox   *outbox.Service
+	Catalog  *catalog.Catalog
+	// Relations: how repositories hang together (D87).
+	Relations *relations.Service
+	// Compactor: checks of open findings against related repositories (D90).
+	Compactor *compactor.Service
+	Findings  *findings.Store
+	// Consults: nil when the egress checks aren't set up (web tools off).
+	Consults *consult.Service
+	// Sources: git servers whose repositories Zunft reads (D77).
+	Sources *sources.Service
+	// Jira: Jira projects whose issues Zunft reads (step 9d).
+	Jira *jira.Service
+	// RepoSync queues fetching a repository into the repo cache.
+	RepoSync func(ctx context.Context, id uuid.UUID) error
+	// GitHubWebhook receives GitHub's webhooks at /webhooks/github (D36), outside the API.
+	GitHubWebhook http.Handler
+	Sessions      *scs.SessionManager
+	Version       string
+}
+
+type Out[T any] struct{ Body T }
+
+func requireUser(ctx context.Context) (core.User, error) {
+	u, ok := core.UserFrom(ctx)
+	if !ok {
+		return core.User{}, huma.Error401Unauthorized("Please log in.")
+	}
+	return u, nil
+}
+
+type Status struct {
+	Version string            `json:"version"`
+	Worker  core.WorkerStatus `json:"worker"`
+	// MemoryEngine is false when Zunft can't reach Mem0: memory can't be added or searched.
+	MemoryEngine bool `json:"memoryEngine"`
+}
+
+type AuditInput struct {
+	Limit  int   `query:"limit" minimum:"1" maximum:"200" default:"50"`
+	Before int64 `query:"before" minimum:"0" doc:"Return entries older than this ID (the previous page's next); 0 starts at the newest"`
+}
+
+// Register adds all operations.
+func Register(a huma.API, svc Services) {
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
+	registerMemory(a, s)
+	registerTokens(a, s)
+	registerCapacity(a, s)
+	registerRuns(a, s)
+	registerNames(a, s)
+	registerOutbox(a, s)
+	registerCatalog(a, s)
+	registerFindings(a, s)
+	registerConsults(a, s)
+	registerSources(a, s)
+	registerJira(a, s)
+	registerAudits(a, s)
+	registerSummaries(a, s)
+	registerCatalogOverview(a, s)
+	registerRelations(a, s)
+	registerCompactor(a, s)
+
+	huma.Register(a, huma.Operation{
+		OperationID: "get-me", Method: http.MethodGet, Path: "/api/me",
+		Summary: "The logged-in user", Tags: []string{"Account"}, Security: sessionOnly,
+	}, func(ctx context.Context, _ *struct{}) (*Out[core.User], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &Out[core.User]{Body: u}, nil
+	})
+
+	huma.Register(a, huma.Operation{
+		OperationID: "logout", Method: http.MethodPost, Path: "/api/auth/logout",
+		Summary: "End the session", Tags: []string{"Account"}, Security: sessionOnly,
+		DefaultStatus: http.StatusNoContent,
+	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		if u, ok := core.UserFrom(ctx); ok {
+			if err := s.core.Audit(ctx, core.UserActor(u), "user.logout", "", nil); err != nil {
+				return nil, err
+			}
+		}
+		return nil, auth.Logout(ctx, s.sm)
+	})
+
+	huma.Register(a, huma.Operation{
+		OperationID: "get-status", Method: http.MethodGet, Path: "/api/status",
+		Summary: "Server version, and whether the worker and the memory engine are running", Tags: []string{"System"}, Security: sessionOnly,
+	}, func(ctx context.Context, _ *struct{}) (*Out[Status], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		w, err := s.core.WorkerStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &Out[Status]{Body: Status{Version: s.version, Worker: w, MemoryEngine: s.memory.EngineReachable(ctx)}}, nil
+	})
+
+	huma.Register(a, huma.Operation{
+		OperationID: "list-audit", Method: http.MethodGet, Path: "/api/audit",
+		Summary: "The audit log, newest first", Tags: []string{"Audit"}, Security: sessionOnly,
+	}, func(ctx context.Context, in *AuditInput) (*Out[core.AuditPage], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		page, err := s.core.ListAudit(ctx, in.Limit, in.Before)
+		if err != nil {
+			return nil, err
+		}
+		return &Out[core.AuditPage]{Body: page}, nil
+	})
+}

@@ -1,0 +1,222 @@
+package outbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+	"zunft/internal/githubapp"
+	"zunft/internal/runs"
+)
+
+// Posting QA's reviews on pull requests (step 5b): the latest review of a person's pull request
+// waits in the Inbox, editable until the ack (D31); after it, the App posts it as a review that
+// only comments, naming the engineer (D34).
+
+// ProposeReview proposes posting the latest review of a review request, if it's about an open
+// pull request on GitHub and wasn't proposed yet. It supersedes older pending reviews of the same
+// pull request. Without the App, or for a review request made in Zunft, it does nothing.
+func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) (*Item, error) {
+	if s.github == nil {
+		return nil, nil
+	}
+	pr, err := s.q.PullRequestForReviewRequest(ctx, &reviewRequestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || pr.State != "open" {
+		return nil, err
+	}
+	rv, err := s.q.LatestReviewForRequest(ctx, reviewRequestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if o, err := s.q.OutboxItemForReview(ctx, &rv.ID); err == nil {
+		it := s.itemFrom(ctx, o)
+		return &it, nil
+	}
+	repo, err := s.runs.Repo(ctx, pr.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	var out *Item
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		o, err := q.InsertReviewOutboxItem(ctx, dbq.InsertReviewOutboxItemParams{
+			Title: fmt.Sprintf("Post QA's review on %s#%d", repo.Name, pr.Number), Target: repo.Name,
+			ReviewID: &rv.ID, ReviewRequestID: &reviewRequestID, RunID: rv.RunID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			o, err = q.OutboxItemForReview(ctx, &rv.ID) // proposed meanwhile
+		} else if err == nil {
+			if _, err = q.SupersedeReviewOutboxItems(ctx, dbq.SupersedeReviewOutboxItemsParams{ReviewRequestID: &reviewRequestID, Keep: o.ID}); err == nil {
+				err = core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+			}
+		}
+		if err != nil {
+			return err
+		}
+		it := s.itemFrom(ctx, o)
+		out = &it
+		return nil
+	})
+	return out, err
+}
+
+// Review returns the review an item posts.
+func (s *Service) Review(ctx context.Context, id uuid.UUID) (runs.Review, error) {
+	o, err := s.q.GetOutboxItem(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && o.ReviewID == nil {
+		return runs.Review{}, core.ErrNotFound
+	}
+	if err != nil {
+		return runs.Review{}, err
+	}
+	rv, err := s.q.GetReview(ctx, *o.ReviewID)
+	return runs.ReviewFrom(rv), err
+}
+
+// EditReview changes QA's draft before it's posted, while it waits for an ack (D31).
+func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in runs.ReviewInput) (runs.Review, error) {
+	in.Normalize()
+	if problems := in.Problems(); len(problems) > 0 {
+		return runs.Review{}, core.Invalid("Fix these: " + strings.Join(problems, "; ") + ".")
+	}
+	comments, _ := json.Marshal(in.Comments)
+	missing, _ := json.Marshal(in.MissingTests)
+	var out runs.Review
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		o, err := q.LockOutboxItem(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return core.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if o.Kind != "post_review" || o.ReviewID == nil {
+			return core.Invalid("This item doesn't post a review.")
+		}
+		if o.Status != "pending" {
+			return core.Invalid("This review was decided already; it can't be changed any more.")
+		}
+		rv, err := q.UpdateReviewDraft(ctx, dbq.UpdateReviewDraftParams{
+			ID: *o.ReviewID, Verdict: in.Verdict, Summary: in.Summary, Comments: comments, MissingTests: missing, EditedBy: &by.ID,
+		})
+		if err != nil {
+			return err
+		}
+		out = runs.ReviewFrom(rv)
+		return core.WriteAudit(ctx, q, core.UserActor(by), "review.edit", rv.ID.String(), map[string]any{
+			"outbox": id, "verdict": in.Verdict, "comments": len(in.Comments),
+		})
+	})
+	return out, err
+}
+
+// postReview posts an acked review on its pull request: comments on lines of the diff inline,
+// the others in the review's text.
+func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, error) {
+	if s.github == nil {
+		return "", errors.New("there's no GitHub App to post with")
+	}
+	if o.ReviewID == nil || o.ReviewRequestID == nil {
+		return "", errors.New("the item has no review")
+	}
+	rv, err := s.q.GetReview(ctx, *o.ReviewID)
+	if err != nil {
+		return "", err
+	}
+	review := runs.ReviewFrom(rv)
+	rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID)
+	if err != nil {
+		return "", err
+	}
+	pr, err := s.q.PullRequestForReviewRequest(ctx, o.ReviewRequestID)
+	if err != nil {
+		return "", fmt.Errorf("the review's pull request: %w", err)
+	}
+	repo, err := s.runs.Repo(ctx, pr.RepoID)
+	if err != nil {
+		return "", err
+	}
+	r, ok := s.github.Covers(repo.Remote)
+	if !ok {
+		return "", fmt.Errorf("%s isn't on the App's GitHub", repo.Name)
+	}
+	lines, err := s.github.DiffLines(ctx, r, int(pr.Number))
+	if err != nil {
+		return "", err
+	}
+	var inline []githubapp.ReviewComment
+	var rest []runs.Comment
+	for _, c := range review.Comments {
+		if lines[c.Path][c.Line] {
+			inline = append(inline, githubapp.ReviewComment{Path: c.Path, Line: c.Line, Body: fmt.Sprintf("**%s:** %s", c.Severity, c.Body)})
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	by := s.itemFrom(ctx, o).DecidedBy
+	link := ""
+	if s.baseURL != "" {
+		link = fmt.Sprintf("%s/work/reviews/%s", s.baseURL, rr.ID)
+	}
+	url, err := s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, rest, by, link), inline)
+	if githubapp.Unprocessable(err) && len(inline) > 0 {
+		// The diff moved on since: every comment goes into the text.
+		url, err = s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, review.Comments, by, link), nil)
+	}
+	if err != nil {
+		return "", fmt.Errorf("posting the review: %w", err)
+	}
+	if url == "" {
+		url = pr.Url
+	}
+	return fmt.Sprintf("Posted QA's review on pull request #%d: %s", pr.Number, url), nil
+}
+
+var verdictWords = map[string]string{
+	"approve": "looks good", "comment": "comments", "request_changes": "changes suggested",
+}
+
+// reviewBody is the review's text on GitHub: the verdict in words (the review itself only
+// comments), the summary, missing tests, comments that couldn't go on a line, and who approved
+// posting it.
+func reviewBody(rv runs.Review, rest []runs.Comment, by, link string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Zunft's QA review: %s**\n\n%s\n", verdictWords[rv.Verdict], rv.Summary)
+	if len(rv.MissingTests) > 0 {
+		b.WriteString("\n**Missing tests**\n\n")
+		for _, t := range rv.MissingTests {
+			b.WriteString("- " + t + "\n")
+		}
+	}
+	if len(rest) > 0 {
+		b.WriteString("\n**More comments** (on lines outside this pull request's changes)\n\n")
+		for _, c := range rest {
+			fmt.Fprintf(&b, "- `%s:%d` **%s:** %s\n", c.Path, c.Line, c.Severity, c.Body)
+		}
+	}
+	b.WriteString("\n---\n")
+	who := "an engineer"
+	if by != "" {
+		who = by
+	}
+	fmt.Fprintf(&b, "<sub>Drafted by Zunft's QA agent; %s approved posting it in Zunft.", who)
+	if link != "" {
+		fmt.Fprintf(&b, " [The review in Zunft](%s)", link)
+	}
+	b.WriteString("</sub>\n")
+	return b.String()
+}

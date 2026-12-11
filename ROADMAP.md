@@ -1,0 +1,136 @@
+# Roadmap
+
+What's built, what's next, and ideas. Decisions live in [docs/decisions.md](docs/decisions.md), the reasoning behind them in the other [docs](docs/). The docs refer to the build steps below by number ("built so far, step 7a").
+
+Ordering principle: **value early, risk tested early, and the most expensive and least reliable part last.**
+
+Everything is built and tested on a laptop first, against fakes of Jira and GitHub and a scripted fake model ([how](docs/technical-architecture.md#development-on-a-laptop)). Nothing has run in production yet.
+
+## Build steps
+
+- [x] **1. Skeleton:** one binary with roles (`serve`, `work`, `dev`, `migrate`), Postgres and migrations, SSO with Keycloak, the append-only audit log, the River worker with its heartbeat, and the first UI shell.
+- [x] **2a. Memory:** the memory service, personal memory, shared entries confirmed by a second engineer in the Inbox, expiry, personal tokens, the MCP server (`search_memory`, `propose_memory`, `get_memory`), setup for OpenCode and Crush.
+- [x] **2b. Mem0:** Mem0 as the only memory engine, in a small service around the pinned `mem0ai` library (Zunft's Postgres, no graph store, no telemetry), tested against Ollama on a laptop (`qwen3.5:4b`, `qwen3-embedding:0.6b`), and a [walkthrough](docs/try-it.md) with Crush.
+- [x] **3. Model proxy:** the OpenAI-compatible proxy in every server replica, sharing one gate in Postgres: priority queue with an adaptive limit below the hard cap, call records and Prometheus metrics, the scripted fake model, the capacity page. Mem0 calls the model through it.
+- [x] **4. Runs**, in four parts:
+  - [x] **4a. First run, a QA review:** repositories and review requests in the UI, run tokens, the read-only git proxy, the runner (`zunft run`) with the Crush adapter, the process backend, MCP tools for runs (briefing, memory, `submit_review`), run identity, budgets and transcripts in the model proxy, and the runs and review pages.
+  - [x] **4b. The sandbox:** the Docker backend with no internet, also the default for development (the process backend becomes an opt-in for working on the runner), the runner image (Crush, git, Go, Python, gopls, basedpyright, bash-language-server, shellcheck), and Go modules through Zunft's module proxy (D65).
+  - [x] **4c. The Engineer:** work items created in the UI, Engineer runs that end in a change set (git bundle, test output). Crush only (D68).
+  - [x] **4d. Web tools** (D66), with the egress checks they share with consults.
+- [ ] **5. Outbox and approvals**, in three parts:
+  - [x] **5a. The outbox:** every write outside Zunft waits in the Inbox until an engineer acks or rejects it (with a reason); the worker carries it out as the bot, with retries, and everything goes into the audit log. First target: pushing a checked change set's `zunft/` branch to the repository's own remote (D42).
+  - [x] **5b. GitHub:** the GitHub App (D33), built against a fake GitHub:
+    - [x] **Draft pull requests:** read-only App tokens for fetching; after the ack, the outbox pushes with a token that can write and opens a draft pull request naming the acking engineer ([how](docs/technical-architecture.md#change-set-engineer)).
+    - [x] **Reviews of pull requests:** signed webhooks; a person's pull request becomes a review request when it's opened or ready; QA's review waits in the Inbox, editable (D31), and is posted as a comment review after the ack (D96, [how](docs/technical-architecture.md#pr-review-qa)).
+    - [x] **CI feedback:** when checks fail on a pull request Zunft opened, the task shows the failing checks and their logs, and the Engineer tries a follow-up fix (D97).
+    - [x] **Follow-up pushes without a second ack:** once a person approved the pull request on GitHub, Zunft pushes up to 3 fixes for its failing checks without an ack, each named in a comment on it, and never over someone else's commits (D98).
+  - [ ] **5c. Jira:** tickets and comments drafted by agents, created by the service account after an ack.
+- [x] **6. Deployable:** one production image (server and worker, UI embedded), a Helm chart with Mem0, Presidio and SearXNG, GitHub Actions (CI, images to GHCR) and a local kind cluster (`make kind-up`).
+- [x] **7. Context, large reviews and consults**, built against local repositories and fakes:
+  - [x] **7a. The context layer, locally:** a repo cache on the worker, service discovery from the repositories, first checks with findings, `get_briefing` over MCP for laptops ([what's built](docs/context-layer.md#built-so-far-step-7a)).
+  - [x] **7b. Work organizer:** splitting large reviews across runs ([what's built](docs/work-organizer.md#built-so-far-step-7b-large-reviews), D72).
+  - [x] **7c. Consults:** drafting, the automatic checks, approval, answers, and a security review of everything outbound ([what's built](docs/egress.md#built-so-far-step-7c), [review](docs/egress-review.md), D73–D75).
+- [ ] **8. Clusters and observability:**
+  - [x] **8a. Runs as Kubernetes Jobs** in their own namespace `zunft-runs` (D76) ([agent runs](docs/deployment.md#agent-runs)).
+  - [ ] **8b.** Ingestion from Mimir, Loki, Alertmanager and Kubernetes, then the SRE and Architect agents.
+- [x] **9. Sources and indexing** (D77):
+  - [x] **9a. Git servers as sources:** GitHub organisations and GitLab groups added in the UI with an encrypted read-only token; Zunft lists their repositories and keeps them in step ([how](docs/context-layer.md#git-servers-as-sources-step-9a)).
+  - [x] **9b. Repository summaries:** a read-only Indexer run per repository writes a structured summary of the default branch at its commit; shown on the repository's page, searchable (`search_repos`), and in every run's briefing and `get_briefing` ([how](docs/context-layer.md#repo-summaries), [Indexer](docs/roles.md#indexer)).
+  - [x] **9c. The catalog around repositories:** search first, a card per repository with its purpose, where it runs, findings and summary state; services, internal names and git servers on their own pages ([how](docs/context-layer.md#repo-summaries)).
+  - [x] **9d. Jira as a source**, in three parts:
+    - [x] **Projects and issues:** connect a Jira Data Center project in the UI with an encrypted token; the worker polls it every 5 minutes and lists it fully once a day; full-text search for engineers and agents (`search_jira`, `get_jira_issue`); the Jira server, projects, components and issue keys become internal names; a fake Jira for development ([how](docs/context-layer.md#jira-as-a-source-step-9d)).
+    - [x] **Knowledge from finished issues:** the model reads each issue finished since a date (default a year back) and proposes at most 3 lasting facts as team memory, for engineers to confirm (D78).
+    - [x] **Briefings:** issues a task mentions go into its briefing; `get_briefing` takes a Jira key.
+  - [x] **9e. Agents instead of rules** (D81): the Indexer reports each repository's services for the catalog, and the Auditor finds what's wrong; Zunft checks the evidence ([how](docs/context-layer.md#agents-instead-of-rules-d81)).
+  - [x] **9f. The whole context:** the map of how repositories relate (D87), the neighbours in the Auditor's and QA's briefings (D88, D89), the connections the Indexer reads (D93), and the Compactor, which checks open findings against related repositories it may read whole (D90) ([how](docs/roles.md#compactor)).
+- [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](docs/roles.md#engineer)).
+
+## Next
+
+- **Jira writes (5c):** tickets and comments drafted by agents, created after an ack.
+- **Observability (8b):** ingestion from Mimir, Loki, Alertmanager and Kubernetes rollouts; then the SRE and the Architect.
+- **One task, several repositories** (D92, decided): the Engineer picks the repositories itself among the task repository's direct neighbours, one change set per repository, acked all or none. Mockups of the task page and the Inbox first.
+- **The rest of the work organizer:** a plan by concern made by the model, plans that wait for an ack, follow-up rounds, merging in levels, explorations and discussions ([work organizer](docs/work-organizer.md)).
+- **Consults from agent runs,** and runs that continue with the answer.
+- **Less parsing in Zunft (D93):** switch what Zunft still parses or matches itself to the Indexer's reports, and remove it:
+  - Go library links: `go.mod` read after every fetch (D87; `relations.ParseGoMod`, `repos.go_module`, `repos.go_requires`).
+  - Python library links: `pyproject.toml`, `setup.cfg`, `setup.py` and requirements files read after every fetch (D89; `relations/python.go`, `repos.python`).
+  - Calls from cluster addresses: `name.namespace.svc` in a summary's uses matched to workloads (D87; `dnsName` in `relations.go`).
+  - The same-image rule: a repository that deploys an image another repository reports (D81; `CatalogRecorder.links` in `internal/indexer`).
+  - The catalog facts the fixed rules found before D81 (origin `rule` and `guess`), and the rules' explanations in the UI, once every repository has a summary with its services.
+
+## Before connecting real systems
+
+Zunft works without any of these; they switch on the real integrations.
+
+- [ ] A Jira service account with a personal access token ([accounts](docs/security.md#accounts-and-apps)).
+- [ ] A GitHub App with the permissions in [accounts](docs/security.md#accounts-and-apps).
+- [ ] One ingress for the UI, the MCP endpoints and the GitHub webhook path, secured by the team.
+- [ ] Internal names seeded by hand (customers, codenames, internal domains) before web tools and consults are switched on ([egress review](docs/egress-review.md#before-you-switch-on-web-tools-and-consults)).
+- [ ] A check that your model handles long tool-call chains in Crush and OpenCode.
+
+## A suggested rollout
+
+For a team adopting Zunft, one agent at a time. The team sets the threshold for each exit criterion.
+
+### Phase 1: Guidelines and memory
+
+- A guidelines repository (`AGENTS.md` plus skills): the team's standards, written down.
+- Memory over MCP with Mem0 underneath, with SSO, scopes and review by engineers. Check that extraction quality holds on your own content with your model.
+- Reference configurations for OpenCode and Crush against your model gateway, with telemetry off.
+- **Exit:** engineers use it every day, and memory has entries that people have confirmed.
+
+### Phase 2: Context layer and UI
+
+- Git servers and Jira as sources; repository summaries, the catalog and the map.
+- Findings from the Auditor, with dismissal reasons recorded.
+- `get_briefing` over MCP for laptop tools.
+- **Exit:** the team finds the findings worth reading (dismissal rate below the agreed threshold).
+
+### Phase 3: Outbox, QA and the work organizer
+
+- The outbox with bundled acks, before any agent output can reach GitHub.
+- QA drafts reviews on pull requests in one or two pilot repositories; an engineer acks before anything is posted.
+- Large reviews split across runs, with the case file visible in the UI.
+- **Exit:** the share of comments kept in acked reviews is above the threshold, and the team wants QA on more repositories.
+
+### Phase 4: SRE agent (planned)
+
+- Investigation notes on alerts, watching services after rollouts, a weekly observability sweep, change sets for alert rules.
+- **Exit:** a useful hypothesis for most alerts in the pilot.
+
+### Phase 5: Consults and Architect (partly planned)
+
+- Consults: engineers answer directly, or send a checked and approved question to an external model. All checks, the audit log, and **a security review before go-live.**
+- The Architect in plan mode (with consults) and review mode.
+- The work organizer for explorations and design discussions (role agents discussing in rounds).
+- **Exit:** security signs off, and design proposals get adopted.
+
+### Phase 6: Engineer
+
+- Evaluate on about 20 past closed tickets, then pilot in one repository.
+- Change sets are reviewed and acked before the outbox pushes anything.
+- **Exit:** the share of change sets acked and merged with only minor changes is above the threshold.
+
+## Ideas
+
+- Keyboard shortcuts in the Inbox for the decisions: `a` ack, `e` edit, `r` reject (moving with `j`/`k` exists).
+- Dark mode: the colours are already prepared in `web/src/routes/layout.css`.
+- Search Mem0 only within the scopes the viewer may see (filter by group), instead of fetching more hits and filtering them in Zunft. Matters once memory holds many personal entries.
+- Show the original text next to what Mem0 extracted, in the Inbox, so reviewers can check the extraction.
+- Capacity chart: zoom to the last hour. On a 24-hour axis, a burst of a few minutes is under a pixel wide.
+- Runs: use more of Crush's local features. Its LSP tools (definition, references, rename, diagnostics, call hierarchy) need language servers in the runner image and the repository's dependencies, which come through Zunft's module proxy (D65). With the dependencies in the sandbox (Go module cache, Python virtualenv), agents read upstream type definitions and source offline, at exactly the versions the repository uses. Its sub-agents (up to 5 at once in their own context windows) help with large repositories inside one run; a per-run cap on parallel model calls keeps one run from taking every slot. Vetted local (stdio) MCP servers could join, offline, in the runner image. Crush's own network tools stay off.
+- The same web tools for engineers' laptops, over their personal token.
+- Python packages for runs: a package index on the worker that relays to PyPI with the module proxy's rules (D65).
+- Private Go modules for runs, through the git proxy, limited to the private repositories the repository's `go.mod` requires.
+- From the UI mockups (D82), not built yet: a ⌘K palette to jump to pages, repositories, tasks and runs; the task page as one timeline from the Jira issue through plan, change, review and tests to the ack; the run page's counts of tool calls, files read and findings so far, from the transcript.
+- Show the CI status of a pushed `zunft/` branch on its task, for git servers where CI runs on branches rather than only on pull requests.
+- Mem0's graph store or Graphiti, if questions about relationships between memories become a bottleneck (D48).
+- Sending consults through a provider's API instead of copying them by hand, if there are many (D23).
+- A Delivery/PM agent for Jira hygiene, and a Docs agent that keeps runbooks in sync with the code.
+- Object storage for change sets and transcripts, if they outgrow Postgres.
+- An access log and rate limiting for the HTTP server.
+- OpenCode as a second harness for runs (runs use only Crush, D68).
+- Adding a repository by hand: read the remote's default branch instead of assuming `main` (repositories from git servers get theirs from the server).
+- A guard that ends a run after repeated identical failing tool calls, so a stuck agent doesn't use up its whole token budget (one 4B run spent 2M tokens in under 7 minutes).
+- Findings with the whole context, next steps: if engineers accept almost all of the Compactor's proposals, dismiss low-severity ones on their own; if the other agents need it, the same read access for them (each its own decision).

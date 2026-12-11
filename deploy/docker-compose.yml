@@ -1,0 +1,84 @@
+# Development services:  make dev-services
+#   Postgres with pgvector  localhost:5442 (user, password and database: zunft)
+#   Keycloak                http://localhost:8182 (realm "zunft"; users lena, jonas, mira;
+#                           password "password"; admin console: admin / admin)
+#   Mem0 (memory engine)    http://localhost:8072, built from ../mem0. Calls the model through
+#                           Zunft's model proxy on the host (:8071), so `make dev-api` must run
+#                           for memory to be added; Zunft picks the model (ZUNFT_LLM_URL).
+#   Presidio (personal data) http://localhost:8073, for the agents' web tools and consults.
+#   SearXNG (web search)    http://localhost:8074, for the agents' search_web tool.
+name: zunft
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: zunft
+      POSTGRES_PASSWORD: zunft
+      POSTGRES_DB: zunft
+    ports: ["127.0.0.1:5442:5432"]
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zunft"]
+      interval: 2s
+      retries: 30
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm", "--http-port=8182"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost:8182
+    ports: ["127.0.0.1:8182:8182"]
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+
+  mem0:
+    build: ../mem0
+    image: zunft-mem0:dev
+    environment:
+      MEM0_DATABASE_URL: postgresql://zunft:zunft@postgres:5432/zunft
+      MEM0_SERVICE_TOKEN: zunft-dev-mem0-token
+      # Zunft's model proxy sets the model; these names only satisfy Mem0's config.
+      MEM0_LLM_URL: ${MEM0_LLM_URL:-http://host.docker.internal:8071/llm/v1}
+      MEM0_LLM_API_KEY: ${MEM0_LLM_API_KEY:-zunft-dev-mem0-llm-token}
+      MEM0_LLM_MODEL: ${MEM0_LLM_MODEL:-qwen3.5:4b}
+      # With thinking, the small local model extracts every fact from a text, not just the
+      # first one (about 10 to 20 seconds per add on a laptop).
+      MEM0_LLM_REASONING_EFFORT: ${MEM0_LLM_REASONING_EFFORT:-medium}
+      MEM0_EMBEDDING_MODEL: ${MEM0_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      MEM0_EMBEDDING_DIMS: ${MEM0_EMBEDDING_DIMS:-1024}
+    ports: ["127.0.0.1:8072:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # The personal-data check for everything that leaves the company (egress.md).
+  presidio:
+    image: mcr.microsoft.com/presidio-analyzer:2.2.362
+    ports: ["127.0.0.1:8073:3000"]
+
+  # The web search behind search_web. It only receives queries Zunft has checked.
+  searxng:
+    image: searxng/searxng:2026.11.21-c6ee3e9fd
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8074/
+    ports: ["127.0.0.1:8074:8080"]
+    volumes: ["./searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+
+  # Agent runs (Docker backend) join the network "runs", which has no internet. This gateway
+  # is their only way out: it forwards one port, Zunft's internal port on the host (model
+  # proxy, MCP for runs, runner API, git and module proxy).
+  run-gateway:
+    image: alpine/socat:1.8.0.3
+    command: ["tcp-listen:8071,fork,reuseaddr", "tcp-connect:host.docker.internal:8071"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [default, runs]
+
+networks:
+  runs:
+    name: zunft-runs
+    internal: true
+
+volumes:
+  pgdata:

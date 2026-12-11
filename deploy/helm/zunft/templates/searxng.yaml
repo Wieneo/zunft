@@ -1,0 +1,82 @@
+{{- if .Values.searxng.enabled }}
+{{- $name := include "zunft.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-searxng
+  labels: {{- include "zunft.labels" . | nindent 4 }}
+data:
+  settings.yml: |
+    # The web search behind search_web (D70). It receives only queries Zunft's checks let through,
+    # and passes them on to these engines and nowhere else.
+    use_default_settings:
+      engines:
+        keep_only: {{- toYaml .Values.searxng.engines | nindent 10 }}
+    general:
+      instance_name: Zunft search
+      enable_metrics: false
+    server:
+      # From SEARXNG_SECRET.
+      limiter: false
+      image_proxy: false
+      public_instance: false
+    search:
+      safe_search: 0
+      formats: [html, json]
+    outgoing:
+      request_timeout: 6.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-searxng
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+spec:
+  replicas: {{ .Values.searxng.replicas }}
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "searxng") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "searxng") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ toYaml .Values.searxng | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "zunft.spread" (dict "root" . "component" "searxng") | nindent 6 }}
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: searxng
+          image: {{ .Values.searxng.image.repository }}:{{ .Values.searxng.image.tag }}
+          env:
+            - name: SEARXNG_SECRET
+              valueFrom: { secretKeyRef: { name: {{ include "zunft.secretName" . }}, key: SEARXNG_SECRET } }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources: {{- toYaml .Values.searxng.resources | nindent 12 }}
+          volumeMounts:
+            - { name: settings, mountPath: /etc/searxng/settings.yml, subPath: settings.yml, readOnly: true }
+      volumes:
+        - name: settings
+          configMap: { name: {{ $name }}-searxng }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-searxng
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+spec:
+  selector: {{- include "zunft.selector" (dict "root" . "component" "searxng") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+{{- include "zunft.pdb" (dict "root" . "component" "searxng" "replicas" .Values.searxng.replicas) }}
+{{- end }}

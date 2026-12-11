@@ -1,0 +1,122 @@
+{{- $name := include "zunft.fullname" . -}}
+{{- /* A StatefulSet: each worker keeps its own repo cache (a volume per pod when persistence is on).
+       Workers share nothing else: runs, jobs and leases are in Postgres, and the git and module
+       proxies forward to the remotes, so any worker serves any run. */}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}-worker
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  serviceName: {{ $name }}-worker
+  # Workers don't wait for each other: start and replace them together, one at a time on upgrades.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "zunft.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zunft.selector" (dict "root" . "component" "worker") | nindent 8 }}
+      annotations: {{- include "zunft.checksums" . | nindent 8 }}
+    spec:
+      {{- if eq .Values.runs.backend "kubernetes" }}
+      # Its own account, with the token to start runs' Jobs (templates/runs.yaml).
+      serviceAccountName: {{ include "zunft.fullname" . }}-worker
+      {{- else }}
+      serviceAccountName: {{ include "zunft.serviceAccountName" . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: {{ include "zunft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [work]
+          envFrom: {{- include "zunft.envFrom" . | nindent 12 }}
+          env:
+            - name: ZUNFT_DATABASE_URL
+              valueFrom: {{ include "zunft.databaseURLFrom" . }}
+            # git writes its config and temporary clones here.
+            - { name: HOME, value: /tmp }
+            - { name: ZUNFT_REPO_CACHE, value: /var/cache/zunft/repos }
+            {{- if .Values.github.appID }}
+            # The GitHub App: only the worker has its key (security.md).
+            - { name: ZUNFT_GITHUB_APP_ID, value: {{ .Values.github.appID | quote }} }
+            - { name: ZUNFT_GITHUB_APP_KEY_FILE, value: /etc/zunft/github/private-key.pem }
+            {{- end }}
+          ports:
+            # The git proxy and the module proxy for runs.
+            - { name: internal, containerPort: 8071 }
+            - { name: ops, containerPort: 9070 }
+          startupProbe:
+            httpGet: { path: /healthz, port: ops }
+            periodSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            httpGet: { path: /healthz, port: ops }
+            periodSeconds: 20
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: repo-cache, mountPath: /var/cache/zunft }
+            {{- if .Values.github.appID }}
+            - { name: github-app, mountPath: /etc/zunft/github, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        {{- if .Values.github.appID }}
+        - name: github-app
+          secret:
+            secretName: {{ .Values.github.existingSecret | default (printf "%s-github" $name) }}
+            items: [{ key: private-key.pem, path: private-key.pem }]
+        {{- end }}
+        {{- if not .Values.worker.repoCache.persistence }}
+        - { name: repo-cache, emptyDir: {} }
+        {{- end }}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- else }}
+      {{- include "zunft.spread" (dict "root" . "component" "worker") | nindent 6 }}
+      {{- end }}
+  {{- if .Values.worker.repoCache.persistence }}
+  # A volume per worker; scaling down frees it (it's only clones), uninstalling keeps it.
+  persistentVolumeClaimRetentionPolicy: { whenDeleted: Retain, whenScaled: Delete }
+  volumeClaimTemplates:
+    - metadata:
+        name: repo-cache
+        labels: {{- include "zunft.labels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.worker.repoCache.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.worker.repoCache.size }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-worker
+  labels:
+    {{- include "zunft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  selector: {{- include "zunft.selector" (dict "root" . "component" "worker") | nindent 4 }}
+  ports:
+    - { name: internal, port: 8071, targetPort: internal }
+    - { name: ops, port: 9070, targetPort: ops }
+{{- include "zunft.pdb" (dict "root" . "component" "worker" "replicas" .Values.worker.replicas) }}

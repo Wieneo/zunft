@@ -1,0 +1,63 @@
+# What a real deployment brings itself, for the kind cluster only: Postgres with pgvector and
+# Keycloak with the development realm (users lena, jonas, mira; password "password").
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres }
+spec:
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg18
+          env:
+            - { name: POSTGRES_USER, value: zunft }
+            - { name: POSTGRES_PASSWORD, value: zunft }
+            - { name: POSTGRES_DB, value: zunft }
+          ports: [{ containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: [pg_isready, -U, zunft] }
+            periodSeconds: 3
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql }]
+      volumes: [{ name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: keycloak }
+spec:
+  selector: { matchLabels: { app: keycloak } }
+  template:
+    metadata: { labels: { app: keycloak } }
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4
+          args: [start-dev, --import-realm, --http-port=8080, --hostname=http://keycloak.localtest.me:8190]
+          env:
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin }
+            - { name: KC_BOOTSTRAP_ADMIN_PASSWORD, value: admin }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /realms/zunft, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 60
+          volumeMounts: [{ name: realm, mountPath: /opt/keycloak/data/import, readOnly: true }]
+      volumes: [{ name: realm, configMap: { name: keycloak-realm } }]
+---
+# The same port inside and outside: the browser reaches it through kind's port mapping, the server
+# through its host alias, both as keycloak.localtest.me:8190.
+apiVersion: v1
+kind: Service
+metadata: { name: keycloak }
+spec:
+  type: NodePort
+  selector: { app: keycloak }
+  ports: [{ port: 8190, targetPort: 8080, nodePort: 30190 }]

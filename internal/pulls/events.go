@@ -1,0 +1,217 @@
+package pulls
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/google/go-github/v93/github"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"zunft/internal/core"
+	"zunft/internal/db/dbq"
+	"zunft/internal/githubapp"
+	"zunft/internal/outbox"
+	"zunft/internal/runs"
+)
+
+// Service handles the events the receiver stored, in the worker.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	runs *runs.Service
+	log  *slog.Logger
+	// app reads checks and logs; checks looks at them soon; outbox pushes fixes a person's
+	// approval covers. All nil without the App.
+	app    *githubapp.App
+	checks ChecksQueue
+	outbox *outbox.Service
+}
+
+func New(pool *pgxpool.Pool, runSvc *runs.Service, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), runs: runSvc, log: log}
+}
+
+// WithGitHub has the service read checks with the App, looking at them through queue, and tell
+// the outbox about approvals.
+func (s *Service) WithGitHub(app *githubapp.App, queue ChecksQueue, ob *outbox.Service) *Service {
+	s.app, s.checks, s.outbox = app, queue, ob
+	return s
+}
+
+// Handle handles a stored event once; an error asks for another attempt.
+func (s *Service) Handle(ctx context.Context, id int64) error {
+	ev, err := s.q.GetGitHubEvent(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && ev.HandledAt != nil {
+		return nil // pruned, or handled already
+	}
+	if err != nil {
+		return err
+	}
+	note, err := s.handle(ctx, ev)
+	if err != nil {
+		return err
+	}
+	s.log.Info("github: event", "event", ev.Event, "action", ev.Action, "delivery", ev.Delivery, "note", note)
+	return s.q.FinishGitHubEvent(ctx, dbq.FinishGitHubEventParams{ID: id, Note: note})
+}
+
+func (s *Service) handle(ctx context.Context, ev dbq.GithubEvent) (string, error) {
+	switch ev.Event {
+	case "pull_request":
+		var e github.PullRequestEvent
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return "not a pull request event: " + err.Error(), nil
+		}
+		return s.pullRequest(ctx, &e)
+	case "pull_request_review":
+		var e github.PullRequestReviewEvent
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return "not a review event: " + err.Error(), nil
+		}
+		return s.review(ctx, &e)
+	case "check_run":
+		var e github.CheckRunEvent
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return "not a check run event: " + err.Error(), nil
+		}
+		if e.GetAction() != "completed" {
+			return "check run " + e.GetAction(), nil
+		}
+		return s.checksDone(ctx, e.GetRepo(), e.GetCheckRun().GetHeadSHA())
+	case "check_suite":
+		var e github.CheckSuiteEvent
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return "not a check suite event: " + err.Error(), nil
+		}
+		if e.GetAction() != "completed" {
+			return "check suite " + e.GetAction(), nil
+		}
+		return s.checksDone(ctx, e.GetRepo(), e.GetCheckSuite().GetHeadSHA())
+	}
+	return "not handled yet", nil
+}
+
+// repoFor is the repository in Zunft an event is about, by its clone URL or its page.
+func (s *Service) repoFor(ctx context.Context, r *github.Repository) (dbq.Repo, error) {
+	var remotes []string
+	for _, u := range []string{r.GetCloneURL(), r.GetHTMLURL()} {
+		if u != "" {
+			u = strings.TrimSuffix(u, ".git")
+			remotes = append(remotes, u, u+".git")
+		}
+	}
+	return s.q.RepoByRemote(ctx, remotes)
+}
+
+// pullRequest keeps Zunft's record of a pull request, and has QA review a person's pull request
+// when it's opened, reopened or marked ready for review: drafts wait until they're ready, and
+// new pushes are reviewed again when someone asks in Zunft (decided 2026-12-11).
+func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (string, error) {
+	repo, err := s.repoFor(ctx, e.GetRepo())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "not a repository in Zunft", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	p := e.GetPullRequest()
+	row, err := s.record(ctx, repo.ID, p)
+	if err != nil {
+		return "", err
+	}
+	action := e.GetAction()
+	switch {
+	case action != "opened" && action != "reopened" && action != "ready_for_review":
+		return fmt.Sprintf("#%d %s", row.Number, action), nil
+	case row.State != "open":
+		return fmt.Sprintf("#%d is %s", row.Number, row.State), nil
+	case row.Draft:
+		return fmt.Sprintf("#%d is a draft: QA reviews it once it's ready", row.Number), nil
+	case !s.runs.RoleOn("qa"):
+		return "QA is switched off", nil
+	}
+	_, err = s.runs.ReviewPull(ctx, row.ID, runs.ReviewRequestInput{
+		Title: p.GetTitle(), Description: p.GetBody(), Base: p.GetBase().GetRef(), Head: p.GetHead().GetSHA(),
+	})
+	var invalid *core.ValidationError
+	if errors.As(err, &invalid) {
+		return fmt.Sprintf("#%d not reviewed: %s", row.Number, invalid.Msg), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("#%d %s: QA reviews it", row.Number, action), nil
+}
+
+// review keeps track of people's approvals: one that stands lets Zunft push follow-up fixes for
+// failing checks without an ack (D98), and a fix waiting in the Inbox goes right away.
+func (s *Service) review(ctx context.Context, e *github.PullRequestReviewEvent) (string, error) {
+	repo, err := s.repoFor(ctx, e.GetRepo())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "not a repository in Zunft", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	row, err := s.record(ctx, repo.ID, e.GetPullRequest())
+	if err != nil {
+		return "", err
+	}
+	user := e.GetReview().GetUser()
+	login, state := user.GetLogin(), strings.ToLower(e.GetReview().GetState())
+	if user.GetType() == "Bot" || strings.HasSuffix(login, "[bot]") {
+		return fmt.Sprintf("#%d: a bot's review", row.Number), nil
+	}
+	approved := e.GetAction() == "submitted" && state == "approved"
+	gone := e.GetAction() == "dismissed" || state == "changes_requested"
+	if !approved && !gone {
+		return fmt.Sprintf("#%d: review %s", row.Number, e.GetAction()), nil
+	}
+	by := ""
+	if approved {
+		by = login
+	}
+	if err := s.q.SetPullRequestApproval(ctx, dbq.SetPullRequestApprovalParams{RepoID: repo.ID, Number: row.Number, ApprovedBy: by, Login: login}); err != nil {
+		return "", err
+	}
+	if !approved {
+		return fmt.Sprintf("#%d: %s's approval went", row.Number, login), nil
+	}
+	if s.outbox != nil && row.WorkItemID != nil {
+		it, err := s.outbox.Approved(ctx, row.ID)
+		if err != nil {
+			return "", err
+		}
+		if it != nil {
+			return fmt.Sprintf("#%d approved by %s: the waiting fix goes without an ack", row.Number, login), nil
+		}
+	}
+	return fmt.Sprintf("#%d approved by %s", row.Number, login), nil
+}
+
+// record stores a pull request as GitHub describes it.
+func (s *Service) record(ctx context.Context, repoID uuid.UUID, p *github.PullRequest) (dbq.PullRequest, error) {
+	state := "open"
+	if p.GetState() == "closed" {
+		state = "closed"
+		if p.GetMerged() {
+			state = "merged"
+		}
+	}
+	return s.q.UpsertPullRequest(ctx, dbq.UpsertPullRequestParams{
+		RepoID: repoID, Number: int32(p.GetNumber()), Url: p.GetHTMLURL(), Title: p.GetTitle(),
+		HeadBranch: p.GetHead().GetRef(), BaseBranch: p.GetBase().GetRef(), HeadSha: p.GetHead().GetSHA(),
+		State: state, Draft: p.GetDraft(), Author: p.GetUser().GetLogin(),
+	})
+}
+
+// Prune deletes events older than 30 days.
+func (s *Service) Prune(ctx context.Context) (int64, error) {
+	return s.q.DeleteOldGitHubEvents(ctx)
+}
