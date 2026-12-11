@@ -2,10 +2,10 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 DEV_ENV := set -a && . deploy/dev.env && set +a
 SQLC := go tool -modfile=tools/go.mod sqlc
 
-.PHONY: help generate dev-services dev-api dev-web reset-db reset-all web build runner-image test test-go test-web lint clean
+.PHONY: help generate dev-services dev-api dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
 
 help: ## Show targets
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 generate: ## Regenerate sqlc code, the OpenAPI spec and the TypeScript API types
 	$(SQLC) generate
@@ -20,6 +20,9 @@ dev-api: ## Run server and worker in one process against the dev services (:8070
 
 dev-web: ## Run the Vite dev server (:5175, proxies to :8070)
 	cd web && { test -d node_modules || npm ci; } && npm run dev
+
+e2e: ## Run a headless QA review end-to-end (needs dev-services, dev-api and dev-web; see docs/try-it.md)
+	python3 scripts/e2e.py
 
 reset-db: ## Empty the dev database, memory included (all local Zunft data is lost)
 	$(COMPOSE) exec postgres psql -U zunft -d postgres -q \

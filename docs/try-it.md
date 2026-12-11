@@ -133,6 +133,8 @@ What happens underneath: Zunft starts a container from that image, on a Docker n
 
 With the small local model, reviews are hit and miss: it sometimes calls Crush's tools wrongly. Zunft is designed for a larger model, such as a 27B Qwen.
 
+Or, without the UI, `make e2e` runs the same QA review headlessly: it logs in as Lena, creates a throwaway repository with a change on a branch, starts the review and prints the drafted verdict and comments once the run finishes. It exercises the whole path — model proxy, Zunft's tools and the run lifecycle — so it is a quick way to verify an image or config change end to end. To review your own repository instead, pass `--repo <path>` with `--base` and `--head` (see `python3 scripts/e2e.py --help`). The dev setup runs one agent run at a time on a laptop.
+
 ## 10. Let the Engineer work on a task
 
 1. Click **New task**, keep **Engineer**, pick the repository and the branch to start from, and describe what to change. **Start the Engineer** starts it at once.
