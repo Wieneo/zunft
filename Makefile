@@ -21,8 +21,8 @@ dev-api: ## Run server and worker in one process against the dev services (:8070
 dev-web: ## Run the Vite dev server (:5175, proxies to :8070)
 	cd web && { test -d node_modules || npm ci; } && npm run dev
 
-e2e: ## Run a headless QA review end-to-end (needs dev-services, dev-api and dev-web; see docs/try-it.md)
-	python3 scripts/e2e.py
+e2e: ## Drive Zunft end to end with its model: SCENARIO=qa (default), engineer, architect, finding or all (needs dev-services, dev-api and dev-web; see docs/try-it.md)
+	python3 scripts/e2e.py --scenario $(or $(SCENARIO),qa)
 
 reset-db: ## Empty the dev database, memory included (all local Zunft data is lost)
 	$(COMPOSE) exec postgres psql -U zunft -d postgres -q \

@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
-"""Drive a headless end-to-end QA review against the local dev setup.
+"""Drive Zunft end to end against the local dev setup, with its model.
 
-It logs in through the same OIDC flow the browser uses, adds a repository,
-starts a QA review and polls until the run reaches a terminal state, then
-prints the drafted review. This exercises the whole path — model proxy,
-Zunft MCP, run lifecycle — without the UI, so it can verify an image or
-config change end to end.
+It logs in through the same OIDC flow the browser uses and drives the API
+as a person would, against throwaway local repositories, then waits for
+the agents and checks what they produced. Each scenario exercises the
+whole path: the model proxy, Zunft's MCP tools, runs in their sandboxes,
+cases and their decisions.
+
+Scenarios (--scenario, default qa):
+  qa         QA reviews a branch (a review case).
+  engineer   The Engineer changes a service and the repository that
+             deploys it: one ticket, two repositories (D92). QA reviews the
+             change before the ack (D102); the ack pushes to both.
+  architect  The Architect designs a change (D103); approving it starts
+             its tickets, which go through the Engineer and QA to the ack.
+  finding    The Auditor audits a repository with a planted flaw; the case
+             from its finding gets fixed, pushed and merged; the Auditor
+             checks the finding again and the case ends (D104).
+  all        All of them, one after another.
 
 The dev stack must already be running: make dev-services, make dev-api and
 make dev-web. Stdlib only; no third-party packages.
@@ -162,176 +174,475 @@ def make_api(base, session):
             return code, text
     return call
 
-
 # ---------------------------------------------------------------------------
-# A throwaway repository to review: main has hello(); feature/test adds
-# greet() and leaves hello() unused, which is the review target.
+# Throwaway repositories, in a temp dir; Zunft pushes to them like remotes.
 # ---------------------------------------------------------------------------
-
-MAIN_GO = """package main
-
-import "fmt"
-
-func main() {
-\thello()
-}
-
-func hello() {
-\tfmt.Println("hello")
-}
-"""
-
-HEAD_GO = """package main
-
-import "fmt"
-
-func main() {
-\tgreet("world")
-}
-
-func hello() {
-\tfmt.Println("hello")
-}
-
-func greet(name string) {
-\tfmt.Printf("greet %s\\n", name)
-}
-"""
-
-GO_MOD = "module example.com/zunft-e2e\n\ngo 1.22\n"
-
 
 def git(args, cwd):
-    subprocess.run(["git"] + args, cwd=cwd, check=True,
-                   capture_output=True, text=True)
+    return subprocess.run(["git"] + args, cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
 
 
-def git_commit(cwd, message, files):
+def git_commit(cwd, message):
     env = dict(os.environ, GIT_AUTHOR_NAME="Zunft E2E", GIT_AUTHOR_EMAIL="e2e@zunft.local",
                GIT_COMMITTER_NAME="Zunft E2E", GIT_COMMITTER_EMAIL="e2e@zunft.local")
-    subprocess.run(["git", "commit", "-m", message] + files, cwd=cwd, env=env,
+    subprocess.run(["git", "commit", "-q", "-m", message], cwd=cwd, env=env,
                    check=True, capture_output=True, text=True)
 
 
-def make_repo():
-    path = tempfile.mkdtemp(prefix="zunft-e2e-")
-    app = os.path.join(path, "cmd", "app")
-    os.makedirs(app)
-    with open(os.path.join(path, "go.mod"), "w") as f:
-        f.write(GO_MOD)
-    with open(os.path.join(app, "main.go"), "w") as f:
-        f.write(MAIN_GO)
+def make_repo(name, files, branches=None):
+    """A repository with files on main, and optionally branches that change some of them."""
+    path = os.path.join(tempfile.mkdtemp(prefix="zunft-e2e-"), name)
+    os.makedirs(path)
 
+    def write(fs):
+        for rel, content in fs.items():
+            full = os.path.join(path, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as f:
+                f.write(content)
+
+    write(files)
     git(["init", "-q", "-b", "main"], path)
     git(["add", "-A"], path)
-    git_commit(path, "initial", [])
-
-    with open(os.path.join(app, "main.go"), "w") as f:
-        f.write(HEAD_GO)
-    git(["checkout", "-q", "-b", "feature/test"], path)
-    git(["add", "-A"], path)
-    git_commit(path, "add greeting, keep unused hello", [])
+    git_commit(path, "initial")
+    for branch, (message, fs) in (branches or {}).items():
+        git(["checkout", "-q", "-b", branch, "main"], path)
+        write(fs)
+        git(["add", "-A"], path)
+        git_commit(path, message)
+    git(["checkout", "-q", "main"], path)
     return path
 
 
+QA_MAIN = {
+    "go.mod": "module example.com/zunft-e2e\n\ngo 1.22\n",
+    "cmd/app/main.go": 'package main\n\nimport "fmt"\n\nfunc main() {\n\thello()\n}\n\n'
+                       'func hello() {\n\tfmt.Println("hello")\n}\n',
+}
+QA_HEAD = {
+    "cmd/app/main.go": 'package main\n\nimport "fmt"\n\nfunc main() {\n\tgreet("world")\n}\n\n'
+                       'func hello() {\n\tfmt.Println("hello")\n}\n\n'
+                       'func greet(name string) {\n\tfmt.Printf("greet %s\\n", name)\n}\n',
+}
+
+GREETER = {
+    "go.mod": "module example.com/greeter\n\ngo 1.22\n",
+    "main.go": "\n".join([
+        "package main",
+        "",
+        "import (",
+        '\t"fmt"',
+        '\t"os"',
+        ")",
+        "",
+        "func main() {",
+        "\tfmt.Println(greeting())",
+        "}",
+        "",
+        "// greeting is what the greeter says: GREETING, or hello.",
+        "func greeting() string {",
+        '\tif g := os.Getenv("GREETING"); g != "" {',
+        "\t\treturn g",
+        "\t}",
+        '\treturn "hello"',
+        "}",
+        "",
+    ]),
+    "main_test.go": "\n".join([
+        "package main",
+        "",
+        'import "testing"',
+        "",
+        "func TestGreeting(t *testing.T) {",
+        '\tt.Setenv("GREETING", "hi")',
+        '\tif got := greeting(); got != "hi" {',
+        '\t\tt.Errorf("greeting() = %q, want hi", got)',
+        "\t}",
+        "}",
+        "",
+    ]),
+    "README.md": "# greeter\n\nPrints a greeting. Set GREETING to change it. Deployed by the deploy repository.\n",
+}
+
+GREETER_DEPLOY = {
+    "deploy/greeter.yaml": "\n".join([
+        "apiVersion: apps/v1",
+        "kind: Deployment",
+        "metadata:",
+        "  name: greeter",
+        "spec:",
+        "  template:",
+        "    spec:",
+        "      containers:",
+        "        - name: greeter",
+        "          image: registry.example.com/greeter:1.0",
+        "          env:",
+        "            - name: GREETING",
+        '              value: "hi from the cluster"',
+        "",
+    ]),
+    "README.md": "# greeter-deploy\n\nKubernetes manifests for the greeter service.\n",
+}
+
+# A small service with an obvious flaw for the Auditor: a query built from user input.
+LEDGER = {
+    "go.mod": "module example.com/ledger\n\ngo 1.22\n",
+    "store.go": "\n".join([
+        "package ledger",
+        "",
+        'import "database/sql"',
+        "",
+        "// Store keeps accounts in Postgres.",
+        "type Store struct{ db *sql.DB }",
+        "",
+        "// Balance returns an account's balance. The name comes straight from the HTTP request.",
+        "func (s *Store) Balance(name string) (int, error) {",
+        "\tvar cents int",
+        "\terr := s.db.QueryRow(\"SELECT cents FROM accounts WHERE name = '\" + name + \"'\").Scan(&cents)",
+        "\treturn cents, err",
+        "}",
+        "",
+    ]),
+    "README.md": "# ledger\n\nAccount balances, read by the billing API over HTTP.\n",
+}
+
+
+# ---------------------------------------------------------------------------
+# Helpers around the API.
+# ---------------------------------------------------------------------------
+
+class Failed(Exception):
+    pass
+
+
+def must(code, body, what):
+    if code >= 400:
+        raise Failed("%s failed (%d): %s" % (what, code, json.dumps(body)[:600]))
+    return body
+
+
+def repo_of(call, repo_id):
+    code, repos = call("GET", "/api/repos")
+    if code != 200 or not isinstance(repos, list):
+        return None
+    return next((x for x in repos if x.get("id") == repo_id), None)
+
+
+def add_repo(call, path, default_branch="main"):
+    name = os.path.basename(os.path.normpath(path))
+    repo = must(*call("POST", "/api/repos", {"name": name, "remote": path, "defaultBranch": default_branch}), "add-repo")
+    sync(call, repo["id"])
+    log("repository %s ready" % name)
+    return repo
+
+
+def sync(call, repo_id, timeout=120):
+    before = (repo_of(call, repo_id) or {}).get("syncedAt")
+    must(*call("POST", "/api/repos/%s/sync" % repo_id), "sync")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        r = repo_of(call, repo_id)
+        if r and r.get("syncError"):
+            raise Failed("repo sync error: %s" % r["syncError"])
+        if r and r.get("syncedAt") and r.get("syncedAt") != before:
+            return
+        time.sleep(2)
+    raise Failed("the repository wasn't fetched in %ds" % timeout)
+
+
+ENGINEER_ANSWER = "Do what the ticket says, in every repository it names; then commit and submit."
+
+
+SEEN = {}  # per case: the timeline events printed already, and the last state
+
+
+def watch_case(call, case_id, until, timeout):
+    """Polls a case, printing what happens in it, until until(case) returns something truthy.
+    It answers the Engineer's questions on the way, as a person would."""
+    seen, answered = SEEN.setdefault(case_id, set()), set()
+    last = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        code, c = call("GET", "/api/cases/%s" % case_id)
+        if code == 200 and isinstance(c, dict):
+            for ev in reversed(c.get("timeline", [])):
+                key = (ev["at"], ev["who"], ev["text"])
+                if key not in seen:
+                    seen.add(key)
+                    detail = (" — " + ev["detail"][:140]) if ev.get("detail") else ""
+                    log("  %s %s %s%s" % (ev["at"][11:19], ev["who"], ev["text"][:160], detail))
+            state = "%s: %s" % (c.get("state"), c.get("summary"))
+            if state != last:
+                log("  case: %s (column %s)" % (state, c.get("column")))
+                last = state
+            for g in c.get("gates", []):
+                if g["kind"] == "question" and g["id"] not in answered:
+                    answered.add(g["id"])
+                    log("  answering the Engineer: %s" % ENGINEER_ANSWER)
+                    must(*call("POST", "/api/change-sets/%s/answer" % g["id"], {"answer": ENGINEER_ANSWER}), "answer")
+            got = until(c)
+            if got:
+                return c, got
+        time.sleep(5)
+    raise Failed("timed out after %ds waiting on case %s" % (timeout, case_id))
+
+
+def gate(kind):
+    return lambda c: next((g for g in c.get("gates", []) if g["kind"] == kind), None)
+
+
+def stuck(c):
+    """Stops waiting on a case that failed."""
+    if c.get("state") == "failed":
+        raise Failed("the case failed: %s" % c.get("summary"))
+    return None
+
+
+def either(*fns):
+    def f(c):
+        for fn in fns:
+            got = fn(c)
+            if got:
+                return got
+        return None
+    return f
+
+
+def ack_and_push(call, case_id, repos, timeout, done=()):
+    """Waits for a push in the case to ack (not one of done), acks it, waits for it, and shows
+    which repositories got the branch."""
+    pick = lambda c: next((g for g in c.get("gates", []) if g["kind"] == "ack" and g["id"] not in done), None)
+    c, g = watch_case(call, case_id, either(pick, stuck), timeout)
+    return ack(call, g, repos)
+
+
+def ack(call, g, repos):
+    """Acks a push, waits for it, and shows which repositories got the branch."""
+    item = must(*call("GET", "/api/outbox/%s" % g["id"]), "get-outbox-item")
+    cs = must(*call("GET", "/api/change-sets/%s" % item["changeSetId"]), "get-change-set")
+    show_qa(cs)
+    log("ack: %s" % item.get("title"))
+    must(*call("POST", "/api/outbox/%s/ack" % g["id"]), "ack")
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        item = must(*call("GET", "/api/outbox/%s" % g["id"]), "get-outbox-item")
+        if item["status"] in ("done", "failed"):
+            break
+        time.sleep(3)
+    if item["status"] != "done":
+        raise Failed("the push %s: %s" % (item["status"], item.get("error") or item.get("result")))
+    log("pushed: %s" % item.get("result"))
+    for name, path in repos.items():
+        log("  %s has %s" % (name, git(["branch", "--list", "zunft/*"], path).strip() or "no zunft/ branch"))
+    return cs, g["id"]
+
+
+def show_qa(cs):
+    qa = cs.get("qa") or {}
+    rv = qa.get("review")
+    if not rv:
+        log("QA before the ack: no review (its run %s)" % qa.get("runStatus"))
+        return None
+    log("QA before the ack: %s after %d revision(s) — %s" % (rv["verdict"], cs.get("qaRounds", 0), rv["summary"][:300]))
+    for cm in rv.get("comments", [])[:5]:
+        log("  [%s:%s] %s: %s" % (cm.get("path"), cm.get("line"), cm.get("severity"), cm.get("body", "")[:200]))
+    return rv
+
+
+# ---------------------------------------------------------------------------
+# Scenarios.
+# ---------------------------------------------------------------------------
+
+def scenario_qa(call, a):
+    if a.repo:
+        path, base, head = a.repo, a.base, a.head
+    else:
+        path, base, head = make_repo("e2e-qa-%s" % a.suffix, QA_MAIN, {
+            "feature/test": ("add greeting, keep unused hello", QA_HEAD)}), "main", "feature/test"
+    repo = add_repo(call, path, base)
+    rr = must(*call("POST", "/api/review-requests", {
+        "repoId": repo["id"], "title": "Review " + head, "base": base, "head": head}), "create-review-request")
+    log("review case %s" % rr["caseId"])
+    reviewed = lambda c: c if (c.get("reviews") and c["reviews"][0].get("review")) else None
+    c, _ = watch_case(call, rr["caseId"], either(reviewed, stuck), a.timeout)
+    rv = c["reviews"][0]["review"]
+    log("review: %s — %s" % (rv["verdict"], rv["summary"][:300]))
+    for cm in rv.get("comments", [])[:5]:
+        log("  [%s:%s] %s: %s" % (cm.get("path"), cm.get("line"), cm.get("severity"), cm.get("body", "")[:200]))
+
+
+def greeter_pair(call, a):
+    svc = make_repo("e2e-greeter-%s" % a.suffix, GREETER)
+    dep = make_repo("e2e-greeter-deploy-%s" % a.suffix, GREETER_DEPLOY)
+    rs, rd = add_repo(call, svc), add_repo(call, dep)
+    must(*call("POST", "/api/repo-links", {"from": rd["id"], "to": rs["id"], "kind": "deploys"}), "add-repo-link")
+    log("linked: %s deploys %s" % (rd["name"], rs["name"]))
+    return (svc, rs), (dep, rd)
+
+
+def scenario_engineer(call, a):
+    (svc, rs), (dep, rd) = greeter_pair(call, a)
+    wi = must(*call("POST", "/api/work-items", {
+        "repoId": rs["id"], "title": "Rename GREETING to APP_GREETING",
+        "description": ("Rename the environment variable GREETING to APP_GREETING everywhere: in this service's code, "
+                        "its test and README, and in the deployment manifest deploy/greeter.yaml of the repository %s, "
+                        "which deploys this service and sets the variable. Both repositories must change together, "
+                        "or the deployed service loses its greeting." % rd["name"]),
+        "start": True}), "create-work-item")
+    log("case %s, ticket %s" % (wi["caseId"], wi["id"]))
+    cs, _ = ack_and_push(call, wi["caseId"], {rs["name"]: svc, rd["name"]: dep}, a.timeout)
+    parts = [p["repo"] for p in cs.get("repos", [])]
+    spans = ([rs["name"]] if cs.get("bundleSize") else []) + parts
+    log("the change spans: %s" % ", ".join(spans))
+    if rd["name"] not in parts:
+        raise Failed("the Engineer didn't change %s, so the change doesn't span both repositories" % rd["name"])
+    if not git(["branch", "--list", "zunft/*"], dep):
+        raise Failed("%s didn't get the branch" % rd["name"])
+
+
+def local_repos(call):
+    """The repositories Zunft knows by name, with their local paths, for the e2e ones."""
+    code, repos = call("GET", "/api/repos")
+    return {r["name"]: r["remote"] for r in (repos if isinstance(repos, list) else []) if os.path.isdir(r.get("remote", ""))}
+
+
+def ship_tickets(call, case_id, timeout):
+    """Takes each of the case's tickets to its end: acks every push it waits for, until all its
+    tickets are done (pushed, or no change needed). Returns the change sets pushed."""
+    acked, pushed = set(), []
+    while True:
+        pick = lambda c: next((g for g in c.get("gates", []) if g["kind"] == "ack" and g["id"] not in acked), None)
+        all_done = lambda c: c if c.get("tickets") and all(t["stage"] == "done" for t in c["tickets"]) else None
+        c, got = watch_case(call, case_id, either(pick, all_done, stuck), timeout)
+        if got is c:
+            for t in c["tickets"]:
+                log("  ticket %s: %s" % (t["title"], t["status"]))
+            return pushed
+        cs, _ = ack(call, got, local_repos(call))
+        acked.add(got["id"])
+        pushed.append(cs)
+
+
+def scenario_architect(call, a):
+    if a.case:
+        # Continue a case whose design is approved: its tickets.
+        pushed = ship_tickets(call, a.case, a.timeout)
+        log("%d change(s) pushed" % len(pushed))
+        return
+    (svc, rs), (dep, rd) = greeter_pair(call, a)
+    d = must(*call("POST", "/api/designs", {
+        "repoId": rs["id"], "title": "Greet by name",
+        "description": ("The greeter prints one fixed greeting. It should greet a name: the first command-line "
+                        "argument, or 'world' without one, keeping GREETING as the greeting word. Plan where the "
+                        "change goes and the tickets for it.")}), "create-design")
+    log("case %s, design %s" % (d["caseId"], d["id"]))
+    c, _ = watch_case(call, d["caseId"], either(gate("design"), stuck), a.timeout)
+    d = c["design"]
+    v = d["versions"][0]
+    log("design v%d: %s" % (v["version"], v["summary"][:400]))
+    for i, o in enumerate(v["options"]):
+        found = sum(1 for e in o["evidence"] if e.get("found"))
+        log("  option %d%s: %s — evidence found %d of %d" % (
+            i, " (recommended)" if i == v["recommended"] else "", o["title"], found, len(o["evidence"])))
+        for e in o["evidence"]:
+            log("    %s %s/%s:%s %s" % ("found" if e.get("found") else "NOT FOUND", e["repo"], e["path"], e["line"],
+                                       (e.get("excerpt") or e["quote"])[:100]))
+    for t in v["tickets"]:
+        log("  ticket: %s (%s) — done when: %s" % (t["title"], t["repo"], "; ".join(t["done"])[:200]))
+    if not any(e.get("found") for o in v["options"] for e in o["evidence"]):
+        log("warning: Zunft found none of the design's quotes")
+    must(*call("POST", "/api/designs/%s/approve" % d["id"], {"option": v["recommended"]}), "approve-design")
+    log("approved option %d: %d ticket(s) start" % (v["recommended"], len(v["tickets"])))
+    n = len(v["tickets"])
+    c, _ = watch_case(call, d["caseId"], lambda c: c if len(c.get("tickets", [])) == n else None, 120)
+    for t in c["tickets"]:
+        log("  ticket %s in %s: %s" % (t["title"], t["repo"]["name"], t["status"]))
+    # Each ticket goes through the Engineer and QA to the ack, or ends without a change.
+    pushed = ship_tickets(call, d["caseId"], a.timeout)
+    log("%d change(s) pushed for %d ticket(s)" % (len(pushed), n))
+    if not pushed:
+        raise Failed("none of the design's tickets led to a change")
+
+
+def scenario_finding(call, a):
+    path = make_repo("e2e-ledger-%s" % a.suffix, LEDGER)
+    repo = add_repo(call, path)
+    must(*call("POST", "/api/repos/%s/audit" % repo["id"]), "audit-repo")
+    log("the Auditor audits %s" % repo["name"])
+    deadline, status, last = time.time() + a.timeout, None, None
+    while time.time() < deadline:
+        code, au = call("GET", "/api/repos/%s/audit" % repo["id"])
+        au = au if isinstance(au, dict) else {}
+        current = au.get("pending") or au.get("latest") or {}
+        status = current.get("status")
+        if status != last:
+            log("  audit: %s" % status)
+            last = status
+        if status in ("done", "failed"):
+            break
+        time.sleep(10)
+    code, fs = call("GET", "/api/findings?status=new&limit=500")
+    found = [f for f in (fs if isinstance(fs, list) else []) if f.get("repo") == repo["name"]]
+    if not found:
+        raise Failed("the audit (%s) reported no finding" % status)
+    rank = {"high": 0, "medium": 1, "low": 2}
+    f = sorted(found, key=lambda f: rank.get(f["severity"], 3))[0]
+    log("finding: %s (%s) — %s" % (f["title"], f["severity"], f["explanation"][:200]))
+    wi = must(*call("POST", "/api/work-items", {
+        "repoId": repo["id"], "title": ("Fix: " + f["title"])[:200],
+        "description": f["explanation"] + "\n\n" + (f.get("fix") or ""),
+        "findingId": f["id"], "start": True}), "create-work-item")
+    log("case %s from the finding" % wi["caseId"])
+    cs, _ = ack_and_push(call, wi["caseId"], {repo["name"]: path}, a.timeout)
+    # A person merges the branch, as on GitHub; then Zunft fetches the default branch.
+    git(["merge", "-q", "--ff-only", cs["branch"]], path)
+    log("merged %s into main" % cs["branch"])
+    sync(call, repo["id"])
+    checked = lambda c: c.get("check") if (c.get("check") or {}).get("status") in ("resolved", "holds", "failed") else None
+    c, chk = watch_case(call, wi["caseId"], either(checked, stuck), a.timeout)
+    log("check: %s — %s" % (chk["status"], chk["reason"][:300]))
+    if chk["status"] != "resolved":
+        raise Failed("the Auditor says the finding %s after the merge" % chk["status"])
+    c, _ = watch_case(call, wi["caseId"], lambda c: c if c.get("status") == "done" else None, 180)
+    got = must(*call("GET", "/api/findings/%s" % f["id"]), "get-finding")
+    log("the case is %s; the finding is %s" % (c["status"], got["status"]))
+
+
+SCENARIOS = {"qa": scenario_qa, "engineer": scenario_engineer, "architect": scenario_architect, "finding": scenario_finding}
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Headless end-to-end QA review of a local repo.")
+    ap = argparse.ArgumentParser(description="Drive Zunft end to end against the local dev setup.")
     ap.add_argument("--base-url", default="http://localhost:5175")
     ap.add_argument("--username", default="lena")
     ap.add_argument("--password", default="password")
-    ap.add_argument("--repo", help="an existing local git repo to review (default: a fresh temp one)")
-    ap.add_argument("--base", default="main")
-    ap.add_argument("--head", default="feature/test")
-    ap.add_argument("--timeout", type=int, default=420, help="seconds to wait for the run")
+    ap.add_argument("--scenario", default="qa", choices=sorted(SCENARIOS) + ["all"])
+    ap.add_argument("--timeout", type=int, default=3600, help="seconds to wait for each step that waits for agents")
+    ap.add_argument("--case", help="architect: continue the tickets of a case whose design is approved")
+    ap.add_argument("--repo", help="qa: an existing local git repository to review (default: a fresh temp one)")
+    ap.add_argument("--base", default="main", help="qa, with --repo: the branch the change starts from")
+    ap.add_argument("--head", default="feature/test", help="qa, with --repo: the branch to review")
     args = ap.parse_args()
-
-    repo_path = args.repo or make_repo()
-    if args.repo is None:
-        log("created temp repo at %s" % repo_path)
+    args.suffix = time.strftime("%m%d-%H%M%S")
 
     log("logging in as %s ..." % args.username)
-    session = login(args.base_url, args.username, args.password)
-    log("logged in")
-
-    call = make_api(args.base_url, session)
-
-    name = os.path.basename(os.path.normpath(repo_path))
-    code, repo = call("POST", "/api/repos",
-                      {"name": name, "remote": repo_path, "defaultBranch": args.base})
-    if code >= 400:
-        raise SystemExit("add-repo failed (%d): %s" % (code, json.dumps(repo)))
-    repo_id = repo["id"]
-    log("repo id: %s" % repo_id)
-
-    code, _ = call("POST", "/api/repos/%s/sync" % repo_id)
-    if code >= 400:
-        raise SystemExit("sync failed (%d)" % code)
-    log("syncing repo ...")
-
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        code, repos = call("GET", "/api/repos")
-        if code == 200 and isinstance(repos, list):
-            r = next((x for x in repos if x.get("id") == repo_id), None)
-            if r and r.get("syncedAt") and not r.get("syncError"):
-                break
-            if r and r.get("syncError"):
-                raise SystemExit("repo sync error: %s" % r["syncError"])
-        time.sleep(2)
-    else:
-        raise SystemExit("repo did not become ready in time")
-    log("repo ready")
-
-    code, rr = call("POST", "/api/review-requests", {
-        "repoId": repo_id, "title": "Review %s" % args.head,
-        "base": args.base, "head": args.head})
-    if code >= 400:
-        raise SystemExit("create-review-request failed (%d): %s" % (code, json.dumps(rr)))
-    rr_id = rr["id"]
-    log("review request id: %s — waiting for the run to finish" % rr_id)
-
-    terminal = {"succeeded", "failed", "cancelled", "timed_out"}
-    poll_every = 3
-    start = time.time()
-    last_status = None
-    while time.time() - start < args.timeout:
-        code, rr = call("GET", "/api/review-requests/%s" % rr_id)
-        if code == 200 and isinstance(rr, dict):
-            run = rr.get("latestRun") or {}
-            case = rr.get("case") or {}
-            status = run.get("status")
-            case_status = case.get("status")
-            if status != last_status:
-                log("run: %s (case: %s)" % (status, case_status))
-                last_status = status
-            if status in terminal or case_status in terminal:
-                print_final(rr)
-                sys.exit(0 if status == "succeeded" else 1)
-        time.sleep(poll_every)
-    log("run did not finish within %ds — it is still going; check Guild → Runs" % args.timeout)
-    sys.exit(2)
-
-
-def print_final(rr):
-    run = rr.get("latestRun") or {}
-    review = rr.get("review")
+    call = make_api(args.base_url, login(args.base_url, args.username, args.password))
+    names = ["qa", "engineer", "architect", "finding"] if args.scenario == "all" else [args.scenario]
+    results = {}
+    for name in names:
+        log("\n=== %s ===" % name)
+        start = time.time()
+        try:
+            SCENARIOS[name](call, args)
+            results[name] = "passed"
+        except Failed as e:
+            results[name] = "failed: %s" % e
+        log("--- %s %s in %d min" % (name, results[name], (time.time() - start) // 60))
     log("")
-    log("=== run ===")
-    log("status: %s  tokens: %s  backend: %s  harness: %s" % (
-        run.get("status"), run.get("tokensUsed"), run.get("backend"), run.get("harness")))
-    if run.get("error"):
-        log("error: %s" % run["error"])
-    log("")
-    log("=== review ===")
-    if review:
-        log("verdict: %s" % review.get("verdict"))
-        log("summary: %s" % review.get("summary"))
-        for c in review.get("comments", []):
-            log("  [%s:%s] %s: %s" % (c.get("path"), c.get("line"), c.get("severity"), c.get("body")))
-        for m in review.get("missingTests", []):
-            log("  missing test: %s" % m)
-    else:
-        log("no review drafted")
+    for name, r in results.items():
+        log("%-10s %s" % (name, r))
+    sys.exit(0 if all(r == "passed" for r in results.values()) else 1)
 
 
 if __name__ == "__main__":
