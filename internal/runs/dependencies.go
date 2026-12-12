@@ -729,7 +729,7 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 		} else if err != nil {
 			return err
 		}
-		if next, err = s.startEngineer(ctx, tx, q, nil, core.SystemActor(), wi); err != nil {
+		if next, err = s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi); err != nil {
 			return err
 		}
 		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &runID})

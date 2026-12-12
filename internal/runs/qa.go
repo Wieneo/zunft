@@ -122,7 +122,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return err
 		}
-		next, err := s.startEngineer(ctx, tx, q, nil, core.SystemActor(), wi)
+		next, err := s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi)
 		if err != nil {
 			return err
 		}

@@ -54,7 +54,7 @@ func TestEvidenceChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := svc.Runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
+	d, err := svc.Architect.CreateDesign(ctx, u, architect.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,15 +62,15 @@ func TestEvidenceChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev := []runs.DesignEvidence{
+	ev := []architect.DesignEvidence{
 		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 9, Quote: "func (h *Handler) Receive("},  // on line 4
 		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 5, Quote: "hmac.Equal(sig, expected)"},   // not there
 		{Repo: "billing-api", Path: "internal/webhooks/missing.go", Line: 1, Quote: "package webhooks // missing"}, // no such file
 	}
-	if _, err := svc.Runs.SubmitDesign(ctx, run, runs.DesignInput{
+	if _, err := svc.Architect.SubmitDesign(ctx, run, architect.DesignInput{
 		Summary: "Verify where they arrive.", Recommended: 0,
-		Options: []runs.DesignOption{{Title: "In the handler", Approach: "Check the signature first.", Evidence: ev}},
-		Tickets: []runs.DesignTicket{{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}}},
+		Options: []architect.DesignOption{{Title: "In the handler", Approach: "Check the signature first.", Evidence: ev}},
+		Tickets: []architect.DesignTicket{{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +78,11 @@ func TestEvidenceChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = svc.Runs.Run(ctx, run.ID)
-	rec := &architect.Recorder{Runs: svc.Runs, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	rec := &architect.Recorder{Designs: svc.Architect, Runs: svc.Runs, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	d, err = svc.Runs.Design(ctx, d.ID)
+	d, err = svc.Architect.Design(ctx, d.ID)
 	if err != nil || d.Status != "proposed" || !d.Versions[0].Checked {
 		t.Fatalf("design = %+v, %v", d, err)
 	}

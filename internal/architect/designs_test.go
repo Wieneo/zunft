@@ -1,4 +1,4 @@
-package runs
+package architect
 
 import (
 	"encoding/json"

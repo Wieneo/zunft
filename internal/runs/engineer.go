@@ -101,7 +101,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 	}
 	var id uuid.UUID
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		caseID, err := s.caseFor(ctx, q, by, in)
+		caseID, err := s.CaseFor(ctx, q, by, in)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 			}
 		}
 		if in.Start {
-			_, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
+			_, err = s.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
 		}
 		return err
 	})
@@ -169,7 +169,7 @@ func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, e
 
 // caseFor is the case a new ticket belongs to: the open case it joins, or a new one with the
 // ticket's title, made from the finding if there is one.
-func (s *Service) caseFor(ctx context.Context, q *dbq.Queries, by core.User, in WorkItemInput) (uuid.UUID, error) {
+func (s *Service) CaseFor(ctx context.Context, q *dbq.Queries, by core.User, in WorkItemInput) (uuid.UUID, error) {
 	if in.Case != nil {
 		c, err := q.GetCase(ctx, *in.Case)
 		if err != nil {
@@ -212,7 +212,7 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
 			return err
 		}
-		out, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
+		out, err = s.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
 		return err
 	})
 	return out, err
@@ -221,7 +221,7 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 // startEngineer queues an Engineer run on a ticket for a person, or for nobody (by nil) when
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
-func (s *Service) startEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
+func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
 	if !s.RoleOn(RoleEngineer) {
 		return Run{}, s.OffErr(RoleEngineer)
 	}
@@ -812,7 +812,7 @@ func (s *Service) RetryTickets(ctx context.Context, r Retry) (int, error) {
 			if by == nil {
 				by = it.TicketBy
 			}
-			run, err := s.startEngineer(ctx, tx, q, by, RetryActor, wi)
+			run, err := s.QueueEngineer(ctx, tx, q, by, RetryActor, wi)
 			if err != nil {
 				return err
 			}

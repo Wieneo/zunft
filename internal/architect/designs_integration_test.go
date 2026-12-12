@@ -1,4 +1,4 @@
-package runs_test
+package architect_test
 
 import (
 	"context"
@@ -9,23 +9,24 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/agents/agentstest"
+	"zunft/internal/architect"
 	"zunft/internal/core"
 	"zunft/internal/runs"
 )
 
-func designInput() runs.DesignInput {
-	ev := func(repo, quote string) []runs.DesignEvidence {
-		return []runs.DesignEvidence{{Repo: repo, Path: "internal/webhooks/handler.go", Line: 12, Quote: quote, Note: "where webhooks come in"}}
+func designInput() architect.DesignInput {
+	ev := func(repo, quote string) []architect.DesignEvidence {
+		return []architect.DesignEvidence{{Repo: repo, Path: "internal/webhooks/handler.go", Line: 12, Quote: quote, Note: "where webhooks come in"}}
 	}
-	return runs.DesignInput{
+	return architect.DesignInput{
 		Summary: "Webhooks are accepted unsigned. Verify them where they arrive.",
-		Options: []runs.DesignOption{
+		Options: []architect.DesignOption{
 			{Title: "Verify in billing-api", Approach: "Check the signature in the handler.", Pros: []string{"one place"}, Evidence: ev("demo", "func (h *Handler) Receive(")},
 			{Title: "Verify in the gateway", Approach: "Check it before it reaches billing-api.", Evidence: ev("platform", "routes:")},
 		},
 		Recommended: 0,
 		Risks:       []string{"Senders without a secret break."},
-		Tickets: []runs.DesignTicket{
+		Tickets: []architect.DesignTicket{
 			{Title: "Verify webhook signatures", Repo: "demo", Description: "Check X-Signature against the secret.", Done: []string{"Unsigned webhooks get a 401"}},
 			{Title: "Add the webhook secret to the chart", Repo: "platform", Description: "Mount the secret.", Done: []string{"The secret is in the pod's env"}, Also: []string{"demo"}},
 		},
@@ -47,7 +48,7 @@ func TestArchitectDesign(t *testing.T) {
 		}
 		return []runs.ReadRepo{{ID: platform.ID, Name: "platform", Relation: "deploys it"}}, nil
 	})
-	d, err := e.Runs.CreateDesign(ctx, e.User, runs.DesignCreate{RepoID: e.Repo.ID, Title: "Verify webhook signatures", Description: "Unsigned webhooks are accepted."})
+	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Verify webhook signatures", Description: "Unsigned webhooks are accepted."})
 	if err != nil || d.Status != "drafting" || d.LatestRun == nil || d.LatestRun.Role != "architect" || d.CreatedBy != "Lena Hoffmann" {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
@@ -72,7 +73,7 @@ func TestArchitectDesign(t *testing.T) {
 	bad := designInput()
 	bad.Options[1].Evidence[0].Repo = "elsewhere"
 	bad.Tickets = nil
-	if _, err := e.Runs.SubmitDesign(ctx, run, bad); !errors.As(err, &invalid) || !strings.Contains(err.Error(), "repo must be one of demo, platform") || !strings.Contains(err.Error(), "1 to 6 tickets") {
+	if _, err := e.Architect.SubmitDesign(ctx, run, bad); !errors.As(err, &invalid) || !strings.Contains(err.Error(), "repo must be one of demo, platform") || !strings.Contains(err.Error(), "1 to 6 tickets") {
 		t.Errorf("a bad design: %v", err)
 	}
 	// Evidence and a ticket without a repository are in the design's; a path into a related
@@ -81,7 +82,7 @@ func TestArchitectDesign(t *testing.T) {
 	loose.Options[0].Evidence[0].Repo, loose.Options[0].Evidence[0].Path = "", "/home/agent/work/repo/internal/webhooks/handler.go"
 	loose.Options[1].Evidence[0].Repo, loose.Options[1].Evidence[0].Path = "", "../neighbours/platform/internal/webhooks/handler.go"
 	loose.Tickets[0].Repo = ""
-	v, err := e.Runs.SubmitDesign(ctx, run, loose)
+	v, err := e.Architect.SubmitDesign(ctx, run, loose)
 	if err == nil {
 		got := [3]string{v.Options[0].Evidence[0].Repo + ":" + v.Options[0].Evidence[0].Path, v.Options[1].Evidence[0].Repo, v.Tickets[0].Repo}
 		if got != [3]string{"demo:internal/webhooks/handler.go", "platform", "demo"} {
@@ -94,27 +95,27 @@ func TestArchitectDesign(t *testing.T) {
 	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	tc, err := e.Runs.DesignRunEnded(ctx, run)
+	tc, err := e.Architect.DesignRunEnded(ctx, run)
 	if err != nil || tc == nil || tc.Version.ID != v.ID || tc.Repos["platform"].ID != platform.ID {
 		t.Fatalf("to check = %+v, %v", tc, err)
 	}
 	found := true
 	tc.Version.Options[0].Evidence[0].Found = &found
-	if err := e.Runs.ProposeDesign(ctx, v.ID, tc.Version.Options); err != nil {
+	if err := e.Architect.ProposeDesign(ctx, v.ID, tc.Version.Options); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ = e.Runs.Design(ctx, d.ID); d.Status != "proposed" || !d.Versions[0].Checked || d.Versions[0].Options[0].Evidence[0].Found == nil {
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "proposed" || !d.Versions[0].Checked || d.Versions[0].Options[0].Evidence[0].Found == nil {
 		t.Fatalf("proposed = %+v", d)
 	}
-	if n, _ := e.Runs.CountProposedDesigns(ctx); n != 1 {
+	if n, _ := e.Architect.CountProposedDesigns(ctx); n != 1 {
 		t.Errorf("proposed designs = %d", n)
 	}
 
 	// An engineer asks for a change: a new run gets the last version and the feedback.
-	if _, err := e.Runs.ReviseDesign(ctx, e.User, d.ID, " "); !errors.As(err, &invalid) {
+	if _, err := e.Architect.ReviseDesign(ctx, e.User, d.ID, " "); !errors.As(err, &invalid) {
 		t.Errorf("a revision without feedback: %v", err)
 	}
-	d, err = e.Runs.ReviseDesign(ctx, e.User, d.ID, "Keep the secret out of the gateway.")
+	d, err = e.Architect.ReviseDesign(ctx, e.User, d.ID, "Keep the secret out of the gateway.")
 	if err != nil || d.Status != "drafting" || d.LatestRun.ID == run.ID || d.Versions[0].Feedback != "Keep the secret out of the gateway." || d.Versions[0].FeedbackBy != "Lena Hoffmann" {
 		t.Fatalf("revise = %+v, %v", d, err)
 	}
@@ -128,29 +129,29 @@ func TestArchitectDesign(t *testing.T) {
 			t.Errorf("the revision's prompt lacks %q", want)
 		}
 	}
-	if _, err := e.Runs.SubmitDesign(ctx, run2, designInput()); err != nil {
+	if _, err := e.Architect.SubmitDesign(ctx, run2, designInput()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Runs.Finish(ctx, run2.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	tc, _ = e.Runs.DesignRunEnded(ctx, run2)
-	if err := e.Runs.ProposeDesign(ctx, tc.Version.ID, tc.Version.Options); err != nil {
+	tc, _ = e.Architect.DesignRunEnded(ctx, run2)
+	if err := e.Architect.ProposeDesign(ctx, tc.Version.ID, tc.Version.Options); err != nil {
 		t.Fatal(err)
 	}
 
 	// Approving an option starts its tickets in the case, each in its repository.
-	if _, err := e.Runs.ApproveDesign(ctx, e.User, d.ID, 5); !errors.As(err, &invalid) {
+	if _, err := e.Architect.ApproveDesign(ctx, e.User, d.ID, 5); !errors.As(err, &invalid) {
 		t.Errorf("approving an option that isn't there: %v", err)
 	}
-	if _, err := e.Runs.ApproveDesign(ctx, e.User, d.ID, 1); !errors.As(err, &invalid) {
+	if _, err := e.Architect.ApproveDesign(ctx, e.User, d.ID, 1); !errors.As(err, &invalid) {
 		t.Errorf("approving an option the tickets aren't for: %v", err)
 	}
-	d, err = e.Runs.ApproveDesign(ctx, e.User, d.ID, 0)
+	d, err = e.Architect.ApproveDesign(ctx, e.User, d.ID, 0)
 	if err != nil || d.Status != "approved" || d.Chosen == nil || *d.Chosen != 0 || d.DecidedBy != "Lena Hoffmann" || len(d.Versions) != 2 {
 		t.Fatalf("approve = %+v, %v", d, err)
 	}
-	if _, err := e.Runs.ApproveDesign(ctx, e.User, d.ID, 0); err == nil {
+	if _, err := e.Architect.ApproveDesign(ctx, e.User, d.ID, 0); err == nil {
 		t.Error("a design is approved once")
 	}
 	items, err := e.Runs.ListWorkItems(ctx, 10)
@@ -171,7 +172,7 @@ func TestArchitectDesign(t *testing.T) {
 func TestArchitectFails(t *testing.T) {
 	e := setup(t, 1_000_000)
 	ctx := t.Context()
-	d, err := e.Runs.CreateDesign(ctx, e.User, runs.DesignCreate{RepoID: e.Repo.ID, Title: "Plan the move"})
+	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Plan the move"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,13 +180,13 @@ func TestArchitectFails(t *testing.T) {
 	if _, err := e.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result."); err != nil {
 		t.Fatal(err)
 	}
-	if tc, err := e.Runs.DesignRunEnded(ctx, run); err != nil || tc != nil {
+	if tc, err := e.Architect.DesignRunEnded(ctx, run); err != nil || tc != nil {
 		t.Fatalf("ended = %+v, %v", tc, err)
 	}
-	if d, _ = e.Runs.Design(ctx, d.ID); d.Status != "failed" {
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "failed" {
 		t.Fatalf("status = %s", d.Status)
 	}
-	if d, err = e.Runs.ReviseDesign(ctx, e.User, d.ID, ""); err != nil || d.Status != "drafting" {
+	if d, err = e.Architect.ReviseDesign(ctx, e.User, d.ID, ""); err != nil || d.Status != "drafting" {
 		t.Fatalf("again = %+v, %v", d, err)
 	}
 }

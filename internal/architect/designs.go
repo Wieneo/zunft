@@ -1,4 +1,4 @@
-package runs
+package architect
 
 import (
 	"bytes"
@@ -12,10 +12,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/modeljson"
+	"zunft/internal/runs"
 )
 
 // The Architect in plan mode (D103): for a case, it proposes a design: up to three options with a
@@ -29,11 +31,26 @@ const (
 	maxOptionEvidence = 6
 )
 
+// Service holds the designs (D103): what an engineer asks the Architect for, what its runs
+// submit, and the decisions on them.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	runs *runs.Service
+}
+
+// New makes the service and registers the Architect's kind of run.
+func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs}
+	rs.Handle(runs.KindDesign, runs.Work{Brief: s.briefDesign})
+	return s
+}
+
 // Design is a case's design with its versions, newest first.
 type Design struct {
 	ID        uuid.UUID  `json:"id"`
 	CaseID    uuid.UUID  `json:"caseId"`
-	Repo      Repo       `json:"repo"`
+	Repo      runs.Repo  `json:"repo"`
 	Title     string     `json:"title"`
 	Ask       string     `json:"ask"`
 	FindingID *uuid.UUID `json:"findingId"`
@@ -44,7 +61,7 @@ type Design struct {
 	DecidedAt *time.Time `json:"decidedAt"`
 	// Chosen is the option an engineer approved, from 0.
 	Chosen    *int            `json:"chosen"`
-	LatestRun *Run            `json:"latestRun"`
+	LatestRun *runs.Run       `json:"latestRun"`
 	Versions  []DesignVersion `json:"versions"`
 }
 
@@ -123,13 +140,13 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 	case len(in.Description) > 20000:
 		return Design{}, core.Invalid("Description must be at most 20,000 characters.")
 	}
-	repo, err := s.Repo(ctx, in.RepoID)
+	repo, err := s.runs.Repo(ctx, in.RepoID)
 	if err != nil {
 		return Design{}, err
 	}
 	var id uuid.UUID
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		caseID, err := s.caseFor(ctx, q, by, WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
+		caseID, err := s.runs.CaseFor(ctx, q, by, runs.WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
 		if err != nil {
 			return err
 		}
@@ -157,18 +174,18 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 	return s.Design(ctx, id)
 }
 
-func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (Run, error) {
-	if !s.RoleOn(RoleArchitect) {
-		return Run{}, s.OffErr(RoleArchitect)
+func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (runs.Run, error) {
+	if !s.runs.RoleOn(runs.RoleArchitect) {
+		return runs.Run{}, s.runs.OffErr(runs.RoleArchitect)
 	}
-	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindDesign, Repo: d.RepoID, By: by, Design: &d.ID})
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindDesign, Repo: d.RepoID, By: by, Design: &d.ID})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
 	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "drafting"}); err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleArchitect, "design": d.ID.String()})
+	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": runs.RoleArchitect, "design": d.ID.String()})
 }
 
 // Design returns a design with its versions.
@@ -194,7 +211,7 @@ func (s *Service) DesignForCase(ctx context.Context, caseID uuid.UUID) (*Design,
 }
 
 func (s *Service) designFrom(ctx context.Context, d dbq.Design) (Design, error) {
-	repo, err := s.Repo(ctx, d.RepoID)
+	repo, err := s.runs.Repo(ctx, d.RepoID)
 	if err != nil {
 		return Design{}, err
 	}
@@ -219,7 +236,7 @@ func (s *Service) designFrom(ctx context.Context, d dbq.Design) (Design, error) 
 		return out, err
 	}
 	if len(rs) > 0 {
-		r := RunFrom(rs[0])
+		r := runs.RunFrom(rs[0])
 		out.LatestRun = &r
 	}
 	vs, err := s.q.DesignVersions(ctx, d.ID)
@@ -318,19 +335,19 @@ func (in *DesignInput) Problems(repos []string) []string {
 }
 
 // SubmitDesign stores an Architect run's proposal; Zunft checks its evidence once the run ended.
-func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (DesignVersion, error) {
-	if run.Role != RoleArchitect || run.DesignID == nil {
+func (s *Service) SubmitDesign(ctx context.Context, run runs.Run, in DesignInput) (DesignVersion, error) {
+	if run.Role != runs.RoleArchitect || run.DesignID == nil {
 		return DesignVersion{}, core.Forbidden("Only Architect runs submit designs.")
 	}
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
 	if err != nil {
 		return DesignVersion{}, err
 	}
-	repo, err := s.Repo(ctx, d.RepoID)
+	repo, err := s.runs.Repo(ctx, d.RepoID)
 	if err != nil {
 		return DesignVersion{}, err
 	}
-	reads, err := s.RunReads(ctx, run.ID)
+	reads, err := s.runs.RunReads(ctx, run.ID)
 	if err != nil {
 		return DesignVersion{}, err
 	}
@@ -370,7 +387,7 @@ func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (De
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		v, err := q.InsertDesignVersion(ctx, dbq.InsertDesignVersionParams{
 			DesignID: d.ID, RunID: run.ID, Summary: in.Summary, Options: options, Recommended: int32(in.Recommended), Risks: risks, Tickets: tickets,
@@ -388,13 +405,13 @@ func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (De
 // repositories it may name.
 type DesignToCheck struct {
 	Version DesignVersion
-	Repos   map[string]Repo
+	Repos   map[string]runs.Repo
 }
 
 // DesignRunEnded is called once an Architect run ended: it returns the proposal to check, or nil
 // when the run submitted none, and then marks the design failed.
-func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, error) {
-	if run.Role != RoleArchitect || run.DesignID == nil {
+func (s *Service) DesignRunEnded(ctx context.Context, run runs.Run) (*DesignToCheck, error) {
+	if run.Role != runs.RoleArchitect || run.DesignID == nil {
 		return nil, nil
 	}
 	v, err := s.q.DesignVersionForRun(ctx, run.ID)
@@ -417,18 +434,18 @@ func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, 
 	if err != nil {
 		return nil, err
 	}
-	out := &DesignToCheck{Version: designVersionFrom(v), Repos: map[string]Repo{}}
-	repo, err := s.Repo(ctx, d.RepoID)
+	out := &DesignToCheck{Version: designVersionFrom(v), Repos: map[string]runs.Repo{}}
+	repo, err := s.runs.Repo(ctx, d.RepoID)
 	if err != nil {
 		return nil, err
 	}
 	out.Repos[repo.Name] = repo
-	reads, err := s.RunReads(ctx, run.ID)
+	reads, err := s.runs.RunReads(ctx, run.ID)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range reads {
-		if rr, err := s.Repo(ctx, r.ID); err == nil {
+		if rr, err := s.runs.Repo(ctx, r.ID); err == nil {
 			out.Repos[rr.Name] = rr
 		}
 	}
@@ -487,10 +504,10 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 			return err
 		}
 		repos := map[string]uuid.UUID{}
-		for _, r := range append([]ReadRepo{}, s.mustReads(ctx, v.RunID)...) {
+		for _, r := range append([]runs.ReadRepo{}, s.mustReads(ctx, v.RunID)...) {
 			repos[r.Name] = r.ID
 		}
-		own, err := s.Repo(ctx, d.RepoID)
+		own, err := s.runs.Repo(ctx, d.RepoID)
 		if err != nil {
 			return err
 		}
@@ -500,7 +517,7 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 			if !ok {
 				repoID = own.ID
 			}
-			repo, err := s.Repo(ctx, repoID)
+			repo, err := s.runs.Repo(ctx, repoID)
 			if err != nil {
 				return err
 			}
@@ -513,7 +530,7 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 			if err := core.WriteAudit(ctx, q, core.UserActor(by), "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
 				return err
 			}
-			if _, err := s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
+			if _, err := s.runs.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
 				return err
 			}
 		}
@@ -527,8 +544,8 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 
 func ptr[T any](v T) *T { return &v }
 
-func (s *Service) mustReads(ctx context.Context, run uuid.UUID) []ReadRepo {
-	r, _ := s.RunReads(ctx, run)
+func (s *Service) mustReads(ctx context.Context, run uuid.UUID) []runs.ReadRepo {
+	r, _ := s.runs.RunReads(ctx, run)
 	return r
 }
 
@@ -608,7 +625,7 @@ func (s *Service) CountProposedDesigns(ctx context.Context) (int, error) {
 
 // briefDesign fills an Architect run's briefing: the ask, the finding it's for, and for a
 // revision the last version with what an engineer asked to change.
-func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *Draft) error {
+func (s *Service) briefDesign(ctx context.Context, run runs.Run, repo runs.Repo, b *runs.Draft) error {
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
 	if err != nil {
 		return err
@@ -633,7 +650,7 @@ func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *Draft)
 		b.Vars["Previous"] = designText(v)
 		b.Vars["Feedback"] = v.Feedback
 	}
-	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
 }
 
@@ -663,11 +680,11 @@ func designText(v DesignVersion) string {
 }
 
 // DesignRuns lists the Architect's runs on a design, newest first.
-func (s *Service) DesignRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+func (s *Service) DesignRuns(ctx context.Context, id uuid.UUID) ([]runs.Run, error) {
 	rows, err := s.q.RunsForDesign(ctx, &id)
-	out := make([]Run, len(rows))
+	out := make([]runs.Run, len(rows))
 	for i, r := range rows {
-		out[i] = RunFrom(r)
+		out[i] = runs.RunFrom(r)
 	}
 	return out, err
 }

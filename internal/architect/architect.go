@@ -17,15 +17,16 @@ import (
 const maxFile = 2 << 20
 
 type Recorder struct {
-	Runs  *runs.Service
-	Cache *repocache.Cache
-	Log   *slog.Logger
+	Designs *Service
+	Runs    *runs.Service
+	Cache   *repocache.Cache
+	Log     *slog.Logger
 }
 
 // Record checks an ended Architect run's design and lets it wait for an engineer; a run without
 // a design leaves the design failed.
 func (r *Recorder) Record(ctx context.Context, run runs.Run) error {
-	tc, err := r.Runs.DesignRunEnded(ctx, run)
+	tc, err := r.Designs.DesignRunEnded(ctx, run)
 	if err != nil || tc == nil {
 		return err
 	}
@@ -73,7 +74,7 @@ func (r *Recorder) Record(ctx context.Context, run runs.Run) error {
 			e.Found = &found
 		}
 	}
-	return r.Runs.ProposeDesign(ctx, tc.Version.ID, options)
+	return r.Designs.ProposeDesign(ctx, tc.Version.ID, options)
 }
 
 func excerpt(line string) string {

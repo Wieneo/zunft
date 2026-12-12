@@ -198,7 +198,7 @@ func registerMemory(a huma.API, s *server) {
 		}
 		var ds int
 		if s.runs != nil {
-			if ds, err = s.runs.CountProposedDesigns(ctx); err != nil {
+			if ds, err = s.architect.CountProposedDesigns(ctx); err != nil {
 				return nil, err
 			}
 		}

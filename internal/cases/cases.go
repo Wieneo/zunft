@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
+	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
@@ -26,18 +27,19 @@ import (
 )
 
 type Service struct {
-	pool     *pgxpool.Pool
-	q        *dbq.Queries
-	runs     *runs.Service
-	audit    *audit.Service
-	outbox   *outbox.Service
-	findings *findings.Store
-	log      *slog.Logger
+	pool      *pgxpool.Pool
+	q         *dbq.Queries
+	runs      *runs.Service
+	audit     *audit.Service
+	architect *architect.Service
+	outbox    *outbox.Service
+	findings  *findings.Store
+	log       *slog.Logger
 }
 
 // New makes the service on the agents whose work cases are made of.
 func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, outbox: o, findings: f, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, outbox: o, findings: f, log: log}
 }
 
 // Case is a case as people see it.
@@ -106,7 +108,7 @@ type CaseReview struct {
 // CaseDesign is the case's design with where it stands; Note says it in a few words (the
 // design's own status stays its status).
 type CaseDesign struct {
-	runs.Design
+	architect.Design
 	Stage string `json:"stage" enum:"design,done"`
 	State string `json:"state" enum:"done,active,you,failed,pending"`
 	Note  string `json:"note"`
@@ -235,7 +237,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		}
 	}
 	// The Architect's design comes first; approving it opens the tickets (D103).
-	d, err := s.runs.DesignForCase(ctx, r.ID)
+	d, err := s.architect.DesignForCase(ctx, r.ID)
 	if err != nil {
 		return c, err
 	}

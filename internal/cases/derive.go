@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/architect"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -394,7 +395,7 @@ func repoOf(p *runs.PullRequest) string {
 }
 
 // deriveDesign says where the Architect's design stands (D103).
-func deriveDesign(d runs.Design) (stage, state, status string) {
+func deriveDesign(d architect.Design) (stage, state, status string) {
 	run := d.LatestRun
 	switch d.Status {
 	case "approved":
@@ -414,7 +415,7 @@ func deriveDesign(d runs.Design) (stage, state, status string) {
 }
 
 // designAt is when the design began to wait: its newest version.
-func designAt(d runs.Design) time.Time {
+func designAt(d architect.Design) time.Time {
 	if len(d.Versions) > 0 {
 		return d.Versions[0].CreatedAt
 	}

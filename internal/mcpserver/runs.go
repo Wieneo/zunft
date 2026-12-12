@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/agents"
+	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
@@ -32,6 +33,7 @@ type runServer struct {
 	indexer   *indexer.Service
 	audit     *audit.Service
 	compactor *compactor.Service
+	architect *architect.Service
 	memory    *memory.Service
 	web       *WebTools
 	src       *Sources
@@ -42,7 +44,7 @@ type runServer struct {
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
 func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
+	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, architect: ag.Architect, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)
@@ -143,7 +145,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_design",
 				Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-				InputSchema: runs.DesignInputSchema,
+				InputSchema: architect.DesignInputSchema,
 			}, s.submitDesign)
 		},
 		runs.KindTicket: func(srv *mcp.Server) {
@@ -338,15 +340,15 @@ func (s *runServer) submitCheck(ctx context.Context, req *mcp.CallToolRequest, i
 	return nil, out, userError(err)
 }
 
-func (s *runServer) submitDesign(ctx context.Context, req *mcp.CallToolRequest, raw runs.RawDesignInput) (*mcp.CallToolResult, submitOut, error) {
+func (s *runServer) submitDesign(ctx context.Context, req *mcp.CallToolRequest, raw architect.RawDesignInput) (*mcp.CallToolResult, submitOut, error) {
 	run, err := s.runOf(ctx, req)
 	if err != nil {
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	in, err := runs.DecodeDesignInput(raw)
+	in, err := architect.DecodeDesignInput(raw)
 	if err == nil {
-		_, err = s.runs.SubmitDesign(ctx, run, in)
+		_, err = s.architect.SubmitDesign(ctx, run, in)
 	}
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted your design already; your task is done")

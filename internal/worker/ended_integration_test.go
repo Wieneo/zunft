@@ -46,7 +46,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := svc.Runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
+	d, err := svc.Architect.CreateDesign(ctx, u, architect.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
 	if err != nil || d.Status != "drafting" || d.LatestRun == nil {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
@@ -64,7 +64,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	go func() {
 		done <- worker.Run(wctx, pool, worker.Deps{
 			Core: e.core, Memory: e.mem, Set: svc, Backend: e.kube, RunWorkers: 1, Version: "test", Log: slog.Default(),
-			ApplyDesign: (&architect.Recorder{Runs: svc.Runs, Log: slog.Default()}).Record,
+			ApplyDesign: (&architect.Recorder{Designs: svc.Architect, Runs: svc.Runs, Log: slog.Default()}).Record,
 		})
 	}()
 	defer func() {
@@ -74,7 +74,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 		}
 	}()
 	waitFor(t, "the design to fail", func() bool {
-		got, err := svc.Runs.Design(ctx, d.ID)
+		got, err := svc.Architect.Design(ctx, d.ID)
 		return err == nil && got.Status == "failed"
 	})
 }

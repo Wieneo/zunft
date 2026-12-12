@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/architect"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -176,8 +177,8 @@ func clip(s string, n int) string {
 }
 
 // designEvents are what happened to the case's design (D103).
-func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d runs.Design) error {
-	rs, err := s.runs.DesignRuns(ctx, d.ID)
+func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d architect.Design) error {
+	rs, err := s.architect.DesignRuns(ctx, d.ID)
 	if err != nil {
 		return err
 	}

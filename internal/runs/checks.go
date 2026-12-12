@@ -104,7 +104,7 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run,
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})
 		}
-		r, err := s.startEngineer(ctx, tx, q, nil, core.GitHubActor(), wi)
+		r, err := s.QueueEngineer(ctx, tx, q, nil, core.GitHubActor(), wi)
 		if err != nil {
 			return err
 		}

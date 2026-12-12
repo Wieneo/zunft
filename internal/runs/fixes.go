@@ -111,7 +111,7 @@ func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (b
 		if err := core.WriteAudit(ctx, q, fixActor, "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "finding": c.Finding}); err != nil {
 			return err
 		}
-		if _, err := s.startEngineer(ctx, tx, q, nil, fixActor, wi); err != nil {
+		if _, err := s.QueueEngineer(ctx, tx, q, nil, fixActor, wi); err != nil {
 			return err
 		}
 		started = true

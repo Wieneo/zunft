@@ -95,7 +95,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		}); err != nil {
 			return err
 		}
-		if next, err = s.startEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
+		if next, err = s.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
 			return err
 		}
 		next.ContinuesRunID, asked = &cs.RunID, cs.RunID

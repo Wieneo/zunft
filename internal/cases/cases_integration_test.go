@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
+	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/cases"
 	"zunft/internal/core"
@@ -338,7 +339,7 @@ func TestTicketInReview(t *testing.T) {
 // approval, and the approved design's tickets carry it on (D103).
 func TestDesignCase(t *testing.T) {
 	e := setup(t)
-	d, err := e.runs.Runs.CreateDesign(t.Context(), e.user, runs.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
+	d, err := e.runs.Architect.CreateDesign(t.Context(), e.user, architect.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,10 +351,10 @@ func TestDesignCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitDesign(t.Context(), run, runs.DesignInput{
+	if _, err := e.runs.Architect.SubmitDesign(t.Context(), run, architect.DesignInput{
 		Summary: "Verify where they arrive.", Recommended: 0,
-		Options: []runs.DesignOption{{Title: "In the handler", Approach: "Check first.", Evidence: []runs.DesignEvidence{{Repo: "billing-api", Path: "h.go", Line: 1, Quote: "func Receive("}}}},
-		Tickets: []runs.DesignTicket{
+		Options: []architect.DesignOption{{Title: "In the handler", Approach: "Check first.", Evidence: []architect.DesignEvidence{{Repo: "billing-api", Path: "h.go", Line: 1, Quote: "func Receive("}}}},
+		Tickets: []architect.DesignTicket{
 			{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}},
 			{Title: "Mount the secret", Repo: "billing-api", Description: "Mount it.", Done: []string{"It's mounted"}},
 		},
@@ -363,18 +364,18 @@ func TestDesignCase(t *testing.T) {
 	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	tc, err := e.runs.Runs.DesignRunEnded(t.Context(), run)
+	tc, err := e.runs.Architect.DesignRunEnded(t.Context(), run)
 	if err != nil || tc == nil {
 		t.Fatal(err)
 	}
-	if err := e.runs.Runs.ProposeDesign(t.Context(), tc.Version.ID, tc.Version.Options); err != nil {
+	if err := e.runs.Architect.ProposeDesign(t.Context(), tc.Version.ID, tc.Version.Options); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
 	if len(c.Gates) != 1 || c.Gates[0].Kind != "design" || c.Gates[0].ID != d.ID || c.State != "you" || stage(c, "design").State != "you" {
 		t.Fatalf("proposed: gates %+v, state %s", c.Gates, c.State)
 	}
-	if _, err := e.runs.Runs.ApproveDesign(t.Context(), e.user, d.ID, 0); err != nil {
+	if _, err := e.runs.Architect.ApproveDesign(t.Context(), e.user, d.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)

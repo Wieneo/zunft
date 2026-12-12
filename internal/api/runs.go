@@ -415,7 +415,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		it.ReviewRequestTitle, it.CaseID = rr.Title, &rr.CaseID
 	}
 	if r.DesignID != nil {
-		d, err := s.runs.Design(ctx, *r.DesignID)
+		d, err := s.architect.Design(ctx, *r.DesignID)
 		if err != nil {
 			return it, err
 		}

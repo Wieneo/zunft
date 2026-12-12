@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 
+	"zunft/internal/architect"
+
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-
-	"zunft/internal/runs"
 )
 
 type DesignBody struct {
@@ -42,42 +42,42 @@ func registerDesigns(a huma.API, s *server) {
 		OperationID: "create-design", Method: http.MethodPost, Path: "/api/designs",
 		Summary: "Ask the Architect for a design", Description: "Opens a case, or joins one, and starts the Architect.",
 		Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *DesignBody) (*Out[runs.Design], error) {
+	}, func(ctx context.Context, in *DesignBody) (*Out[architect.Design], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
 		b := in.Body
-		return out(s.runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: b.RepoID, Title: b.Title, Description: b.Description, Finding: b.FindingID, Case: b.CaseID}))
+		return out(s.architect.CreateDesign(ctx, u, architect.DesignCreate{RepoID: b.RepoID, Title: b.Title, Description: b.Description, Finding: b.FindingID, Case: b.CaseID}))
 	})
 	register(a, huma.Operation{
 		OperationID: "get-design", Method: http.MethodGet, Path: "/api/designs/{id}",
 		Summary: "A design with its versions, newest first", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.Design], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[architect.Design], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.Design(ctx, in.ID))
+		return out(s.architect.Design(ctx, in.ID))
 	})
 	register(a, huma.Operation{
 		OperationID: "approve-design", Method: http.MethodPost, Path: "/api/designs/{id}/approve",
 		Summary: "Approve an option of the design", Description: "Its tickets join the case, and the Engineer starts on each.",
 		Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *ApproveDesignBody) (*Out[runs.Design], error) {
+	}, func(ctx context.Context, in *ApproveDesignBody) (*Out[architect.Design], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.ApproveDesign(ctx, u, in.ID, in.Body.Option))
+		return out(s.architect.ApproveDesign(ctx, u, in.ID, in.Body.Option))
 	})
 	register(a, huma.Operation{
 		OperationID: "revise-design", Method: http.MethodPost, Path: "/api/designs/{id}/revise",
 		Summary: "Ask the Architect to revise the design", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *ReviseDesignBody) (*Out[runs.Design], error) {
+	}, func(ctx context.Context, in *ReviseDesignBody) (*Out[architect.Design], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.ReviseDesign(ctx, u, in.ID, in.Body.Feedback))
+		return out(s.architect.ReviseDesign(ctx, u, in.ID, in.Body.Feedback))
 	})
 }

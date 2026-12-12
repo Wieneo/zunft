@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/compactor"
 	"zunft/internal/indexer"
@@ -21,6 +22,7 @@ type Set struct {
 	Indexer   *indexer.Service
 	Audit     *audit.Service
 	Compactor *compactor.Service
+	Architect *architect.Service
 }
 
 // New makes the runs core and every agent's service on it.
@@ -31,5 +33,6 @@ func New(pool *pgxpool.Pool, cfg runs.Config, queue runs.Enqueuer, log *slog.Log
 		Indexer:   indexer.New(pool, rs),
 		Audit:     audit.New(pool, rs),
 		Compactor: compactor.New(pool, rs),
+		Architect: architect.New(pool, rs),
 	}
 }
