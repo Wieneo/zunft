@@ -213,6 +213,8 @@ type Config struct {
 	SecretKey string `env:"SECRET_KEY"`
 
 	LogLevel string `env:"LOG_LEVEL" envDefault:"info"`
+	// LogFormat: "json" for whatever collects the logs, "text" for reading them in a terminal.
+	LogFormat string `env:"LOG_FORMAT" envDefault:"json"`
 
 	// Apply database migrations on start. Off: run `zunft migrate` separately (e.g. as a
 	// Kubernetes job); `serve` then waits up to MigrateWait for the database to be up to date.

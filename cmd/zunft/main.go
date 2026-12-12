@@ -103,12 +103,12 @@ func run(args []string) error {
 		// Inside a run's sandbox: no configuration, no database, only the run's token.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runner.Run(ctx, runner.EnvFromOS(), newLogger("info"))
+		return runner.Run(ctx, runner.EnvFromOS(), newLogger("info", "text"))
 	case "fetch":
 		// Inside a fetch sandbox (D99): only the fetch's token.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runner.Fetch(ctx, runner.FetchEnvFromOS(), newLogger("info"))
+		return runner.Fetch(ctx, runner.FetchEnvFromOS(), newLogger("info", "text"))
 	case "serve", "work", "dev", "migrate":
 	default:
 		return fmt.Errorf("unknown command %q (serve, work, dev, migrate, run, fetch, openapi, version)", cmd)
@@ -118,7 +118,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	log := newLogger(cfg.LogLevel)
+	log := newLogger(cfg.LogLevel, cfg.LogFormat)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -745,8 +745,14 @@ func printOpenAPI() error {
 	return enc.Encode(humaAPI.OpenAPI())
 }
 
-func newLogger(level string) *slog.Logger {
+// newLogger logs to stderr: as JSON for whatever collects the logs, or as text for a terminal
+// and inside a sandbox, where the end of the output is shown with the run.
+func newLogger(level, format string) *slog.Logger {
 	var l slog.Level
 	_ = l.UnmarshalText([]byte(level))
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+	opts := &slog.HandlerOptions{Level: l}
+	if format == "text" {
+		return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 }

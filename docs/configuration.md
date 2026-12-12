@@ -14,6 +14,7 @@ Commands: `zunft serve` (web UI, API, MCP, model proxy), `zunft work` (backgroun
 | `ZUNFT_BASE_URL` | `http://localhost:8070` | Public URL, for the SSO redirect and links |
 | `ZUNFT_DATABASE_URL` | the dev database | PostgreSQL with pgvector |
 | `ZUNFT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `ZUNFT_LOG_FORMAT` | `json` | `json`, one object per line for whatever collects the logs, or `text` for reading them in a terminal (the dev setup) |
 | `ZUNFT_MIGRATE_ON_START` | `true` | Apply migrations on start. Off: run `zunft migrate` separately (e.g. as a Kubernetes Job); the others wait for it |
 | `ZUNFT_MIGRATE_WAIT` | `10m` | How long to wait for migrations when they don't run on start |
 | `ZUNFT_SHUTDOWN_DELAY` | `0s` | On shutdown, keep serving this long while reporting not ready, e.g. `5s` behind a Kubernetes Service |
