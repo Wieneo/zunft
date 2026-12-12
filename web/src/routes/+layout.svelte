@@ -4,9 +4,24 @@
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { ApiError } from '#lib/api/client.js';
+	import { onNavigate } from '$app/navigation';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	// Going from one page to another is one movement: the browser fades between them, and what
+	// both pages show (a case's title, its rail of stages) moves from its old place to its new
+	// one. A change of the address within a page, such as a tab or a selection, is not one.
+	onNavigate((navigation) => {
+		if (!document.startViewTransition) return;
+		if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
+		return new Promise((resolve) => {
+			document.startViewTransition(async () => {
+				resolve();
+				await navigation.complete;
+			});
+		});
+	});
 
 	const queryClient = new QueryClient({
 		defaultOptions: {

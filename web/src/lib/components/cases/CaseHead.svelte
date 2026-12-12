@@ -40,6 +40,7 @@
 	{/if}
 	<svelte:element
 		this={as}
+		style="view-transition-name: case-title"
 		class={cn(
 			'font-bold [overflow-wrap:anywhere]',
 			as === 'h1'

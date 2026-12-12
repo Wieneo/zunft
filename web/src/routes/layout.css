@@ -179,6 +179,26 @@
 	}
 }
 
+/* Between two pages (see the root layout): a short fade, and a case's title and rail of stages
+   travelling from where they were to where they are. Nothing moves for people who asked for less
+   motion. */
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: 160ms;
+}
+::view-transition-group(case-title),
+::view-transition-group(case-rail) {
+	animation-duration: 260ms;
+	animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation: none !important;
+	}
+}
+
 /* A key cap, where a shortcut is named. */
 @utility kbd {
 	display: inline-block;
