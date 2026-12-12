@@ -336,7 +336,9 @@
 						<span class="min-w-0">
 							<a href={findingHref} class="text-primary hover:underline">{fd.title}</a>
 							<span class="block text-xs leading-4 text-muted-foreground">
-								a {fd.severity} finding, {fd.status}
+								a {fd.severity} finding, {fd.status === 'new' || fd.status === 'acknowledged'
+									? 'still open'
+									: fd.status}
 							</span>
 						</span>
 					</dd>

@@ -602,7 +602,10 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Acknowledge, resolve, dismiss (with a reason) or reopen a finding */
+		/**
+		 * Set a finding aside for now, resolve, dismiss or reopen it
+		 * @description acknowledged: real but not for now; it stays open and Zunft doesn't fix it on its own.
+		 */
 		post: operations['decide-finding'];
 		delete?: never;
 		options?: never;
@@ -2267,7 +2270,7 @@ export interface components {
 			confirm: boolean;
 		};
 		DecideFindingBodyBody: {
-			/** @description Required to dismiss: it feeds back into the detector */
+			/** @description A note. Required to dismiss: the next audit reads it. Kept with acknowledged (why not now) and resolved (how it was fixed); dropped when a finding is reopened. */
 			reason?: string;
 			/** @enum {string} */
 			status: 'new' | 'acknowledged' | 'resolved' | 'dismissed';
@@ -2568,6 +2571,7 @@ export interface components {
 			path: string;
 		};
 		Finding: {
+			/** @description Who decided it; empty when a check or the Auditor resolved it */
 			decidedBy: string;
 			detector: string;
 			/** @enum {string} */
@@ -2581,6 +2585,7 @@ export interface components {
 			judgement?: components['schemas']['Judgement'];
 			/** Format: date-time */
 			lastSeen: string;
+			/** @description The note of whoever set it aside, resolved or dismissed it; the Auditor's reason when it saw it fixed */
 			reason: string;
 			repo: string;
 			/** Format: date-time */

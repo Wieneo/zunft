@@ -20,7 +20,7 @@
 	// A push that waits for an ack: the facts at a glance, why and what changed, QA's review and
 	// the diff, with the decision on a bar that stays in reach below. Check details, test output
 	// and how to try it locally are folded away. A change that fixes a finding says so first
-	// (D95); acking it acknowledges the finding. With `keys`, `a` acks and `r` rejects: only where
+	// (D95); acking it takes the finding on. With `keys`, `a` acks and `r` rejects: only where
 	// one decision is on screen, as in Work.
 	let {
 		item,
@@ -197,7 +197,7 @@
 				{#if item.findingId}
 					<p class="text-[13px] leading-5 text-muted-foreground">
 						{item.automatic
-							? 'Zunft gave the Engineer this finding on its own, while the model had room. Acking pushes the branch and acknowledges the finding.'
+							? 'Zunft gave the Engineer this finding on its own, while the model had room. Acking pushes the branch and takes the finding on: it leaves New findings.'
 							: 'Made from a finding. Acking pushes the branch.'}
 					</p>
 				{/if}

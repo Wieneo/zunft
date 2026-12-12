@@ -7,41 +7,47 @@
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import CodeEvidence from '#lib/components/CodeEvidence.svelte';
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import HintButton from '#lib/components/HintButton.svelte';
 	import Ago from '#lib/components/Ago.svelte';
 	import { api, unwrap, type Finding } from '#lib/api/client.js';
+	import { findingChoices, findingDoes, type FindingChoice } from '#lib/findings.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
 	import { cn } from '#lib/utils.js';
 
-	// A finding with its decisions (D81): engineers turn it into a task (which acknowledges it),
-	// acknowledge, resolve or dismiss it with a reason; a dismissed one stays dismissed when the
-	// Auditor reports it again. It opens like a case does: a line above the title, the title, then
-	// where it stands; what one can do with it is on the bar below.
+	// A finding with its decisions (D81, D109): engineers open a case for it, set it aside for
+	// now, call it resolved or dismiss it. Each of the last three is taken with a note (why not
+	// now, how it was fixed, why it is no problem). What a choice does is said twice: in a hint
+	// at its button, and above the note while that is written. It opens like a case does: a line
+	// above the title, the title, then where it stands.
 	let { finding: f }: { finding: Finding } = $props();
 
 	const qc = useQueryClient();
-	let dismissing = $state(false);
-	let reason = $state('');
+	// The choice being made, and its note.
+	let choosing = $state<FindingChoice | null>(null);
+	let why = $state('');
+	let noteInput = $state<HTMLTextAreaElement | null>(null);
 	let busy = $state(false);
+	const choice = $derived(choosing ? findingChoices[choosing] : null);
 
-	async function decide(status: Finding['status'], why = '') {
+	function choose(c: FindingChoice) {
+		choosing = c;
+		why = '';
+		queueMicrotask(() => noteInput?.focus());
+	}
+
+	async function decide(status: Finding['status'], text = '', done = 'Reopened.') {
 		busy = true;
 		try {
 			await unwrap(
 				api.POST('/api/findings/{id}/status', {
 					params: { path: { id: f.id } },
-					body: { status, reason: why }
+					body: { status, reason: text }
 				})
 			);
-			dismissing = false;
-			reason = '';
+			choosing = null;
+			why = '';
 			void qc.invalidateQueries({ queryKey: ['findings'] });
-			const done = {
-				acknowledged: 'Acknowledged.',
-				resolved: 'Marked resolved.',
-				dismissed: 'Dismissed.',
-				new: 'Reopened.'
-			};
-			toast.success(done[status]);
+			toast.success(done);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -134,9 +140,17 @@
 		</p>
 	{:else if f.status === 'resolved'}
 		<p class="text-[13px] leading-5 text-muted-foreground">
-			Resolved {#if f.resolvedAt}<Ago at={f.resolvedAt} />{/if}{f.decidedBy
-				? ` by ${f.decidedBy}.`
-				: `: ${f.reason || 'the check no longer sees it.'}`}
+			Resolved {#if f.resolvedAt}<Ago at={f.resolvedAt} />{/if}
+			{#if f.decidedBy}
+				by {f.decidedBy}{#if f.reason}: <span class="italic">{f.reason}</span>{:else}.{/if}
+			{:else}
+				: {f.reason || 'the check no longer sees it.'}
+			{/if}
+		</p>
+	{:else if f.status === 'acknowledged' && f.reason}
+		<!-- Set aside with a note; one a case took on has none. -->
+		<p class="text-[13px] leading-5 text-muted-foreground">
+			Not for now, said {f.decidedBy || 'an engineer'}: <span class="italic">{f.reason}</span>
 		</p>
 	{/if}
 
@@ -224,55 +238,99 @@
 
 	<DecisionBar>
 		{#snippet note()}
-			{#if dismissing}
-				Say why. It stays dismissed when the Auditor reports it again, and the next audit reads the
-				reason.
+			{#if choice}
+				{choice.does}
 			{:else if !open}
-				Decided. Reopening puts it back among the open findings.
+				Decided. Reopening puts it back among the new findings.
 			{:else if f.task}
 				A case covers it. You can still decide it yourself.
+			{:else if f.status === 'acknowledged'}
+				Set aside for now. Open a case to have it fixed, or decide it.
 			{:else}
 				Open a case to have it fixed, or decide it yourself.
 			{/if}
 		{/snippet}
-		{#if dismissing}
+		{#if choosing && choice}
 			<form
 				class="flex flex-[1_1_100%] flex-col gap-2"
 				onsubmit={(e) => {
 					e.preventDefault();
-					void decide('dismissed', reason);
+					void decide(choice.status, why, choice.done);
 				}}
 			>
 				<Textarea
-					bind:value={reason}
-					required
+					bind:ref={noteInput}
+					bind:value={why}
+					required={choice.required}
 					maxlength={1000}
 					rows={2}
-					aria-label="Why dismiss it?"
-					placeholder="Why dismiss it? e.g. The platform team owns this service."
+					aria-label={choice.ask}
+					placeholder="{choice.ask} {choice.example}"
 				/>
 				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (dismissing = false)}>Cancel</Button>
-					<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
-						Dismiss
+					<Button type="button" variant="ghost" onclick={() => (choosing = null)}>Cancel</Button>
+					<Button
+						type="submit"
+						variant={choosing === 'dismissed' ? 'destructive' : 'default'}
+						disabled={busy || (choice.required && !why.trim())}
+					>
+						{choice.submit}
 					</Button>
 				</div>
 			</form>
 		{:else if open}
-			<Button variant="ghost" disabled={busy} onclick={() => (dismissing = true)}>Dismiss</Button>
-			<Button variant="outline" disabled={busy} onclick={() => decide('resolved')}>Resolved</Button>
+			<HintButton
+				variant="ghost"
+				disabled={busy}
+				hint={findingChoices.dismissed.does}
+				onclick={() => choose('dismissed')}
+			>
+				{findingChoices.dismissed.label}
+			</HintButton>
+			<HintButton
+				variant="outline"
+				disabled={busy}
+				hint={findingChoices.resolved.does}
+				onclick={() => choose('resolved')}
+			>
+				{findingChoices.resolved.label}
+			</HintButton>
 			{#if f.status === 'new'}
-				<Button variant="outline" disabled={busy} onclick={() => decide('acknowledged')}>
-					Acknowledge
-				</Button>
+				<HintButton
+					variant="outline"
+					disabled={busy}
+					hint={findingChoices.later.does}
+					onclick={() => choose('later')}
+				>
+					{findingChoices.later.label}
+				</HintButton>
+			{:else if !f.task}
+				<!-- Set aside before: it can go back among the new ones. -->
+				<HintButton
+					variant="outline"
+					disabled={busy}
+					hint={findingDoes.reopen}
+					onclick={() => decide('new')}
+				>
+					Back to new
+				</HintButton>
 			{/if}
 			{#if f.task}
 				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its task</Button>
 			{:else}
-				<Button disabled={busy} onclick={makeTask}>Open a case</Button>
+				<HintButton disabled={busy} hint={findingDoes.case} onclick={makeTask}>
+					Open a case
+				</HintButton>
 			{/if}
 		{:else}
-			<Button variant="outline" disabled={busy} onclick={() => decide('new')}>Reopen</Button>
+			<HintButton
+				variant="outline"
+				disabled={busy}
+				hint={findingDoes.reopen}
+				onclick={() => decide('new')}
+			>
+				Reopen
+			</HintButton>
 		{/if}
 	</DecisionBar>
 </div>

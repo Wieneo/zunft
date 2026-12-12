@@ -159,7 +159,7 @@ Each finding has:
 - **evidence**: links to tickets, PRs, Mimir and Loki queries,
 - explanation and proposed fix (possibly as a change set or a drafted ticket),
 - a **fingerprint** for deduplication: the same issue updates the existing finding instead of creating a new one,
-- a status: `new` → `acknowledged` → `resolved`, or `dismissed` with a reason. Opening a case for a new finding acknowledges it, so it leaves Work's *New findings*; it stays open until the Auditor no longer sees it. When the model has room, the Engineer works on high- and medium-severity findings nobody took on by itself, and its change waits in the finding's place (D95).
+- a status: `new` → `acknowledged` → `resolved`, or `dismissed` with a reason. `acknowledged` means someone has seen to it without closing it: opening a case for a new finding sets it, and so does *Not now*, which sets a real finding aside with a note why (D109). Either way it leaves Work's *New findings*, stays open until the Auditor no longer sees it, and isn't picked for an automatic fix. When the model has room, the Engineer works on high- and medium-severity findings nobody took on by itself, and its change waits in the finding's place (D95).
 
 Findings live inside Zunft. Turning one into a Jira ticket goes through the outbox and needs an ack.
 

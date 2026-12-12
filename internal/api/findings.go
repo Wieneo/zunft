@@ -18,7 +18,7 @@ type DecideFindingBody struct {
 	IDPath
 	Body struct {
 		Status string `json:"status" enum:"new,acknowledged,resolved,dismissed"`
-		Reason string `json:"reason,omitempty" maxLength:"1000" doc:"Required to dismiss: it feeds back into the detector"`
+		Reason string `json:"reason,omitempty" maxLength:"1000" doc:"A note. Required to dismiss: the next audit reads it. Kept with acknowledged (why not now) and resolved (how it was fixed); dropped when a finding is reopened."`
 	}
 }
 
@@ -54,7 +54,8 @@ func registerFindings(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "decide-finding", Method: http.MethodPost, Path: "/api/findings/{id}/status",
-		Summary: "Acknowledge, resolve, dismiss (with a reason) or reopen a finding", Tags: tags, Security: sessionOnly,
+		Summary: "Set a finding aside for now, resolve, dismiss or reopen it", Description: "acknowledged: real but not for now; it stays open and Zunft doesn't fix it on its own.",
+		Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *DecideFindingBody) (*Out[findings.Finding], error) {
 		u, err := requireUser(ctx)
 		if err != nil {

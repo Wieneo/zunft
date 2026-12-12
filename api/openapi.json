@@ -1965,7 +1965,7 @@
         "additionalProperties": false,
         "properties": {
           "reason": {
-            "description": "Required to dismiss: it feeds back into the detector",
+            "description": "A note. Required to dismiss: the next audit reads it. Kept with acknowledged (why not now) and resolved (how it was fixed); dropped when a finding is reopened.",
             "maxLength": 1000,
             "type": "string"
           },
@@ -2904,6 +2904,7 @@
         "additionalProperties": false,
         "properties": {
           "decidedBy": {
+            "description": "Who decided it; empty when a check or the Auditor resolved it",
             "type": "string"
           },
           "detector": {
@@ -2945,6 +2946,7 @@
             "type": "string"
           },
           "reason": {
+            "description": "The note of whoever set it aside, resolved or dismissed it; the Auditor's reason when it saw it fixed",
             "type": "string"
           },
           "repo": {
@@ -8106,6 +8108,7 @@
     },
     "/api/findings/{id}/status": {
       "post": {
+        "description": "acknowledged: real but not for now; it stays open and Zunft doesn't fix it on its own.",
         "operationId": "decide-finding",
         "parameters": [
           {
@@ -8155,7 +8158,7 @@
             "session": []
           }
         ],
-        "summary": "Acknowledge, resolve, dismiss (with a reason) or reopen a finding",
+        "summary": "Set a finding aside for now, resolve, dismiss or reopen it",
         "tags": [
           "Findings"
         ]

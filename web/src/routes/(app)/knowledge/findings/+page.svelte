@@ -11,6 +11,7 @@
 	import SplitView from '#lib/components/SplitView.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import type { Finding } from '#lib/api/client.js';
+	import { findingStanding } from '#lib/findings.js';
 	import { findingStatsQuery, findingsQuery } from '#lib/queries.js';
 	import { reveal, rowClass } from '#lib/split.js';
 	import { formatDateTime, shortAge } from '#lib/format.js';
@@ -112,17 +113,6 @@
 		medium: 'bg-attention/60',
 		low: 'bg-muted-foreground/40'
 	} as const;
-	// Where a finding stands, beyond its status: whether a case took it on.
-	const standing = (f: Finding) =>
-		f.status === 'dismissed'
-			? 'dismissed'
-			: f.status === 'resolved'
-				? 'resolved'
-				: f.task
-					? 'in a case'
-					: f.status === 'acknowledged'
-						? 'acknowledged'
-						: 'no case yet';
 	const field =
 		'h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
 </script>
@@ -254,7 +244,7 @@
 							<span class="flex min-w-0 flex-1 flex-col">
 								<span class="truncate text-sm leading-5 font-medium">{f.title}</span>
 								<span class="truncate text-xs leading-4 text-muted-foreground">
-									{f.repo || f.services.join(', ')} · {category(f.detector)} · {standing(f)}
+									{f.repo || f.services.join(', ')} · {category(f.detector)} · {findingStanding(f)}
 								</span>
 							</span>
 							<span

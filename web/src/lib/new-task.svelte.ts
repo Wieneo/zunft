@@ -8,7 +8,7 @@ export type NewTaskPreset = {
 	repoName?: string;
 	title?: string;
 	description?: string;
-	/** The finding an Engineer task is made from: acknowledged with it, so it leaves New findings. */
+	/** The finding an Engineer task is made from: taken on with it, so it leaves New findings. */
 	findingId?: string;
 	/** The open case the Engineer's task joins (D101); only the Engineer can be picked then. */
 	caseId?: string;

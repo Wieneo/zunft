@@ -58,9 +58,10 @@ type Finding struct {
 	Evidence    []Evidence `json:"evidence"`
 	Status      string     `json:"status" enum:"new,acknowledged,resolved,dismissed"`
 	// RunID is the Auditor run that last saw it (D81).
-	RunID      *uuid.UUID `json:"runId,omitempty"`
-	Reason     string     `json:"reason"`
-	DecidedBy  string     `json:"decidedBy"`
+	RunID *uuid.UUID `json:"runId,omitempty"`
+	// Reason is the note of whoever decided it, or the Auditor's reason when it saw it fixed.
+	Reason     string     `json:"reason" doc:"The note of whoever set it aside, resolved or dismissed it; the Auditor's reason when it saw it fixed"`
+	DecidedBy  string     `json:"decidedBy" doc:"Who decided it; empty when a check or the Auditor resolved it"`
 	FirstSeen  time.Time  `json:"firstSeen"`
 	LastSeen   time.Time  `json:"lastSeen"`
 	ResolvedAt *time.Time `json:"resolvedAt"`
@@ -235,8 +236,10 @@ func (s *Store) from(ctx context.Context, f dbq.Finding, repo string) Finding {
 	return out
 }
 
-// Decide sets a finding's status: acknowledged, resolved, dismissed (with a reason, which feeds
-// back into the detector) or new again.
+// Decide sets a finding's status, with a note of at most 1000 characters. acknowledged: it is
+// real but not for now, so it stays open and Zunft doesn't fix it on its own (the UI's "Not
+// now"); resolved: someone says it is fixed; dismissed: it isn't a problem here, which needs the
+// note, because the next audit reads it; new: open again, without the note.
 func (s *Store) Decide(ctx context.Context, by core.User, id uuid.UUID, status, reason string) (Finding, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return decide(ctx, s.q.WithTx(tx), by, id, status, reason)
@@ -251,8 +254,12 @@ func (s *Store) Decide(ctx context.Context, by core.User, id uuid.UUID, status, 
 func decide(ctx context.Context, q *dbq.Queries, by core.User, id uuid.UUID, status, reason string) error {
 	reason = strings.TrimSpace(reason)
 	switch status {
-	case "acknowledged", "resolved", "new":
+	case "new":
 		reason = ""
+	case "acknowledged", "resolved":
+		if utf8.RuneCountInString(reason) > 1000 {
+			return core.Invalid("A note has at most 1000 characters.")
+		}
 	case "dismissed":
 		if reason == "" || utf8.RuneCountInString(reason) > 1000 {
 			return core.Invalid("Dismissing a finding needs a reason of 1 to 1000 characters.")

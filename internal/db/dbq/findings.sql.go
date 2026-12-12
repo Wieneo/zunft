@@ -21,8 +21,8 @@ type AcknowledgeNewFindingParams struct {
 	ID        uuid.UUID
 }
 
-// Someone took a new finding on, e.g. as a task: it leaves the Inbox, and stays open until the
-// detector no longer sees it.
+// Someone took a new finding on, e.g. as a task: it leaves Work's new findings, and stays open
+// until the detector no longer sees it.
 func (q *Queries) AcknowledgeNewFinding(ctx context.Context, arg AcknowledgeNewFindingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, acknowledgeNewFinding, arg.DecidedBy, arg.ID)
 	if err != nil {
@@ -387,7 +387,7 @@ func (q *Queries) OpenRepoFindings(ctx context.Context, repoID *uuid.UUID) ([]Fi
 }
 
 const resolveFinding = `-- name: ResolveFinding :execrows
-UPDATE findings SET status = 'resolved', resolved_at = now(), reason = $1, run_id = $2
+UPDATE findings SET status = 'resolved', resolved_at = now(), reason = $1, run_id = $2, decided_by = NULL
 WHERE id = $3 AND repo_id = $4 AND status IN ('new', 'acknowledged')
 `
 
@@ -398,7 +398,8 @@ type ResolveFindingParams struct {
 	RepoID *uuid.UUID
 }
 
-// The Auditor saw an open finding of this repository fixed, or its file is gone.
+// The Auditor saw an open finding of this repository fixed, or its file is gone. The reason is
+// the Auditor's, so the name of whoever set the finding aside before doesn't stay on it.
 func (q *Queries) ResolveFinding(ctx context.Context, arg ResolveFindingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, resolveFinding,
 		arg.Reason,
@@ -413,7 +414,7 @@ func (q *Queries) ResolveFinding(ctx context.Context, arg ResolveFindingParams) 
 }
 
 const resolveUnseenFindings = `-- name: ResolveUnseenFindings :execrows
-UPDATE findings SET status = 'resolved', resolved_at = now()
+UPDATE findings SET status = 'resolved', resolved_at = now(), reason = '', decided_by = NULL
 WHERE detector = ANY($1::text[]) AND status IN ('new', 'acknowledged') AND last_seen < now()
   AND (CASE WHEN $2::uuid IS NULL THEN repo_id IS NULL ELSE repo_id = $2::uuid END)
 `
@@ -424,7 +425,8 @@ type ResolveUnseenFindingsParams struct {
 }
 
 // Open findings of these detectors (in one repository, or over the catalog) that this pass
-// didn't see again: run in the pass's transaction, whose now() the seen ones carry.
+// didn't see again: run in the pass's transaction, whose now() the seen ones carry. Nobody
+// decided that, so a note someone set it aside with, and their name, don't stay on it.
 func (q *Queries) ResolveUnseenFindings(ctx context.Context, arg ResolveUnseenFindingsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, resolveUnseenFindings, arg.Detectors, arg.RepoID)
 	if err != nil {
@@ -454,7 +456,9 @@ ON CONFLICT (fingerprint) DO UPDATE SET
   last_seen = now(), severity = excluded.severity, title = excluded.title, explanation = excluded.explanation,
   fix = excluded.fix, services = excluded.services, evidence = excluded.evidence,
   status = CASE WHEN findings.status = 'resolved' THEN 'new' ELSE findings.status END,
-  resolved_at = CASE WHEN findings.status = 'resolved' THEN NULL ELSE findings.resolved_at END
+  resolved_at = CASE WHEN findings.status = 'resolved' THEN NULL ELSE findings.resolved_at END,
+  reason = CASE WHEN findings.status = 'resolved' THEN '' ELSE findings.reason END,
+  decided_by = CASE WHEN findings.status = 'resolved' THEN NULL ELSE findings.decided_by END
 RETURNING (xmax = 0)::boolean AS inserted, status
 `
 
@@ -476,8 +480,8 @@ type UpsertFindingRow struct {
 	Status   string
 }
 
-// A detector saw an issue. Known ones are updated; a resolved one that's back opens again; a
-// dismissed one stays dismissed.
+// A detector saw an issue. Known ones are updated; a resolved one that's back opens again, as
+// new: without the note and the name of whoever resolved it. A dismissed one stays dismissed.
 func (q *Queries) UpsertFinding(ctx context.Context, arg UpsertFindingParams) (UpsertFindingRow, error) {
 	row := q.db.QueryRow(ctx, upsertFinding,
 		arg.Detector,

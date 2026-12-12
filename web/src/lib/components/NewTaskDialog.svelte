@@ -134,7 +134,7 @@
 					newTask.preset.caseId
 						? 'Task added to the case. The Engineer has started.'
 						: newTask.preset.findingId
-							? 'Case opened, the finding acknowledged. The Engineer has started.'
+							? 'Case opened for the finding. The Engineer has started.'
 							: 'Case opened. The Engineer has started.'
 				);
 				newTask.open = false;

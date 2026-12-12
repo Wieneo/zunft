@@ -67,6 +67,61 @@ func TestReportLifecycle(t *testing.T) {
 	}
 }
 
+// A decision keeps the note it was made with, and the name of who made it: why a finding isn't
+// for now, how it was fixed. Neither stays on a finding that later closes or comes back by
+// itself, where they would name someone for what a check did.
+func TestDecisionNotes(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	lena, _ := core.New(pool, slog.Default()).LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	s := findings.New(pool)
+	r := func(fp string) findings.Result {
+		return findings.Result{Detector: "no-owner", Fingerprint: fp, Domain: "architecture", Severity: "low", Title: fp, Explanation: "x"}
+	}
+	dets := []string{"no-owner"}
+	if _, _, err := s.Report(ctx, dets, nil, []findings.Result{r("later"), r("fixed")}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.List(ctx, "", 10)
+	later, _ := findIn(list, "later")
+	fixed, _ := findIn(list, "fixed")
+
+	// Not now: it stays open, with why.
+	f, err := s.Decide(ctx, lena, later, "acknowledged", "  Planned with the chart upgrade in January. ")
+	if err != nil || f.Status != "acknowledged" || f.Reason != "Planned with the chart upgrade in January." || f.DecidedBy != "Lena" {
+		t.Fatalf("set aside for now: %+v, %v", f, err)
+	}
+	if _, err := s.Decide(ctx, lena, later, "acknowledged", strings.Repeat("ü", 1001)); err == nil {
+		t.Error("a note of 1001 characters must be refused")
+	}
+	// Resolved by hand: with how, if someone says.
+	if f, err = s.Decide(ctx, lena, fixed, "resolved", "Fixed by hand in #214."); err != nil || f.Status != "resolved" || f.Reason != "Fixed by hand in #214." || f.ResolvedAt == nil {
+		t.Fatalf("resolved with a note: %+v, %v", f, err)
+	}
+	if f, err = s.Decide(ctx, lena, fixed, "new", "ignored"); err != nil || f.Status != "new" || f.Reason != "" {
+		t.Fatalf("reopened: %+v, %v", f, err)
+	}
+	if f, err = s.Decide(ctx, lena, fixed, "resolved", ""); err != nil || f.Status != "resolved" || f.Reason != "" || f.DecidedBy != "Lena" {
+		t.Fatalf("resolved without a note: %+v, %v", f, err)
+	}
+
+	// A pass that sees neither: the one set aside closes by itself, and no longer carries Lena's
+	// name or note for it.
+	if _, resolved, err := s.Report(ctx, dets, nil, nil); err != nil || resolved != 1 {
+		t.Fatalf("a pass that sees neither: %d resolved, %v", resolved, err)
+	}
+	if f, err = s.Get(ctx, later); err != nil || f.Status != "resolved" || f.Reason != "" || f.DecidedBy != "" {
+		t.Errorf("closed by the check: %+v, %v", f, err)
+	}
+	// The one Lena called fixed is back: new, and not hers any more.
+	if _, _, err := s.Report(ctx, dets, nil, []findings.Result{r("fixed")}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = s.Get(ctx, fixed); err != nil || f.Status != "new" || f.Reason != "" || f.DecidedBy != "" || f.ResolvedAt != nil {
+		t.Errorf("back again: %+v, %v", f, err)
+	}
+}
+
 func findIn(list []findings.Finding, title string) (id [16]byte, ok bool) {
 	for _, f := range list {
 		if f.Title == title {
