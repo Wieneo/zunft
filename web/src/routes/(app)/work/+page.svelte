@@ -211,7 +211,7 @@
 					class="flex min-w-0 flex-col gap-3 lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto"
 				>
 					{#each needs as c (c.id)}
-						<article class="overflow-hidden rounded-2xl border bg-card">
+						<article class="shrink-0 overflow-hidden rounded-2xl border bg-card">
 							<a
 								href={caseHref(c)}
 								class="flex flex-col gap-1 bg-muted/50 px-4 pt-3 pb-2.5 hover:bg-muted"
@@ -232,14 +232,14 @@
 									class={cn(
 										'flex w-full items-center gap-3 border-t px-4 py-2.5 text-left transition-colors',
 										current?.kind === 'gate' && current.gate.id === g.id
-											? 'bg-secondary ring-[1.5px] ring-primary ring-inset'
+											? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
 											: 'hover:bg-muted'
 									)}
 								>
 									<AgentBadge role={g.role} size="sm" />
 									<span class="flex min-w-0 flex-1 flex-col gap-0.5">
 										<span class="flex gap-2 text-xs">
-											<span class="font-semibold text-warning">{gateLabels[g.kind]}</span>
+											<span class="shrink-0 font-semibold text-warning">{gateLabels[g.kind]}</span>
 											<span class="truncate text-muted-foreground">{g.repo}</span>
 										</span>
 										<span class="truncate text-sm">{g.title}</span>
@@ -250,7 +250,7 @@
 						</article>
 					{/each}
 					{#if looseConsults.length}
-						<article class="overflow-hidden rounded-2xl border bg-card">
+						<article class="shrink-0 overflow-hidden rounded-2xl border bg-card">
 							<div class="flex flex-col gap-1 bg-muted/50 px-4 pt-3 pb-2.5">
 								<span class="font-semibold">Questions for an external model</span>
 								<span class="text-xs text-muted-foreground">
@@ -265,7 +265,7 @@
 									class={cn(
 										'flex w-full items-center gap-3 border-t px-4 py-2.5 text-left transition-colors',
 										current?.kind === 'consult' && current.consult.id === q.id
-											? 'bg-secondary ring-[1.5px] ring-primary ring-inset'
+											? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
 											: 'hover:bg-muted'
 									)}
 								>
@@ -392,7 +392,7 @@
 						Risks no case covers yet. Open a case for one, or dismiss it with a reason the next
 						audit reads.
 					</p>
-					<div class="overflow-hidden rounded-2xl border bg-card">
+					<div class="shrink-0 overflow-hidden rounded-2xl border bg-card">
 						{#each triage as f (f.id)}
 							<button
 								type="button"
@@ -401,7 +401,7 @@
 								class={cn(
 									'flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors last:border-b-0',
 									finding?.id === f.id
-										? 'bg-secondary ring-[1.5px] ring-primary ring-inset'
+										? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
 										: 'hover:bg-muted'
 								)}
 							>
