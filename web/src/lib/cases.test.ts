@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Case } from '#lib/api/client.js';
-import { byUrgency, caseOrigin, stageColor } from '#lib/cases.js';
+import type { Case, CaseEvent, CaseGate } from '#lib/api/client.js';
+import { blocksAgent, byUrgency, caseOrigin, compress, gateFacts, stageColor } from '#lib/cases.js';
 
 const make = (c: object) =>
 	({ gates: [], updatedAt: '2026-01-01T00:00:00Z', ...c }) as unknown as Case;
@@ -51,5 +51,95 @@ describe('stageColor', () => {
 		expect(stageColor('qa')).toBe('var(--agent-qa)');
 		expect(stageColor('github')).toBe('var(--foreground)');
 		expect(stageColor('')).toBe('var(--foreground)');
+	});
+});
+
+describe('blocksAgent', () => {
+	it('tells decisions an agent waits for from work that waits to leave', () => {
+		const kinds = ['design', 'question', 'dependencies', 'holds', 'ack', 'fix', 'post'] as const;
+		expect(kinds.filter((kind) => blocksAgent({ kind }))).toEqual([
+			'design',
+			'question',
+			'dependencies',
+			'holds'
+		]);
+	});
+});
+
+describe('gateFacts', () => {
+	const gate = (g: object) => ({ ticketId: null, reviewId: null, ...g }) as unknown as CaseGate;
+
+	it('adds up a change across its repositories, with the finding and QA', () => {
+		const c = make({
+			finding: { severity: 'high' },
+			reviews: [],
+			tickets: [
+				{
+					id: 't1',
+					changeSet: {
+						files: [{ path: 'a.go', added: 10, deleted: 2 }],
+						repos: [{ files: [{ path: 'b.yaml', added: 6, deleted: 0 }] }],
+						qa: { review: { verdict: 'approve' } }
+					}
+				}
+			]
+		});
+		expect(gateFacts(c, gate({ ticketId: 't1' }))).toEqual({
+			severity: 'high',
+			files: 2,
+			added: 16,
+			deleted: 2,
+			verdict: 'approve',
+			comments: null
+		});
+	});
+
+	it('takes the verdict and the comments of a review that waits to be posted', () => {
+		const c = make({
+			tickets: [],
+			reviews: [{ id: 'r1', review: { verdict: 'request_changes', comments: [{}, {}, {}] } }]
+		});
+		const facts = gateFacts(c, gate({ reviewId: 'r1' }));
+		expect(facts).toMatchObject({
+			severity: null,
+			files: 0,
+			verdict: 'request_changes',
+			comments: 3
+		});
+	});
+});
+
+describe('compress', () => {
+	const ev = (e: object) => ({ role: 'engineer', who: 'Engineer', detail: '', ...e }) as CaseEvent;
+
+	it('makes one line of a run that started and ended', () => {
+		const lines = compress([
+			ev({ at: '2026-01-01T10:05:00Z', text: 'finished', runId: 'r1' }),
+			ev({ at: '2026-01-01T10:00:00Z', text: 'started work', runId: 'r1' }),
+			ev({ at: '2026-01-01T09:59:00Z', text: 'opened the case', role: 'zunft' })
+		]);
+		expect(lines.map((l) => [l.text, l.since])).toEqual([
+			['finished', '2026-01-01T10:00:00Z'],
+			['opened the case', undefined]
+		]);
+	});
+
+	it('keeps the start of a run that is still on', () => {
+		const lines = compress([ev({ at: '2026-01-01T10:00:00Z', text: 'started work', runId: 'r1' })]);
+		expect(lines.map((l) => l.text)).toEqual(['started work']);
+	});
+
+	it('counts runs that failed the same way one after the other', () => {
+		const fail = (at: string, runId: string) => [
+			ev({ at, text: 'failed', runId, detail: 'repo · clone failed' }),
+			ev({ at, text: 'started work', runId, detail: 'repo' })
+		];
+		const lines = compress([
+			...fail('2026-01-01T12:00:00Z', 'r3'),
+			...fail('2026-01-01T11:00:00Z', 'r2'),
+			...fail('2026-01-01T10:00:00Z', 'r1')
+		]);
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatchObject({ text: 'failed', times: 3, at: '2026-01-01T12:00:00Z' });
 	});
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatDuration, formatMs, formatTokens, timeAgo } from '#lib/format.js';
+import { formatDuration, formatMs, formatTokens, shortAge, timeAgo } from '#lib/format.js';
 
 describe('timeAgo', () => {
 	const now = new Date('2026-06-10T12:00:00Z');
@@ -66,5 +66,21 @@ describe('formatDuration', () => {
 	it('measures up to now when the end is missing, and never goes negative', () => {
 		expect(formatDuration(from, null, Date.parse(from) + 30_000)).toBe('30 s');
 		expect(formatDuration(from, at(-30))).toBe('0 s');
+	});
+});
+
+describe('shortAge', () => {
+	const now = new Date('2026-06-10T12:00:00Z').getTime();
+	const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+
+	it('fits a table cell: now, minutes, hours, days', () => {
+		expect(shortAge(ago(20), now)).toBe('now');
+		expect(shortAge(ago(35 * 60), now)).toBe('35 m');
+		expect(shortAge(ago(2 * 3600), now)).toBe('2 h');
+		expect(shortAge(ago(3 * 86_400), now)).toBe('3 d');
+	});
+
+	it('never counts backwards for a clock that runs ahead', () => {
+		expect(shortAge(ago(-120), now)).toBe('now');
 	});
 });

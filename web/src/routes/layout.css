@@ -179,6 +179,49 @@
 	}
 }
 
+/* A key cap, where a shortcut is named. */
+@utility kbd {
+	display: inline-block;
+	border: 1px solid var(--input);
+	border-bottom-width: 2px;
+	border-radius: 5px;
+	background: var(--background);
+	padding: 0 5px;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	color: var(--muted-foreground);
+}
+
+/* A stage an agent works on right now: light sweeps along its coloured rule. */
+@keyframes stage-sweep {
+	from {
+		background-position: -40% 0;
+	}
+	to {
+		background-position: 140% 0;
+	}
+}
+
+@utility stage-live {
+	position: relative;
+	&::before {
+		content: '';
+		position: absolute;
+		inset: -3px 0 auto 0;
+		height: 3px;
+		background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75), transparent) no-repeat;
+		background-size: 40% 100%;
+		animation: stage-sweep 1.6s linear infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&::before {
+			display: none;
+		}
+	}
+}
+
 /* Scroll bars inside a dark box such as a run's transcript: dark and thin, without a track,
    where the system would draw its light ones (macOS with a mouse, Windows, Linux). */
 @utility dark-scroll {

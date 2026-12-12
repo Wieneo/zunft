@@ -1,4 +1,4 @@
-import type { Case, CaseGate } from '#lib/api/client.js';
+import type { Case, CaseEvent, CaseGate } from '#lib/api/client.js';
 
 // Cases (D101): a piece of work from its trigger to done. The server works out each case's stages,
 // state and what it waits for; these helpers only say it in words and colours.
@@ -63,4 +63,78 @@ export function caseOrigin(c: Case): string {
 			return c.createdBy ? `review asked by ${c.createdBy}` : 'pull request on GitHub';
 	}
 	return c.createdBy ? `started by ${c.createdBy}` : 'started by Zunft';
+}
+
+/** Whether a decision keeps an agent from going on (a design, a question, dependencies, a finding
+ *  that still holds), rather than finished work that waits to leave Zunft. */
+export function blocksAgent(g: Pick<CaseGate, 'kind'>): boolean {
+	return (
+		g.kind === 'design' || g.kind === 'question' || g.kind === 'dependencies' || g.kind === 'holds'
+	);
+}
+
+/** What tells one decision from the next in a list. */
+export type GateFacts = {
+	severity: 'low' | 'medium' | 'high' | null;
+	/** Files, and lines added and deleted, across every repository of the change. */
+	files: number;
+	added: number;
+	deleted: number;
+	/** QA's verdict on the change, or the verdict of the review that waits to be posted. */
+	verdict: 'approve' | 'comment' | 'request_changes' | null;
+	/** Comments of the review that waits to be posted. */
+	comments: number | null;
+};
+
+export function gateFacts(c: Case, g: CaseGate): GateFacts {
+	const cs = c.tickets.find((t) => t.id === g.ticketId)?.changeSet;
+	const review = c.reviews.find((r) => r.id === g.reviewId)?.review;
+	const files = cs ? [...cs.files, ...(cs.repos ?? []).flatMap((r) => r.files)] : [];
+	return {
+		severity: c.finding?.severity ?? null,
+		files: files.length,
+		added: files.reduce((n, f) => n + f.added, 0),
+		deleted: files.reduce((n, f) => n + f.deleted, 0),
+		verdict: review?.verdict ?? cs?.qa?.review?.verdict ?? null,
+		comments: review ? review.comments.length : null
+	};
+}
+
+/** A line of a case's timeline: an event, or a whole run from its start to its end. */
+export type CaseLine = CaseEvent & {
+	/** When the run of this line started, if the line stands for its start and its end. */
+	since?: string;
+	/** How many runs in a row ended like this one. */
+	times: number;
+};
+
+const runEnds = ['finished', 'failed', 'was stopped', 'ran out of time'];
+
+/** The timeline (newest first) with one line per run instead of "started work" and "finished",
+ *  and runs that failed the same way one after the other as one line. */
+export function compress(events: CaseEvent[]): CaseLine[] {
+	const started = new Map<string, string>();
+	for (const e of events) if (e.runId && e.text === 'started work') started.set(e.runId, e.at);
+	const ended = new Set<string>();
+	for (const e of events) if (e.runId && runEnds.includes(e.text)) ended.add(e.runId);
+
+	const out: CaseLine[] = [];
+	for (const e of events) {
+		if (e.runId && e.text === 'started work' && ended.has(e.runId)) continue;
+		const line: CaseLine = { ...e, times: 1 };
+		if (e.runId && runEnds.includes(e.text)) line.since = started.get(e.runId);
+		const last = out.at(-1);
+		if (
+			last &&
+			line.text === 'failed' &&
+			last.text === 'failed' &&
+			last.role === line.role &&
+			last.detail === line.detail
+		) {
+			last.times++;
+			continue;
+		}
+		out.push(line);
+	}
+	return out;
 }

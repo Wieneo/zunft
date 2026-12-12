@@ -16,11 +16,13 @@
 
 	// One decision a case waits for, with what to decide it on: each kind keeps the component it
 	// always had (the push and its diff, the review to post, the question, the dependencies).
+	// `keys` switches on a decision's shortcuts: only where one decision is on screen.
 	let {
 		gate,
 		caseId,
-		finding = null
-	}: { gate: CaseGate; caseId: string; finding?: Finding | null } = $props();
+		finding = null,
+		keys = false
+	}: { gate: CaseGate; caseId: string; finding?: Finding | null; keys?: boolean } = $props();
 
 	const outbox = createQuery(() => ({
 		...outboxQuery('pending'),
@@ -56,7 +58,7 @@
 {:else if gate.kind === 'design' && design.data}
 	<DesignView design={design.data} />
 {:else if (gate.kind === 'ack' || gate.kind === 'fix') && item}
-	<OutboxDetail {item} {finding} />
+	<OutboxDetail {item} {finding} {keys} />
 {:else if gate.kind === 'post' && item}
 	<ReviewPost {item} />
 {:else if gate.kind === 'dependencies' && dep}

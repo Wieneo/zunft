@@ -1,15 +1,19 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { createQuery } from '@tanstack/svelte-query';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
-	import PageHeader from '#lib/components/PageHeader.svelte';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
-	import AtWork from '#lib/components/cases/AtWork.svelte';
+	import LiveBand from '#lib/components/cases/LiveBand.svelte';
+	import CaseHead from '#lib/components/cases/CaseHead.svelte';
+	import StageRail from '#lib/components/cases/StageRail.svelte';
 	import StageStrip from '#lib/components/cases/StageStrip.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
@@ -18,21 +22,44 @@
 	import {
 		casesQuery,
 		consultsQuery,
+		engineerQuestionsQuery,
 		newFindingsQuery,
 		pendingJudgementsQuery
 	} from '#lib/queries.js';
-	import { byUrgency, caseOrigin, columns, gateLabels } from '#lib/cases.js';
+	import {
+		blocksAgent,
+		caseOrigin,
+		columns,
+		gateFacts,
+		gateLabels,
+		type GateFacts
+	} from '#lib/cases.js';
 	import { draftedBy } from '#lib/consults.js';
-	import { timeAgo } from '#lib/format.js';
+	import { formatDateTime, shortAge, timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
-	// Work (D101): every case from its trigger to done, in one place. What waits for people first,
-	// inside the case it belongs to; new findings nobody took on; the pipeline by stage; and what
-	// ended this week.
-	type Tab = 'needs' | 'findings' | 'pipeline' | 'done';
-	function show(t: Tab) {
-		chosen = t;
-		void goto(`${resolve('/(app)/work')}?tab=${t}` as ResolvedPathname, { replaceState: true });
+	// Work (D101): every case from its trigger to done, in one window that never scrolls as a
+	// whole. The agents at work on a band, then what waits for people as a queue with the selected
+	// case beside it; cases that are stuck, new findings nobody took on, the pipeline by stage, and
+	// what ended this week. The tab and the selection live in the address, so Back returns to them.
+	type Tab = 'needs' | 'stuck' | 'findings' | 'pipeline' | 'done';
+	const isTab = (t: string | null): t is Tab =>
+		t === 'needs' || t === 'stuck' || t === 'findings' || t === 'pipeline' || t === 'done';
+	const param = (k: string) => page.url.searchParams.get(k);
+
+	// Changes the address in place: the page doesn't jump to its top, and the keyboard's focus
+	// stays where it is.
+	function to(changes: Record<string, string | null>) {
+		const q = new URLSearchParams(page.url.search);
+		for (const [k, v] of Object.entries(changes)) {
+			if (v === null) q.delete(k);
+			else q.set(k, v);
+		}
+		const qs = q.toString();
+		void goto(`${resolve('/(app)/work')}${qs ? `?${qs}` : ''}` as ResolvedPathname, {
+			replace: true,
+			reset: false
+		});
 	}
 
 	const cases = createQuery(() => casesQuery());
@@ -42,23 +69,46 @@
 
 	const all = $derived(cases.data ?? []);
 	const open = $derived(all.filter((c) => c.status === 'open'));
-	const needs = $derived(open.filter((c) => c.gates.length).sort(byUrgency));
+
+	// What waits for a person: a case's gate, or a consult that belongs to no case. First what an
+	// agent can't go on without, longest wait first; then finished work that waits to leave, the
+	// gravest finding first.
+	type GatePick = { kind: 'gate'; c: Case; gate: CaseGate; facts: GateFacts };
+	type ConsultPick = { kind: 'consult'; consult: Consult };
+	type Pick = GatePick | ConsultPick;
+	const pickId = (p: Pick) => (p.kind === 'gate' ? p.gate.id : p.consult.id);
+
+	const gates = $derived<GatePick[]>(
+		open.flatMap((c) =>
+			c.gates.map((gate) => ({ kind: 'gate' as const, c, gate, facts: gateFacts(c, gate) }))
+		)
+	);
+	const rank = { high: 0, medium: 1, low: 2 } as const;
+	const byWait = (a: GatePick, b: GatePick) => a.gate.createdAt.localeCompare(b.gate.createdAt);
+	const blocking = $derived(gates.filter((p) => blocksAgent(p.gate)).sort(byWait));
+	const ready = $derived(
+		gates
+			.filter((p) => !blocksAgent(p.gate))
+			.sort(
+				(a, b) =>
+					rank[a.facts.severity ?? 'medium'] - rank[b.facts.severity ?? 'medium'] || byWait(a, b)
+			)
+	);
 	const looseConsults = $derived(
 		(consults.data ?? []).filter((c) => c.status === 'waiting' || c.status === 'approved')
 	);
-	const decisions = $derived(needs.reduce((n, c) => n + c.gates.length, 0) + looseConsults.length);
-	// Without a tab in the address, Work opens on what waits for you, or on the pipeline when
-	// nothing does.
-	const tabParam = page.url.searchParams.get('tab');
-	let chosen = $state<Tab | null>(
-		tabParam === 'needs' ||
-			tabParam === 'findings' ||
-			tabParam === 'pipeline' ||
-			tabParam === 'done'
-			? tabParam
-			: null
+	const flat = $derived<Pick[]>([
+		...blocking,
+		...ready,
+		...looseConsults.map((consult) => ({ kind: 'consult' as const, consult }))
+	]);
+
+	// Open cases nothing moves in any more: a run failed and nobody decided what next.
+	const stuck = $derived(
+		open
+			.filter((c) => !c.gates.length && c.state === 'failed')
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	);
-	const tab = $derived<Tab>(chosen ?? (cases.isPending || decisions ? 'needs' : 'pipeline'));
 	// Findings no case covers yet: new ones without a task, and those the Compactor thinks are
 	// handled elsewhere.
 	const triage = $derived.by(() => {
@@ -66,7 +116,6 @@
 		for (const j of judgements.data ?? []) {
 			if (!out.some((f) => f.id === j.finding.id)) out.push(j.finding);
 		}
-		const rank = { high: 0, medium: 1, low: 2 } as Record<string, number>;
 		return out.sort(
 			(a, b) => rank[a.severity] - rank[b.severity] || b.firstSeen.localeCompare(a.firstSeen)
 		);
@@ -77,48 +126,132 @@
 			.sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt))
 	);
 
-	// The decision on the right: a case's gate, or a consult that belongs to no case.
-	type Pick = { kind: 'gate'; c: Case; gate: CaseGate } | { kind: 'consult'; consult: Consult };
-	let picked = $state<string | null>(page.url.searchParams.get('item'));
-	const flat = $derived<Pick[]>([
-		...needs.flatMap((c) => c.gates.map((gate) => ({ kind: 'gate' as const, c, gate }))),
-		...looseConsults.map((consult) => ({ kind: 'consult' as const, consult }))
-	]);
-	const pickId = (p: Pick) => (p.kind === 'gate' ? p.gate.id : p.consult.id);
-	const current = $derived(flat.find((p) => pickId(p) === picked) ?? flat[0] ?? null);
-
-	let pickedFinding = $state<string | null>(page.url.searchParams.get('finding'));
-	const finding = $derived(triage.find((f) => f.id === pickedFinding) ?? triage[0] ?? null);
-	const sameRepo = $derived(
-		finding ? open.filter((c) => c.repos.includes(finding.repo)).slice(0, 5) : []
+	// Without a tab in the address, Work opens on what waits for you, or on the pipeline when
+	// nothing does.
+	const tab = $derived<Tab>(
+		isTab(param('tab'))
+			? (param('tab') as Tab)
+			: cases.isPending || flat.length
+				? 'needs'
+				: 'pipeline'
 	);
+	const tabs = $derived<{ id: Tab; label: string; count: number; tone?: 'attention' | 'bad' }[]>([
+		{ id: 'needs', label: 'Needs you', count: flat.length, tone: 'attention' },
+		{ id: 'stuck', label: 'Stuck', count: stuck.length, tone: 'bad' },
+		{ id: 'findings', label: 'New findings', count: triage.length },
+		{ id: 'pipeline', label: 'Pipeline', count: open.length },
+		{ id: 'done', label: 'Done this week', count: ended.length }
+	]);
 
-	// j/k or the arrow keys move through the decisions or the findings.
+	// The selected decision and finding. They change at once, and the address follows, so holding
+	// a key down moves as fast as the key repeats; Back and Forward bring their selection along.
+	let picked = $state(param('item'));
+	let pickedFinding = $state(param('finding'));
+	afterNavigate(({ type }) => {
+		if (type !== 'popstate') return;
+		picked = param('item');
+		pickedFinding = param('finding');
+	});
+	function select(id: string) {
+		picked = id;
+		to({ item: id });
+	}
+	function selectFinding(id: string) {
+		pickedFinding = id;
+		to({ finding: id });
+	}
+
+	// When the selected decision leaves the queue (decided here, or by someone else), the one that
+	// takes its place is selected, not the first.
+	let lastIndex = $state(0);
+	const current = $derived(
+		flat.find((p) => pickId(p) === picked) ?? flat[Math.min(lastIndex, flat.length - 1)] ?? null
+	);
+	const currentId = $derived(current ? pickId(current) : null);
+	$effect(() => {
+		const i = flat.findIndex((p) => pickId(p) === picked);
+		if (i >= 0) lastIndex = i;
+		else if (picked && current) select(pickId(current));
+	});
+
+	const finding = $derived(triage.find((f) => f.id === pickedFinding) ?? triage[0] ?? null);
+
+	// The question an Engineer asked, for its line in the queue.
+	const questions = createQuery(() => ({
+		...engineerQuestionsQuery(),
+		enabled: blocking.some((p) => p.gate.kind === 'question')
+	}));
+	function needsText(p: GatePick): string {
+		switch (p.gate.kind) {
+			case 'design': {
+				const options = p.c.design?.versions.at(-1)?.options.length ?? 0;
+				return options ? `${options} ${options === 1 ? 'option' : 'options'} to choose from` : '';
+			}
+			case 'question':
+				return (questions.data ?? []).find((q) => q.changeSetId === p.gate.id)?.question ?? '';
+			case 'holds':
+				return 'The Auditor still sees the finding';
+		}
+		return '';
+	}
+
+	const caseHref = (c: Case) => resolve('/(app)/work/cases/[id]', { id: c.id });
+	const wide = () => matchMedia('(min-width: 1024px)').matches;
+	function choose(p: Pick) {
+		// A narrow window has no room for the decision beside the queue: its case opens instead.
+		if (!wide() && p.kind === 'gate') void goto(caseHref(p.c));
+		else if (!wide()) void goto(resolve('/(app)/knowledge/consults'));
+		else select(pickId(p));
+	}
+	function chooseFinding(f: Finding) {
+		if (wide()) selectFinding(f.id);
+		else void goto(`${resolve('/(app)/knowledge/findings')}?id=${f.id}` as ResolvedPathname);
+	}
+
+	// The selection stays in view in its list, and what it opens starts at its top.
+	let listEl = $state<HTMLElement | null>(null);
+	let detailEl = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const id = tab === 'needs' ? currentId : tab === 'findings' ? (finding?.id ?? null) : null;
+		if (!id) return;
+		void tick().then(() => {
+			listEl
+				?.querySelector(`[data-item="${CSS.escape(id)}"]`)
+				?.scrollIntoView({ block: 'nearest' });
+			if (detailEl) detailEl.scrollTop = 0;
+		});
+	});
+
+	// j/k or the arrow keys move through the queue or the findings; o opens the case.
 	function onkeydown(e: KeyboardEvent) {
-		const t = e.target as HTMLElement;
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		const t = e.target as HTMLElement;
 		if (t.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
 		const step = ['j', 'ArrowDown'].includes(e.key) ? 1 : ['k', 'ArrowUp'].includes(e.key) ? -1 : 0;
-		if (!step) return;
 		if (tab === 'needs' && current) {
-			const ids = flat.map(pickId);
-			const next = ids[ids.indexOf(pickId(current)) + step];
+			const next = step ? flat[flat.indexOf(current) + step] : null;
 			if (next) {
 				e.preventDefault();
-				picked = next;
+				select(pickId(next));
+			} else if (e.key === 'o' && current.kind === 'gate') {
+				void goto(caseHref(current.c));
 			}
-		} else if (tab === 'findings' && finding) {
-			const ids = triage.map((f) => f.id);
-			const next = ids[ids.indexOf(finding.id) + step];
+		} else if (tab === 'findings' && finding && step) {
+			const next = triage[triage.indexOf(finding) + step];
 			if (next) {
 				e.preventDefault();
-				pickedFinding = next;
+				selectFinding(next.id);
 			}
 		}
 	}
 
+	// The pipeline: every open case in the column of its earliest unfinished stage. A long column
+	// shows its first cases and how many more.
+	const shown = 6;
+	let unfolded = $state<Record<string, boolean>>({});
 	const board = $derived.by(() => {
 		const twoDays = Date.now() - 2 * 86_400_000;
+		const urgency = (c: Case) => (c.gates.length ? 0 : c.state === 'failed' ? 1 : 2);
 		return columns.map((col) => ({
 			...col,
 			cases:
@@ -126,461 +259,613 @@
 					? ended.filter((c) => new Date(c.endedAt ?? c.updatedAt).getTime() > twoDays)
 					: col.id === 'findings'
 						? []
-						: open.filter((c) => c.column === col.id).sort(byUrgency),
+						: open
+								.filter((c) => c.column === col.id)
+								.sort((a, b) => urgency(a) - urgency(b) || b.updatedAt.localeCompare(a.updatedAt)),
 			findings: col.id === 'findings' ? triage : []
 		}));
 	});
 
-	const tabs = $derived<{ id: Tab; label: string; count: number; attention?: boolean }[]>([
-		{ id: 'needs', label: 'Needs you', count: decisions, attention: true },
-		{ id: 'findings', label: 'New findings', count: triage.length },
-		{ id: 'pipeline', label: 'Pipeline', count: open.length },
-		{ id: 'done', label: 'Done this week', count: ended.length }
-	]);
+	const sevText = {
+		high: 'text-destructive',
+		medium: 'text-warning',
+		low: 'text-muted-foreground'
+	} as const;
+	const sevDot = {
+		high: 'bg-destructive',
+		medium: 'bg-attention/60',
+		low: 'bg-muted-foreground/40'
+	} as const;
+	const verdicts = {
+		approve: { label: 'Approved', tone: 'text-success' },
+		comment: { label: 'Comments', tone: '' },
+		request_changes: { label: 'Asks for changes', tone: 'text-warning' }
+	} as const;
+	const stateTone: Record<string, string> = {
+		you: 'text-warning',
+		active: 'text-primary',
+		failed: 'text-destructive',
+		done: 'text-success'
+	};
 
-	const caseHref = (c: Case) => resolve('/(app)/work/cases/[id]', { id: c.id });
-	const sevClass = (s: string) =>
-		s === 'high'
-			? 'bg-destructive/10 text-destructive'
-			: s === 'medium'
-				? 'bg-attention-soft text-warning'
-				: 'bg-muted text-muted-foreground';
+	const th =
+		'border-b px-2 pt-1 pb-1.5 text-left text-[11px] leading-[14px] font-semibold tracking-[0.06em] text-muted-foreground uppercase first:pl-(--gx) last:pr-5 last:text-right';
+	const td =
+		'border-b border-border/60 px-2 py-2 align-middle transition-colors first:pl-(--gx) last:pr-5 last:text-right group-hover:bg-muted group-data-[sel=true]:bg-secondary';
+	const groupTitle =
+		'flex gap-2 px-(--gx) pt-4 pb-2 text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
+<svelte:head><title>Work · Zunft</title></svelte:head>
 <svelte:window {onkeydown} />
 
-<PageHeader
-	title="Work"
-	description="Every case from its trigger to done. What waits for you comes first, inside the case it belongs to."
-></PageHeader>
+{#snippet severity(s: 'low' | 'medium' | 'high' | null)}
+	{#if s}
+		<span class={cn('inline-flex items-center gap-1.5 font-semibold capitalize', sevText[s])}>
+			<span class={cn('size-2 rounded-full', sevDot[s])} aria-hidden="true"></span>{s}
+		</span>
+	{:else}
+		<span class="text-muted-foreground" aria-label="no finding">–</span>
+	{/if}
+{/snippet}
 
-<div class="-mt-2 flex flex-col gap-4">
-	<AtWork />
+{#snippet age(iso: string)}
+	<time datetime={iso} title={formatDateTime(iso)} class="text-muted-foreground tabular-nums">
+		{shortAge(iso)}
+	</time>
+{/snippet}
 
-	<div role="tablist" aria-label="Show" class="flex flex-wrap gap-1.5">
-		{#each tabs as t (t.id)}
-			<button
-				type="button"
-				role="tab"
-				aria-selected={tab === t.id}
-				onclick={() => show(t.id)}
-				class={cn(
-					'flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors',
-					tab === t.id
-						? 'border-foreground bg-foreground text-background'
-						: 'bg-background hover:bg-muted'
-				)}
-			>
-				{t.label}
-				<span
+<div class="-mx-(--gx) -mt-7 -mb-16 flex flex-col lg:h-[calc(100dvh-var(--bar)-1px)]">
+	<h1 class="sr-only">Work</h1>
+	<LiveBand />
+
+	<div class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-6 border-b px-(--gx)">
+		<div role="tablist" aria-label="Show" class="flex flex-wrap gap-x-[22px]">
+			{#each tabs as t (t.id)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={tab === t.id}
+					onclick={() => to({ tab: t.id })}
 					class={cn(
-						'rounded-full px-1.5 text-xs tabular-nums',
-						t.attention && t.count
-							? 'bg-attention text-attention-foreground'
-							: tab === t.id
-								? 'bg-background text-foreground'
-								: 'bg-muted text-muted-foreground'
+						'-mb-px flex h-12 items-center gap-1.5 border-b-2 text-sm transition-colors',
+						tab === t.id
+							? 'border-foreground font-semibold'
+							: 'border-transparent font-medium text-muted-foreground hover:text-foreground'
 					)}
 				>
-					{t.count}
+					{t.label}
+					{#if t.tone === 'attention' && t.count}
+						<span
+							class="rounded-full bg-attention px-1.5 text-xs leading-[18px] font-semibold text-attention-foreground tabular-nums"
+						>
+							{t.count}
+						</span>
+					{:else}
+						<span
+							class={cn(
+								'text-xs font-semibold tabular-nums',
+								t.tone === 'bad' && t.count && 'text-destructive'
+							)}
+						>
+							{t.count}
+						</span>
+					{/if}
+				</button>
+			{/each}
+		</div>
+		<span class="flex-1"></span>
+		{#if tab === 'needs' || tab === 'findings'}
+			<div class="flex items-center gap-4 text-xs text-muted-foreground max-lg:hidden">
+				<span class="flex items-center gap-1.5">
+					<kbd class="kbd">J</kbd><kbd class="kbd">K</kbd>move
 				</span>
-			</button>
-		{/each}
+				{#if tab === 'needs'}
+					<span class="flex items-center gap-1.5"><kbd class="kbd">A</kbd>ack</span>
+					<span class="flex items-center gap-1.5"><kbd class="kbd">R</kbd>reject</span>
+					<span class="flex items-center gap-1.5"><kbd class="kbd">O</kbd>open the case</span>
+				{/if}
+			</div>
+		{/if}
 	</div>
 
 	{#if cases.isPending}
-		<p class="text-muted-foreground">Loading…</p>
+		<div class="flex flex-col gap-3 px-(--gx) py-5" aria-busy="true" aria-label="Loading the cases">
+			{#each { length: 6 }, i (i)}
+				<Skeleton class="h-11 w-full max-w-3xl rounded-lg" />
+			{/each}
+		</div>
 	{:else if tab === 'needs'}
 		{#if flat.length === 0}
-			<Empty.Root class="rounded-2xl border border-dashed">
-				<Empty.Header>
-					<Empty.Media variant="icon"><Inbox /></Empty.Media>
-					<Empty.Title>Nothing waits for you</Empty.Title>
-					<Empty.Description>
-						Pushes, reviews to post, the Engineer's questions and dependencies wait here, inside the
-						case they belong to, until someone decides.
-					</Empty.Description>
-				</Empty.Header>
-			</Empty.Root>
+			<div class="grid flex-1 place-items-center p-8">
+				<Empty.Root>
+					<Empty.Header>
+						<Empty.Media variant="icon"><Inbox /></Empty.Media>
+						<Empty.Title>Nothing waits for you</Empty.Title>
+						<Empty.Description>
+							Designs, pushes, reviews to post, the Engineer's questions and dependencies wait here
+							until someone decides.
+						</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
+			</div>
 		{:else}
 			<div
-				class="grid gap-5 lg:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)_minmax(16rem,22rem)]"
+				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,45rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
 			>
 				<nav
-					aria-label="Decisions by case"
-					class="flex min-w-0 flex-col gap-3 lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto"
+					bind:this={listEl}
+					aria-label="Decisions"
+					class="min-h-0 min-w-0 overflow-y-auto pb-6 lg:border-r"
 				>
-					{#each needs as c (c.id)}
-						<article class="shrink-0 overflow-hidden rounded-2xl border bg-card">
-							<a
-								href={caseHref(c)}
-								class="flex flex-col gap-1 bg-muted/50 px-4 pt-3 pb-2.5 hover:bg-muted"
+					{#if blocking.length}
+						<h2 class={groupTitle}>
+							An agent waits on you <span class="text-foreground">{blocking.length}</span>
+						</h2>
+						<div class="overflow-x-auto">
+							<table
+								class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
 							>
-								<span class="flex items-center justify-between gap-3">
-									<span class="font-semibold">{c.title}</span>
-									<StageStrip stages={c.stages} variant="bar" class="shrink-0" />
-								</span>
-								<span class="text-xs text-muted-foreground">
-									{c.repos.join(', ')} · {caseOrigin(c)}
-								</span>
-							</a>
-							{#each c.gates as g (g.id)}
-								<button
-									type="button"
-									onclick={() => (picked = g.id)}
-									aria-pressed={current?.kind === 'gate' && current.gate.id === g.id}
-									class={cn(
-										'flex w-full items-center gap-3 border-t px-4 py-2.5 text-left transition-colors',
-										current?.kind === 'gate' && current.gate.id === g.id
-											? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
-											: 'hover:bg-muted'
-									)}
-								>
-									<AgentBadge role={g.role} size="sm" />
-									<span class="flex min-w-0 flex-1 flex-col gap-0.5">
-										<span class="flex gap-2 text-xs">
-											<span class="shrink-0 font-semibold text-warning">{gateLabels[g.kind]}</span>
-											<span class="truncate text-muted-foreground">{g.repo}</span>
-										</span>
-										<span class="truncate text-sm">{g.title}</span>
-									</span>
-									<span class="shrink-0 text-xs text-muted-foreground">{timeAgo(g.createdAt)}</span>
-								</button>
-							{/each}
-						</article>
-					{/each}
+								<thead>
+									<tr>
+										<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
+										<th scope="col" class={cn(th, 'w-[42%]')}>Decision</th>
+										<th scope="col" class={cn(th, 'w-[38%]')}>What it needs</th>
+										<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each blocking as p (p.gate.id)}
+										<tr
+											data-item={p.gate.id}
+											data-sel={currentId === p.gate.id}
+											class="group cursor-pointer"
+											onclick={() => choose(p)}
+										>
+											<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
+											<th scope="row" class={cn(td, 'text-left font-normal')}>
+												<button
+													type="button"
+													aria-current={currentId === p.gate.id}
+													class="block w-full text-left"
+												>
+													<span
+														class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+													>
+														{p.c.title}
+													</span>
+													<span class="block truncate text-xs leading-4 text-muted-foreground">
+														<span class="font-semibold text-warning">
+															{gateLabels[p.gate.kind]}
+														</span>
+														· {p.gate.repo}
+													</span>
+												</button>
+											</th>
+											<td class={cn(td, 'truncate')}>{needsText(p) || p.gate.title}</td>
+											<td class={td}>{@render age(p.gate.createdAt)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+
+					{#if ready.length}
+						<h2 class={groupTitle}>
+							Ready to push or post <span class="text-foreground">{ready.length}</span>
+						</h2>
+						<div class="overflow-x-auto">
+							<table
+								class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+							>
+								<thead>
+									<tr>
+										<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
+										<th scope="col" class={cn(th, 'w-[40%]')}>Decision</th>
+										<th scope="col" class={cn(th, 'w-[13%]')}>Severity</th>
+										<th scope="col" class={cn(th, 'w-[13%]')}>Change</th>
+										<th scope="col" class={cn(th, 'w-[14%]')}>QA</th>
+										<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each ready as p (p.gate.id)}
+										<tr
+											data-item={p.gate.id}
+											data-sel={currentId === p.gate.id}
+											class="group cursor-pointer"
+											onclick={() => choose(p)}
+										>
+											<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
+											<th scope="row" class={cn(td, 'text-left font-normal')}>
+												<button
+													type="button"
+													aria-current={currentId === p.gate.id}
+													class="block w-full text-left"
+												>
+													<span
+														class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+													>
+														{p.c.title}
+													</span>
+													<span class="block truncate text-xs leading-4 text-muted-foreground">
+														{gateLabels[p.gate.kind]} · {p.c.repos.join(', ') || p.gate.repo}
+													</span>
+												</button>
+											</th>
+											<td class={td}>{@render severity(p.facts.severity)}</td>
+											<td class={td}>
+												{#if p.facts.comments !== null}
+													<span class="text-xs">
+														{p.facts.comments}
+														{p.facts.comments === 1 ? 'comment' : 'comments'}
+													</span>
+												{:else if p.facts.files}
+													<span class="inline-flex gap-1.5 font-mono text-xs">
+														<span class="text-success">+{p.facts.added}</span>
+														<span class="text-destructive">−{p.facts.deleted}</span>
+													</span>
+												{:else}
+													<span class="text-muted-foreground">–</span>
+												{/if}
+											</td>
+											<td
+												class={cn(
+													td,
+													'truncate font-medium',
+													p.facts.verdict && verdicts[p.facts.verdict].tone
+												)}
+											>
+												{#if p.facts.verdict}
+													{verdicts[p.facts.verdict].label}
+												{:else}
+													<span class="font-normal text-muted-foreground">–</span>
+												{/if}
+											</td>
+											<td class={td}>{@render age(p.gate.createdAt)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+
 					{#if looseConsults.length}
-						<article class="shrink-0 overflow-hidden rounded-2xl border bg-card">
-							<div class="flex flex-col gap-1 bg-muted/50 px-4 pt-3 pb-2.5">
-								<span class="font-semibold">Questions for an external model</span>
-								<span class="text-xs text-muted-foreground">
-									From agents on engineers' laptops; in no case
-								</span>
-							</div>
+						<h2 class={groupTitle}>
+							Questions for an external model
+							<span class="text-foreground">{looseConsults.length}</span>
+						</h2>
+						<ul class="text-[13px] leading-[18px]">
 							{#each looseConsults as q (q.id)}
-								<button
-									type="button"
-									onclick={() => (picked = q.id)}
-									aria-pressed={current?.kind === 'consult' && current.consult.id === q.id}
-									class={cn(
-										'flex w-full items-center gap-3 border-t px-4 py-2.5 text-left transition-colors',
-										current?.kind === 'consult' && current.consult.id === q.id
-											? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
-											: 'hover:bg-muted'
-									)}
-								>
-									<span
-										class="grid size-6 shrink-0 place-items-center rounded-md bg-foreground text-background"
+								<li>
+									<button
+										type="button"
+										data-item={q.id}
+										data-sel={currentId === q.id}
+										aria-current={currentId === q.id}
+										onclick={() => choose({ kind: 'consult', consult: q })}
+										class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
 									>
-										<MessageSquare class="size-3.5" />
-									</span>
-									<span class="flex min-w-0 flex-1 flex-col gap-0.5">
-										<span class="text-xs font-semibold text-warning">Consult · {draftedBy(q)}</span>
-										<span class="truncate text-sm">{q.question}</span>
-									</span>
-									<span class="shrink-0 text-xs text-muted-foreground">{timeAgo(q.createdAt)}</span>
-								</button>
+										<span
+											class="grid size-7 shrink-0 place-items-center rounded-lg bg-foreground text-background"
+										>
+											<MessageSquare class="size-4" />
+										</span>
+										<span class="flex min-w-0 flex-1 flex-col">
+											<span class="truncate text-sm leading-5 font-medium">{q.question}</span>
+											<span class="truncate text-xs leading-4 text-muted-foreground">
+												<span class="font-semibold text-warning">Approve a consult</span>
+												· {draftedBy(q)}, in no case
+											</span>
+										</span>
+										{@render age(q.createdAt)}
+									</button>
+								</li>
 							{/each}
-						</article>
+						</ul>
 					{/if}
 				</nav>
 
 				<section
+					bind:this={detailEl}
 					aria-label="The selected decision"
-					class="min-w-0 overflow-hidden rounded-2xl border bg-card lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto"
+					class="min-h-0 min-w-0 flex-col overflow-y-auto max-lg:hidden lg:flex"
+					style="--pad: 1.75rem"
 				>
 					{#if current?.kind === 'gate'}
 						{#key current.gate.id}
-							<GateDetail
-								gate={current.gate}
-								caseId={current.c.id}
-								finding={current.c.finding ?? null}
-							/>
+							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
+								<div class="flex flex-col gap-4 px-(--pad) pt-6 pb-4">
+									<CaseHead c={current.c} as="h2">
+										{#snippet kicker()}
+											<AgentBadge role={current.gate.role} size="sm" />
+											<span class="text-xs font-semibold tracking-[0.06em] text-warning uppercase">
+												{gateLabels[current.gate.kind]}
+											</span>
+											<span class="flex-1"></span>
+											<span class="text-xs tabular-nums">
+												{flat.indexOf(current) + 1} of {flat.length}
+											</span>
+										{/snippet}
+										{#snippet actions()}
+											<a
+												href={caseHref(current.c)}
+												class="flex items-center gap-1 font-semibold text-primary hover:underline"
+											>
+												Open the case <ArrowRight class="size-3.5" />
+											</a>
+										{/snippet}
+									</CaseHead>
+									<StageRail stages={current.c.stages} />
+								</div>
+								<div class="flex flex-1 flex-col">
+									<GateDetail
+										gate={current.gate}
+										caseId={current.c.id}
+										finding={current.c.finding ?? null}
+										keys
+									/>
+								</div>
+							</div>
 						{/key}
 					{:else if current?.kind === 'consult'}
 						{#key current.consult.id}
-							<ConsultDetail item={current.consult} />
+							<div class="animate-in duration-200 fade-in">
+								<ConsultDetail item={current.consult} />
+							</div>
 						{/key}
 					{/if}
 				</section>
-
-				{#if current?.kind === 'gate'}
-					{@const c = current.c}
-					<aside
-						aria-label="This case"
-						class="hidden min-w-0 flex-col gap-4 self-start rounded-2xl bg-muted p-5 xl:flex"
-					>
-						<div class="flex flex-col gap-0.5">
-							<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-								This case
-							</span>
-							<a
-								href={caseHref(c)}
-								class="font-display text-lg leading-snug font-bold hover:underline"
-							>
-								{c.title}
-							</a>
-							<span class="text-xs text-muted-foreground">
-								{c.repos.join(', ')} · {caseOrigin(c)}
-							</span>
-						</div>
-						<StageStrip stages={c.stages} variant="chips" />
-						<div class="flex flex-col gap-2">
-							<span class="text-sm font-semibold">In this case</span>
-							{#each c.tickets as t (t.id)}
-								<a
-									href={resolve('/(app)/work/tasks/[id]', { id: t.id })}
-									class="flex flex-col rounded-lg bg-card px-3 py-2 text-sm hover:ring-1 hover:ring-primary/40"
-								>
-									<span class="truncate font-medium">{t.title}</span>
-									<span
-										class={cn(
-											'text-xs',
-											t.state === 'you' ? 'text-warning' : 'text-muted-foreground'
-										)}
-									>
-										{t.repo.name} · {t.status}
-									</span>
-								</a>
-							{/each}
-							{#each c.reviews as r (r.id)}
-								<a
-									href={resolve('/(app)/work/reviews/[id]', { id: r.id })}
-									class="flex flex-col rounded-lg bg-card px-3 py-2 text-sm hover:ring-1 hover:ring-primary/40"
-								>
-									<span class="truncate font-medium">{r.title}</span>
-									<span
-										class={cn(
-											'text-xs',
-											r.state === 'you' ? 'text-warning' : 'text-muted-foreground'
-										)}
-									>
-										{r.repo.name} · {r.status}
-									</span>
-								</a>
-							{/each}
-						</div>
-						<a href={caseHref(c)} class="text-sm font-semibold text-primary hover:underline">
-							The whole case →
-						</a>
-					</aside>
-				{/if}
 			</div>
 		{/if}
+	{:else if tab === 'stuck'}
+		<div class="min-h-0 flex-1 overflow-y-auto pb-8">
+			{#if stuck.length === 0}
+				<div class="grid place-items-center p-8">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Title>Nothing is stuck</Empty.Title>
+							<Empty.Description>
+								A case shows here when a run failed and nothing moves in it any more, until someone
+								starts the run again, adds work or closes the case.
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
+				</div>
+			{:else}
+				<p class="px-(--gx) pt-4 pb-2 text-[13px] text-muted-foreground">
+					A run failed in these cases and nothing moves in them. Open one to run the agent again,
+					add a ticket or close it.
+				</p>
+				<div class="overflow-x-auto">
+					<table
+						class="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+					>
+						<thead>
+							<tr>
+								<th scope="col" class={cn(th, 'w-[44%]')}>Case</th>
+								<th scope="col" class={cn(th, 'w-[12%]')}>Stuck in</th>
+								<th scope="col" class={cn(th, 'w-[34%]')}>What happened</th>
+								<th scope="col" class={cn(th, 'w-[10%]')}>Since</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each stuck as c (c.id)}
+								<tr class="group cursor-pointer" onclick={() => goto(caseHref(c))}>
+									<th scope="row" class={cn(td, 'text-left font-normal')}>
+										<a href={caseHref(c)} class="block">
+											<span class="block truncate text-sm leading-5 font-medium">{c.title}</span>
+											<span class="block truncate text-xs leading-4 text-muted-foreground">
+												{c.repos.join(', ') || 'no repository yet'} · {caseOrigin(c)}
+											</span>
+										</a>
+									</th>
+									<td class={td}>{c.stages.find((s) => s.state === 'failed')?.label ?? '–'}</td>
+									<td class={cn(td, 'truncate text-destructive')}>{c.summary}</td>
+									<td class={td}>{@render age(c.updatedAt)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</div>
 	{:else if tab === 'findings'}
 		{#if triage.length === 0}
-			<Empty.Root class="rounded-2xl border border-dashed">
-				<Empty.Header>
-					<Empty.Title>No new findings</Empty.Title>
-					<Empty.Description>
-						Risks the Auditor finds wait here until someone opens a case for them or dismisses them.
-						<a href={resolve('/(app)/knowledge/findings')} class="text-primary hover:underline">
-							All findings →
-						</a>
-					</Empty.Description>
-				</Empty.Header>
-			</Empty.Root>
+			<div class="grid flex-1 place-items-center p-8">
+				<Empty.Root>
+					<Empty.Header>
+						<Empty.Title>No new findings</Empty.Title>
+						<Empty.Description>
+							Risks the Auditor finds wait here until someone opens a case for them or dismisses
+							them.
+							<a href={resolve('/(app)/knowledge/findings')} class="text-primary hover:underline">
+								All findings
+							</a>
+						</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
+			</div>
 		{:else}
 			<div
-				class="grid gap-5 lg:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)_minmax(16rem,22rem)]"
+				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,32rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
 			>
 				<nav
+					bind:this={listEl}
 					aria-label="New findings"
-					class="flex min-w-0 flex-col gap-2 lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto"
+					class="min-h-0 min-w-0 overflow-y-auto pb-6 lg:border-r"
 				>
-					<p class="text-sm text-muted-foreground">
-						Risks no case covers yet. Open a case for one, or dismiss it with a reason the next
-						audit reads.
-					</p>
-					<div class="shrink-0 overflow-hidden rounded-2xl border bg-card">
+					<h2 class={groupTitle}>
+						No case covers these yet <span class="text-foreground">{triage.length}</span>
+					</h2>
+					<ul class="border-t border-border/60 text-[13px] leading-[18px]">
 						{#each triage as f (f.id)}
-							<button
-								type="button"
-								onclick={() => (pickedFinding = f.id)}
-								aria-pressed={finding?.id === f.id}
-								class={cn(
-									'flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors last:border-b-0',
-									finding?.id === f.id
-										? 'bg-accent shadow-[inset_3px_0_0_var(--primary)]'
-										: 'hover:bg-muted'
-								)}
-							>
-								<AgentBadge
-									role={f.judgement?.status === 'pending' ? 'compactor' : 'auditor'}
-									size="sm"
-								/>
-								<span class="flex min-w-0 flex-1 flex-col gap-0.5">
-									<span class="text-sm font-semibold">{f.title}</span>
-									<span class="truncate text-xs text-muted-foreground">
-										{f.repo} · {f.domain}{f.judgement?.status === 'pending'
-											? ' · handled elsewhere?'
-											: ''} · {timeAgo(f.firstSeen)}
-									</span>
-								</span>
-								<span
-									class={cn(
-										'shrink-0 rounded-full px-2 py-0.5 text-xs font-bold',
-										sevClass(f.severity)
-									)}
+							<li>
+								<button
+									type="button"
+									data-item={f.id}
+									data-sel={finding?.id === f.id}
+									aria-current={finding?.id === f.id}
+									onclick={() => chooseFinding(f)}
+									class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
 								>
-									{f.severity}
-								</span>
-							</button>
+									<AgentBadge
+										role={f.judgement?.status === 'pending' ? 'compactor' : 'auditor'}
+										size="sm"
+									/>
+									<span class="flex min-w-0 flex-1 flex-col">
+										<span class="truncate text-sm leading-5 font-medium">{f.title}</span>
+										<span class="truncate text-xs leading-4 text-muted-foreground">
+											{f.repo} · {f.domain}{f.judgement?.status === 'pending'
+												? ' · handled elsewhere?'
+												: ''}
+										</span>
+									</span>
+									{@render severity(f.severity)}
+									{@render age(f.firstSeen)}
+								</button>
+							</li>
 						{/each}
-					</div>
+					</ul>
 					<a
 						href={resolve('/(app)/knowledge/findings')}
-						class="text-sm text-primary hover:underline"
+						class="mt-3 block px-(--gx) text-[13px] font-medium text-primary hover:underline"
 					>
-						All findings, also those decided →
+						All findings, also those decided
 					</a>
 				</nav>
 				<section
+					bind:this={detailEl}
 					aria-label="The selected finding"
-					class="min-w-0 overflow-hidden rounded-2xl border bg-card lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto"
+					class="min-h-0 min-w-0 overflow-y-auto max-lg:hidden"
 				>
 					{#if finding}
 						{#key finding.id}
-							<FindingDetail {finding} />
+							<div class="animate-in duration-200 fade-in"><FindingDetail {finding} /></div>
 						{/key}
 					{/if}
 				</section>
-				{#if finding}
-					<aside
-						aria-label="Around this finding"
-						class="hidden min-w-0 flex-col gap-4 self-start rounded-2xl bg-muted p-5 xl:flex"
-					>
-						<div class="flex flex-col gap-0.5">
-							<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-								Around this finding
-							</span>
-							<span class="font-display text-lg font-bold">{finding.repo}</span>
-						</div>
-						<div class="flex flex-col gap-2">
-							<span class="text-sm font-semibold">Open cases in {finding.repo}</span>
-							{#each sameRepo as c (c.id)}
-								<a
-									href={caseHref(c)}
-									class="flex flex-col rounded-lg bg-card px-3 py-2 text-sm hover:ring-1 hover:ring-primary/40"
-								>
-									<span class="truncate font-medium">{c.title}</span>
-									<span class="text-xs text-muted-foreground">{c.summary}</span>
-								</a>
-							{:else}
-								<span class="text-sm text-muted-foreground">None.</span>
-							{/each}
-						</div>
-					</aside>
-				{/if}
 			</div>
 		{/if}
 	{:else if tab === 'pipeline'}
-		<p class="text-sm text-muted-foreground">
-			Every open case in the column of its earliest unfinished stage; a case that moved on in some
-			repositories says so on its card. New findings wait in the first column until someone opens a
-			case or dismisses them.
-		</p>
-		<div class="overflow-x-auto pb-2">
-			<div class="grid min-w-[1500px] grid-cols-7 gap-3.5">
+		<div class="min-h-0 flex-1 overflow-auto px-(--gx) pt-4 pb-8">
+			<div class="grid min-w-[62rem] grid-cols-[repeat(7,minmax(0,1fr))] gap-x-4">
 				{#each board as col (col.id)}
-					<section
-						aria-label={col.label}
-						class="flex min-h-[28rem] flex-col gap-2.5 rounded-2xl bg-muted p-3"
-					>
-						<div class="flex items-center gap-2 px-1 pb-1">
-							<span
-								class="size-2.5 rounded-full"
-								style="background: {col.role === 'done'
-									? 'var(--color-emerald-700, #15803d)'
-									: col.role === 'github'
-										? 'var(--foreground)'
-										: `var(--agent-${col.role})`}"
-								aria-hidden="true"
-							></span>
-							<h2 class="text-sm font-bold">{col.label}</h2>
-							<span class="text-xs text-muted-foreground">{col.who}</span>
+					{@const total = col.cases.length + col.findings.length}
+					{@const all = unfolded[col.id]}
+					<section aria-label={col.label} class="flex min-w-0 flex-col">
+						<header
+							class="mb-2 flex items-baseline gap-2 border-t-[3px] pt-2"
+							style="border-top-color: {col.role === 'done'
+								? 'var(--success)'
+								: col.role === 'github'
+									? 'var(--foreground)'
+									: `var(--agent-${col.role})`}"
+						>
+							<h2
+								class="font-sans text-sm leading-5 font-semibold tracking-normal whitespace-nowrap"
+							>
+								{col.label}
+							</h2>
+							<span class="truncate text-xs text-muted-foreground">{col.who}</span>
 							<span class="flex-1"></span>
-							<span class="rounded-full bg-card px-1.5 text-xs font-bold text-muted-foreground">
-								{col.cases.length + col.findings.length}
-							</span>
-						</div>
-						{#each col.findings as f (f.id)}
-							<button
-								type="button"
-								onclick={() => {
-									pickedFinding = f.id;
-									show('findings');
-								}}
-								class="flex flex-col gap-1 rounded-xl border bg-card px-3.5 py-3 text-left hover:border-primary/40"
-							>
-								<span class="text-sm leading-snug font-semibold">{f.title}</span>
-								<span class="flex items-center gap-2 text-xs text-muted-foreground">
-									{f.repo}
-									<span class={cn('rounded-full px-1.5 font-bold', sevClass(f.severity))}>
-										{f.severity}
-									</span>
-								</span>
-							</button>
-						{/each}
-						{#each col.cases as c (c.id)}
-							<a
-								href={caseHref(c)}
-								class={cn(
-									'flex flex-col gap-1.5 rounded-xl border bg-card px-3.5 py-3 hover:border-primary/40',
-									c.gates.length && 'border-attention'
-								)}
-							>
-								<span class="text-sm leading-snug font-semibold">{c.title}</span>
-								<span class="truncate text-xs text-muted-foreground">
-									{c.repos.join(', ')} · {caseOrigin(c)}
-								</span>
-								<span
-									class={cn(
-										'self-start rounded-full px-2 py-0.5 text-xs font-semibold',
-										c.gates.length
-											? 'bg-attention-soft text-warning'
-											: c.state === 'active'
-												? 'bg-secondary text-primary'
-												: c.state === 'failed'
-													? 'bg-destructive/10 text-destructive'
-													: 'bg-muted text-muted-foreground'
-									)}
+							<span class="text-xs font-semibold tabular-nums">{total}</span>
+						</header>
+						<div class="flex flex-col">
+							{#each col.findings.slice(0, all ? undefined : shown) as f (f.id)}
+								<button
+									type="button"
+									onclick={() => {
+										pickedFinding = f.id;
+										to({ tab: 'findings', finding: f.id });
+									}}
+									class="-mx-2 flex flex-col gap-0.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted"
 								>
-									{c.summary}
-								</span>
-								{#if c.tickets.length > 1 && c.tickets.some((t) => t.stage !== c.column)}
-									<span class="border-t border-dashed pt-1.5 text-xs text-muted-foreground">
-										{c.tickets.filter((t) => t.stage === 'done').length} of {c.tickets.length} tickets
-										done
+									<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{f.title}</span>
+									<span class="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
+										<span class="truncate">{f.repo}</span>
+										{@render severity(f.severity)}
 									</span>
-								{/if}
-							</a>
-						{/each}
+								</button>
+							{/each}
+							{#each col.cases.slice(0, all ? undefined : Math.max(0, shown - col.findings.length)) as c (c.id)}
+								<a
+									href={caseHref(c)}
+									class="-mx-2 flex flex-col gap-0.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
+								>
+									<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{c.title}</span>
+									<span class="truncate text-xs leading-4 text-muted-foreground">
+										{c.repos.join(', ') || 'no repository yet'}
+									</span>
+									<span
+										class={cn(
+											'line-clamp-2 text-xs leading-4 font-semibold',
+											c.gates.length
+												? 'text-warning'
+												: (stateTone[c.state] ?? 'text-muted-foreground')
+										)}
+									>
+										{c.status === 'open'
+											? c.summary
+											: `${c.summary} · ${timeAgo(c.endedAt ?? c.updatedAt)}`}
+									</span>
+								</a>
+							{/each}
+							{#if total > shown}
+								<button
+									type="button"
+									onclick={() => (unfolded[col.id] = !all)}
+									class="-mx-2 rounded-lg px-2 py-2 text-left text-xs font-semibold text-primary hover:bg-muted"
+								>
+									{all ? 'Show fewer' : `${total - shown} more`}
+								</button>
+							{/if}
+							{#if !total}
+								<span class="py-2 text-xs text-muted-foreground">Nothing here.</span>
+							{/if}
+						</div>
 					</section>
 				{/each}
 			</div>
 		</div>
 	{:else}
-		<section aria-label="Cases that ended this week" class="overflow-hidden rounded-2xl border">
-			{#each ended as c (c.id)}
-				<a
-					href={caseHref(c)}
-					class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3.5 last:border-b-0 hover:bg-muted"
-				>
-					<span class="flex min-w-0 flex-[1_1_18rem] flex-col gap-0.5">
-						<span class="font-semibold">{c.title}</span>
-						<span class="text-sm text-muted-foreground">
-							{c.repos.join(', ')} · {caseOrigin(c)}
-						</span>
-					</span>
-					<StageStrip stages={c.stages} variant="bar" />
-					<span class="flex-[0_1_16rem] text-right text-sm text-muted-foreground">
-						{c.summary} · {timeAgo(c.endedAt ?? c.updatedAt)}
-					</span>
-				</a>
+		<div class="min-h-0 flex-1 overflow-y-auto pb-8">
+			{#if ended.length === 0}
+				<p class="px-(--gx) py-6 text-sm text-muted-foreground">Nothing ended this week yet.</p>
 			{:else}
-				<p class="p-4 text-sm text-muted-foreground">Nothing ended this week yet.</p>
-			{/each}
-		</section>
+				<div class="overflow-x-auto">
+					<table
+						class="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+					>
+						<thead>
+							<tr>
+								<th scope="col" class={cn(th, 'w-[52%] pt-4')}>Case</th>
+								<th scope="col" class={cn(th, 'w-[16%] pt-4')}>Stages</th>
+								<th scope="col" class={cn(th, 'w-[20%] pt-4')}>How it ended</th>
+								<th scope="col" class={cn(th, 'w-[12%] pt-4')}>Ended</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each ended as c (c.id)}
+								<tr class="group cursor-pointer" onclick={() => goto(caseHref(c))}>
+									<th scope="row" class={cn(td, 'text-left font-normal')}>
+										<a href={caseHref(c)} class="block">
+											<span class="block truncate text-sm leading-5 font-medium">{c.title}</span>
+											<span class="block truncate text-xs leading-4 text-muted-foreground">
+												{c.repos.join(', ') || 'no repository yet'} · {caseOrigin(c)}
+											</span>
+										</a>
+									</th>
+									<td class={td}><StageStrip stages={c.stages} variant="bar" /></td>
+									<td class={cn(td, 'truncate')}>{c.summary}</td>
+									<td class={td}>{@render age(c.endedAt ?? c.updatedAt)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</div>
 	{/if}
 </div>

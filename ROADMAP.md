@@ -75,23 +75,23 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 - [ ] **Queues fill the window and never scroll as a whole:** Work › Needs you and New findings, and Knowledge › Findings, Services, Consults and To review. Only the list and the selected item scroll. Today the panes' height is a guess (`100dvh - 16rem` in Work, `- 17rem` in `SplitView`), so the page scrolls by another 100 px or so next to its two panes, and in Services and New findings the selected item scrolls for its last 20 to 40 px.
 - [ ] **Pages about one thing scroll only as a page:** a case, a task, a review, a run, a repository. No box with its own height inside them: not the decision on a case's page (75% of the window's height, which cuts the diff), and not a tool's output inside a run's transcript (a third scroll bar inside the second). The decision's buttons stay in view while the page scrolls.
-- [ ] **The pipeline fits the window's width.** It is at least 1500 px wide, so at 1440 px the last column is cut off, and its scroll bar sits below a board 3,000 px tall. A long column shows its first cases and how many more.
-- [ ] **Less above the content.** Work spends 300 px on its title, description, the agents at work and the tabs before the first case; a case's title fills six lines on a phone. One compact line for Work, and titles that follow the window's width.
+- [x] **The pipeline fits the window's width.** It is at least 1500 px wide, so at 1440 px the last column is cut off, and its scroll bar sits below a board 3,000 px tall. A long column shows its first cases and how many more.
+- [x] **Less above the content.** Work spends 300 px on its title, description, the agents at work and the tabs before the first case; a case's title fills six lines on a phone. One compact line for Work, and titles that follow the window's width.
 
 **Keep your place**
 
-- [ ] **After a decision, the next one opens.** Today the first in the list does (`current` falls back to `flat[0]` in `web/src/routes/(app)/work/+page.svelte`).
-- [ ] **The selected decision or finding is in the address,** so Back from a case returns to it (today to the first one) and a decision has a link.
-- [ ] **`j` and `k` keep the selection in view** (after nine presses the selected row is 1,100 px below the list's edge), **and an item opens at its top** (today where the last one was scrolled to).
+- [x] **After a decision, the next one opens.** Today the first in the list does (`current` falls back to `flat[0]` in `web/src/routes/(app)/work/+page.svelte`).
+- [x] **The selected decision or finding is in the address,** so Back from a case returns to it (today to the first one) and a decision has a link.
+- [x] **`j` and `k` keep the selection in view** (after nine presses the selected row is 1,100 px below the list's edge), **and an item opens at its top** (today where the last one was scrolled to).
 - [ ] **Keys for the decisions** (`a` ack, `e` edit, `r` reject), and a line on the page that says the keys exist.
-- [ ] **Work's tabs switch in place.** `show` calls `goto`, which jumps to the top of the page and drops the keyboard's focus to the start of the document.
-- [ ] **Below 1024 px, picking a decision opens it.** Today it appears 3,000 px further down, under the list, and nothing seems to happen.
+- [x] **Work's tabs switch in place.** `show` calls `goto`, which jumps to the top of the page and drops the keyboard's focus to the start of the document.
+- [x] **Below 1024 px, picking a decision opens it.** Today it appears 3,000 px further down, under the list, and nothing seems to happen.
 - [ ] **Movement where an action changes something:** an acked decision leaving the list, the selected item changing, a stage moving on. Nothing in the app is animated today. Short, and off with `prefers-reduced-motion`.
 - [ ] **The exact time on hover** wherever "2 hours ago" stands (71 places, none has it), and skeletons instead of "Loading…" (28 places; the component is installed and unused).
 
 **One place for each thing**
 
-- [ ] **Needs you as a queue of rows,** one per decision, with what tells them apart: severity, the size of the diff, QA's verdict, the checks, age. Today 16 of 17 are "Ack a push" and look the same, three fit in a window, and the case's title is on screen four times.
+- [x] **Needs you as a queue of rows,** one per decision, with what tells them apart: severity, the size of the diff, QA's verdict, the checks, age. Today 16 of 17 are "Ack a push" and look the same, three fit in a window, and the case's title is on screen four times.
 - [ ] **A place for failed cases.** 14 of 32 open cases have failed; they show only in the pipeline and count nowhere. A "Stuck" group in Work, Retry and Close on the case (retry is on the task's page only), and identical failures folded into one.
 - [ ] **One place to decide.** The same ack is offered in Work, on the case and on the task, laid out three ways. The case's page is the place; a ticket becomes a section of its case (for a case with one ticket the two pages are nearly the same), and Work shows the same block.
 - [ ] **A shorter timeline:** one line per run with how long it took, instead of "started work" and "finished"; repeated failures as one line, with the error behind a click.
@@ -105,7 +105,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 - [ ] **Mock the three screens that carry it first** (Work, a case, the map) and agree on them before building; the other pages follow their look.
 - [ ] **Fewer boxes, and a type scale without a hole.** Work's first screen has 12 boxed surfaces and 15 pills, and its type jumps from 18 px to 40 px. One level of surface, lines and space instead of borders, pills only for states.
-- [ ] **The guild at work, live.** "At work now" is one grey line. Give the running agents a band of their own: each with what it works on, in which repository and for how long. Not the command it is running, and no blinking cursor.
+- [x] **The guild at work, live.** "At work now" is one grey line. Give the running agents a band of their own: each with what it works on, in which repository and for how long. Not the command it is running, and no blinking cursor.
 - [ ] **A decision worth looking at:** the diff with syntax colours and QA's comments on its lines (the review lists them as cards that say "line 7"); on the ack the row leaves, the next decision opens and the case's stage moves on.
 - [ ] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
 - [ ] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
