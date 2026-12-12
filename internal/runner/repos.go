@@ -152,8 +152,10 @@ func (r *runner) fetchPrevious(ctx context.Context, repo, query string) (string,
 	return head, nil
 }
 
-// packNeighbours bundles the commits the agent made in related repositories, on the run's branch.
-// Uncommitted edits there don't count: the agent may have tried something out.
+// packNeighbours bundles the agent's changes in related repositories, on the run's branch: like
+// in the run's own repository, it commits what the agent left uncommitted first. Small models
+// often edit files but fail to commit; the change still goes through Zunft's checks, QA and an
+// engineer's ack.
 func (r *runner) packNeighbours(ctx context.Context, dir string, b Briefing) []repoChange {
 	var out []repoChange
 	for _, name := range b.Reads {
@@ -175,7 +177,14 @@ func (r *runner) packNeighbours(ctx context.Context, dir string, b Briefing) []r
 
 func (r *runner) packNeighbour(ctx context.Context, dir, nd, name string, b Briefing) (*repoChange, error) {
 	if st, _ := gitx.Git(ctx, nd, "", "status", "--porcelain"); st != "" {
-		r.note(fmt.Sprintf("%s has uncommitted edits; only commits count.", name))
+		if _, err := gitx.Git(ctx, nd, "", "add", "-A"); err != nil {
+			return nil, err
+		}
+		msg := b.Title + "\n\nCommitted by Zunft's runner: the agent left these changes uncommitted."
+		if _, err := gitx.Git(ctx, nd, "", "commit", "--quiet", "--no-verify", "-m", msg); err != nil {
+			return nil, err
+		}
+		r.note(fmt.Sprintf("Committed the changes the agent left uncommitted in %s.", name))
 	}
 	// Commits on another branch go on the run's branch, like in the run's own repository.
 	if cur, _ := gitx.Git(ctx, nd, "", "symbolic-ref", "--quiet", "--short", "HEAD"); cur != b.Branch {

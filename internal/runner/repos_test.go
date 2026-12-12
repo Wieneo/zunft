@@ -57,7 +57,7 @@ func TestNeighboursTravel(t *testing.T) {
 		t.Errorf("the neighbour's change = %+v, %d bytes", got, len(z.repos["platform"]))
 	}
 	notes := strings.Join(z.notes, "\n")
-	for _, want := range []string{"Packed 1 commit(s) in platform", "platform has uncommitted edits", "with changes in 1 related repository"} {
+	for _, want := range []string{"Committed the changes the agent left uncommitted in platform", "Packed 2 commit(s) in platform", "with changes in 1 related repository"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
