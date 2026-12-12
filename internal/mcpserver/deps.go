@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/dependencies"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
@@ -67,14 +68,14 @@ func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRe
 		return nil, requestDepsOut{}, err
 	}
 	var out requestDepsOut
-	d, err := s.runs.RequestDependencies(ctx, run, runs.DependencyInput{Command: in.Command, Paths: in.Files, Reason: in.Reason}, false)
+	d, err := s.deps.RequestDependencies(ctx, run, dependencies.DependencyInput{Command: in.Command, Paths: in.Files, Reason: in.Reason}, false)
 	if err == nil {
-		d, err = s.runs.WaitForDependencies(ctx, run, d.ID, func(d runs.DependencyRequest) bool {
+		d, err = s.deps.WaitForDependencies(ctx, run, d.ID, func(d dependencies.DependencyRequest) bool {
 			return d.Status != "files" && d.Status != "checking"
 		}, dependencyCheckWait)
 	}
 	if err == nil && d.Automatic && !d.Final() {
-		d, err = s.runs.WaitForDependencies(ctx, run, d.ID, runs.DependencyRequest.Final, dependencyFetchWait)
+		d, err = s.deps.WaitForDependencies(ctx, run, d.ID, dependencies.DependencyRequest.Final, dependencyFetchWait)
 	}
 	if err == nil {
 		out = dependencyAnswer(run, d)
@@ -84,7 +85,7 @@ func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRe
 }
 
 // dependencyAnswer tells the agent where its request stands and what to do now.
-func dependencyAnswer(run runs.Run, d runs.DependencyRequest) requestDepsOut {
+func dependencyAnswer(run runs.Run, d dependencies.DependencyRequest) requestDepsOut {
 	out := requestDepsOut{Status: d.Status, ExitCode: d.ExitCode}
 	if d.Status == "delivered" || d.Status == "ready" {
 		out.Output = tailText(d.Output, 4000)
@@ -114,8 +115,8 @@ func dependencyAnswer(run runs.Run, d runs.DependencyRequest) requestDepsOut {
 	return out
 }
 
-func whyWaiting(d runs.DependencyRequest) string {
-	if slices.ContainsFunc(d.Changes, func(c runs.FileChange) bool { return c.Change != "unchanged" }) {
+func whyWaiting(d dependencies.DependencyRequest) string {
+	if slices.ContainsFunc(d.Changes, func(c dependencies.FileChange) bool { return c.Change != "unchanged" }) {
 		return "the files differ from the base commit"
 	}
 	return "the command is new for this repository"

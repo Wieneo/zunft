@@ -1,4 +1,4 @@
-package runs
+package dependencies
 
 import (
 	"encoding/json"
@@ -10,22 +10,23 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/core"
+	"zunft/internal/runs"
 )
 
 // DependencyRoutes serves the runner's side of dependency requests (D99): sending a request's
 // files, unpacking its result, and repeating earlier requests before the agent starts.
 func (s *Service) DependencyRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /run/v1/dependencies", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("GET /run/v1/dependencies", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		work, err := s.DependencyWork(r.Context(), run)
 		if err != nil {
 			s.log.Error("runner api: dependency work", "run", run.ID, "err", err)
 			http.Error(w, "Couldn't read the run's dependency requests.", http.StatusInternalServerError)
 			return
 		}
-		WriteJSON(w, work)
+		runs.WriteJSON(w, work)
 	}))
 	// A request the runner repeats before the agent starts.
-	mux.HandleFunc("POST /run/v1/dependencies", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		var in struct {
 			Command string   `json:"command"`
 			Paths   []string `json:"paths"`
@@ -38,9 +39,9 @@ func (s *Service) DependencyRoutes(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		WriteJSON(w, d)
+		runs.WriteJSON(w, d)
 	}))
-	mux.HandleFunc("GET /run/v1/dependencies/{id}", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("GET /run/v1/dependencies/{id}", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -49,9 +50,9 @@ func (s *Service) DependencyRoutes(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		WriteJSON(w, dependencyRequestFrom(d))
+		runs.WriteJSON(w, dependencyRequestFrom(d))
 	}))
-	mux.HandleFunc("POST /run/v1/dependencies/{id}/files", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies/{id}/files", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -79,9 +80,9 @@ func (s *Service) DependencyRoutes(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		WriteJSON(w, d)
+		runs.WriteJSON(w, d)
 	}))
-	mux.HandleFunc("POST /run/v1/dependencies/{id}/delivered", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies/{id}/delivered", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -97,7 +98,7 @@ func (s *Service) DependencyRoutes(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		WriteJSON(w, d)
+		runs.WriteJSON(w, d)
 	}))
 }
 
@@ -110,7 +111,7 @@ func pathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 }
 
 // writeDepsError answers with err, if there is one.
-func writeDepsError(w http.ResponseWriter, err error, s *Service, run Run) bool {
+func writeDepsError(w http.ResponseWriter, err error, s *Service, run runs.Run) bool {
 	if err == nil {
 		return false
 	}

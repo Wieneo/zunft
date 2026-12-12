@@ -18,6 +18,7 @@ import (
 	"zunft/internal/compactor"
 	"zunft/internal/consult"
 	"zunft/internal/core"
+	"zunft/internal/dependencies"
 	"zunft/internal/egress"
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
@@ -79,6 +80,7 @@ type server struct {
 	compactor *compactor.Service
 	architect *architect.Service
 	engineer  *engineer.Service
+	deps      *dependencies.Service
 	planner   *compactor.Planner
 	findings  *findings.Store
 	consults  *consult.Service
@@ -146,7 +148,7 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)

@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/dependencies"
 	"zunft/internal/runs"
 )
 
@@ -164,7 +165,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		case d.Status == "failed":
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s, but it failed: %s\n", d.Command, files, who, strings.TrimSpace(d.Error))
 		case d.ExitCode != nil && *d.ExitCode != 0:
-			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, runs.TailString(d.Output, 3000))
+			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, dependencies.TailString(d.Output, 3000))
 		default:
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s. The command ran, and what it wrote is in your sandbox.\n", d.Command, files, who)
 		}

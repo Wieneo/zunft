@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"zunft/internal/core"
+	"zunft/internal/dependencies"
 	"zunft/internal/fetch"
 	"zunft/internal/gitx"
 	"zunft/internal/repocache"
@@ -64,6 +65,7 @@ func (DependencyCheckArgs) InsertOpts() river.InsertOpts { return river.InsertOp
 type dependencyCheckWorker struct {
 	river.WorkerDefaults[DependencyCheckArgs]
 	runs  *runs.Service
+	deps  *dependencies.Service
 	cache *repocache.Cache
 	image string
 	log   *slog.Logger
@@ -71,60 +73,60 @@ type dependencyCheckWorker struct {
 
 func (w *dependencyCheckWorker) Work(ctx context.Context, job *river.Job[DependencyCheckArgs]) error {
 	id := job.Args.RequestID
-	d, err := w.runs.DependencyRequest(ctx, id)
+	d, err := w.deps.DependencyRequest(ctx, id)
 	if err != nil || d.Status != "checking" {
 		return err
 	}
 	check, err := w.check(ctx, d)
 	if err != nil {
-		_, ferr := w.runs.FailDependencies(ctx, id, "Couldn't compare the files with the base commit: "+err.Error())
+		_, ferr := w.deps.FailDependencies(ctx, id, "Couldn't compare the files with the base commit: "+err.Error())
 		return ferr
 	}
-	_, err = w.runs.RecordDependencyCheck(ctx, id, check)
+	_, err = w.deps.RecordDependencyCheck(ctx, id, check)
 	return err
 }
 
-func (w *dependencyCheckWorker) check(ctx context.Context, d runs.DependencyRequest) (runs.DependencyCheck, error) {
-	files, err := w.runs.DependencyFiles(ctx, d.ID)
+func (w *dependencyCheckWorker) check(ctx context.Context, d dependencies.DependencyRequest) (dependencies.DependencyCheck, error) {
+	files, err := w.deps.DependencyFiles(ctx, d.ID)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	run, err := w.runs.Run(ctx, d.RunID)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	repo, base, _, err := w.runs.Change(ctx, run)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	dir, err := w.cache.Fresh(ctx, repocache.Repo{ID: repo.ID, Remote: repo.Remote, DefaultBranch: repo.DefaultBranch})
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	header, err := w.cache.Header(ctx, repo.ID)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	sha, err := gitx.Resolve(ctx, dir, header, base)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
 	changes, err := compareFiles(ctx, dir, sha, files)
 	if err != nil {
-		return runs.DependencyCheck{}, err
+		return dependencies.DependencyCheck{}, err
 	}
-	content, cache := runs.DependencyKeys(repo.ID, d.Command, files, w.image)
-	return runs.DependencyCheck{BaseSHA: sha, Changes: changes, ContentKey: content, CacheKey: cache}, nil
+	content, cache := dependencies.DependencyKeys(repo.ID, d.Command, files, w.image)
+	return dependencies.DependencyCheck{BaseSHA: sha, Changes: changes, ContentKey: content, CacheKey: cache}, nil
 }
 
 // The most of one file's diff the Inbox shows.
 const maxDiff = 64 << 10
 
 // compareFiles compares files with the commit sha in the clone dir.
-func compareFiles(ctx context.Context, dir, sha string, files []runs.DependencyFile) ([]runs.FileChange, error) {
-	out := make([]runs.FileChange, 0, len(files))
+func compareFiles(ctx context.Context, dir, sha string, files []dependencies.DependencyFile) ([]dependencies.FileChange, error) {
+	out := make([]dependencies.FileChange, 0, len(files))
 	for _, f := range files {
-		c := runs.FileChange{Path: f.Path}
+		c := dependencies.FileChange{Path: f.Path}
 		old, exists, err := fileAt(ctx, dir, sha, f.Path)
 		switch {
 		case err != nil:
@@ -151,7 +153,7 @@ func fileAt(ctx context.Context, dir, sha, path string) (string, bool, error) {
 	if _, err := gitx.Git(ctx, dir, "", "cat-file", "-e", sha+":"+path); err != nil {
 		return "", false, nil
 	}
-	b, err := repocache.ReadFile(ctx, dir, sha, path, runs.MaxDependencyBytes+1)
+	b, err := repocache.ReadFile(ctx, dir, sha, path, dependencies.MaxDependencyBytes+1)
 	return string(b), true, err
 }
 
@@ -199,6 +201,7 @@ func (DependencyFetchArgs) InsertOpts() river.InsertOpts {
 type dependencyFetchWorker struct {
 	river.WorkerDefaults[DependencyFetchArgs]
 	runs    *runs.Service
+	deps    *dependencies.Service
 	backend sandbox.Backend
 	cfg     FetchDeps
 	log     *slog.Logger
@@ -210,7 +213,7 @@ func (w *dependencyFetchWorker) Timeout(*river.Job[DependencyFetchArgs]) time.Du
 
 func (w *dependencyFetchWorker) Work(ctx context.Context, job *river.Job[DependencyFetchArgs]) error {
 	id := job.Args.RequestID
-	d, token, err := w.runs.StartDependencyFetch(ctx, id)
+	d, token, err := w.deps.StartDependencyFetch(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil // not approved, or fetched already
 	}
@@ -218,25 +221,25 @@ func (w *dependencyFetchWorker) Work(ctx context.Context, job *river.Job[Depende
 		return err
 	}
 	// The same thing fetched before, and kept here: no sandbox needed.
-	if c, err := w.runs.CachedDependencyResult(ctx, d, w.cfg.Holder); err != nil {
+	if c, err := w.deps.CachedDependencyResult(ctx, d, w.cfg.Holder); err != nil {
 		return err
 	} else if c != nil && c.ExitCode != nil && w.cfg.Store.Has(d.CacheKey) {
 		w.runs.Note(ctx, d.RunID, "The same dependencies were fetched before; their result is reused.")
-		_, err := w.runs.FinishDependencyFetch(ctx, id, runs.FetchResult{
+		_, err := w.deps.FinishDependencyFetch(ctx, id, dependencies.FetchResult{
 			Holder: w.cfg.Holder, HolderURL: w.cfg.URL, Bytes: c.ResultBytes, ExitCode: *c.ExitCode, Output: c.Output,
 		})
 		return err
 	}
 	fetcher, ok := w.backend.(sandbox.Fetcher)
 	if !ok {
-		_, err := w.runs.FailDependencies(ctx, id, "This deployment's sandbox can't fetch dependencies.")
+		_, err := w.deps.FailDependencies(ctx, id, "This deployment's sandbox can't fetch dependencies.")
 		return err
 	}
 	fctx, cancel := context.WithTimeout(ctx, w.cfg.Timeout+2*time.Minute)
 	defer cancel()
 	out, runErr := fetcher.Fetch(fctx, sandbox.FetchSpec{RequestID: id, Token: token, URL: w.cfg.URL, Timeout: w.cfg.Timeout})
 	bg := context.WithoutCancel(ctx)
-	now, err := w.runs.DependencyRequest(bg, id)
+	now, err := w.deps.DependencyRequest(bg, id)
 	if err != nil {
 		return err
 	}
@@ -248,7 +251,7 @@ func (w *dependencyFetchWorker) Work(ctx context.Context, job *river.Job[Depende
 		if out != "" {
 			reason += " Its output: " + out
 		}
-		_, err = w.runs.FailDependencies(bg, id, reason)
+		_, err = w.deps.FailDependencies(bg, id, reason)
 	}
 	return err
 }

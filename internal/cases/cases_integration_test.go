@@ -46,7 +46,7 @@ func setup(t *testing.T) env {
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
 		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true, ArchitectTimeout: time.Hour,
 	}, queue{}, slog.Default())
-	svc.Runs.WithDependencies(queue{})
+	svc.Dependencies.Enable(queue{})
 	repo := func(name string) runs.Repo {
 		dir := t.TempDir()
 		if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {

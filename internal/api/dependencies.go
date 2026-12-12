@@ -4,9 +4,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/danielgtaylor/huma/v2"
+	"zunft/internal/dependencies"
 
-	"zunft/internal/runs"
+	"github.com/danielgtaylor/huma/v2"
 )
 
 type DecideDependenciesBody struct {
@@ -24,31 +24,31 @@ func registerDependencies(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "list-dependency-requests", Method: http.MethodGet, Path: "/api/dependency-requests",
 		Summary: "Dependency requests that wait for a decision, oldest first", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.DependencyRequest], error) {
+	}, func(ctx context.Context, _ *struct{}) (*Out[[]dependencies.DependencyRequest], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.WaitingDependencyRequests(ctx))
+		return out(s.deps.WaitingDependencyRequests(ctx))
 	})
 	register(a, huma.Operation{
 		OperationID: "approve-dependency-request", Method: http.MethodPost, Path: "/api/dependency-requests/{id}/approve",
 		Summary: "Approve a dependency request: the command runs with internet, with these files, and is approved for the repository",
 		Tags:    tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *DecideDependenciesBody) (*Out[runs.DependencyRequest], error) {
+	}, func(ctx context.Context, in *DecideDependenciesBody) (*Out[dependencies.DependencyRequest], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.DecideDependencies(ctx, u, in.ID, true, in.Body.Reason))
+		return out(s.deps.DecideDependencies(ctx, u, in.ID, true, in.Body.Reason))
 	})
 	register(a, huma.Operation{
 		OperationID: "reject-dependency-request", Method: http.MethodPost, Path: "/api/dependency-requests/{id}/reject",
 		Summary: "Reject a dependency request; the agent goes on without it", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *DecideDependenciesBody) (*Out[runs.DependencyRequest], error) {
+	}, func(ctx context.Context, in *DecideDependenciesBody) (*Out[dependencies.DependencyRequest], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.DecideDependencies(ctx, u, in.ID, false, in.Body.Reason))
+		return out(s.deps.DecideDependencies(ctx, u, in.ID, false, in.Body.Reason))
 	})
 }

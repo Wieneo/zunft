@@ -202,10 +202,10 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
 		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})
-		expire := &runExpireWorker{runs: d.Runs, log: d.Log}
+		expire := &runExpireWorker{runs: d.Runs, deps: d.Dependencies, log: d.Log}
 		if d.Fetch != nil && d.Cache != nil {
-			river.AddWorker(workers, &dependencyCheckWorker{runs: d.Runs, cache: d.Cache, image: d.Fetch.Image, log: d.Log})
-			river.AddWorker(workers, &dependencyFetchWorker{runs: d.Runs, backend: d.Backend, cfg: *d.Fetch, log: d.Log})
+			river.AddWorker(workers, &dependencyCheckWorker{runs: d.Runs, deps: d.Dependencies, cache: d.Cache, image: d.Fetch.Image, log: d.Log})
+			river.AddWorker(workers, &dependencyFetchWorker{runs: d.Runs, deps: d.Dependencies, backend: d.Backend, cfg: *d.Fetch, log: d.Log})
 			expire.fetchTimeout = d.Fetch.Timeout
 		}
 		river.AddWorker(workers, expire)

@@ -21,6 +21,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
@@ -34,6 +35,7 @@ type Service struct {
 	audit     *audit.Service
 	architect *architect.Service
 	engineer  *engineer.Service
+	deps      *dependencies.Service
 	outbox    *outbox.Service
 	findings  *findings.Store
 	log       *slog.Logger
@@ -41,7 +43,7 @@ type Service struct {
 
 // New makes the service on the agents whose work cases are made of.
 func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, outbox: o, findings: f, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, deps: ag.Dependencies, outbox: o, findings: f, log: log}
 }
 
 // Case is a case as people see it.
@@ -134,15 +136,15 @@ type CaseGate struct {
 type pending struct {
 	pushes    map[uuid.UUID][]outbox.Item // by ticket
 	posts     map[uuid.UUID][]outbox.Item // by review request
-	deps      map[uuid.UUID][]runs.DependencyRequest
-	depsByRev map[uuid.UUID][]runs.DependencyRequest
+	deps      map[uuid.UUID][]dependencies.DependencyRequest
+	depsByRev map[uuid.UUID][]dependencies.DependencyRequest
 	questions map[uuid.UUID]engineer.EngineerQuestion // by ticket
 }
 
 func (s *Service) pending(ctx context.Context) (pending, error) {
 	p := pending{
 		pushes: map[uuid.UUID][]outbox.Item{}, posts: map[uuid.UUID][]outbox.Item{},
-		deps: map[uuid.UUID][]runs.DependencyRequest{}, depsByRev: map[uuid.UUID][]runs.DependencyRequest{},
+		deps: map[uuid.UUID][]dependencies.DependencyRequest{}, depsByRev: map[uuid.UUID][]dependencies.DependencyRequest{},
 		questions: map[uuid.UUID]engineer.EngineerQuestion{},
 	}
 	items, err := s.outbox.List(ctx, "pending", 200)
@@ -157,7 +159,7 @@ func (s *Service) pending(ctx context.Context) (pending, error) {
 			p.posts[*it.ReviewRequestID] = append(p.posts[*it.ReviewRequestID], it)
 		}
 	}
-	deps, err := s.runs.WaitingDependencyRequests(ctx)
+	deps, err := s.deps.WaitingDependencyRequests(ctx)
 	if err != nil {
 		return p, err
 	}

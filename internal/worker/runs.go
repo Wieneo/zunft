@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"zunft/internal/changeset"
+	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -356,6 +357,7 @@ func (RunExpireArgs) Kind() string { return "run_expire" }
 type runExpireWorker struct {
 	river.WorkerDefaults[RunExpireArgs]
 	runs *runs.Service
+	deps *dependencies.Service
 	log  *slog.Logger
 	// fetchTimeout: also sweep dependency requests (D99), failing fetches older than this.
 	fetchTimeout time.Duration
@@ -370,7 +372,7 @@ func (w *runExpireWorker) Work(ctx context.Context, _ *river.Job[RunExpireArgs])
 		return err
 	}
 	if w.fetchTimeout > 0 {
-		return w.runs.SweepDependencies(ctx, w.fetchTimeout)
+		return w.deps.SweepDependencies(ctx, w.fetchTimeout)
 	}
 	return nil
 }

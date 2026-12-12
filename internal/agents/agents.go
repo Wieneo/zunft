@@ -11,6 +11,7 @@ import (
 	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/compactor"
+	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
@@ -25,6 +26,8 @@ type Set struct {
 	Compactor *compactor.Service
 	Architect *architect.Service
 	Engineer  *engineer.Service
+	// Dependencies gets runs the dependencies they ask for (D99).
+	Dependencies *dependencies.Service
 }
 
 // Queue starts the background work the agents ask for, each in the transaction that asks.
@@ -36,13 +39,15 @@ type Queue interface {
 // New makes the runs core and every agent's service on it.
 func New(pool *pgxpool.Pool, cfg runs.Config, queue Queue, log *slog.Logger) Set {
 	rs := runs.New(pool, cfg, queue, log)
-	eng := engineer.New(pool, rs, queue, log)
+	deps := dependencies.New(pool, rs, log)
+	eng := engineer.New(pool, rs, deps, queue, log)
 	return Set{
-		Runs:      rs,
-		Indexer:   indexer.New(pool, rs),
-		Audit:     audit.New(pool, rs),
-		Compactor: compactor.New(pool, rs),
-		Architect: architect.New(pool, rs, eng),
-		Engineer:  eng,
+		Runs:         rs,
+		Indexer:      indexer.New(pool, rs),
+		Audit:        audit.New(pool, rs),
+		Compactor:    compactor.New(pool, rs),
+		Architect:    architect.New(pool, rs, eng),
+		Engineer:     eng,
+		Dependencies: deps,
 	}
 }

@@ -169,7 +169,7 @@ func run(args []string) error {
 	}, worker.RunQueue{Client: queue}, log)
 	runSvc := ag.Runs
 	if cfg.RunBackend != "none" {
-		runSvc.WithDependencies(worker.RunQueue{Client: queue}) // D99
+		ag.Dependencies.Enable(worker.RunQueue{Client: queue}) // D99
 	}
 	box, err := secretbox.New(cfg.SecretKey)
 	if err != nil {
@@ -233,7 +233,7 @@ func run(args []string) error {
 		}
 		g.Go(func() error { gate.Run(ctx); return nil })
 		internal["/llm/"] = http.StripPrefix("/llm", p)
-		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, runSvc.DependencyRoutes)
+		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, ag.Dependencies.DependencyRoutes)
 		checker := egressChecker(cfg, names, prints, p)
 		consults = consult.New(pool, checker, cfg.ConsultDailyLimit)
 		tools, err := webTools(cfg, checker, log)
@@ -255,7 +255,7 @@ func run(args []string) error {
 		internal["/git/"] = gitproxy.New(runSvc, gitAuth, log)
 		if fetchDeps != nil {
 			fs := &fetch.Server{
-				Runs: runSvc, Store: fetchDeps.Store, Holder: fetchDeps.Holder, URL: fetchDeps.URL, Env: fetchEnv,
+				Runs: runSvc, Dependencies: ag.Dependencies, Store: fetchDeps.Store, Holder: fetchDeps.Holder, URL: fetchDeps.URL, Env: fetchEnv,
 				MaxBytes: cfg.FetchMaxMB << 20, Timeout: cfg.FetchTimeout, Log: log,
 			}
 			h := fs.Handler()

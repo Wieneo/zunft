@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/core"
+	"zunft/internal/dependencies"
 	"zunft/internal/runs"
 )
 
@@ -153,8 +154,9 @@ func (s *Store) evict(keep string) {
 
 // Server serves fetch sandboxes and runs on the worker's internal port.
 type Server struct {
-	Runs  *runs.Service
-	Store *Store
+	Runs         *runs.Service
+	Dependencies *dependencies.Service
+	Store        *Store
 	// Holder names this worker; URL is its internal address as sandboxes reach it.
 	Holder string
 	URL    string
@@ -168,17 +170,17 @@ type Server struct {
 
 // Request is what the fetch sandbox is told (runner.FetchRequest on its side).
 type Request struct {
-	Command        string                `json:"command"`
-	Files          []runs.DependencyFile `json:"files"`
-	Env            []string              `json:"env"`
-	TimeoutSeconds int                   `json:"timeoutSeconds"`
+	Command        string                        `json:"command"`
+	Files          []dependencies.DependencyFile `json:"files"`
+	Env            []string                      `json:"env"`
+	TimeoutSeconds int                           `json:"timeoutSeconds"`
 }
 
 // Handler serves /fetch/v1/… to fetch sandboxes and /deps/v1/… to runs.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /fetch/v1/request", s.withFetch(func(w http.ResponseWriter, r *http.Request, d runs.DependencyRequest) {
-		files, err := s.Runs.DependencyFiles(r.Context(), d.ID)
+	mux.HandleFunc("GET /fetch/v1/request", s.withFetch(func(w http.ResponseWriter, r *http.Request, d dependencies.DependencyRequest) {
+		files, err := s.Dependencies.DependencyFiles(r.Context(), d.ID)
 		if err != nil {
 			s.Log.Error("fetch: the request's files", "request", d.ID, "err", err)
 			http.Error(w, "Couldn't read the request.", http.StatusInternalServerError)
@@ -192,10 +194,10 @@ func (s *Server) Handler() http.Handler {
 }
 
 // withFetch authenticates a fetch sandbox by its token.
-func (s *Server) withFetch(h func(http.ResponseWriter, *http.Request, runs.DependencyRequest)) http.HandlerFunc {
+func (s *Server) withFetch(h func(http.ResponseWriter, *http.Request, dependencies.DependencyRequest)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		d, err := s.Runs.FetchForToken(r.Context(), token)
+		d, err := s.Dependencies.FetchForToken(r.Context(), token)
 		if err != nil {
 			http.Error(w, "A token of a running fetch is required.", http.StatusUnauthorized)
 			return
@@ -205,7 +207,7 @@ func (s *Server) withFetch(h func(http.ResponseWriter, *http.Request, runs.Depen
 }
 
 // receive takes the sandbox's result: "meta" ({exitCode, output}), then "result" (the archive).
-func (s *Server) receive(w http.ResponseWriter, r *http.Request, d runs.DependencyRequest) {
+func (s *Server) receive(w http.ResponseWriter, r *http.Request, d dependencies.DependencyRequest) {
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "Expected a multipart form.", http.StatusBadRequest)
@@ -235,7 +237,7 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request, d runs.Dependen
 		case "result":
 			size, err = s.Store.Save(d.CacheKey, part, s.MaxBytes)
 			if errors.Is(err, ErrTooLarge) {
-				_, _ = s.Runs.FailDependencies(r.Context(), d.ID, fmt.Sprintf("The command wrote more than %d MB; at most that much is allowed (ZUNFT_FETCH_MAX_MB).", s.MaxBytes>>20))
+				_, _ = s.Dependencies.FailDependencies(r.Context(), d.ID, fmt.Sprintf("The command wrote more than %d MB; at most that much is allowed (ZUNFT_FETCH_MAX_MB).", s.MaxBytes>>20))
 				http.Error(w, "The result is too large.", http.StatusRequestEntityTooLarge)
 				return
 			}
@@ -252,7 +254,7 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request, d runs.Dependen
 		http.Error(w, "The result part is missing.", http.StatusBadRequest)
 		return
 	}
-	if _, err := s.Runs.FinishDependencyFetch(context.WithoutCancel(r.Context()), d.ID, runs.FetchResult{
+	if _, err := s.Dependencies.FinishDependencyFetch(context.WithoutCancel(r.Context()), d.ID, dependencies.FetchResult{
 		Holder: s.Holder, HolderURL: s.URL, Bytes: size, ExitCode: meta.ExitCode, Output: meta.Output,
 	}); err != nil {
 		s.Log.Error("fetch: record the result", "request", d.ID, "err", err)
@@ -275,7 +277,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	d, err := s.Runs.DependencyRequest(r.Context(), id)
+	d, err := s.Dependencies.DependencyRequest(r.Context(), id)
 	if errors.Is(err, core.ErrNotFound) || (err == nil && d.RunID != run.ID) {
 		http.NotFound(w, r)
 		return
@@ -295,7 +297,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	f, size, err := s.Store.Open(d.CacheKey)
 	if err != nil {
-		_, _ = s.Runs.FailDependencies(r.Context(), d.ID, "The worker no longer keeps the result; ask again.")
+		_, _ = s.Dependencies.FailDependencies(r.Context(), d.ID, "The worker no longer keeps the result; ask again.")
 		http.Error(w, "The result is gone.", http.StatusGone)
 		return
 	}

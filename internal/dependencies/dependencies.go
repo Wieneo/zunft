@@ -1,4 +1,14 @@
-package runs
+// Package dependencies gets runs the dependencies they ask for (D99). Runs have no internet. An agent asks for a command to run with
+// the dependency files it names; the worker runs it in a fetch sandbox that reaches the internet
+// but holds none of the code, and the runner unpacks what the command wrote into the run. Zunft
+// knows no language or package format: the agent picks the command and the files.
+//
+// A request goes through on its own when a person approved its command for the repository
+// before, and its files are the run's base commit's or contents a person approved. Otherwise a
+// person decides in the Inbox whenever they get to it: the run doesn't wait. An Engineer run then
+// ends with its change paused, and once every decision is in, a new run continues the task, with
+// what was approved in its sandbox.
+package dependencies
 
 import (
 	"context"
@@ -9,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"slices"
 	"strings"
@@ -17,21 +28,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
-
-// Dependencies on request (D99). Runs have no internet. An agent asks for a command to run with
-// the dependency files it names; the worker runs it in a fetch sandbox that reaches the internet
-// but holds none of the code, and the runner unpacks what the command wrote into the run. Zunft
-// knows no language or package format: the agent picks the command and the files.
-//
-// A request goes through on its own when a person approved its command for the repository
-// before, and its files are the run's base commit's or contents a person approved. Otherwise a
-// person decides in the Inbox whenever they get to it: the run doesn't wait. An Engineer run then
-// ends with its change paused, and once every decision is in, a new run continues the task, with
-// what was approved in its sandbox.
 
 // FetchTokenPrefix starts a fetch sandbox's token, so it's never mistaken for a run's.
 const FetchTokenPrefix = "zft_"
@@ -51,8 +53,27 @@ type DependencyQueue interface {
 	EnqueueDependencyFetch(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
 }
 
-// WithDependencies lets runs ask for dependencies; without it, they can't.
-func (s *Service) WithDependencies(q DependencyQueue) { s.deps = q }
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	runs *runs.Service
+	log  *slog.Logger
+	// deps starts the worker's part of requests; nil: runs can't ask for any.
+	deps DependencyQueue
+	// settled continues what waited for a run's requests.
+	settled func(ctx context.Context, runID uuid.UUID) error
+}
+
+// New makes the service and lets a run's briefing name the requests its runner repeats before
+// the agent starts. Runs can ask for dependencies once Enable gave it a queue.
+func New(pool *pgxpool.Pool, rs *runs.Service, log *slog.Logger) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, log: log}
+	rs.WithReplays(s.dependencyReplays)
+	return s
+}
+
+// Enable lets runs ask for dependencies; without it, they can't.
+func (s *Service) Enable(q DependencyQueue) { s.deps = q }
 
 // WhenSettled sets what continues the work that waited for a run's dependency requests, once
 // every decision on them is in and their fetches are done. It's called whenever one of those
@@ -190,7 +211,7 @@ func cleanPaths(in []string) ([]string, error) {
 // RequestDependencies records what a run asks for. Asking again for the same command and files
 // while that request is open returns it. A replay is the runner repeating an earlier request
 // before the agent starts; it never waits for a person.
-func (s *Service) RequestDependencies(ctx context.Context, run Run, in DependencyInput, replay bool) (DependencyRequest, error) {
+func (s *Service) RequestDependencies(ctx context.Context, run runs.Run, in DependencyInput, replay bool) (DependencyRequest, error) {
 	if err := s.depsOn(); err != nil {
 		return DependencyRequest{}, err
 	}
@@ -221,7 +242,7 @@ func (s *Service) RequestDependencies(ctx context.Context, run Run, in Dependenc
 	if replay {
 		what = "Repeating the repository's last dependencies"
 	}
-	s.Note(ctx, run.ID, fmt.Sprintf("%s: `%s` with %s.", what, command, strings.Join(paths, ", ")))
+	s.runs.Note(ctx, run.ID, fmt.Sprintf("%s: `%s` with %s.", what, command, strings.Join(paths, ", ")))
 	return dependencyRequestFrom(d), nil
 }
 
@@ -240,7 +261,7 @@ type RunnerDependencyWork struct {
 	URL    string    `json:"url,omitempty"`
 }
 
-func (s *Service) DependencyWork(ctx context.Context, run Run) ([]RunnerDependencyWork, error) {
+func (s *Service) DependencyWork(ctx context.Context, run runs.Run) ([]RunnerDependencyWork, error) {
 	rows, err := s.q.RunnerDependencyWork(ctx, run.ID)
 	out := make([]RunnerDependencyWork, len(rows))
 	for i, d := range rows {
@@ -253,7 +274,7 @@ func (s *Service) DependencyWork(ctx context.Context, run Run) ([]RunnerDependen
 }
 
 // ownRequest returns a request of the run.
-func (s *Service) ownRequest(ctx context.Context, run Run, id uuid.UUID) (dbq.DependencyRequest, error) {
+func (s *Service) ownRequest(ctx context.Context, run runs.Run, id uuid.UUID) (dbq.DependencyRequest, error) {
 	d, err := s.q.GetDependencyRequest(ctx, id)
 	if err != nil {
 		return d, core.NotFound(err)
@@ -266,7 +287,7 @@ func (s *Service) ownRequest(ctx context.Context, run Run, id uuid.UUID) (dbq.De
 
 // UploadDependencyFiles takes the request's files from the runner, as the run has them; missing
 // names the paths it doesn't have, which fails the request.
-func (s *Service) UploadDependencyFiles(ctx context.Context, run Run, id uuid.UUID, files []DependencyFile, missing []string) (DependencyRequest, error) {
+func (s *Service) UploadDependencyFiles(ctx context.Context, run runs.Run, id uuid.UUID, files []DependencyFile, missing []string) (DependencyRequest, error) {
 	d, err := s.ownRequest(ctx, run, id)
 	if err != nil {
 		return DependencyRequest{}, err
@@ -411,11 +432,11 @@ func (s *Service) RecordDependencyCheck(ctx context.Context, id uuid.UUID, c Dep
 	}
 	switch out.Status {
 	case "approved":
-		s.Note(ctx, out.RunID, "The dependencies go through without a person: the command was approved for this repository, with these files. Fetching.")
+		s.runs.Note(ctx, out.RunID, "The dependencies go through without a person: the command was approved for this repository, with these files. Fetching.")
 	case "waiting":
-		s.Note(ctx, out.RunID, "The dependencies wait for an engineer's approval in the Inbox: "+why+".")
+		s.runs.Note(ctx, out.RunID, "The dependencies wait for an engineer's approval in the Inbox: "+why+".")
 	case "skipped":
-		s.Note(ctx, out.RunID, "Not repeated: "+why+", so it would need an engineer's approval.")
+		s.runs.Note(ctx, out.RunID, "Not repeated: "+why+", so it would need an engineer's approval.")
 	}
 	return out, nil
 }
@@ -464,14 +485,14 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 		return out, err
 	}
 	if approve {
-		s.Note(ctx, out.RunID, fmt.Sprintf("%s approved the dependencies (`%s`). Fetching.", by.DisplayName, out.Command))
+		s.runs.Note(ctx, out.RunID, fmt.Sprintf("%s approved the dependencies (`%s`). Fetching.", by.DisplayName, out.Command))
 		return out, nil
 	}
 	note := fmt.Sprintf("%s rejected the dependencies (`%s`).", by.DisplayName, out.Command)
 	if reason != "" {
 		note += " " + reason
 	}
-	s.Note(ctx, out.RunID, note)
+	s.runs.Note(ctx, out.RunID, note)
 	return out, s.settle(ctx, out.RunID)
 }
 
@@ -540,12 +561,12 @@ func (s *Service) FetchForToken(ctx context.Context, secret string) (DependencyR
 
 // RunForFetchToken returns the run whose request a fetch sandbox works on: the git proxy lets the
 // sandbox fetch what that run may read.
-func (s *Service) RunForFetchToken(ctx context.Context, secret string) (Run, error) {
+func (s *Service) RunForFetchToken(ctx context.Context, secret string) (runs.Run, error) {
 	d, err := s.FetchForToken(ctx, secret)
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	return s.Run(ctx, d.RunID)
+	return s.runs.Run(ctx, d.RunID)
 }
 
 // FetchResult is what a fetch left: on which worker, how large, and how the command ended.
@@ -567,7 +588,7 @@ func (s *Service) FinishDependencyFetch(ctx context.Context, id uuid.UUID, r Fet
 		return DependencyRequest{}, core.NotFound(err)
 	}
 	out := dependencyRequestFrom(d)
-	s.Note(ctx, out.RunID, fmt.Sprintf("Fetched: `%s` ended with exit code %d and wrote %s.", out.Command, r.ExitCode, sizeText(r.Bytes)))
+	s.runs.Note(ctx, out.RunID, fmt.Sprintf("Fetched: `%s` ended with exit code %d and wrote %s.", out.Command, r.ExitCode, sizeText(r.Bytes)))
 	if !out.Automatic {
 		return out, s.settle(ctx, out.RunID)
 	}
@@ -594,7 +615,7 @@ func (s *Service) FailDependencies(ctx context.Context, id uuid.UUID, reason str
 		return DependencyRequest{}, err
 	}
 	out := dependencyRequestFrom(d)
-	s.Note(ctx, out.RunID, "The dependencies failed: "+reason)
+	s.runs.Note(ctx, out.RunID, "The dependencies failed: "+reason)
 	if out.DecidedBy != nil {
 		return out, s.settle(ctx, out.RunID)
 	}
@@ -617,7 +638,7 @@ func (s *Service) CachedDependencyResult(ctx context.Context, d DependencyReques
 
 // DeliveredDependencies records that the runner unpacked a result into its run, or why it
 // couldn't.
-func (s *Service) DeliveredDependencies(ctx context.Context, run Run, id uuid.UUID, problem string) (DependencyRequest, error) {
+func (s *Service) DeliveredDependencies(ctx context.Context, run runs.Run, id uuid.UUID, problem string) (DependencyRequest, error) {
 	status := "delivered"
 	if problem = strings.TrimSpace(problem); problem != "" {
 		status = "failed"
@@ -634,9 +655,9 @@ func (s *Service) DeliveredDependencies(ctx context.Context, run Run, id uuid.UU
 	}
 	out := dependencyRequestFrom(d)
 	if problem != "" {
-		s.Note(ctx, run.ID, "The runner couldn't unpack the dependencies: "+problem)
+		s.runs.Note(ctx, run.ID, "The runner couldn't unpack the dependencies: "+problem)
 	} else {
-		s.Note(ctx, run.ID, "The dependencies are unpacked in the sandbox.")
+		s.runs.Note(ctx, run.ID, "The dependencies are unpacked in the sandbox.")
 	}
 	return out, nil
 }
@@ -644,9 +665,9 @@ func (s *Service) DeliveredDependencies(ctx context.Context, run Run, id uuid.UU
 // WaitForDependencies waits until the request is done with done, the run ends, or max passed.
 // Time the run waits here doesn't count against its time limit, as time waiting for the model
 // doesn't (D84).
-func (s *Service) WaitForDependencies(ctx context.Context, run Run, id uuid.UUID, done func(DependencyRequest) bool, max time.Duration) (DependencyRequest, error) {
+func (s *Service) WaitForDependencies(ctx context.Context, run runs.Run, id uuid.UUID, done func(DependencyRequest) bool, max time.Duration) (DependencyRequest, error) {
 	start := time.Now()
-	defer func() { _ = s.ExtendDeadline(context.WithoutCancel(ctx), run.ID, time.Since(start)) }()
+	defer func() { _ = s.runs.ExtendDeadline(context.WithoutCancel(ctx), run.ID, time.Since(start)) }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -654,7 +675,7 @@ func (s *Service) WaitForDependencies(ctx context.Context, run Run, id uuid.UUID
 		if err != nil || done(d) || time.Since(start) >= max {
 			return d, err
 		}
-		if r, err := s.Run(ctx, run.ID); err == nil && r.Status != "running" {
+		if r, err := s.runs.Run(ctx, run.ID); err == nil && r.Status != "running" {
 			return d, nil
 		}
 		select {
@@ -668,7 +689,7 @@ func (s *Service) WaitForDependencies(ctx context.Context, run Run, id uuid.UUID
 // dependencyReplays are what a run repeats before its agent starts: for a run that continues
 // another, every request that run fetched cleanly, in order; else the repository's last one.
 // Each goes through only without a person: with the base commit's files, or contents approved.
-func (s *Service) dependencyReplays(ctx context.Context, run Run) ([]DependencyReplay, error) {
+func (s *Service) dependencyReplays(ctx context.Context, run runs.Run) ([]runs.DependencyReplay, error) {
 	var rows []dbq.DependencyRequest
 	if run.ContinuesRunID != nil {
 		all, err := s.q.DependencyRequestsForRun(ctx, *run.ContinuesRunID)
@@ -691,13 +712,13 @@ func (s *Service) dependencyReplays(ctx context.Context, run Run) ([]DependencyR
 		}
 		rows = append(rows, d)
 	}
-	var out []DependencyReplay
+	var out []runs.DependencyReplay
 	seen := map[string]bool{}
 	for _, d := range rows {
 		k := d.Command + "\x00" + strings.Join(d.Paths, "\x00")
 		if !seen[k] {
 			seen[k] = true
-			out = append(out, DependencyReplay{Command: d.Command, Paths: d.Paths})
+			out = append(out, runs.DependencyReplay{Command: d.Command, Paths: d.Paths})
 		}
 	}
 	return out, nil
@@ -705,7 +726,7 @@ func (s *Service) dependencyReplays(ctx context.Context, run Run) ([]DependencyR
 
 // pausesForDependencies reports whether an Engineer run's change waits for a person's decision
 // on its dependencies.
-func (s *Service) PausesForDependencies(ctx context.Context, q *dbq.Queries, run Run) (bool, error) {
+func (s *Service) PausesForDependencies(ctx context.Context, q *dbq.Queries, run runs.Run) (bool, error) {
 	n, err := q.PersonDependencyRequestsForRun(ctx, run.ID)
 	return n > 0, err
 }

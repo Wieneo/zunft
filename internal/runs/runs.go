@@ -104,10 +104,6 @@ type Service struct {
 	summaries Summaries
 	// replays: the dependency requests a run repeats before its agent starts (D99); nil: none.
 	replays func(ctx context.Context, run Run) ([]DependencyReplay, error)
-	// deps starts the worker's part of dependency requests (D99); nil: runs can't ask for any.
-	deps DependencyQueue
-	// settled continues what waited for a run's dependency requests.
-	settled func(ctx context.Context, runID uuid.UUID) error
 }
 
 // WithJira lets briefings carry the Jira issues a task mentions.
@@ -181,7 +177,6 @@ func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Serv
 		cfg.CompactorTimeout = 45 * time.Minute
 	}
 	s := &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
-	s.replays = s.dependencyReplays
 	s.handleAll()
 	return s
 }

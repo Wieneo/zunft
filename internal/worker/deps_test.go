@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"zunft/internal/runs"
+	"zunft/internal/dependencies"
 )
 
 // A request's files against the base commit: unchanged, changed with a diff, or new.
@@ -34,7 +34,7 @@ func TestCompareFiles(t *testing.T) {
 	git("commit", "-q", "-m", "first")
 	sha := git("rev-parse", "HEAD")
 
-	changes, err := compareFiles(t.Context(), dir, sha, []runs.DependencyFile{
+	changes, err := compareFiles(t.Context(), dir, sha, []dependencies.DependencyFile{
 		{Path: "go.mod", Content: "module demo\n\ngo 1.27\n\nrequire helm.sh/helm/v3 v3.17.0\n"},
 		{Path: "go.sum", Content: "a v1 h1:x=\n"},
 		{Path: "tools/go.mod", Content: "module tools\n"},
@@ -42,7 +42,7 @@ func TestCompareFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]runs.FileChange{}
+	got := map[string]dependencies.FileChange{}
 	for _, c := range changes {
 		got[c.Path] = c
 	}

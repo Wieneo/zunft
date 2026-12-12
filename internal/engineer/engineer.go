@@ -21,6 +21,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/dependencies"
 	"zunft/internal/runs"
 )
 
@@ -35,6 +36,7 @@ type Service struct {
 	pool  *pgxpool.Pool
 	q     *dbq.Queries
 	runs  *runs.Service
+	deps  *dependencies.Service
 	cfg   runs.Config
 	queue Queue
 	log   *slog.Logger
@@ -43,11 +45,11 @@ type Service struct {
 // New makes the service and registers the kinds of run on tickets and change sets: the
 // Engineer's, and QA's review of a change. It continues a paused ticket when the decisions on
 // its run's dependency requests are in.
-func New(pool *pgxpool.Pool, rs *runs.Service, queue Queue, log *slog.Logger) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config(), queue: queue, log: log}
+func New(pool *pgxpool.Pool, rs *runs.Service, deps *dependencies.Service, queue Queue, log *slog.Logger) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, deps: deps, cfg: rs.Config(), queue: queue, log: log}
 	rs.Handle(runs.KindTicket, runs.Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads})
 	rs.Handle(runs.KindChangeReview, runs.Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})
-	rs.WhenSettled(s.ContinueAfterDependencies)
+	deps.WhenSettled(s.ContinueAfterDependencies)
 	return s
 }
 
@@ -549,7 +551,7 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		// Dependencies the run asked for wait for a person: the change waits too, and a new run
 		// continues it once they decided (D99).
 		if status == "pending" {
-			if paused, err := s.runs.PausesForDependencies(ctx, q, run); err != nil {
+			if paused, err := s.deps.PausesForDependencies(ctx, q, run); err != nil {
 				return err
 			} else if paused {
 				status = "paused"
