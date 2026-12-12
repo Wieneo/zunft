@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/cases"
 	"zunft/internal/core"
@@ -31,6 +32,7 @@ func (queue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, t
 }
 
 type env struct {
+	pool     *pgxpool.Pool
 	findings *findings.Store
 	runs     *runs.Service
 	cases    *cases.Service
@@ -65,7 +67,7 @@ func setup(t *testing.T) env {
 	}
 	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
 	store := findings.New(pool)
-	return env{findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -206,6 +208,59 @@ func TestSettleAndClose(t *testing.T) {
 	}
 	if _, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
 		t.Error("a ticket joined a closed case")
+	}
+}
+
+// Settling looks at open cases and at those done in the last week: one that ended long ago stays
+// done, however its tickets look.
+func TestSettleLeavesOldCases(t *testing.T) {
+	e := setup(t)
+	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.cases.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Its run is at work again, without anything having opened the case.
+	if _, err := e.pool.Exec(t.Context(), "UPDATE runs SET status = 'running', finished_at = NULL WHERE id = $1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		t.Helper()
+		if err := e.cases.Settle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c, err := e.cases.Get(t.Context(), wi.CaseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Status
+	}
+	if _, err := e.pool.Exec(t.Context(), "UPDATE cases SET ended_at = now() - interval '30 days' WHERE id = $1", wi.CaseID); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != "done" {
+		t.Errorf("a case that ended a month ago is %s after settling, want done", got)
+	}
+	if _, err := e.pool.Exec(t.Context(), "UPDATE cases SET ended_at = now() - interval '1 day' WHERE id = $1", wi.CaseID); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != "open" {
+		t.Errorf("a case that ended yesterday is %s after settling, want open", got)
 	}
 }
 

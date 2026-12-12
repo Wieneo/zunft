@@ -381,9 +381,11 @@ func (s *Service) Close(ctx context.Context, by core.User, id uuid.UUID, reason 
 }
 
 // Settle records which cases are done: every ticket shipped and every review posted, or decided
-// otherwise. A case that was done and has something new going on is open again.
+// otherwise. A case that was done and has something new going on is open again. It looks at the
+// cases Work lists: the open ones, and those done in the last week, so its work doesn't grow with
+// every case that ever ended.
 func (s *Service) Settle(ctx context.Context) error {
-	ids, err := s.q.OpenCaseIDs(ctx)
+	ids, err := s.q.CasesToSettle(ctx, recentDays)
 	if err != nil {
 		return err
 	}

@@ -13,8 +13,12 @@ WHERE status = 'open' OR ended_at > now() - make_interval(days => @days::integer
 ORDER BY created_at DESC
 LIMIT 500;
 
--- name: OpenCaseIDs :many
-SELECT id FROM cases WHERE status = 'open' OR status = 'done' ORDER BY created_at;
+-- name: CasesToSettle :many
+-- Open cases, and done ones that ended in the last @days days. A case that ended longer ago is left
+-- alone: what starts something new in it (a ticket added, a run started again) opens it itself.
+SELECT id FROM cases
+WHERE status = 'open' OR (status = 'done' AND ended_at > now() - make_interval(days => @days::integer))
+ORDER BY created_at;
 
 -- name: WorkItemsForCase :many
 SELECT * FROM work_items WHERE case_id = @case_id ORDER BY created_at;

@@ -22,6 +22,34 @@ func (q *Queries) CaseUserName(ctx context.Context, id uuid.UUID) (string, error
 	return display_name, err
 }
 
+const casesToSettle = `-- name: CasesToSettle :many
+SELECT id FROM cases
+WHERE status = 'open' OR (status = 'done' AND ended_at > now() - make_interval(days => $1::integer))
+ORDER BY created_at
+`
+
+// Open cases, and done ones that ended in the last @days days. A case that ended longer ago is left
+// alone: what starts something new in it (a ticket added, a run started again) opens it itself.
+func (q *Queries) CasesToSettle(ctx context.Context, days int32) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, casesToSettle, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const closeCase = `-- name: CloseCase :one
 UPDATE cases SET status = 'closed', ended_at = now(), closed_by = $1, close_reason = $2
 WHERE id = $3 AND status IN ('open', 'done')
@@ -155,30 +183,6 @@ func (q *Queries) ListCases(ctx context.Context, days int32) ([]Case, error) {
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const openCaseIDs = `-- name: OpenCaseIDs :many
-SELECT id FROM cases WHERE status = 'open' OR status = 'done' ORDER BY created_at
-`
-
-func (q *Queries) OpenCaseIDs(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, openCaseIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
