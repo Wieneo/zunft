@@ -7,6 +7,7 @@
 	import Minus from '@lucide/svelte/icons/minus';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import type { CatalogRepo, RepoLink } from '#lib/api/client.js';
+	import { agentOf } from '#lib/agents.js';
 	import { kindColor, linkKinds } from '#lib/relations.js';
 	import { layoutMap, type MapLayout } from '#lib/relations-layout.js';
 
@@ -14,13 +15,16 @@
 	// flowing left to right; lines leaving a repository share a trunk that branches, and links that
 	// run back to the left are dashed curves. The layout comes from the repositories and every link,
 	// so filters only show and hide lines. Pointing at a repository (or tabbing to it) lights up its
-	// links and fades the rest; clicking opens it. On a touch screen the first tap lights it up, the
-	// second opens it.
+	// links and fades the rest; clicking picks it, and the page shows what Zunft knows about it
+	// beside the map. On a touch screen the first tap lights it up, the second picks it. A
+	// repository carries the number of its open findings, and the agents at work in it right now.
 	let {
 		repos,
 		links,
 		allLinks,
 		grouped = true,
+		selected = null,
+		agents = new Map(),
 		onpick
 	}: {
 		repos: CatalogRepo[];
@@ -29,8 +33,14 @@
 		/** Every link: the layout comes from these. */
 		allLinks: RepoLink[];
 		grouped?: boolean;
+		/** The repository that is picked. */
+		selected?: string | null;
+		/** The roles of the runs that are on, by repository. */
+		agents?: Map<string, string[]>;
 		onpick: (id: string) => void;
 	} = $props();
+
+	const byId = $derived(new Map(repos.map((r) => [r.id, r])));
 
 	let svg: SVGSVGElement | undefined = $state();
 	let width = $state(0);
@@ -175,6 +185,7 @@
 		return s;
 	});
 	const mine = (e: { from: string; to: string }) => e.from === pointed || e.to === pointed;
+	const picked = (e: { from: string; to: string }) => e.from === selected || e.to === selected;
 
 	// A touch screen has no pointing: the first tap lights a repository up, the second opens it.
 	let touch = false;
@@ -197,7 +208,7 @@
 		bind:this={svg}
 		class="size-full touch-none select-none"
 		role="group"
-		aria-label="Map of {repos.length} repositories and {links.length} links; pick one by name above to open it"
+		aria-label="Map of {repos.length} repositories and {links.length} links; pick one by name above to see what Zunft knows about it"
 		onpointerdown={(ev) => {
 			touch = ev.pointerType === 'touch';
 			// A tap on the background puts out what's lit.
@@ -241,7 +252,7 @@
 							d={path(e.points)}
 							fill="none"
 							stroke={kindColor(e.kind)}
-							stroke-width={lit && mine(e) ? 2.75 : 1.75}
+							stroke-width={(lit && mine(e)) || picked(e) ? 2.75 : 1.75}
 							stroke-dasharray={unconfirmed.has(e.key) ? '1.5 4' : undefined}
 							stroke-linecap="round"
 							stroke-linejoin="round"
@@ -257,7 +268,7 @@
 							d={curve(e.points)}
 							fill="none"
 							stroke={kindColor(e.kind)}
-							stroke-width={lit && mine(e) ? 2.75 : 2}
+							stroke-width={(lit && mine(e)) || picked(e) ? 2.75 : 2}
 							stroke-dasharray={unconfirmed.has(e.key) ? '1.5 4' : '7 5'}
 							stroke-linecap="round"
 							marker-end="url(#map-head-{e.kind})"
@@ -267,10 +278,18 @@
 				{/each}
 				{#each layout.nodes as n (n.id)}
 					{@const on = pointed === n.id}
+					{@const sel = selected === n.id}
+					{@const repo = byId.get(n.id)}
+					{@const roles = agents.get(n.id) ?? []}
 					<g
 						role="button"
 						tabindex="0"
-						aria-label="{n.label}; open it"
+						aria-label="{n.label}{repo?.findings
+							? `, ${repo.findings} open findings`
+							: ''}{roles.length
+							? `, ${roles.map((r) => agentOf(r).name).join(' and ')} at work`
+							: ''}; show what Zunft knows about it"
+						aria-pressed={sel}
 						class="cursor-pointer outline-none"
 						transform="translate({n.x} {n.y})"
 						opacity={lit && !lit.has(n.id) ? 0.3 : 1}
@@ -294,13 +313,16 @@
 						}}
 					>
 						<title>{n.label}</title>
+						{#if sel}
+							<rect x="-5" y="-5" width={n.w + 10} height={n.h + 10} rx="14" fill="#dcd8ff" />
+						{/if}
 						<rect
 							width={n.w}
 							height={n.h}
 							rx="10"
 							fill={on ? '#4f3df5' : '#ffffff'}
-							stroke={on || n.hub ? '#4f3df5' : '#c9c4ea'}
-							stroke-width={on || n.hub ? 2.25 : 1.5}
+							stroke={on || sel || n.hub ? '#4f3df5' : '#c9c4ea'}
+							stroke-width={on || sel || n.hub ? 2.25 : 1.5}
 						/>
 						<text
 							x={n.w / 2}
@@ -313,6 +335,49 @@
 						>
 							{n.label}
 						</text>
+						{#if repo?.findings}
+							<!-- Its open findings: red if one of them is serious. -->
+							<g transform="translate({n.w - 4} -4)">
+								<circle
+									r="10.5"
+									fill={repo.seriousFindings ? '#b42318' : '#c2410c'}
+									stroke="#ffffff"
+									stroke-width="2"
+								/>
+								<text
+									y="4"
+									text-anchor="middle"
+									font-size="11.5"
+									font-weight="700"
+									fill="#ffffff"
+									font-family={font}
+								>
+									{repo.findings > 99 ? '99+' : repo.findings}
+								</text>
+							</g>
+						{/if}
+						{#each roles as role, i (role + i)}
+							{@const agent = agentOf(role)}
+							<!-- An agent at work here right now. -->
+							<g transform="translate({-9 + i * 24} -11)" style="color: var(--agent-{role})">
+								<rect
+									class="pointer-events-none map-pulse"
+									width="22"
+									height="22"
+									rx="7"
+									fill="currentColor"
+								/>
+								<rect
+									width="22"
+									height="22"
+									rx="7"
+									fill="currentColor"
+									stroke="#ffffff"
+									stroke-width="2"
+								/>
+								<agent.icon x="4" y="4" size={14} color="#ffffff" strokeWidth={2.4} />
+							</g>
+						{/each}
 					</g>
 				{/each}
 			</g>
@@ -333,7 +398,7 @@
 		<button
 			type="button"
 			aria-label="Zoom out"
-			class="grid size-10 place-items-center rounded-lg border bg-background shadow-xs hover:bg-muted"
+			class="grid size-9 place-items-center rounded-lg border bg-background shadow-xs hover:bg-muted"
 			onclick={() => zoomBy(1 / 1.3)}
 		>
 			<Minus class="size-4" />
@@ -341,21 +406,21 @@
 		<button
 			type="button"
 			aria-label="Zoom in"
-			class="grid size-10 place-items-center rounded-lg border bg-background shadow-xs hover:bg-muted"
+			class="grid size-9 place-items-center rounded-lg border bg-background shadow-xs hover:bg-muted"
 			onclick={() => zoomBy(1.3)}
 		>
 			<Plus class="size-4" />
 		</button>
 		<button
 			type="button"
-			class="ml-1 flex h-10 items-center gap-2 rounded-lg border bg-background px-3 text-sm shadow-xs hover:bg-muted"
+			class="ml-1 flex h-9 items-center gap-2 rounded-lg border bg-background px-3 text-[13px] font-medium shadow-xs hover:bg-muted"
 			onclick={() => showAll()}
 		>
 			<Maximize class="size-4" /> Show everything
 		</button>
 		<p class="pointer-events-none ml-3 hidden text-xs text-muted-foreground lg:block">
-			Drag to move · scroll to zoom · point at a repository to see its links, click to open it ·
-			dashed curves run back
+			Drag to move · scroll to zoom · point at a repository to see its links, click it for what
+			Zunft knows about it · dashed curves run back
 		</p>
 	</div>
 </div>

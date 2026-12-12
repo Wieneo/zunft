@@ -108,7 +108,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [x] **The guild at work, live.** "At work now" is one grey line. Give the running agents a band of their own: each with what it works on, in which repository and for how long. Not the command it is running, and no blinking cursor.
 - [ ] **A decision worth looking at:** the diff with syntax colours and QA's comments on its lines (the review lists them as cards that say "line 7"); on the ack the row leaves, the next decision opens and the case's stage moves on.
 - [x] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
-- [ ] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
+- [x] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
 - [ ] **⌘K** to jump to pages, repositories, cases and runs (from the mockups, D82), and **dark mode** (the colours are prepared in `web/src/routes/layout.css`).
 
 **Defects**

@@ -213,6 +213,34 @@
 	}
 }
 
+/* On the map: the mark of an agent at work in a repository sends out a ring. */
+@keyframes map-pulse {
+	from {
+		transform: scale(1);
+		opacity: 0.5;
+	}
+	to {
+		transform: scale(1.9);
+		opacity: 0;
+	}
+}
+
+@utility map-pulse {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: map-pulse 1.8s ease-out infinite;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+		opacity: 0;
+	}
+}
+
+@utility capitalize-first {
+	&::first-letter {
+		text-transform: uppercase;
+	}
+}
+
 /* A key cap, where a shortcut is named. */
 @utility kbd {
 	display: inline-block;
