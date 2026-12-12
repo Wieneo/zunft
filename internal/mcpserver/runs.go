@@ -21,6 +21,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/memory"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -37,6 +38,7 @@ type runServer struct {
 	compactor *compactor.Service
 	architect *architect.Service
 	engineer  *engineer.Service
+	qa        *qa.Service
 	deps      *dependencies.Service
 	memory    *memory.Service
 	web       *WebTools
@@ -48,7 +50,7 @@ type runServer struct {
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
 func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, architect: ag.Architect, engineer: ag.Engineer, deps: ag.Dependencies, memory: mem, web: webTools, src: src, log: log}
+	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, architect: ag.Architect, engineer: ag.Engineer, qa: ag.QA, deps: ag.Dependencies, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)
@@ -124,7 +126,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 		addTool(srv, &mcp.Tool{
 			Name:        "submit_review",
 			Description: "Submit your review of the change. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-			InputSchema: runs.ReviewInputSchema,
+			InputSchema: qa.ReviewInputSchema,
 		}, s.submitReview)
 	}
 	return map[runs.Kind]func(*mcp.Server){
@@ -307,15 +309,15 @@ func (s *runServer) submitSummary(ctx context.Context, req *mcp.CallToolRequest,
 	return nil, out, userError(err)
 }
 
-func (s *runServer) submitReview(ctx context.Context, req *mcp.CallToolRequest, raw runs.RawReviewInput) (*mcp.CallToolResult, submitOut, error) {
+func (s *runServer) submitReview(ctx context.Context, req *mcp.CallToolRequest, raw qa.RawReviewInput) (*mcp.CallToolResult, submitOut, error) {
 	run, err := s.runOf(ctx, req)
 	if err != nil {
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	in, err := runs.DecodeReviewInput(raw)
+	in, err := qa.DecodeReviewInput(raw)
 	if err == nil {
-		_, err = s.runs.SubmitReview(ctx, run, in)
+		_, err = s.qa.SubmitReview(ctx, run, in)
 	}
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted your review already; your task is done")

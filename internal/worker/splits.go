@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"zunft/internal/organizer"
+	"zunft/internal/qa"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
 )
@@ -37,6 +38,7 @@ func (q RunQueue) EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewReque
 type reviewStartWorker struct {
 	river.WorkerDefaults[ReviewStartArgs]
 	runs  *runs.Service
+	qa    *qa.Service
 	cache *repocache.Cache
 	log   *slog.Logger
 }
@@ -47,7 +49,7 @@ func (w *reviewStartWorker) Timeout(*river.Job[ReviewStartArgs]) time.Duration {
 
 func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStartArgs]) error {
 	a := job.Args
-	rr, err := w.runs.ReviewRequest(ctx, a.ReviewRequestID)
+	rr, err := w.qa.ReviewRequest(ctx, a.ReviewRequestID)
 	if err != nil {
 		return err
 	}
@@ -63,9 +65,9 @@ func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStart
 		if err != nil {
 			w.log.Warn("review: couldn't count the change; one run reviews it", "reviewRequest", rr.ID, "err", err)
 		} else {
-			p, err := organizer.Split(files, w.runs.Limits())
+			p, err := organizer.Split(files, w.qa.Limits())
 			if errors.Is(err, organizer.ErrTooLarge) {
-				return w.runs.RefuseReview(ctx, rr.ID, a.UserID, a.Since, p, sentence(err.Error()))
+				return w.qa.RefuseReview(ctx, rr.ID, a.UserID, a.Since, p, sentence(err.Error()))
 			}
 			w.log.Info("review: planned", "reviewRequest", rr.ID, "files", len(files), "tokens", p.Tokens, "parts", len(p.Parts))
 			if len(p.Parts) > 0 {
@@ -73,7 +75,7 @@ func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStart
 			}
 		}
 	}
-	return w.runs.StartReview(ctx, rr.ID, a.UserID, a.Since, plan)
+	return w.qa.StartReview(ctx, rr.ID, a.UserID, a.Since, plan)
 }
 
 // sentence makes an error message read as one: capitalised, with a full stop.
@@ -99,16 +101,17 @@ func (CaseSweepArgs) Kind() string { return "case_sweep" }
 type caseSweepWorker struct {
 	river.WorkerDefaults[CaseSweepArgs]
 	runs *runs.Service
+	qa   *qa.Service
 	log  *slog.Logger
 }
 
 func (w *caseSweepWorker) Work(ctx context.Context, _ *river.Job[CaseSweepArgs]) error {
-	ids, err := w.runs.RunningSplits(ctx)
+	ids, err := w.qa.RunningSplits(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := w.runs.AdvanceSplit(ctx, id); err != nil {
+		if err := w.qa.AdvanceSplit(ctx, id); err != nil {
 			w.log.Warn("case: advance", "case", id, "err", err)
 		}
 	}

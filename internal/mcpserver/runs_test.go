@@ -23,6 +23,7 @@ import (
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
@@ -45,14 +46,14 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr, err := svc.Runs.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
+	rr, err := svc.QA.CreateReviewRequest(t.Context(), lena, qa.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil); err != nil {
+	if err := svc.QA.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	rr, _ = svc.QA.ReviewRequest(t.Context(), rr.ID)
 	run, token, err := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 	if isErr {
 		t.Fatal("a review with common slips must be accepted")
 	}
-	rv, err := svc.Runs.ReviewForRun(t.Context(), run.ID)
+	rv, err := svc.QA.ReviewForRun(t.Context(), run.ID)
 	if err != nil || rv == nil {
 		t.Fatalf("review: %v %v", rv, err)
 	}
@@ -116,10 +117,10 @@ func TestRoleTools(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	rr, _ := svc.Runs.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
+	rr, _ := svc.QA.CreateReviewRequest(t.Context(), lena, qa.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
 	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Start: true})
-	_ = svc.Runs.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil)
-	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	_ = svc.QA.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil)
+	rr, _ = svc.QA.ReviewRequest(t.Context(), rr.ID)
 	_, qaToken, _ := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
 	engRun, engToken, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {

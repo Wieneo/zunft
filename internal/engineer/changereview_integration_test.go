@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -42,25 +43,25 @@ func (e *env) review(t *testing.T, cs engineer.ChangeSet, verdict string) runs.B
 	if cs.Status != "reviewing" || cs.QA == nil || cs.QA.RunStatus != "queued" {
 		t.Fatalf("change set = %s, QA %+v: want it in review, QA queued", cs.Status, cs.QA)
 	}
-	qa, _, err := e.Runs.Start(t.Context(), cs.QA.RunID)
+	qaRun, _, err := e.Runs.Start(t.Context(), cs.QA.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.Runs.Briefing(t.Context(), qa)
+	b, err := e.Runs.Briefing(t.Context(), qaRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 	status := "failed"
 	if verdict != "" {
-		if _, err := e.Runs.SubmitReview(t.Context(), qa, runs.ReviewInput{
+		if _, err := e.QA.SubmitReview(t.Context(), qaRun, qa.ReviewInput{
 			Verdict: verdict, Summary: "Median sorts the caller's slice.",
-			Comments: []runs.Comment{{Path: "stats/median.go", Line: 7, Severity: "major", Body: "Sort a copy, not the input."}},
+			Comments: []qa.Comment{{Path: "stats/median.go", Line: 7, Severity: "major", Body: "Sort a copy, not the input."}},
 		}); err != nil {
 			t.Fatal(err)
 		}
 		status = "succeeded"
 	}
-	if _, err := e.Runs.Finish(t.Context(), qa.ID, status, ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), qaRun.ID, status, ""); err != nil {
 		t.Fatal(err)
 	}
 	return b

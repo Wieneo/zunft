@@ -149,11 +149,11 @@ func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]runs.Run, e
 		return nil, err
 	}
 	// QA's runs on the ticket's change sets before the ack (D102).
-	qa, err := s.q.ReviewRunsForWorkItem(ctx, id)
+	reviews, err := s.q.ReviewRunsForWorkItem(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	rows = append(rows, qa...)
+	rows = append(rows, reviews...)
 	slices.SortFunc(rows, func(a, b dbq.Run) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	out := make([]runs.Run, len(rows))
 	for i, r := range rows {

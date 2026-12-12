@@ -34,7 +34,7 @@ func (e *env) endedAgo(t *testing.T, id uuid.UUID) {
 
 func (e *env) retry(t *testing.T, r runs.Retry, want int, why string) {
 	t.Helper()
-	n, err := e.Runs.RetryReviews(t.Context(), r)
+	n, err := e.QA.RetryReviews(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestRetryReview(t *testing.T) {
 	}
 	e.retry(t, r, 0, "while the retry is planned")
 	e.StartReviews(t)
-	got, _ := e.Runs.ReviewRequest(ctx, rr.ID)
+	got, _ := e.QA.ReviewRequest(ctx, rr.ID)
 	if got.LatestRun == nil || got.LatestRun.ID == rr.LatestRun.ID || got.LatestRun.Status != "queued" {
 		t.Fatalf("latest run = %+v, want a new queued one", got.LatestRun)
 	}

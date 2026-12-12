@@ -85,7 +85,6 @@ type Enqueuer interface {
 	// what waited for it). Whatever ends a run queues it in the transaction that ends the run,
 	// so it happens for every run, also when the process ending it dies right after.
 	EnqueueRunEnded(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
-	EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewRequestID, userID uuid.UUID, since time.Time) error
 }
 
 type Service struct {
@@ -176,9 +175,7 @@ func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Serv
 	if cfg.CompactorTimeout <= 0 {
 		cfg.CompactorTimeout = 45 * time.Minute
 	}
-	s := &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
-	s.handleAll()
-	return s
+	return &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
 }
 
 func (s *Service) Config() Config { return s.cfg }

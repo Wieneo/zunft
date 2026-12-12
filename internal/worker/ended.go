@@ -13,6 +13,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -43,6 +44,7 @@ type followUp func(ctx context.Context, run runs.Run) error
 type runEndedWorker struct {
 	river.WorkerDefaults[RunEndedArgs]
 	runs     *runs.Service
+	qa       *qa.Service
 	engineer *engineer.Service
 	indexer  *indexer.Service
 	audit    *audit.Service
@@ -130,11 +132,11 @@ func (w *runEndedWorker) advanceSplit(ctx context.Context, run runs.Run) error {
 	if run.PartID == nil {
 		return nil
 	}
-	split, err := w.runs.SplitOfPart(ctx, *run.PartID)
+	split, err := w.qa.SplitOfPart(ctx, *run.PartID)
 	if err != nil {
 		return err
 	}
-	return w.runs.AdvanceSplit(ctx, split)
+	return w.qa.AdvanceSplit(ctx, split)
 }
 
 func (w *runEndedWorker) proposeReview(ctx context.Context, run runs.Run) error {

@@ -25,6 +25,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -35,6 +36,7 @@ type Service struct {
 	audit     *audit.Service
 	architect *architect.Service
 	engineer  *engineer.Service
+	qa        *qa.Service
 	deps      *dependencies.Service
 	outbox    *outbox.Service
 	findings  *findings.Store
@@ -43,7 +45,7 @@ type Service struct {
 
 // New makes the service on the agents whose work cases are made of.
 func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, deps: ag.Dependencies, outbox: o, findings: f, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, qa: ag.QA, deps: ag.Dependencies, outbox: o, findings: f, log: log}
 }
 
 // Case is a case as people see it.
@@ -102,7 +104,7 @@ type CaseTicket struct {
 
 // CaseReview is a review of a person's pull request in the case, with where it stands.
 type CaseReview struct {
-	runs.ReviewRequest
+	qa.ReviewRequest
 	Outbox *outbox.Item `json:"outbox"`
 	Stage  string       `json:"stage" enum:"review,post,done"`
 	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
@@ -291,7 +293,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		return c, err
 	}
 	for _, x := range rrs {
-		rr, err := s.runs.ReviewRequest(ctx, x.ID)
+		rr, err := s.qa.ReviewRequest(ctx, x.ID)
 		if err != nil {
 			return c, err
 		}

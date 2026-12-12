@@ -1,4 +1,4 @@
-package runs
+package qa
 
 import (
 	"encoding/json"

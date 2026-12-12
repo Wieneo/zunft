@@ -267,8 +267,3 @@ func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun
 	}
 	return RunFrom(r), s.queue.EnqueueRun(ctx, tx, r.ID)
 }
-
-// handleAll registers the work of the kinds this package still does itself.
-func (s *Service) handleAll() {
-	s.Handle(KindReview, Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
-}

@@ -11,6 +11,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -254,7 +255,7 @@ func TestRunsOff(t *testing.T) {
 	if _, err := off.Engineer.CreateWorkItem(t.Context(), e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "x", Start: true}); !errors.Is(err, runs.ErrRunsOff) {
 		t.Errorf("starting the Engineer with runs off: %v", err)
 	}
-	if _, err := off.Runs.CreateReviewRequest(t.Context(), e.User, runs.ReviewRequestInput{RepoID: e.Repo.ID, Title: "x", Base: "main", Head: "main"}); !errors.Is(err, runs.ErrRunsOff) {
+	if _, err := off.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "x", Base: "main", Head: "main"}); !errors.Is(err, runs.ErrRunsOff) {
 		t.Errorf("requesting a review with runs off: %v", err)
 	}
 	if _, err := off.Engineer.CreateWorkItem(t.Context(), e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "y"}); err != nil {

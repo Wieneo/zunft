@@ -97,8 +97,8 @@ func TestSummaries(t *testing.T) {
 	overview("done", true, true)
 
 	// Other runs' briefings carry it; search finds it.
-	qa, _, _ := e.Runs.Start(ctx, e.Request(t).LatestRun.ID)
-	if b, _ := e.Runs.Briefing(ctx, qa); !strings.Contains(b.Prompt, "## About the repository") || !strings.Contains(b.Prompt, "median, mean and percentiles") {
+	qaRun, _, _ := e.Runs.Start(ctx, e.Request(t).LatestRun.ID)
+	if b, _ := e.Runs.Briefing(ctx, qaRun); !strings.Contains(b.Prompt, "## About the repository") || !strings.Contains(b.Prompt, "median, mean and percentiles") {
 		t.Errorf("QA briefing lacks the summary:\n%s", b.Prompt)
 	} else if !strings.Contains(b.Prompt, "Your working directory is the repository's root") || !strings.Contains(b.Prompt, "demo is the repository's name") {
 		t.Errorf("QA briefing doesn't say where the code is:\n%s", b.Prompt)

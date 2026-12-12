@@ -1,4 +1,4 @@
-package runs_test
+package qa_test
 
 import (
 	"log/slog"
@@ -9,6 +9,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/organizer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -27,33 +28,33 @@ var casePlan = organizer.Plan{
 }
 
 // startCase creates a review request and starts it with casePlan, two parts at a time.
-func startCase(t *testing.T, e *env) (agents.Set, runs.ReviewRequest) {
+func startCase(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 	t.Helper()
 	svc := agents.New(e.Pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: 15 * time.Minute,
 		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2,
 	}, e.Queue, slog.Default())
-	rr, err := svc.Runs.CreateReviewRequest(t.Context(), e.User, runs.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
+	rr, err := svc.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := e.Queue.Starts[len(e.Queue.Starts)-1]
 	plan := casePlan
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
+	if err := svc.QA.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
 		t.Fatal(err)
 	}
 	// A retried start job does nothing.
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
+	if err := svc.QA.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
 		t.Fatal(err)
 	}
-	rr, err = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	rr, err = svc.QA.ReviewRequest(t.Context(), rr.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return svc, rr
 }
 
-func statuses(c *runs.Split) string {
+func statuses(c *qa.Split) string {
 	var s []string
 	for _, t := range c.Tasks {
 		s = append(s, t.Status)
@@ -62,7 +63,7 @@ func statuses(c *runs.Split) string {
 }
 
 // finish plays a task's run: it submits the review (or doesn't) and ends.
-func finish(t *testing.T, svc agents.Set, task runs.Part, review *runs.ReviewInput) {
+func finish(t *testing.T, svc agents.Set, task qa.Part, review *qa.ReviewInput) {
 	t.Helper()
 	run, _, err := svc.Runs.Start(t.Context(), *task.RunID)
 	if err != nil {
@@ -70,7 +71,7 @@ func finish(t *testing.T, svc agents.Set, task runs.Part, review *runs.ReviewInp
 	}
 	status := "failed"
 	if review != nil {
-		if _, err := svc.Runs.SubmitReview(t.Context(), run, *review); err != nil {
+		if _, err := svc.QA.SubmitReview(t.Context(), run, *review); err != nil {
 			t.Fatal(err)
 		}
 		status = "succeeded"
@@ -78,15 +79,15 @@ func finish(t *testing.T, svc agents.Set, task runs.Part, review *runs.ReviewInp
 	if _, err := svc.Runs.Finish(t.Context(), run.ID, status, "The agent ended without submitting its result."); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := svc.Runs.SplitOfPart(t.Context(), task.ID)
-	if err := svc.Runs.AdvanceSplit(t.Context(), c); err != nil {
+	c, _ := svc.QA.SplitOfPart(t.Context(), task.ID)
+	if err := svc.QA.AdvanceSplit(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func current(t *testing.T, svc agents.Set, id runs.ReviewRequest) *runs.Split {
+func current(t *testing.T, svc agents.Set, id qa.ReviewRequest) *qa.Split {
 	t.Helper()
-	rr, err := svc.Runs.ReviewRequest(t.Context(), id.ID)
+	rr, err := svc.QA.ReviewRequest(t.Context(), id.ID)
 	if err != nil || rr.Split == nil {
 		t.Fatalf("review request: %+v, %v", rr, err)
 	}
@@ -117,7 +118,7 @@ func TestReviewInParts(t *testing.T) {
 	}
 
 	// Part 1 submits; part 3 starts.
-	finish(t, svc, c.Tasks[0], &runs.ReviewInput{Verdict: "comment", Summary: "api: New Store interface, used by core.", Comments: []runs.Comment{
+	finish(t, svc, c.Tasks[0], &qa.ReviewInput{Verdict: "comment", Summary: "api: New Store interface, used by core.", Comments: []qa.Comment{
 		{Path: "api/a.go", Line: 12, Severity: "minor", Body: "Name the error."},
 	}})
 	c = current(t, svc, rr)
@@ -125,7 +126,7 @@ func TestReviewInParts(t *testing.T) {
 		t.Fatalf("after part 1: %s, summary %q", statuses(c), c.Summary)
 	}
 	// The part's review is in its task, not the request's review.
-	if rr2, _ := svc.Runs.ReviewRequest(ctx, rr.ID); rr2.Review != nil || c.Tasks[0].Result == nil || c.Tasks[0].Result.Comments[0].Body != "Name the error." {
+	if rr2, _ := svc.QA.ReviewRequest(ctx, rr.ID); rr2.Review != nil || c.Tasks[0].Result == nil || c.Tasks[0].Result.Comments[0].Body != "Name the error." {
 		t.Fatalf("part result: %+v, review %+v", c.Tasks[0].Result, rr2.Review)
 	}
 
@@ -142,7 +143,7 @@ func TestReviewInParts(t *testing.T) {
 	}
 
 	// Part 3 submits; the synthesis starts, briefed with the results.
-	finish(t, svc, c.Tasks[2], &runs.ReviewInput{Verdict: "request_changes", Summary: "db: Store implemented.", Comments: []runs.Comment{
+	finish(t, svc, c.Tasks[2], &qa.ReviewInput{Verdict: "request_changes", Summary: "db: Store implemented.", Comments: []qa.Comment{
 		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
 	}})
 	c = current(t, svc, rr)
@@ -156,14 +157,14 @@ func TestReviewInParts(t *testing.T) {
 		t.Fatalf("synthesis briefing: %v\n%s", err, b.Prompt)
 	}
 
-	finish(t, svc, c.Tasks[3], &runs.ReviewInput{Verdict: "request_changes", Summary: "Store moves to db; core wasn't reviewed.", Comments: []runs.Comment{
+	finish(t, svc, c.Tasks[3], &qa.ReviewInput{Verdict: "request_changes", Summary: "Store moves to db; core wasn't reviewed.", Comments: []qa.Comment{
 		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
 	}})
-	got, _ := svc.Runs.ReviewRequest(ctx, rr.ID)
+	got, _ := svc.QA.ReviewRequest(ctx, rr.ID)
 	if got.Split.Status != "done" || got.Review == nil || got.Review.SplitID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
 		t.Fatalf("done: case %s, review %+v", got.Split.Status, got.Review)
 	}
-	if _, err := svc.Runs.ReviewAgain(ctx, e.User, rr.ID); err != nil {
+	if _, err := svc.QA.ReviewAgain(ctx, e.User, rr.ID); err != nil {
 		t.Errorf("once the case ended, the change can be reviewed again: %v", err)
 	}
 }
@@ -173,21 +174,21 @@ func TestReviewInPartsMerge(t *testing.T) {
 	e := setup(t, 1000)
 	svc, rr := startCase(t, e)
 	c := rr.Split
-	finish(t, svc, c.Tasks[0], &runs.ReviewInput{Verdict: "comment", Summary: "api ok.", Comments: []runs.Comment{
+	finish(t, svc, c.Tasks[0], &qa.ReviewInput{Verdict: "comment", Summary: "api ok.", Comments: []qa.Comment{
 		{Path: "api/a.go", Line: 1, Severity: "nit", Body: "Typo."},
 	}})
 	c = current(t, svc, rr)
-	finish(t, svc, c.Tasks[1], &runs.ReviewInput{Verdict: "request_changes", Summary: "core broken.", Comments: []runs.Comment{
+	finish(t, svc, c.Tasks[1], &qa.ReviewInput{Verdict: "request_changes", Summary: "core broken.", Comments: []qa.Comment{
 		{Path: "core/c.go", Line: 9, Severity: "blocker", Body: "Deadlock."},
 	}})
 	c = current(t, svc, rr)
-	finish(t, svc, c.Tasks[2], &runs.ReviewInput{Verdict: "approve", Summary: "db ok."})
+	finish(t, svc, c.Tasks[2], &qa.ReviewInput{Verdict: "approve", Summary: "db ok."})
 	c = current(t, svc, rr)
 	finish(t, svc, c.Tasks[3], nil)
 	c = current(t, svc, rr)
 	finish(t, svc, c.Tasks[3], nil)
 
-	got, _ := svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	got, _ := svc.QA.ReviewRequest(t.Context(), rr.ID)
 	r := got.Review
 	if got.Split.Status != "done" || r == nil || r.RunID != nil || r.Verdict != "request_changes" || len(r.Comments) != 2 ||
 		r.Comments[0].Body != "Deadlock." || !strings.Contains(r.Summary, "didn't run") || !strings.Contains(r.Summary, "Part 2 of 3 (core): core broken.") {
@@ -195,11 +196,11 @@ func TestReviewInPartsMerge(t *testing.T) {
 	}
 
 	// Cancelling an ended case is refused; a running one stops with its runs.
-	if err := svc.Runs.CancelSplit(t.Context(), e.User, got.Split.ID); err == nil {
+	if err := svc.QA.CancelSplit(t.Context(), e.User, got.Split.ID); err == nil {
 		t.Error("an ended case can't be cancelled")
 	}
 	_, rr2 := startCase(t, e)
-	if err := svc.Runs.CancelSplit(t.Context(), e.User, rr2.Split.ID); err != nil {
+	if err := svc.QA.CancelSplit(t.Context(), e.User, rr2.Split.ID); err != nil {
 		t.Fatal(err)
 	}
 	c = current(t, svc, rr2)
@@ -211,7 +212,7 @@ func TestReviewInPartsMerge(t *testing.T) {
 			t.Errorf("task %s's run is %s", task.Title, task.RunStatus)
 		}
 	}
-	if _, err := svc.Runs.ReviewAgain(t.Context(), e.User, rr2.ID); err != nil {
+	if _, err := svc.QA.ReviewAgain(t.Context(), e.User, rr2.ID); err != nil {
 		t.Errorf("after cancelling, the change can be reviewed again: %v", err)
 	}
 }

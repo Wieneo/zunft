@@ -18,6 +18,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
@@ -125,20 +126,20 @@ func (e *Env) StartReviews(t *testing.T) {
 	e.Queue.Starts = nil
 	e.Queue.mu.Unlock()
 	for _, s := range starts {
-		if err := e.Runs.StartReview(t.Context(), s.Request, s.User, s.Since, nil); err != nil {
+		if err := e.QA.StartReview(t.Context(), s.Request, s.User, s.Since, nil); err != nil {
 			t.Fatal(err)
 		}
 		// Twice, as a retried job would: the review starts once.
-		if err := e.Runs.StartReview(t.Context(), s.Request, s.User, s.Since, nil); err != nil {
+		if err := e.QA.StartReview(t.Context(), s.Request, s.User, s.Since, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
 // Request asks for a review of a branch and starts it.
-func (e *Env) Request(t *testing.T) runs.ReviewRequest {
+func (e *Env) Request(t *testing.T) qa.ReviewRequest {
 	t.Helper()
-	rr, err := e.Runs.CreateReviewRequest(t.Context(), e.User, runs.ReviewRequestInput{
+	rr, err := e.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{
 		RepoID: e.Repo.ID, Title: "Add Median", Base: "main", Head: "add-median",
 	})
 	if err != nil {
@@ -148,7 +149,7 @@ func (e *Env) Request(t *testing.T) runs.ReviewRequest {
 		t.Fatalf("the worker plans a review; creating the request starts nothing: %+v", rr)
 	}
 	e.StartReviews(t)
-	rr, err = e.Runs.ReviewRequest(t.Context(), rr.ID)
+	rr, err = e.QA.ReviewRequest(t.Context(), rr.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

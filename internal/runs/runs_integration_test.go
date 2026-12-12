@@ -16,6 +16,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/testdb"
 )
@@ -50,7 +51,7 @@ func TestLocalReposOnlyWhenAllowed(t *testing.T) {
 func TestRunLifecycle(t *testing.T) {
 	e := setup(t, 1000)
 	ctx := t.Context()
-	if _, err := e.Runs.CreateReviewRequest(ctx, e.User, runs.ReviewRequestInput{
+	if _, err := e.QA.CreateReviewRequest(ctx, e.User, qa.ReviewRequestInput{
 		RepoID: e.Repo.ID, Title: "x", Base: "--upload-pack=touch /tmp/pwned", Head: "main",
 	}); err == nil {
 		t.Fatal("a ref that looks like an option must be refused")
@@ -94,22 +95,22 @@ func TestRunLifecycle(t *testing.T) {
 
 	// Submitting: every problem at once, then once only.
 	err = func() error {
-		_, err := e.Runs.SubmitReview(ctx, run, runs.ReviewInput{Verdict: "maybe", Comments: []runs.Comment{{Path: "/etc/passwd", Severity: "huge"}}})
+		_, err := e.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: "maybe", Comments: []qa.Comment{{Path: "/etc/passwd", Severity: "huge"}}})
 		return err
 	}()
 	if err == nil || !strings.Contains(err.Error(), "verdict") || !strings.Contains(err.Error(), "summary") || !strings.Contains(err.Error(), "comment 1: path") {
 		t.Fatalf("an invalid review must list its problems: %v", err)
 	}
-	in := runs.ReviewInput{Verdict: "request_changes", Summary: "Average lost its empty check.", Comments: []runs.Comment{
+	in := qa.ReviewInput{Verdict: "request_changes", Summary: "Average lost its empty check.", Comments: []qa.Comment{
 		{Path: "stats/stats.go", Line: 13, Severity: "major", Body: "Return ErrEmpty for empty input again."},
 	}}
-	if _, err := e.Runs.SubmitReview(ctx, run, in); err != nil {
+	if _, err := e.QA.SubmitReview(ctx, run, in); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.SubmitReview(ctx, run, in); !errors.Is(err, runs.ErrAlreadySubmitted) {
+	if _, err := e.QA.SubmitReview(ctx, run, in); !errors.Is(err, runs.ErrAlreadySubmitted) {
 		t.Errorf("a second submit: %v", err)
 	}
-	rr, _ = e.Runs.ReviewRequest(ctx, rr.ID)
+	rr, _ = e.QA.ReviewRequest(ctx, rr.ID)
 	if rr.Review == nil || rr.Review.Verdict != "request_changes" || len(rr.Review.Comments) != 1 {
 		t.Errorf("review on the request: %+v", rr.Review)
 	}
@@ -172,12 +173,12 @@ func TestCancelAndExpire(t *testing.T) {
 
 	// A run whose worker died is ended once its deadline passed.
 	first := e.Request(t)
-	again, err := e.Runs.ReviewAgain(ctx, e.User, first.ID)
+	again, err := e.QA.ReviewAgain(ctx, e.User, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.StartReviews(t)
-	if again, _ = e.Runs.ReviewRequest(ctx, again.ID); again.LatestRun == nil || again.LatestRun.ID == first.LatestRun.ID {
+	if again, _ = e.QA.ReviewRequest(ctx, again.ID); again.LatestRun == nil || again.LatestRun.ID == first.LatestRun.ID {
 		t.Fatalf("reviewing again must start another run: %+v", again.LatestRun)
 	}
 	r2 := again.LatestRun
@@ -200,12 +201,12 @@ func TestCancelAndExpire(t *testing.T) {
 	}
 
 	// A running run whose worker died is ended once its deadline passed.
-	third, err := e.Runs.ReviewAgain(ctx, e.User, first.ID)
+	third, err := e.QA.ReviewAgain(ctx, e.User, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.StartReviews(t)
-	third, _ = e.Runs.ReviewRequest(ctx, third.ID)
+	third, _ = e.QA.ReviewRequest(ctx, third.ID)
 	r3, _, err := e.Runs.Start(ctx, third.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)

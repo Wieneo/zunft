@@ -19,6 +19,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -28,6 +29,7 @@ type Service struct {
 	q        *dbq.Queries
 	runs     *runs.Service
 	engineer *engineer.Service
+	qa       *qa.Service
 	log      *slog.Logger
 	// app reads checks and logs; checks looks at them soon; outbox pushes fixes a person's
 	// approval covers. All nil without the App.
@@ -37,7 +39,7 @@ type Service struct {
 }
 
 func New(pool *pgxpool.Pool, ag agents.Set, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, engineer: ag.Engineer, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, engineer: ag.Engineer, qa: ag.QA, log: log}
 }
 
 // WithGitHub has the service read checks with the App, looking at them through queue, and tell
@@ -139,7 +141,7 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	case !s.runs.RoleOn(runs.RoleQA):
 		return "QA is switched off", nil
 	}
-	_, err = s.runs.ReviewPull(ctx, row.ID, runs.ReviewRequestInput{
+	_, err = s.qa.ReviewPull(ctx, row.ID, qa.ReviewRequestInput{
 		Title: p.GetTitle(), Description: p.GetBody(), Base: p.GetBase().GetRef(), Head: p.GetHead().GetSHA(),
 	})
 	var invalid *core.ValidationError

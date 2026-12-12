@@ -14,6 +14,7 @@ import (
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
 	"zunft/internal/indexer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -26,6 +27,7 @@ type Set struct {
 	Compactor *compactor.Service
 	Architect *architect.Service
 	Engineer  *engineer.Service
+	QA        *qa.Service
 	// Dependencies gets runs the dependencies they ask for (D99).
 	Dependencies *dependencies.Service
 }
@@ -34,9 +36,12 @@ type Set struct {
 type Queue interface {
 	runs.Enqueuer
 	engineer.Queue
+	qa.Queue
 }
 
-// New makes the runs core and every agent's service on it.
+// New makes the runs core and every agent's service on it. Each service registers the work of
+// its kinds of run with the core. An agent that builds on another gets it: the Engineer on
+// dependency requests, the Architect on the Engineer, whose tickets an approved design becomes.
 func New(pool *pgxpool.Pool, cfg runs.Config, queue Queue, log *slog.Logger) Set {
 	rs := runs.New(pool, cfg, queue, log)
 	deps := dependencies.New(pool, rs, log)
@@ -48,6 +53,7 @@ func New(pool *pgxpool.Pool, cfg runs.Config, queue Queue, log *slog.Logger) Set
 		Compactor:    compactor.New(pool, rs),
 		Architect:    architect.New(pool, rs, eng),
 		Engineer:     eng,
+		QA:           qa.New(pool, rs, queue),
 		Dependencies: deps,
 	}
 }

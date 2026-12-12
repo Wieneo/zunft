@@ -17,6 +17,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
@@ -260,7 +261,7 @@ func TestSettleLeavesOldCases(t *testing.T) {
 // A review of a pull request is a case of its own.
 func TestReviewCase(t *testing.T) {
 	e := setup(t)
-	rr, err := e.runs.Runs.CreateReviewRequest(t.Context(), e.user, runs.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
+	rr, err := e.runs.QA.CreateReviewRequest(t.Context(), e.user, qa.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,17 +309,17 @@ func TestTicketInReview(t *testing.T) {
 	if err != nil || full.QA == nil {
 		t.Fatalf("QA = %+v, %v", full.QA, err)
 	}
-	qa, _, err := e.runs.Runs.Start(t.Context(), full.QA.RunID)
+	qaRun, _, err := e.runs.Runs.Start(t.Context(), full.QA.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c = e.only(t); c.State != "active" || c.Summary != "QA reviews the change" {
 		t.Errorf("QA at work: %s, %q", c.State, c.Summary)
 	}
-	if _, err := e.runs.Runs.SubmitReview(t.Context(), qa, runs.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
+	if _, err := e.runs.QA.SubmitReview(t.Context(), qaRun, qa.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), qa.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), qaRun.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	d, err := e.cases.Detail(t.Context(), c.ID)

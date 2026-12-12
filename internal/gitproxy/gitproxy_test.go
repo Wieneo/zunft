@@ -16,6 +16,7 @@ import (
 	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/gitproxy"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
@@ -64,14 +65,14 @@ func TestGitProxy(t *testing.T) {
 	if _, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "secret", Remote: repoWithCommit(t, "secret.txt")}); err != nil {
 		t.Fatal(err)
 	}
-	rr, err := svc.Runs.CreateReviewRequest(t.Context(), u, runs.ReviewRequestInput{RepoID: demo.ID, Title: "x", Base: "main", Head: "main"})
+	rr, err := svc.QA.CreateReviewRequest(t.Context(), u, qa.ReviewRequestInput{RepoID: demo.ID, Title: "x", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, u.ID, time.Time{}, nil); err != nil {
+	if err := svc.QA.StartReview(t.Context(), rr.ID, u.ID, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	rr, _ = svc.QA.ReviewRequest(t.Context(), rr.ID)
 	run, token, err := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)

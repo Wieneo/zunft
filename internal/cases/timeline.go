@@ -73,7 +73,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			runEvents(add, r, t.Repo.Name)
 			// QA's verdict on the change before the ack (D102).
 			if r.ChangeSetID != nil {
-				if rv, err := s.runs.ReviewForRun(ctx, r.ID); err == nil && rv != nil {
+				if rv, err := s.qa.ReviewForRun(ctx, r.ID); err == nil && rv != nil {
 					id := r.ID
 					add(CaseEvent{At: rv.CreatedAt, Role: runs.RoleQA, Who: "QA", Text: qaVerdicts[rv.Verdict], Detail: clip(rv.Summary, 200), RunID: &id})
 				}
@@ -102,7 +102,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 		}
 	}
 	for _, v := range c.Reviews {
-		rs, err := s.runs.ReviewRequestRuns(ctx, v.ID)
+		rs, err := s.qa.ReviewRequestRuns(ctx, v.ID)
 		if err != nil {
 			return d, err
 		}

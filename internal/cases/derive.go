@@ -11,6 +11,7 @@ import (
 	"zunft/internal/architect"
 	"zunft/internal/engineer"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -56,7 +57,7 @@ func ticketGates(wi engineer.WorkItem, p pending) []CaseGate {
 }
 
 // reviewGates are the decisions a review of a person's pull request waits for.
-func reviewGates(rr runs.ReviewRequest, p pending) []CaseGate {
+func reviewGates(rr qa.ReviewRequest, p pending) []CaseGate {
 	var out []CaseGate
 	id := rr.ID
 	for _, it := range p.posts[rr.ID] {
@@ -220,7 +221,7 @@ func shipState(pr *runs.PullRequest) (string, string, string) {
 }
 
 // deriveReview says where a review of a person's pull request stands.
-func deriveReview(rr runs.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
+func deriveReview(rr qa.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
 	run := rr.LatestRun
 	splitRunning := rr.Split != nil && rr.Split.Status == "running"
 	switch {

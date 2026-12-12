@@ -7,7 +7,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"zunft/internal/outbox"
-	"zunft/internal/runs"
+	"zunft/internal/qa"
 )
 
 type OutboxListInput struct {
@@ -26,10 +26,10 @@ type RejectBody struct {
 type ReviewEditBody struct {
 	IDPath
 	Body struct {
-		Verdict      string         `json:"verdict" enum:"approve,comment,request_changes" doc:"Shown in words: the review on GitHub only comments"`
-		Summary      string         `json:"summary" minLength:"1" maxLength:"4000"`
-		Comments     []runs.Comment `json:"comments" maxItems:"15"`
-		MissingTests []string       `json:"missingTests" maxItems:"20"`
+		Verdict      string       `json:"verdict" enum:"approve,comment,request_changes" doc:"Shown in words: the review on GitHub only comments"`
+		Summary      string       `json:"summary" minLength:"1" maxLength:"4000"`
+		Comments     []qa.Comment `json:"comments" maxItems:"15"`
+		MissingTests []string     `json:"missingTests" maxItems:"20"`
 	}
 }
 
@@ -68,7 +68,7 @@ func registerOutbox(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "get-outbox-review", Method: http.MethodGet, Path: "/api/outbox/{id}/review",
 		Summary: "The review an item posts on a pull request", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.Review], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[qa.Review], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
@@ -79,12 +79,12 @@ func registerOutbox(a huma.API, s *server) {
 		OperationID: "edit-outbox-review", Method: http.MethodPut, Path: "/api/outbox/{id}/review",
 		Summary: "Change QA's review before it's posted", Description: "Only while the item waits for an ack (D31).",
 		Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *ReviewEditBody) (*Out[runs.Review], error) {
+	}, func(ctx context.Context, in *ReviewEditBody) (*Out[qa.Review], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		rv, err := s.outbox.EditReview(ctx, u, in.ID, runs.ReviewInput{
+		rv, err := s.outbox.EditReview(ctx, u, in.ID, qa.ReviewInput{
 			Verdict: in.Body.Verdict, Summary: in.Body.Summary, Comments: in.Body.Comments, MissingTests: in.Body.MissingTests,
 		})
 		return out(rv, err)

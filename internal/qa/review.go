@@ -1,4 +1,4 @@
-package runs
+package qa
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/modeljson"
+	"zunft/internal/runs"
 )
 
 // Review is what a QA run submits: a draft an engineer checks before anything is posted.
@@ -120,8 +121,8 @@ func (in *ReviewInput) Normalize() {
 }
 
 // SubmitReview stores a QA run's review. A run submits once.
-func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
-	if run.Role != RoleQA || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
+func (s *Service) SubmitReview(ctx context.Context, run runs.Run, in ReviewInput) (Review, error) {
+	if run.Role != runs.RoleQA || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
 		return Review{}, core.Forbidden("Only QA runs submit reviews.")
 	}
 	if err := in.Check(); err != nil {
@@ -150,7 +151,7 @@ func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Re
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
 			RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, ChangeSetID: run.ChangeSetID, Verdict: in.Verdict,

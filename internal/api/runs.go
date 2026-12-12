@@ -10,6 +10,7 @@ import (
 
 	"zunft/internal/engineer"
 	"zunft/internal/outbox"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -74,7 +75,7 @@ type RunItem struct {
 	DesignTitle        string              `json:"designTitle,omitempty" doc:"For an Architect run: what it designs"`
 	FindingTitle       string              `json:"findingTitle,omitempty" doc:"For an Auditor run that checks one finding again: the finding"`
 	Task               string              `json:"task,omitempty" doc:"For a run of a review in parts: which part, or the synthesis"`
-	Review             *runs.Review        `json:"review" doc:"The run's result, for QA runs that submitted"`
+	Review             *qa.Review          `json:"review" doc:"The run's result, for QA runs that submitted"`
 	Reads              []runs.ReadRepo     `json:"reads,omitempty" doc:"The other repositories the run may read (D90, D91)"`
 	ChangeSet          *engineer.ChangeSet `json:"changeSet" doc:"The run's result, for Engineer runs that submitted"`
 }
@@ -172,45 +173,45 @@ func registerRuns(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "list-review-requests", Method: http.MethodGet, Path: "/api/review-requests",
 		Summary: "Review requests, newest first", Tags: rrTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *ListInput) (*Out[[]runs.ReviewRequest], error) {
+	}, func(ctx context.Context, in *ListInput) (*Out[[]qa.ReviewRequest], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.ListReviewRequests(ctx, in.Limit))
+		return out(s.qa.ListReviewRequests(ctx, in.Limit))
 	})
 	register(a, huma.Operation{
 		OperationID: "create-review-request", Method: http.MethodPost, Path: "/api/review-requests",
 		Summary: "Request a review", Description: "Stores the request and starts a QA run for it.",
 		Tags: rrTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *ReviewRequestBody) (*Out[runs.ReviewRequest], error) {
+	}, func(ctx context.Context, in *ReviewRequestBody) (*Out[qa.ReviewRequest], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
 		b := in.Body
-		return out(s.runs.CreateReviewRequest(ctx, u, runs.ReviewRequestInput{
+		return out(s.qa.CreateReviewRequest(ctx, u, qa.ReviewRequestInput{
 			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Head: b.Head,
 		}))
 	})
 	register(a, huma.Operation{
 		OperationID: "get-review-request", Method: http.MethodGet, Path: "/api/review-requests/{id}",
 		Summary: "A review request with its latest run and review", Tags: rrTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.ReviewRequest], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[qa.ReviewRequest], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.ReviewRequest(ctx, in.ID))
+		return out(s.qa.ReviewRequest(ctx, in.ID))
 	})
 	register(a, huma.Operation{
 		OperationID: "review-again", Method: http.MethodPost, Path: "/api/review-requests/{id}/review",
 		Summary: "Review the change again", Description: "The worker plans the review: one QA run, or parts for a large change.",
 		Tags: rrTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.ReviewRequest], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[qa.ReviewRequest], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.ReviewAgain(ctx, u, in.ID))
+		return out(s.qa.ReviewAgain(ctx, u, in.ID))
 	})
 	register(a, huma.Operation{
 		OperationID: "cancel-review-split", Method: http.MethodPost, Path: "/api/review-splits/{id}/cancel",
@@ -220,7 +221,7 @@ func registerRuns(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.runs.CancelSplit(ctx, u, in.ID)
+		return nil, s.qa.CancelSplit(ctx, u, in.ID)
 	})
 
 	wiTags := []string{"Tickets"}
@@ -409,7 +410,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 	}
 	it.Repo = repo.Name
 	if r.ReviewRequestID != nil {
-		rr, err := s.runs.ReviewRequest(ctx, *r.ReviewRequestID)
+		rr, err := s.qa.ReviewRequest(ctx, *r.ReviewRequestID)
 		if err != nil {
 			return it, err
 		}
@@ -433,7 +434,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		}
 	}
 	if r.PartID != nil {
-		if it.Task, err = s.runs.PartLabel(ctx, *r.PartID); err != nil {
+		if it.Task, err = s.qa.PartLabel(ctx, *r.PartID); err != nil {
 			return it, err
 		}
 	}
@@ -469,7 +470,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		it.WorkItemID, it.WorkItemTitle, it.CaseID = ticket, wi.Title, &wi.CaseID
 	}
 	if withReview {
-		if it.Review, err = s.runs.ReviewForRun(ctx, r.ID); err != nil {
+		if it.Review, err = s.qa.ReviewForRun(ctx, r.ID); err != nil {
 			return it, err
 		}
 		it.ChangeSet, err = s.engineer.ChangeSetForRun(ctx, r.ID)

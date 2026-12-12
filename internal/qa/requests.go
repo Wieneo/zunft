@@ -1,4 +1,8 @@
-package runs
+// Package qa is QA's work on changes people ask about: review requests for branches and pull
+// requests, the reviews its runs submit, and large reviews done in parts (work-organizer.md).
+// QA's review of one of Zunft's own changes before the ack belongs to the Engineer's package,
+// which builds on the reviews here.
+package qa
 
 import (
 	"context"
@@ -9,16 +13,39 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
+
+// Queue starts a review in the worker, which plans it from the repo cache, in the transaction
+// that asks for it.
+type Queue interface {
+	EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewRequestID, userID uuid.UUID, since time.Time) error
+}
+
+type Service struct {
+	pool  *pgxpool.Pool
+	q     *dbq.Queries
+	runs  *runs.Service
+	cfg   runs.Config
+	queue Queue
+}
+
+// New makes the service and registers QA's kind of run on a review request.
+func New(pool *pgxpool.Pool, rs *runs.Service, queue Queue) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config(), queue: queue}
+	rs.Handle(runs.KindReview, runs.Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
+	return s
+}
 
 type ReviewRequest struct {
 	ID uuid.UUID `json:"id"`
 	// CaseID is the case the review belongs to (D101).
 	CaseID      uuid.UUID `json:"caseId"`
-	Repo        Repo      `json:"repo"`
+	Repo        runs.Repo `json:"repo"`
 	Title       string    `json:"title"`
 	Description string    `json:"description"`
 	Base        string    `json:"base" doc:"Branch, tag or commit the change starts from"`
@@ -26,11 +53,11 @@ type ReviewRequest struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	// The latest run of its own, the latest case (a review split into parts) and the latest
 	// review, if any. Neither run nor case: the worker is planning the review.
-	LatestRun *Run    `json:"latestRun"`
-	Split     *Split  `json:"split"`
-	Review    *Review `json:"review"`
+	LatestRun *runs.Run `json:"latestRun"`
+	Split     *Split    `json:"split"`
+	Review    *Review   `json:"review"`
 	// The pull request on GitHub it's for, if any (step 5b).
-	PullRequest *PullRequest `json:"pullRequest"`
+	PullRequest *runs.PullRequest `json:"pullRequest"`
 }
 
 type ReviewRequestInput struct {
@@ -50,15 +77,15 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 		return ReviewRequest{}, core.Invalid("Title must be 1 to 200 characters.")
 	case len(in.Description) > 20000:
 		return ReviewRequest{}, core.Invalid("Description must be at most 20,000 characters.")
-	case !ValidRef(in.Base):
+	case !runs.ValidRef(in.Base):
 		return ReviewRequest{}, core.Invalid("Base must be a branch, tag or commit.")
-	case !ValidRef(in.Head):
+	case !runs.ValidRef(in.Head):
 		return ReviewRequest{}, core.Invalid("Head must be a branch, tag or commit.")
 	}
-	if !s.RoleOn(RoleQA) {
-		return ReviewRequest{}, s.OffErr(RoleQA)
+	if !s.runs.RoleOn(runs.RoleQA) {
+		return ReviewRequest{}, s.runs.OffErr(runs.RoleQA)
 	}
-	repo, err := s.Repo(ctx, in.RepoID)
+	repo, err := s.runs.Repo(ctx, in.RepoID)
 	if err != nil {
 		return ReviewRequest{}, err
 	}
@@ -95,11 +122,11 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 // the worker plans it like any review. The pull request's row is locked meanwhile, so two events
 // at once make one review request.
 func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewRequestInput) (uuid.UUID, error) {
-	if !s.RoleOn(RoleQA) {
-		return uuid.Nil, s.OffErr(RoleQA)
+	if !s.runs.RoleOn(runs.RoleQA) {
+		return uuid.Nil, s.runs.OffErr(runs.RoleQA)
 	}
 	in.Title, in.Description = clipBytes(strings.TrimSpace(in.Title), 200), clipBytes(strings.TrimSpace(in.Description), 20000)
-	if in.Title == "" || !ValidRef(in.Base) || !ValidRef(in.Head) {
+	if in.Title == "" || !runs.ValidRef(in.Base) || !runs.ValidRef(in.Head) {
 		return uuid.Nil, core.Invalid("A pull request needs a title, a base branch and a head commit.")
 	}
 	var out uuid.UUID
@@ -164,8 +191,8 @@ func clipBytes(s string, n int) string {
 
 // ReviewAgain reviews a review request again. Like the first time, the worker plans it.
 func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (ReviewRequest, error) {
-	if !s.RoleOn(RoleQA) {
-		return ReviewRequest{}, s.OffErr(RoleQA)
+	if !s.runs.RoleOn(runs.RoleQA) {
+		return ReviewRequest{}, s.runs.OffErr(runs.RoleQA)
 	}
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		rr, err := q.GetReviewRequest(ctx, id)
@@ -203,15 +230,15 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 
 // insertQARun queues a QA run for a review request: the whole change, or a part of a split
 // review.
-func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID) (Run, error) {
-	if !s.RoleOn(RoleQA) {
-		return Run{}, s.OffErr(RoleQA)
+func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID) (runs.Run, error) {
+	if !s.runs.RoleOn(runs.RoleQA) {
+		return runs.Run{}, s.runs.OffErr(runs.RoleQA)
 	}
-	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindReview, Repo: rr.RepoID, By: by, ReviewRequest: &rr.ID, Part: part})
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindReview, Repo: rr.RepoID, By: by, ReviewRequest: &rr.ID, Part: part})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	data := map[string]any{"role": RoleQA, "reviewRequest": rr.ID.String()}
+	data := map[string]any{"role": runs.RoleQA, "reviewRequest": rr.ID.String()}
 	if part != nil {
 		data["part"] = part.String()
 	}
@@ -243,17 +270,17 @@ func (s *Service) ListReviewRequests(ctx context.Context, limit int) ([]ReviewRe
 }
 
 func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (ReviewRequest, error) {
-	repo, err := s.Repo(ctx, rr.RepoID)
+	repo, err := s.runs.Repo(ctx, rr.RepoID)
 	if err != nil {
 		return ReviewRequest{}, err
 	}
 	out := ReviewRequest{ID: rr.ID, CaseID: rr.CaseID, Repo: repo, Title: rr.Title, Description: rr.Description, Base: rr.Base, Head: rr.Head, CreatedAt: rr.CreatedAt}
-	runs, err := s.q.RunsForReviewRequest(ctx, &rr.ID)
+	prior, err := s.q.RunsForReviewRequest(ctx, &rr.ID)
 	if err != nil {
 		return out, err
 	}
-	if len(runs) > 0 {
-		r := RunFrom(runs[0])
+	if len(prior) > 0 {
+		r := runs.RunFrom(prior[0])
 		out.LatestRun = &r
 	}
 	c, err := s.q.LatestSplitForRequest(ctx, &rr.ID)
@@ -269,7 +296,7 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 		out.Split = &v
 	}
 	if pr, err := s.q.PullRequestForReviewRequest(ctx, &rr.ID); err == nil {
-		p := PullRequestFrom(pr)
+		p := runs.PullRequestFrom(pr)
 		out.PullRequest = &p
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
@@ -287,14 +314,14 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 }
 
 // reviewChange is the change a review request asks about.
-func (s *Service) reviewChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+func (s *Service) reviewChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
 	return rr.Base, rr.Head, err
 }
 
 // briefReview fills a QA run's briefing for a review request. A part of a split review, and its
 // synthesis, have prompts of their own.
-func (s *Service) briefReview(ctx context.Context, run Run, _ Repo, b *Draft) error {
+func (s *Service) briefReview(ctx context.Context, run runs.Run, _ runs.Repo, b *runs.Draft) error {
 	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
 	if err != nil {
 		return err
@@ -302,7 +329,7 @@ func (s *Service) briefReview(ctx context.Context, run Run, _ Repo, b *Draft) er
 	b.Title = rr.Title
 	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Head"] = rr.Title, rr.Description, rr.Base, rr.Head
 	// The repositories that call or use this one, which QA may read (D89, D91).
-	if b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID); err != nil {
+	if b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID); err != nil {
 		return err
 	}
 	if run.PartID != nil {
@@ -312,15 +339,15 @@ func (s *Service) briefReview(ctx context.Context, run Run, _ Repo, b *Draft) er
 }
 
 // reviewAgain reviews the run's review request again.
-func (s *Service) reviewAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+func (s *Service) reviewAgain(ctx context.Context, by core.User, run runs.Run) (runs.RetryResult, error) {
 	_, err := s.ReviewAgain(ctx, by, *run.ReviewRequestID)
-	return RetryResult{Note: "The review is being planned; its run shows on the review's page."}, err
+	return runs.RetryResult{Note: "The review is being planned; its run shows on the review's page."}, err
 }
 
 // RetryReviews starts the reviews again whose newest run failed, as r allows (D86). Parts of a
 // large review are retried within their case. It returns how many it started.
-func (s *Service) RetryReviews(ctx context.Context, r Retry) (int, error) {
-	if !s.RoleOn(RoleQA) || r.Times <= 0 {
+func (s *Service) RetryReviews(ctx context.Context, r runs.Retry) (int, error) {
+	if !s.runs.RoleOn(runs.RoleQA) || r.Times <= 0 {
 		return 0, nil
 	}
 	started := 0
@@ -334,7 +361,7 @@ func (s *Service) RetryReviews(ctx context.Context, r Retry) (int, error) {
 			return err
 		}
 		for _, rv := range reviews {
-			if err := core.WriteAudit(ctx, q, RetryActor, "review_request.retry", rv.ReviewRequestID.String(),
+			if err := core.WriteAudit(ctx, q, runs.RetryActor, "review_request.retry", rv.ReviewRequestID.String(),
 				map[string]any{"retry": rv.Failures, "of": r.Times}); err != nil {
 				return err
 			}
@@ -349,11 +376,11 @@ func (s *Service) RetryReviews(ctx context.Context, r Retry) (int, error) {
 }
 
 // ReviewRequestRuns lists all of a review request's runs, its split's parts included, newest first.
-func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]runs.Run, error) {
 	rows, err := s.q.AllRunsForReviewRequest(ctx, &id)
-	out := make([]Run, len(rows))
+	out := make([]runs.Run, len(rows))
 	for i, r := range rows {
-		out[i] = RunFrom(r)
+		out[i] = runs.RunFrom(r)
 	}
 	return out, err
 }

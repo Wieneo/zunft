@@ -13,7 +13,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/githubapp"
-	"zunft/internal/runs"
+	"zunft/internal/qa"
 )
 
 // Posting QA's reviews on pull requests (step 5b): the latest review of a person's pull request
@@ -74,27 +74,27 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 }
 
 // Review returns the review an item posts.
-func (s *Service) Review(ctx context.Context, id uuid.UUID) (runs.Review, error) {
+func (s *Service) Review(ctx context.Context, id uuid.UUID) (qa.Review, error) {
 	o, err := s.q.GetOutboxItem(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && o.ReviewID == nil {
-		return runs.Review{}, core.ErrNotFound
+		return qa.Review{}, core.ErrNotFound
 	}
 	if err != nil {
-		return runs.Review{}, err
+		return qa.Review{}, err
 	}
 	rv, err := s.q.GetReview(ctx, *o.ReviewID)
-	return runs.ReviewFrom(rv), err
+	return qa.ReviewFrom(rv), err
 }
 
 // EditReview changes QA's draft before it's posted, while it waits for an ack (D31).
-func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in runs.ReviewInput) (runs.Review, error) {
+func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in qa.ReviewInput) (qa.Review, error) {
 	in.Normalize()
 	if problems := in.Problems(); len(problems) > 0 {
-		return runs.Review{}, core.Invalid("Fix these: " + strings.Join(problems, "; ") + ".")
+		return qa.Review{}, core.Invalid("Fix these: " + strings.Join(problems, "; ") + ".")
 	}
 	comments, _ := json.Marshal(in.Comments)
 	missing, _ := json.Marshal(in.MissingTests)
-	var out runs.Review
+	var out qa.Review
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		o, err := q.LockOutboxItem(ctx, id)
@@ -116,7 +116,7 @@ func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in
 		if err != nil {
 			return err
 		}
-		out = runs.ReviewFrom(rv)
+		out = qa.ReviewFrom(rv)
 		return core.WriteAudit(ctx, q, core.UserActor(by), "review.edit", rv.ID.String(), map[string]any{
 			"outbox": id, "verdict": in.Verdict, "comments": len(in.Comments),
 		})
@@ -137,7 +137,7 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 	if err != nil {
 		return "", err
 	}
-	review := runs.ReviewFrom(rv)
+	review := qa.ReviewFrom(rv)
 	rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID)
 	if err != nil {
 		return "", err
@@ -159,7 +159,7 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 		return "", err
 	}
 	var inline []githubapp.ReviewComment
-	var rest []runs.Comment
+	var rest []qa.Comment
 	for _, c := range review.Comments {
 		if lines[c.Path][c.Line] {
 			inline = append(inline, githubapp.ReviewComment{Path: c.Path, Line: c.Line, Body: fmt.Sprintf("**%s:** %s", c.Severity, c.Body)})
@@ -193,7 +193,7 @@ var verdictWords = map[string]string{
 // reviewBody is the review's text on GitHub: the verdict in words (the review itself only
 // comments), the summary, missing tests, comments that couldn't go on a line, and who approved
 // posting it.
-func reviewBody(rv runs.Review, rest []runs.Comment, by, link string) string {
+func reviewBody(rv qa.Review, rest []qa.Comment, by, link string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Zunft's QA review: %s**\n\n%s\n", verdictWords[rv.Verdict], rv.Summary)
 	if len(rv.MissingTests) > 0 {

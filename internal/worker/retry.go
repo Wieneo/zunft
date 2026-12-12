@@ -8,6 +8,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"zunft/internal/engineer"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -27,13 +28,14 @@ func (RetrySweepArgs) InsertOpts() river.InsertOpts {
 type retrySweepWorker struct {
 	river.WorkerDefaults[RetrySweepArgs]
 	runs     *runs.Service
+	qa       *qa.Service
 	engineer *engineer.Service
 	retry    runs.Retry
 	log      *slog.Logger
 }
 
 func (w *retrySweepWorker) Work(ctx context.Context, _ *river.Job[RetrySweepArgs]) error {
-	reviews, err := w.runs.RetryReviews(ctx, w.retry)
+	reviews, err := w.qa.RetryReviews(ctx, w.retry)
 	if err != nil {
 		return err
 	}

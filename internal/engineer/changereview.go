@@ -11,6 +11,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
 
@@ -28,9 +29,9 @@ const qaTries = 2
 
 // ChangeSetQA is QA's review of a change set before the ack: its latest run and the review.
 type ChangeSetQA struct {
-	RunID     uuid.UUID    `json:"runId"`
-	RunStatus string       `json:"runStatus"`
-	Review    *runs.Review `json:"review"`
+	RunID     uuid.UUID  `json:"runId"`
+	RunStatus string     `json:"runStatus"`
+	Review    *qa.Review `json:"review"`
 }
 
 // QABeforeAck says whether QA reviews checked change sets before the ack.
@@ -162,7 +163,7 @@ func (s *Service) changeSetQA(ctx context.Context, c *ChangeSet) error {
 	if err != nil {
 		return err
 	}
-	r := runs.ReviewFrom(rv)
+	r := qa.ReviewFrom(rv)
 	c.QA.Review = &r
 	return nil
 }
@@ -259,7 +260,7 @@ func (s *Service) earlierQAReview(ctx context.Context, cs dbq.ChangeSet) (string
 	if err != nil {
 		return "", err
 	}
-	return reviewText(runs.ReviewFrom(rv)), nil
+	return reviewText(qa.ReviewFrom(rv)), nil
 }
 
 // revisionText tells an Engineer run that revises a change what QA asked for.
@@ -276,7 +277,7 @@ func (s *Service) revisionText(ctx context.Context, cs dbq.ChangeSet) (string, e
 	b.WriteString("Your commits are on the branch already. Your summary was:\n\n")
 	b.WriteString(strings.TrimSpace(cs.Summary))
 	b.WriteString("\n\nQA's review:\n\n")
-	b.WriteString(reviewText(runs.ReviewFrom(rv)))
+	b.WriteString(reviewText(qa.ReviewFrom(rv)))
 	b.WriteString("\n\nRevise the change: fix what QA marks as blocker or major, the minor points where it's quick, and add the missing tests. " +
 		"Where you're sure a comment is wrong, leave the code as it is and say why in your summary. Commit on the branch as before, run the tests, " +
 		"and submit a summary of the whole change, not only of this revision.")
@@ -284,7 +285,7 @@ func (s *Service) revisionText(ctx context.Context, cs dbq.ChangeSet) (string, e
 }
 
 // reviewText is a review as a briefing shows it.
-func reviewText(r runs.Review) string {
+func reviewText(r qa.Review) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Verdict: %s.\n\n%s\n", strings.ReplaceAll(r.Verdict, "_", " "), strings.TrimSpace(r.Summary))
 	if len(r.Comments) > 0 {

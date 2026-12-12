@@ -1,4 +1,4 @@
-package runs
+package qa
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/organizer"
+	"zunft/internal/runs"
 )
 
 // Split is the work organizer's case file of a review split into parts (work-organizer.md): the
@@ -346,7 +347,7 @@ func (s *Service) CancelSplit(ctx context.Context, by core.User, id uuid.UUID) e
 
 // submitPartReview stores what a case's run submits: a part's review in its task, the
 // synthesis' as the review request's review.
-func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
+func (s *Service) submitPartReview(ctx context.Context, run runs.Run, in ReviewInput) (Review, error) {
 	out := Review{
 		RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary),
 		Comments: in.Comments, MissingTests: in.MissingTests, Uncovered: []string{}, CreatedAt: time.Now(),
@@ -365,7 +366,7 @@ func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput)
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		out.SplitID = &t.SplitID
 		if t.Kind == "part" {
@@ -545,7 +546,7 @@ func (s *Service) splitFrom(ctx context.Context, c dbq.ReviewSplit) (Split, erro
 }
 
 // partBriefing fills the prompt of a case task's run and names its template.
-func (s *Service) partBriefing(ctx context.Context, run Run, vars map[string]string) (string, error) {
+func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[string]string) (string, error) {
 	t, err := s.q.GetPart(ctx, *run.PartID)
 	if err != nil {
 		return "", err

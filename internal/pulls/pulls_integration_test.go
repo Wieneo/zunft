@@ -23,6 +23,7 @@ import (
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/outbox"
 	"zunft/internal/pulls"
+	"zunft/internal/qa"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
@@ -151,7 +152,7 @@ func TestReviewPullRequest(t *testing.T) {
 		t.Fatalf("review starts after ready_for_review: %v", e.q.reviews)
 	}
 	rrID := e.q.reviews[0]
-	rr, err := e.runs.Runs.ReviewRequest(ctx, rrID)
+	rr, err := e.runs.QA.ReviewRequest(ctx, rrID)
 	head := e.gh.Pull("example-org", "payments-api", 1).HeadSHA
 	if err != nil || rr.Title != "Format euros" || rr.Base != "main" || rr.Head != head || rr.Description != "Shows amounts in euros." {
 		t.Fatalf("review request: %+v, %v", rr, err)
@@ -177,22 +178,22 @@ func TestReviewPullRequest(t *testing.T) {
 	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
 		t.Fatalf("reopened: %v", e.q.reviews)
 	}
-	if rr, _ = e.runs.Runs.ReviewRequest(ctx, rrID); rr.Head != newHead {
+	if rr, _ = e.runs.QA.ReviewRequest(ctx, rrID); rr.Head != newHead {
 		t.Fatalf("head after reopening: %s, want %s", rr.Head, newHead)
 	}
 
 	// QA reviews it: one comment on a changed line, one elsewhere.
-	if err := e.runs.Runs.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+	if err := e.runs.QA.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = e.runs.Runs.ReviewRequest(ctx, rrID)
+	rr, _ = e.runs.QA.ReviewRequest(ctx, rrID)
 	run, _, err := e.runs.Runs.Start(ctx, rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitReview(ctx, run, runs.ReviewInput{
+	if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{
 		Verdict: "request_changes", Summary: "Formats euros but drops the cents.",
-		Comments: []runs.Comment{
+		Comments: []qa.Comment{
 			{Path: "amount.go", Line: 4, Severity: "major", Body: "The cents are lost: use %d.%02d."},
 			{Path: "service.go", Line: 1, Severity: "nit", Body: "Name the package after the service."},
 		},
@@ -206,14 +207,14 @@ func TestReviewPullRequest(t *testing.T) {
 	}
 
 	// The engineer softens the summary before posting it.
-	if _, err := e.outbox.EditReview(ctx, e.user, it.ID, runs.ReviewInput{Verdict: "comment", Summary: " "}); err == nil {
+	if _, err := e.outbox.EditReview(ctx, e.user, it.ID, qa.ReviewInput{Verdict: "comment", Summary: " "}); err == nil {
 		t.Error("an empty summary must be refused")
 	}
 	rv, err := e.outbox.Review(ctx, it.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := runs.ReviewInput{Verdict: "comment", Summary: "Formats euros; the cents need a look.", Comments: rv.Comments, MissingTests: rv.MissingTests}
+	in := qa.ReviewInput{Verdict: "comment", Summary: "Formats euros; the cents need a look.", Comments: rv.Comments, MissingTests: rv.MissingTests}
 	if rv, err = e.outbox.EditReview(ctx, e.user, it.ID, in); err != nil || rv.EditedAt == nil {
 		t.Fatalf("edit: %+v, %v", rv, err)
 	}
