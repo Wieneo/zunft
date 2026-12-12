@@ -11,9 +11,10 @@ import (
 )
 
 // A change pushed as a branch, without a pull request, isn't on the default branch until someone
-// merges it (D111). Its task waits for that: the worker looks for the pushed commits on the
-// default branch after each fetch of the repository, and a person can say it was merged where a
-// fetch can't show it, as after a squash.
+// merges it (D111). Its task waits for that: after each fetch of the repository the worker looks
+// on the default branch for the pushed commits, or for their changes where a squash or a rebase
+// made new commits of them. A person can say it was merged where neither shows: the same lines
+// changed again since, or the repo cache never got the branch.
 
 // Landing is where one part of a pushed change has to arrive.
 type Landing struct {
@@ -55,8 +56,8 @@ func (s *Service) SeeMerges(ctx context.Context, repoID uuid.UUID, onDefault fun
 	return seen, nil
 }
 
-// MarkMerged records a person's word that the task's pushed change was merged: for a merge a
-// fetch can't show, such as a squash or a rebase, which make new commits.
+// MarkMerged records a person's word that the task's pushed change was merged: for a merge
+// Zunft can't recognise after a fetch.
 func (s *Service) MarkMerged(ctx context.Context, by core.User, id uuid.UUID) (WorkItem, error) {
 	if _, err := s.WorkItem(ctx, id); err != nil {
 		return WorkItem{}, err

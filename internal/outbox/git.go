@@ -96,5 +96,11 @@ func (g *GitPusher) Push(ctx context.Context, repo runs.Repo, cs engineer.Change
 	} else if _, err := gitx.Git(ctx, clone, header, "push", "--quiet", "origin", "+"+ref+":"+ref); err != nil {
 		return "", err
 	}
+	// The repo cache learns the pushed commit now rather than at its next regular fetch: after a
+	// squash merge that deletes the branch, no later fetch would bring it, and Zunft couldn't tell
+	// that the change is merged (D111). Failing here is no reason to call the push failed.
+	if g.Cache != nil {
+		_, _ = g.Cache.Sync(ctx, repocache.Repo{ID: repo.ID, Remote: repo.Remote, DefaultBranch: repo.DefaultBranch})
+	}
 	return fmt.Sprintf("Pushed %s at %s to %s.", cs.Branch, head[:8], repo.Name), nil
 }

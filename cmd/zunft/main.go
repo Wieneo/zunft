@@ -60,7 +60,6 @@ import (
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/gitproxy"
-	"zunft/internal/gitx"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
 	"zunft/internal/jira/jiratest"
@@ -317,10 +316,10 @@ func run(args []string) error {
 // check. (The catalog and the findings come from agents, D81.) Each head is done once per Zunft
 // version, by the worker that fetched it first.
 func afterSync(runSvc *runs.Service, eng *engineer.Service, links *relations.Service, prints *codeprint.Store, cache *repocache.Cache, log *slog.Logger) worker.AfterSync {
-	// Whether a pushed commit is on its repository's default branch, as the repo cache has it.
+	// Whether what a pushed commit brings is on its repository's default branch, as the repo cache
+	// has it: the commit itself, or its changes after a squash or a rebase.
 	onDefault := func(ctx context.Context, l engineer.Landing) bool {
-		_, err := gitx.Git(ctx, cache.Path(l.RepoID), "", "merge-base", "--is-ancestor", l.Commit, "refs/heads/"+l.DefaultBranch)
-		return err == nil
+		return repocache.Landed(ctx, cache.Path(l.RepoID), l.DefaultBranch, l.Commit)
 	}
 	return func(ctx context.Context, r runs.Repo, head string) {
 		// After every fetch, whether the default branch moved or not: the changes pushed here as

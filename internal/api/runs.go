@@ -286,7 +286,7 @@ func registerRuns(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "mark-task-merged", Method: http.MethodPost, Path: "/api/work-items/{id}/merged",
 		Summary:     "Say that the task's pushed change was merged",
-		Description: "A change pushed as a branch waits for its merge into the default branch, which Zunft sees after a fetch. A squash or a rebase makes new commits it can't see: this records a person's word for it.",
+		Description: "A change pushed as a branch waits for its merge into the default branch. Zunft recognises it after a fetch by the pushed commit, or by its changes after a squash or a rebase. This records a person's word where it can't: the same lines changed again since, or the branch was gone before Zunft fetched it.",
 		Tags:        wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[WorkItemOut], error) {
 		u, err := requireUser(ctx)

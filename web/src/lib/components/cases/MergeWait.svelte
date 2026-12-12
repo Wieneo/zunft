@@ -5,8 +5,8 @@
 	import { api, unwrap } from '#lib/api/client.js';
 
 	// A task whose change was pushed as a branch, without a pull request, waits for someone to
-	// merge the branch (D111). Zunft sees the merge after a fetch of the repository; a squash or
-	// a rebase makes new commits it can't see, so a person can say it is merged.
+	// merge the branch (D111). Zunft recognises the merge after a fetch of the repository, also a
+	// squash or a rebase, by the changes being there. Where it can't, a person says it is merged.
 	let {
 		taskId,
 		title = '',
@@ -46,7 +46,7 @@
 		size="sm"
 		variant="outline"
 		disabled={busy}
-		hint="For a merge Zunft can’t see: a squash or a rebase makes new commits, so the pushed ones never show up on {into}."
+		hint="For a merge Zunft doesn’t recognise. It sees merge commits, squashes and rebases; not when the same lines changed again on {into} since, or the branch was gone before it fetched it."
 		onclick={merged}
 	>
 		It’s merged

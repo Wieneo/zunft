@@ -174,6 +174,32 @@ func CloneFor(ctx context.Context, c *Cache, header string, r Repo) (dir string,
 	return dir, cleanup, nil
 }
 
+// Landed says whether what a commit brings is on a branch of the clone at dir (D111). Either the
+// commit itself is: after a merge commit or a fast-forward it is one of the branch's ancestors.
+// Or its changes are, by other commits: a squash and a rebase make new ones, so the commit never
+// shows up on the branch. Then merging it into the branch would change nothing, which is what
+// git is asked here, without touching a ref or a working tree.
+//
+// It says no where it can't tell: when the clone doesn't have the commit, and when the merge
+// wouldn't be clean or would change something, as after the same lines changed once more on the
+// branch, or after the change was reverted there.
+func Landed(ctx context.Context, dir, branch, commit string) bool {
+	ref := "refs/heads/" + branch
+	if _, err := gitx.Git(ctx, dir, "", "merge-base", "--is-ancestor", commit, ref); err == nil {
+		return true
+	}
+	merged, err := gitx.Output(ctx, dir, "", "merge-tree", "--write-tree", ref, commit)
+	if err != nil {
+		return false
+	}
+	tree, err := gitx.Git(ctx, dir, "", "rev-parse", "--verify", "--quiet", ref+"^{tree}")
+	if err != nil {
+		return false
+	}
+	result, _, _ := strings.Cut(strings.TrimSpace(merged), "\n")
+	return result != "" && result == tree
+}
+
 // Files lists the files at a commit.
 func Files(ctx context.Context, dir, rev string) ([]string, error) {
 	out, err := gitx.Output(ctx, dir, "", "ls-tree", "-r", "--name-only", "-z", rev)

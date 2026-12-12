@@ -97,3 +97,101 @@ func TestSyncFailure(t *testing.T) {
 		t.Error("a failed first clone must leave nothing behind")
 	}
 }
+
+// A change that was pushed as a branch is on main after a merge, however it was merged: as a
+// merge commit or a fast-forward, where its commit is on main, and as a squash or a rebase,
+// where only its changes are.
+func TestLanded(t *testing.T) {
+	// A repository with main, and a branch off it with two commits.
+	start := func(t *testing.T) (dir, head string) {
+		dir = t.TempDir()
+		git(t, dir, "init", "-q", "-b", "main")
+		commit(t, dir, "greeter.yaml", "image: greeter:1.0\nreplicas: 1\n")
+		git(t, dir, "checkout", "-q", "-b", "zunft/fix")
+		commit(t, dir, "greeter.yaml", "image: greeter:1.0\nreplicas: 1\nreadinessProbe: {}\n")
+		head = commit(t, dir, "NOTES.md", "probes added\n")
+		git(t, dir, "checkout", "-q", "main")
+		return dir, head
+	}
+	landed := func(t *testing.T, dir, head string) bool {
+		t.Helper()
+		before := git(t, dir, "rev-parse", "main")
+		got := repocache.Landed(t.Context(), dir, "main", head)
+		if after := git(t, dir, "rev-parse", "main"); after != before {
+			t.Fatalf("asking moved main from %s to %s", before, after)
+		}
+		return got
+	}
+
+	t.Run("not merged", func(t *testing.T) {
+		dir, head := start(t)
+		if landed(t, dir, head) {
+			t.Error("a branch nobody merged counts as landed")
+		}
+		// Nor when main went on with something else meanwhile.
+		commit(t, dir, "README.md", "hello\n")
+		if landed(t, dir, head) {
+			t.Error("unrelated work on main made the branch count as landed")
+		}
+	})
+	t.Run("merge commit", func(t *testing.T) {
+		dir, head := start(t)
+		git(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "zunft/fix")
+		if !landed(t, dir, head) {
+			t.Error("a merge commit isn't seen")
+		}
+	})
+	t.Run("fast-forward", func(t *testing.T) {
+		dir, head := start(t)
+		git(t, dir, "merge", "-q", "--ff-only", "zunft/fix")
+		if !landed(t, dir, head) {
+			t.Error("a fast-forward isn't seen")
+		}
+	})
+	t.Run("squash", func(t *testing.T) {
+		dir, head := start(t)
+		commit(t, dir, "README.md", "hello\n") // main went on before the merge
+		git(t, dir, "merge", "-q", "--squash", "zunft/fix")
+		git(t, dir, "commit", "-q", "-m", "fix (squashed)")
+		if !landed(t, dir, head) {
+			t.Error("a squash merge isn't seen")
+		}
+		// The branch is deleted afterwards, as GitLab and GitHub offer: the commit is still known.
+		git(t, dir, "branch", "-q", "-D", "zunft/fix")
+		if !landed(t, dir, head) {
+			t.Error("a squash merge isn't seen once the branch is deleted")
+		}
+	})
+	t.Run("rebase", func(t *testing.T) {
+		dir, head := start(t)
+		commit(t, dir, "README.md", "hello\n")
+		git(t, dir, "cherry-pick", "main..zunft/fix") // what a rebase merge leaves on main: new commits
+		if !landed(t, dir, head) {
+			t.Error("a rebase merge isn't seen")
+		}
+	})
+	t.Run("reverted", func(t *testing.T) {
+		dir, head := start(t)
+		git(t, dir, "merge", "-q", "--squash", "zunft/fix")
+		git(t, dir, "commit", "-q", "-m", "fix (squashed)")
+		git(t, dir, "revert", "--no-edit", "HEAD")
+		if landed(t, dir, head) {
+			t.Error("a change reverted on main counts as landed")
+		}
+	})
+	t.Run("the same lines changed again", func(t *testing.T) {
+		dir, head := start(t)
+		git(t, dir, "merge", "-q", "--squash", "zunft/fix")
+		git(t, dir, "commit", "-q", "-m", "fix (squashed)")
+		commit(t, dir, "greeter.yaml", "image: greeter:1.0\nreplicas: 1\nreadinessProbe: {httpGet: {path: /ready}}\n")
+		if landed(t, dir, head) {
+			t.Error("it can't tell here, and must say no rather than guess")
+		}
+	})
+	t.Run("a commit the clone doesn't have", func(t *testing.T) {
+		dir, _ := start(t)
+		if landed(t, dir, strings.Repeat("ab", 20)) {
+			t.Error("an unknown commit counts as landed")
+		}
+	})
+}
