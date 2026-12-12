@@ -87,6 +87,11 @@
 		</p>
 	{:else if cs.status === 'continued'}
 		<p class="text-muted-foreground">A later run continued from here.</p>
+	{:else if cs.status === 'reviewing' && !cs.qa}
+		<p class="text-muted-foreground">
+			The change passed its checks. QA reviews it together with the case's other changes, once every
+			task of the case is implemented.
+		</p>
 	{:else if cs.status === 'reviewing'}
 		<p class="text-muted-foreground">
 			QA reviews the change before it waits for an ack. When QA asks for changes, the Engineer

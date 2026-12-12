@@ -658,6 +658,10 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 		}
 		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)
 	})
+	if err == nil && status == "empty" {
+		// This task needed no change, so it is finished: the case's other changes may be reviewed.
+		s.reviewsMayStart(ctx, out.WorkItemID)
+	}
 	return out, err
 }
 
@@ -704,7 +708,8 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 }
 
 // FinishCheck stores the checks' outcome: rejected when one failed; else ready, or reviewing while
-// QA reviews it before the ack (D102).
+// QA reviews it before the ack (D102). QA starts on it once no task of its case is still being
+// implemented (D113): at once, when this was the last one.
 func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check, files []File, diff string) (ChangeSet, error) {
 	status := "ready"
 	for _, c := range checks {
@@ -732,17 +737,17 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 			}
 		}
 		out = changeSetFrom(c)
-		if status == "reviewing" {
-			if _, err := s.insertChangeSetQA(ctx, tx, q, c); err != nil {
-				return err
-			}
-		}
 		return core.WriteAudit(ctx, q, core.SystemActor(), "change_set.check", id.String(), map[string]any{"status": status})
 	})
-	if err == nil {
-		s.runs.Note(ctx, out.RunID, checkNote(out.Status, checks))
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	note := checkNote(out.Status, checks)
+	if status == "reviewing" && s.reviewsMayStart(ctx, out.WorkItemID) == 0 {
+		note = "Change set checked: all checks passed. QA reviews it once every task of its case is implemented."
+	}
+	s.runs.Note(ctx, out.RunID, note)
+	return out, nil
 }
 
 func checkNote(status string, checks []Check) string {

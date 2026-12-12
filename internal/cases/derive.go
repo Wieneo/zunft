@@ -122,7 +122,11 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 	case "pending", "checking":
 		return "implement", active, "Zunft checks the change"
 	case "reviewing":
-		if cs.QA != nil && cs.QA.RunStatus == "queued" {
+		if cs.QA == nil {
+			// QA starts on a case's changes together, once all of them are there (D113).
+			return "review", waiting, "QA waits for the case's other tasks"
+		}
+		if cs.QA.RunStatus == "queued" {
 			return "review", waiting, "QA waits for a model slot"
 		}
 		return "review", active, "QA reviews the change"

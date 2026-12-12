@@ -419,6 +419,11 @@ type qaSweepWorker struct {
 }
 
 func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) error {
+	// Checked changes QA hasn't started on wait for their case's other tasks (D113): start those
+	// whose case is through Implement, where the task that finished last didn't.
+	if _, err := w.engineer.StartWaitingReviews(ctx); err != nil {
+		w.log.Warn("qa: start the reviews that waited", "err", err)
+	}
 	ids, err := w.engineer.ReviewedChangeSets(ctx)
 	if err != nil {
 		return err

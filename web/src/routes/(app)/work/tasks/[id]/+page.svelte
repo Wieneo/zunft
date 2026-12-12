@@ -183,7 +183,7 @@
 						<div class="flex flex-wrap items-center gap-3">
 							<h2 class={h2}>The change</h2>
 							{#if cs.data && !(w.outbox && w.outbox.changeSetId === cs.data.id)}
-								<ChangeSetStatus status={cs.data.status} />
+								<ChangeSetStatus status={cs.data.status} waits={!cs.data.qa} />
 							{/if}
 						</div>
 						{#if cs.data}

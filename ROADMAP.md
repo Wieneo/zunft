@@ -101,6 +101,8 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [x] **Task, not ticket:** what the Engineer works on was a *task* in some places and a *ticket* in others; it is a task wherever a person reads it (D108).
 - [x] **A finding's choices say what they do:** *Acknowledge* is *Not now*, each choice has a hint at its button and takes a note (D109).
 - [x] **A fix that isn't merged isn't a fix that failed:** a branch pushed without a pull request waits for its merge before the Auditor checks the finding, and a finding that still holds afterwards goes back to the Engineer in one press (D111).
+- [x] **A case is in one stage at a time:** QA starts on a case's changes once every task is implemented, instead of reviewing each as it comes while another still fails (D113).
+- [ ] **QA sees how a case's changes fit:** it reviews them at the same time now, but each on its own; give it the other parts' diffs in its briefing.
 - [ ] **Task below the surface too:** the API's fields (`tickets`, `ticketId`), the Architect's `tickets` argument and the agents' prompts still say *ticket*, and so do the design docs where they mean a task. Renaming them is one change across the API, the tools and the prompts, so the agents' words keep matching their tools.
 - [ ] **Names match:** a page's title is its tab's name (Team memory is titled "Memory", Agents "The guild", Sources "Git servers and repositories"). Done for Repositories; what waits to be confirmed shows its count once now, in Work (D106).
 - [x] **Runs: filters by agent, status and repository,** and the agents' badges as in Recent runs. The filters are in the address, so Back from a run returns to the same list.

@@ -339,6 +339,52 @@ func TestTicketInReview(t *testing.T) {
 	}
 }
 
+// A checked change waits for QA until no task of its case is still being implemented (D113): the
+// case says so, and stays in Implement with the task that is.
+func TestReviewWaitsForTheOtherTasks(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Read GREETING", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.other.ID, Title: "Set GREETING", Start: true, Case: &wi.CaseID}); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := e.runs.Runs.Start(ctx, wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Reads it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{
+		Branch: engineer.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	var waiting cases.CaseTicket
+	for _, tk := range c.Tickets {
+		if tk.ID == wi.ID {
+			waiting = tk
+		}
+	}
+	if waiting.Stage != "review" || waiting.State != "pending" || waiting.Status != "QA waits for the case's other tasks" {
+		t.Errorf("the checked task: %s, %s, %q", waiting.Stage, waiting.State, waiting.Status)
+	}
+	if c.Column != "implement" || stage(c, "review").State != "pending" {
+		t.Errorf("the case: column %s, stages %+v", c.Column, c.Stages)
+	}
+}
+
 // A case with the Architect's design whose quote Zunft didn't find: it waits in its Design stage,
 // then for an engineer's approval, and the approved design's tickets carry it on (D103, D112).
 func TestDesignCase(t *testing.T) {

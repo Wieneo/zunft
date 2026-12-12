@@ -2,7 +2,9 @@
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 
-	let { status }: { status: string } = $props();
+	// waits: checked, and in line for QA, which starts once every task of its case is implemented
+	// (D113).
+	let { status, waits = false }: { status: string; waits?: boolean } = $props();
 
 	const labels: Record<string, string> = {
 		pending: 'Uploading',
@@ -19,7 +21,9 @@
 	};
 </script>
 
-{#if status === 'pending' || status === 'checking' || status === 'reviewing'}
+{#if status === 'reviewing' && waits}
+	<Badge variant="outline" class="text-muted-foreground">Waits for QA</Badge>
+{:else if status === 'pending' || status === 'checking' || status === 'reviewing'}
 	<Badge variant="secondary" class="gap-1 text-primary">
 		<LoaderCircle class="size-3 animate-spin" aria-hidden="true" />{labels[status]}
 	</Badge>

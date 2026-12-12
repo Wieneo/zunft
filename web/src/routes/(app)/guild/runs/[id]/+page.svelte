@@ -255,7 +255,7 @@
 				<section class="flex flex-col gap-3">
 					<div class="flex flex-wrap items-center gap-3">
 						<h2 class="text-lg leading-7 font-bold">Result</h2>
-						<ChangeSetStatus status={r.changeSet.status} />
+						<ChangeSetStatus status={r.changeSet.status} waits={!r.changeSet.qa} />
 					</div>
 					<ChangeSetView cs={r.changeSet} />
 				</section>

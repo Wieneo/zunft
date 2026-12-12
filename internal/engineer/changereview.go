@@ -77,6 +77,9 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 				return nil
 			}
 		}
+		if len(qaRuns) == 0 && s.QABeforeAck() {
+			return nil // QA hasn't started: it waits for the case's other tasks (D113)
+		}
 		ready := func(reason string, data map[string]any) error {
 			c, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "ready"})
 			if err != nil {
