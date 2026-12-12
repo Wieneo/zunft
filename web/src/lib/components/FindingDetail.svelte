@@ -126,7 +126,11 @@
 	</div>
 	<div class="mt-4 flex flex-wrap gap-2">
 		{#if open}
-			<Button disabled={busy} onclick={makeTask}>Open a case</Button>
+			{#if f.task}
+				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its ticket</Button>
+			{:else}
+				<Button disabled={busy} onclick={makeTask}>Open a case</Button>
+			{/if}
 			{#if f.status === 'new'}
 				<Button variant="outline" disabled={busy} onclick={() => decide('acknowledged')}>
 					Acknowledge

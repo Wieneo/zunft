@@ -73,7 +73,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 **One scroll per screen**
 
-- [ ] **Queues fill the window and never scroll as a whole:** Work › Needs you and New findings, and Knowledge › Findings, Services, Consults and To review. Only the list and the selected item scroll. Today the panes' height is a guess (`100dvh - 16rem` in Work, `- 17rem` in `SplitView`), so the page scrolls by another 100 px or so next to its two panes, and in Services and New findings the selected item scrolls for its last 20 to 40 px.
+- [x] **Queues fill the window and never scroll as a whole:** Work › Needs you and New findings, and Knowledge › Findings, Services, Consults and To review. Only the list and the selected item scroll. Today the panes' height is a guess (`100dvh - 16rem` in Work, `- 17rem` in `SplitView`), so the page scrolls by another 100 px or so next to its two panes, and in Services and New findings the selected item scrolls for its last 20 to 40 px.
 - [ ] **Pages about one thing scroll only as a page:** a case, a task, a review, a run, a repository. No box with its own height inside them: not the decision on a case's page (75% of the window's height, which cuts the diff), and not a tool's output inside a run's transcript (a third scroll bar inside the second). The decision's buttons stay in view while the page scrolls.
 - [x] **The pipeline fits the window's width.** It is at least 1500 px wide, so at 1440 px the last column is cut off, and its scroll bar sits below a board 3,000 px tall. A long column shows its first cases and how many more.
 - [x] **Less above the content.** Work spends 300 px on its title, description, the agents at work and the tabs before the first case; a case's title fills six lines on a phone. One compact line for Work, and titles that follow the window's width.
@@ -96,9 +96,9 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [ ] **One place to decide.** The same ack is offered in Work, on the case and on the task, laid out three ways. The case's page is the place; a ticket becomes a section of its case (for a case with one ticket the two pages are nearly the same), and Work shows the same block.
 - [x] **A shorter timeline:** one line per run with how long it took, instead of "started work" and "finished"; repeated failures as one line, with the error behind a click.
 - [ ] **New case starts from what you want:** change code, plan a change, review a branch. Today the button says "New case", the dialog "Give the guild a task", and it asks for the agent first; the Indexer, Auditor and Compactor don't open cases and have their buttons on the repository's page.
-- [ ] **Findings are triaged in one place** (Work › New findings); Knowledge › Findings is the record, with search and filters by repository, severity and kind.
+- [x] **Findings are triaged in one place** (Work › New findings); Knowledge › Findings is the record, with search and filters by repository, severity and kind.
 - [ ] **Jira is connected in Settings › Sources,** next to the git servers; Knowledge › Jira is the search.
-- [ ] **Names match:** a page's title is its tab's name (Repositories is titled "Knowledge", Team memory "Memory", Agents "The guild", Sources "Git servers and repositories"), and "To review" shows its count once, not three times.
+- [ ] **Names match:** a page's title is its tab's name (Team memory is titled "Memory", Agents "The guild", Sources "Git servers and repositories"). Done for Repositories; what waits to be confirmed shows its count once now, in Work (D106).
 - [ ] **Runs: filters by agent, status and repository,** and the agents' badges as in Recent runs. Today 100 rows without either.
 
 **A look that impresses**
@@ -116,7 +116,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [ ] The runs table and the repositories table in Settings › Sources are wider than their cards at 1440 px; "Sync" and the last column are cut off.
 - [ ] On a phone the stage strip cuts its labels ("Implem").
 - [x] "Inbox" is still in four texts: `ReviewView.svelte:110`, `knowledge/findings/+page.svelte:63`, `work/tasks/[id]/+page.svelte:262`, `knowledge/jira/+page.svelte:132`.
-- [ ] A finding that already has a task still offers "Open a case" as its main button (`FindingDetail.svelte:129`).
+- [x] A finding that already has a task still offers "Open a case" as its main button (`FindingDetail.svelte:129`).
 - [x] "1 workloads · 1 repos" (`ServicesView.svelte:67`).
 - [x] "compactor runs" and "architect runs" in lower case on the capacity page (`roleNames` lacks both roles).
 - [ ] An Engineer's question that is just "None" waits for an answer like a real one; the server should not accept it.

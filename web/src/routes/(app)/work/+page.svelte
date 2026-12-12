@@ -18,6 +18,8 @@
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
+	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
 	import type { Case, CaseGate, Consult, Finding } from '#lib/api/client.js';
 	import {
 		casesQuery,
@@ -35,16 +37,23 @@
 		type GateFacts
 	} from '#lib/cases.js';
 	import { draftedBy } from '#lib/consults.js';
+	import { navCounts } from '#lib/counts.svelte.js';
 	import { formatDateTime, shortAge, timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
-	// Work (D101): every case from its trigger to done, in one window that never scrolls as a
-	// whole. The agents at work on a band, then what waits for people as a queue with the selected
-	// case beside it; cases that are stuck, new findings nobody took on, the pipeline by stage, and
-	// what ended this week. The tab and the selection live in the address, so Back returns to them.
-	type Tab = 'needs' | 'stuck' | 'findings' | 'pipeline' | 'done';
+	// Work (D101, D106): every case from its trigger to done, and everything that waits for a
+	// person, in one window that never scrolls as a whole. The agents at work on a band, then what
+	// waits for people as a queue with the selected case beside it; cases that are stuck, new
+	// findings nobody took on, knowledge to confirm, the pipeline by stage, and what ended this
+	// week. The tab and the selection live in the address, so Back returns to them.
+	type Tab = 'needs' | 'stuck' | 'findings' | 'confirm' | 'pipeline' | 'done';
 	const isTab = (t: string | null): t is Tab =>
-		t === 'needs' || t === 'stuck' || t === 'findings' || t === 'pipeline' || t === 'done';
+		t === 'needs' ||
+		t === 'stuck' ||
+		t === 'findings' ||
+		t === 'confirm' ||
+		t === 'pipeline' ||
+		t === 'done';
 	const param = (k: string) => page.url.searchParams.get(k);
 
 	// Changes the address in place: the page doesn't jump to its top, and the keyboard's focus
@@ -63,6 +72,7 @@
 	}
 
 	const cases = createQuery(() => casesQuery());
+	const counts = navCounts();
 	const findings = createQuery(() => newFindingsQuery());
 	const judgements = createQuery(() => pendingJudgementsQuery());
 	const consults = createQuery(() => consultsQuery());
@@ -70,7 +80,7 @@
 	const all = $derived(cases.data ?? []);
 	const open = $derived(all.filter((c) => c.status === 'open'));
 
-	// What waits for a person: a case's gate, or a consult that belongs to no case. First what an
+	// What waits for a person: a case's gate, or a consult. First what an
 	// agent can't go on without, longest wait first; then finished work that waits to leave, the
 	// gravest finding first.
 	type GatePick = { kind: 'gate'; c: Case; gate: CaseGate; facts: GateFacts };
@@ -94,9 +104,18 @@
 					rank[a.facts.severity ?? 'medium'] - rank[b.facts.severity ?? 'medium'] || byWait(a, b)
 			)
 	);
+	// Consults belong to no case. One that waits for an approval or for its answer is anyone's;
+	// a draft the checks blocked is its author's to rework or withdraw (D106).
 	const looseConsults = $derived(
-		(consults.data ?? []).filter((c) => c.status === 'waiting' || c.status === 'approved')
+		(consults.data ?? []).filter(
+			(c) => c.status === 'waiting' || c.status === 'approved' || (c.status === 'blocked' && c.mine)
+		)
 	);
+	const consultAsk: Record<string, string> = {
+		waiting: 'Approve a consult',
+		approved: 'Send it and enter the answer',
+		blocked: 'Rework your draft: the checks blocked it'
+	};
 	const flat = $derived<Pick[]>([
 		...blocking,
 		...ready,
@@ -139,6 +158,7 @@
 		{ id: 'needs', label: 'Needs you', count: flat.length, tone: 'attention' },
 		{ id: 'stuck', label: 'Stuck', count: stuck.length, tone: 'bad' },
 		{ id: 'findings', label: 'New findings', count: triage.length },
+		{ id: 'confirm', label: 'To confirm', count: counts.review },
 		{ id: 'pipeline', label: 'Pipeline', count: open.length },
 		{ id: 'done', label: 'Done this week', count: ended.length }
 	]);
@@ -319,49 +339,16 @@
 	</time>
 {/snippet}
 
-<div class="-mx-(--gx) -mt-7 -mb-16 flex flex-col lg:h-[calc(100dvh-var(--bar)-1px)]">
+<div class="fill-window">
 	<h1 class="sr-only">Work</h1>
 	<LiveBand />
 
 	<div
 		class="flex min-h-13 shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-(--gx) py-2"
 	>
-		<div role="tablist" aria-label="Show" class="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
-			{#each tabs as t (t.id)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={tab === t.id}
-					onclick={() => to({ tab: t.id })}
-					class={cn(
-						'flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors',
-						tab === t.id
-							? 'bg-background font-semibold shadow-[0_1px_2px_rgb(22_19_58/0.12)]'
-							: 'font-medium text-foreground/70 hover:bg-background/70 hover:text-foreground'
-					)}
-				>
-					{t.label}
-					{#if t.tone === 'attention' && t.count}
-						<span
-							class="rounded-full bg-attention px-1.5 text-xs leading-[18px] font-semibold text-attention-foreground tabular-nums"
-						>
-							{t.count}
-						</span>
-					{:else}
-						<span
-							class={cn(
-								'text-xs font-semibold tabular-nums',
-								t.tone === 'bad' && t.count && 'text-destructive'
-							)}
-						>
-							{t.count}
-						</span>
-					{/if}
-				</button>
-			{/each}
-		</div>
+		<Segmented label="Show" value={tab} onchange={(t) => to({ tab: t })} items={tabs} />
 		<span class="flex-1"></span>
-		{#if tab === 'needs' || tab === 'findings'}
+		{#if tab === 'needs' || tab === 'findings' || tab === 'confirm'}
 			<div class="flex items-center gap-4 text-xs text-muted-foreground max-lg:hidden">
 				<span class="flex items-center gap-1.5">
 					<kbd class="kbd">J</kbd><kbd class="kbd">K</kbd>move
@@ -566,7 +553,7 @@
 										<span class="flex min-w-0 flex-1 flex-col">
 											<span class="truncate text-sm leading-5 font-medium">{q.question}</span>
 											<span class="truncate text-xs leading-4 text-muted-foreground">
-												<span class="font-semibold text-warning">Approve a consult</span>
+												<span class="font-semibold text-warning">{consultAsk[q.status]}</span>
 												· {draftedBy(q)}, in no case
 											</span>
 										</span>
@@ -761,6 +748,8 @@
 				</section>
 			</div>
 		{/if}
+	{:else if tab === 'confirm'}
+		<ConfirmQueue selected={param('confirm')} onselect={(id) => to({ confirm: id })} />
 	{:else if tab === 'pipeline'}
 		<div class="min-h-0 flex-1 overflow-auto px-(--gx) pt-4 pb-8">
 			<div class="grid min-w-[62rem] grid-cols-[repeat(7,minmax(0,1fr))] gap-x-4">

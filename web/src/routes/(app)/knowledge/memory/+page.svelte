@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import Search from '@lucide/svelte/icons/search';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
@@ -14,7 +15,7 @@
 	import { approvalsSummaryQuery, memoryQuery, type MemoryView } from '#lib/queries.js';
 	import { act, memoryApi } from '#lib/memory.js';
 
-	// One tab per scope, widest last, then the review queue.
+	// One tab per scope, widest last. Proposed memories wait in Work › To confirm (D106).
 	const tabs: { value: MemoryView; label: string; noun: string; hint: string }[] = [
 		{
 			value: 'personal',
@@ -39,16 +40,11 @@
 			label: 'Global',
 			noun: 'global memory',
 			hint: 'Used by everyone on this Zunft.'
-		},
-		{
-			value: 'review',
-			label: 'To review',
-			noun: 'proposed memories',
-			hint: 'Proposed shared memories. Agents use them after another team member confirms them.'
 		}
 	];
 
 	const qc = useQueryClient();
+	const toConfirm = `${resolve('/(app)/work')}?tab=confirm` as ResolvedPathname;
 	let view = $state<MemoryView>('personal');
 	const tab = $derived(tabs.find((t) => t.value === view) ?? tabs[0]);
 
@@ -100,13 +96,6 @@
 					{#each tabs as t (t.value)}
 						<Tabs.Trigger value={t.value}>
 							{t.label}
-							{#if t.value === 'review' && summary.data?.memory}
-								<span
-									class="ml-1.5 rounded-full bg-attention px-1.5 text-xs font-semibold text-attention-foreground"
-								>
-									{summary.data.memory}
-								</span>
-							{/if}
 						</Tabs.Trigger>
 					{/each}
 				</Tabs.List>
@@ -160,15 +149,21 @@
 					No results for “{q}”.
 				{:else if view === 'personal'}
 					No personal memories.
-				{:else if view === 'review'}
-					No memories pending review.
 				{:else}
 					No confirmed memories in this scope.
 				{/if}
 			</p>
 		{/each}
 
-		{#if view !== 'personal' && view !== 'review'}
+		{#if summary.data?.memory}
+			<p class="text-sm text-muted-foreground">
+				{summary.data.memory}
+				{summary.data.memory === 1 ? 'proposed memory waits' : 'proposed memories wait'} for a second
+				engineer in
+				<a href={toConfirm} class="text-primary hover:underline"> Work › To confirm </a>.
+			</p>
+		{/if}
+		{#if view !== 'personal'}
 			<p class="text-sm text-muted-foreground">Shared memories expire unless confirmed again.</p>
 		{/if}
 	</div>

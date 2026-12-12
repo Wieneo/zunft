@@ -17,7 +17,11 @@ const moved: [RegExp, string][] = [
 	[/^\/catalog$/, '/knowledge/repos'],
 	[/^\/catalog(?=\/|$)/, '/knowledge'],
 	[/^\/settings\/tokens(?=\/|$)/, '/tokens'],
-	[/^\/audit(?=\/|$)/, '/settings/audit']
+	[/^\/audit(?=\/|$)/, '/settings/audit'],
+	// What waits for a person is in Work (D106).
+	[/^\/knowledge\/review(?=\/|$)/, '/work?tab=confirm'],
+	// Services are a view of the repositories (D106).
+	[/^\/knowledge\/services(?=\/|$)/, '/knowledge/repos?view=services']
 ];
 
 /** The new path for a page of the old layout, or null. */

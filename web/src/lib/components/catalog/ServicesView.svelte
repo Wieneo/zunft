@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -10,14 +11,19 @@
 	import SplitView from '#lib/components/SplitView.svelte';
 	import { api, unwrap, type Service, type ServiceFact } from '#lib/api/client.js';
 	import { servicesQuery } from '#lib/queries.js';
-	import { rowClass } from '#lib/split.js';
+	import Segmented from '#lib/components/Segmented.svelte';
+	import { reveal, rowClass } from '#lib/split.js';
 	import { cn } from '#lib/utils.js';
 
 	// The service catalog: each service and how it shows up elsewhere, every fact with where it
-	// came from. Guesses wait for a decision; facts entered here are never overwritten.
+	// came from. Guesses wait for a decision; facts entered here are never overwritten. It is a
+	// view of the repositories (D106) and fills the room its page leaves; `initial` names the
+	// service to open, as a repository's page does for the ones that run from it.
+	let { initial = null }: { initial?: string | null } = $props();
+
 	const qc = useQueryClient();
 	const services = createQuery(() => servicesQuery());
-	let selectedName = $state<string | null>(null);
+	let selectedName = $state<string | null>(untrack(() => initial));
 	const list = $derived(services.data ?? []);
 
 	// Search over names, teams, descriptions and every fact's value (workloads, images, owners…),
@@ -152,9 +158,9 @@
 </script>
 
 {#if services.isPending}
-	<p class="text-muted-foreground">Loading…</p>
+	<p class="px-(--gx) py-5 text-sm text-muted-foreground" aria-busy="true">Loading the services…</p>
 {:else if list.length === 0}
-	<Empty.Root class="rounded-xl border border-dashed">
+	<Empty.Root class="m-(--gx) rounded-xl border border-dashed">
 		<Empty.Header>
 			<Empty.Media variant="icon"><Boxes /></Empty.Media>
 			<Empty.Title>No services yet</Empty.Title>
@@ -165,34 +171,26 @@
 		</Empty.Header>
 	</Empty.Root>
 {:else}
-	<div class="mb-4 flex flex-wrap items-center gap-2">
+	<div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-(--gx) py-2">
 		<Input
 			type="search"
 			bind:value={query}
 			placeholder="Find a service, workload, image or owner"
 			aria-label="Find a service"
-			class="w-80 max-w-full"
+			class="h-8 w-72 max-w-full text-[13px]"
 		/>
-		<div role="group" aria-label="Show" class="flex flex-wrap gap-1.5">
-			{#each filters as f (f.value)}
-				<button
-					type="button"
-					aria-pressed={only === f.value}
-					class={cn(
-						'h-9 rounded-full border px-3.5 text-sm transition-colors',
-						only === f.value
-							? 'border-foreground bg-foreground font-medium text-background'
-							: 'hover:bg-muted'
-					)}
-					onclick={() => (only = f.value)}
-				>
-					{f.label}
-					<span class="tabular-nums opacity-70">{searched.filter(f.test).length}</span>
-				</button>
-			{/each}
-		</div>
+		<Segmented
+			label="Show"
+			value={only}
+			onchange={(v) => (only = v)}
+			items={filters.map((f) => ({
+				id: f.value,
+				label: f.label,
+				count: searched.filter(f.test).length
+			}))}
+		/>
 	</div>
-	<SplitView label="Services" bind:detailElement={detailEl}>
+	<SplitView label="Services" bind:detailElement={detailEl} listWidth="26rem">
 		{#snippet list()}
 			{#each shown as s (s.id)}
 				<button
@@ -201,7 +199,7 @@
 					onclick={() => {
 						selectedName = s.name;
 						editing = false;
-						detailEl?.scrollTo({ top: 0 });
+						void tick().then(() => reveal(detailEl));
 					}}
 				>
 					<span class="flex items-center gap-2 text-sm font-medium">
@@ -213,13 +211,13 @@
 					<span class="truncate text-xs text-muted-foreground">{summary(s)}</span>
 				</button>
 			{:else}
-				<p class="px-4 py-3 text-sm text-muted-foreground">No service matches.</p>
+				<p class="px-(--gx) py-3 text-sm text-muted-foreground">No service matches.</p>
 			{/each}
 		{/snippet}
 		{#snippet detail()}
 			{#if selected}
 				{@const s = selected}
-				<header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-4 backdrop-blur">
+				<header class="sticky top-0 z-10 border-b bg-background/95 px-7 py-4 backdrop-blur">
 					<div class="flex flex-wrap items-start justify-between gap-3">
 						<h2 class="min-w-0 font-mono text-lg font-semibold">{s.name}</h2>
 						<Button variant="outline" onclick={() => (editing ? (editing = false) : startEdit(s))}>
@@ -260,7 +258,7 @@
 						</form>
 					{/if}
 				</header>
-				<div class="flex flex-col gap-5 px-6 py-5 text-sm">
+				<div class="flex flex-col gap-5 px-7 py-5 text-sm">
 					{#each kinds as k (k.kind)}
 						{@const facts = s.facts.filter((f) => f.kind === k.kind)}
 						{#if facts.length}

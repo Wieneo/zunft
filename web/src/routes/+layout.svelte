@@ -12,8 +12,10 @@
 
 	// Where each page was reached from, for its way back (BackLink).
 	afterNavigate(({ from, to }) => {
-		if (from && to && from.url.pathname === to.url.pathname) return;
-		cameFrom.path = from ? from.url.pathname : null;
+		// A page reached through a redirect, such as an old address, comes without a URL to come from.
+		const before = from?.url?.pathname ?? null;
+		if (before && before === to?.url?.pathname) return;
+		cameFrom.path = before;
 	});
 
 	// Going from one page to another, the browser fades between them instead of swapping the
@@ -21,7 +23,7 @@
 	// a page change and fades nothing.
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
-		if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
+		if (navigation.from?.url?.pathname === navigation.to?.url?.pathname) return;
 		return new Promise((resolve) => {
 			document.startViewTransition(async () => {
 				resolve();

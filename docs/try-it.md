@@ -35,11 +35,11 @@ and click **Add**. A personal entry is usable right away, and only Lena sees it.
 
 ## 3. Share it with the team
 
-Click **Share…** on the entry, keep *Team* and click **Propose**. **Knowledge › To review** now shows the entry with *You proposed it, so a second engineer confirms it.* Nobody confirms their own entry (D52).
+Click **Share…** on the entry, keep *Team* and click **Propose**. **Work › To confirm** now shows the entry with *You proposed it, so a second engineer confirms it.* Nobody confirms their own entry (D52).
 
 ## 4. Confirm it as Jonas
 
-Open a private browser window (it has its own login), go to http://localhost:5175 and log in as `jonas`. **Knowledge** in the top bar has a count: open **To review**, then the entry, and click **Keep in memory**.
+Open a private browser window (it has its own login), go to http://localhost:5175 and log in as `jonas`. Open **Work › To confirm**, then the entry, and click **Keep in memory**.
 
 Under **Knowledge → Team memory → Team** the entry now reads *Confirmed by Jonas Weber · expires …*. Agents and tools use it from now on. It expires unless someone confirms it again.
 
@@ -110,7 +110,7 @@ crush run "Propose this to Zunft's team memory: billing-api is never deployed on
 
 This takes longer, up to two minutes on a laptop: Mem0 has the model extract the facts from what Crush sends. It may split the text into several entries, or rephrase it.
 
-As Jonas, **Knowledge › To review** shows what Mem0 extracted, proposed by Lena, with the source *MCP (crush)*. Confirm or reject it. Until someone confirms it, no agent or tool relies on it.
+As Jonas, **Work › To confirm** shows what Mem0 extracted, proposed by Lena, with the source *MCP (crush)*. Confirm or reject it. Until someone confirms it, no agent or tool relies on it.
 
 ## 8. Revoke the token
 
@@ -165,7 +165,7 @@ On a laptop, the web search runs on SearXNG with DuckDuckGo, which answers autom
 1. In **Knowledge → Jira**, connect a project: server `http://localhost:8071/fake-jira`, key `PAY`, any token; leave *Read issues finished since* a year back, which reads all of them.
 2. The worker reads its 19 issues within seconds. Search them, e.g. *double postings*, and open one to see it as agents read it.
 3. Agents find them with `search_jira` and `get_jira_issue`, in runs and in Crush on your laptop. `PAY-101` in a web search is now refused as an internal name.
-4. Within 5 minutes the local model reads the finished issues and proposes what's worth keeping. The facts wait in **Knowledge › To review**, each with its issue as the source; confirm them as Jonas. With `qwen3.5:4b` this takes a few minutes, and the facts are rougher than with a larger model.
+4. Within 5 minutes the local model reads the finished issues and proposes what's worth keeping. The facts wait in **Work › To confirm**, each with its issue as the source; confirm them as Jonas. With `qwen3.5:4b` this takes a few minutes, and the facts are rougher than with a larger model.
 5. Ask Crush for a briefing on an issue: `get_briefing` with ticket `PAY-117`.
 
 ## Look around

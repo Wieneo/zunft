@@ -24,6 +24,14 @@ describe('movedTo', () => {
 		expect(movedTo('/catalog/services')).toBe('/knowledge/services');
 	});
 
+	it('sends knowledge to confirm to its tab in Work', () => {
+		expect(movedTo('/knowledge/review')).toBe('/work?tab=confirm');
+	});
+
+	it('sends the services to their view of the repositories', () => {
+		expect(movedTo('/knowledge/services')).toBe('/knowledge/repos?view=services');
+	});
+
 	it('only matches whole path segments, and leaves current pages alone', () => {
 		expect(movedTo('/runsheet')).toBeNull();
 		expect(movedTo('/work')).toBeNull();

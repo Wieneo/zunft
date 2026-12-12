@@ -2,6 +2,7 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import { toast } from 'svelte-sonner';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -24,6 +25,9 @@
 	// run at a commit of its default branch.
 	const id = $derived(page.params.id ?? '');
 	const qc = useQueryClient();
+	// The services' view of the repositories, at one service if named.
+	const serviceHref = (name?: string) =>
+		`${resolve('/(app)/knowledge/repos')}?view=services${name ? `&service=${encodeURIComponent(name)}` : ''}` as ResolvedPathname;
 	const repos = createQuery(() => reposQuery());
 	const sources = createQuery(() => sourcesQuery());
 	const repo = $derived(repos.data?.find((r) => r.id === id) ?? null);
@@ -285,7 +289,9 @@
 				<Card.Content class="flex flex-col gap-3 text-sm">
 					{#each entry?.runsAs ?? [] as svc (svc.name)}
 						<div>
-							<span class="font-mono font-medium">{svc.name}</span>
+							<a href={serviceHref(svc.name)} class="font-mono font-medium hover:underline">
+								{svc.name}
+							</a>
 							{#if !svc.confirmed}<span
 									class="ml-1 text-xs whitespace-nowrap text-muted-foreground"
 								>
@@ -303,7 +309,7 @@
 					{:else}
 						<p class="text-muted-foreground">No service in the catalog comes from it.</p>
 					{/each}
-					<a href={resolve('/(app)/knowledge/services')} class="text-xs underline">All services</a>
+					<a href={serviceHref()} class="text-xs underline"> All services </a>
 				</Card.Content>
 			</Card.Root>
 

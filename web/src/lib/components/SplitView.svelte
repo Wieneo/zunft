@@ -2,33 +2,48 @@
 	import type { Snippet } from 'svelte';
 	import { cn } from '#lib/utils.js';
 
-	// A list on the left and the selected item on the right, each scrolling on its own; stacked on
-	// narrow screens. The Inbox and the findings share it.
+	// A list beside the selected item, each scrolling on its own, for a page that fills the window
+	// (the `fill-window` utility): the split takes the room that is left. On a narrow window the
+	// two stack and the page scrolls; `reveal` in split.ts then brings the item into view.
 	let {
 		label,
 		list,
 		detail,
+		listElement = $bindable(),
 		detailElement = $bindable(),
+		listWidth = '30rem',
 		class: className = ''
 	}: {
 		label: string;
 		list: Snippet;
 		detail: Snippet;
+		listElement?: HTMLElement;
 		detailElement?: HTMLElement;
+		/** The list's width beside the item, as a CSS length. */
+		listWidth?: string;
 		class?: string;
 	} = $props();
 </script>
 
 <div
 	class={cn(
-		'grid overflow-hidden rounded-2xl border bg-card shadow-[0_8px_30px_rgba(22,19,58,0.05)] lg:h-[calc(100dvh-17rem)] lg:min-h-[28rem] lg:grid-cols-[22rem_minmax(0,1fr)]',
+		'grid min-h-0 flex-1 lg:grid-cols-[minmax(0,var(--list))_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]',
 		className
 	)}
+	style="--list: {listWidth}"
 >
-	<nav class="min-h-0 overflow-y-auto border-b lg:border-r lg:border-b-0" aria-label={label}>
+	<nav
+		bind:this={listElement}
+		class="min-h-0 min-w-0 overflow-y-auto pb-6 max-lg:border-b lg:border-r"
+		aria-label={label}
+	>
 		{@render list()}
 	</nav>
-	<section bind:this={detailElement} class="min-h-0 overflow-y-auto" aria-label="Selected item">
+	<section
+		bind:this={detailElement}
+		class="min-h-0 min-w-0 scroll-mt-16 overflow-y-auto"
+		aria-label="Selected item"
+	>
 		{@render detail()}
 	</section>
 </div>

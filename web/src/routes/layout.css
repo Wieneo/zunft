@@ -200,6 +200,19 @@
 	}
 }
 
+/* A page that fills the window below the top bar and never scrolls as a whole: what is in it
+   scrolls (a list, a pane). `--above` is the height of what an area's layout puts above the page,
+   and `--fill-top` the space it leaves below that (see Knowledge's layout). Below 1024 px the
+   page flows and scrolls as usual. */
+@utility fill-window {
+	display: flex;
+	flex-direction: column;
+	margin: calc(var(--fill-top, 1.75rem) * -1) calc(var(--gx) * -1) -4rem;
+	@media (width >= 64rem) {
+		height: calc(100dvh - var(--bar) - 1px - var(--above, 0px));
+	}
+}
+
 /* A key cap, where a shortcut is named. */
 @utility kbd {
 	display: inline-block;

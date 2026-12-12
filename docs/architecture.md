@@ -63,7 +63,7 @@ Everything that waits for a human lands in **Work**, inside the case it belongs 
 
 Work has four tabs: **Needs you** (each decision inside its case, next to the case's stages and tickets), **New findings** (risks no case covers yet: open a case for one, or dismiss it with a reason), **Pipeline** (every open case in the column of its earliest unfinished stage) and **Done this week**; above them, what the agents are doing right now. Each case has its page with its stages, decisions, tickets, reviews and a timeline of what happened.
 
-Two things wait outside cases: **consult questions** from agents on engineers' laptops wait in *Needs you* on their own (a run's consult belongs to its case), and **knowledge** waits in Knowledge › *To review*: proposed memory entries ([memory](memory.md)) and unconfirmed catalog links ([context layer](context-layer.md#service-catalog)).
+Two things wait outside cases, both in Work (D106): **consult questions** from agents on engineers' laptops wait in *Needs you* on their own (a run's consult belongs to its case; a draft the automatic checks blocked waits there for its author), and **knowledge** waits in *To confirm*: proposed memory entries ([memory](memory.md)) and unconfirmed catalog links ([context layer](context-layer.md#service-catalog)).
 
 - **Any engineer on the team** can ack.
 - Each item shows exactly what will happen: the diff, the comment text, the ticket fields. It can be edited before the ack.

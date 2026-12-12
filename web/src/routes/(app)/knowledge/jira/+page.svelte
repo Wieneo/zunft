@@ -129,7 +129,7 @@
 	}
 
 	const learnHelp =
-		'The internal model reads each finished issue and proposes what is worth keeping as team memory; engineers confirm each fact in Knowledge › To review. Empty: none. An earlier date reads older issues too.';
+		'The internal model reads each finished issue and proposes what is worth keeping as team memory; engineers confirm each fact in Work › To confirm. Empty: none. An earlier date reads older issues too.';
 
 	function refresh() {
 		void qc.invalidateQueries({ queryKey: ['jira-projects'] });
