@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -239,6 +240,34 @@ func TestRoleTools(t *testing.T) {
 	if out, isErr := call(t, cs, "submit_compaction", map[string]any{"note": "Read nothing; the test has no related repositories."}); isErr || !strings.Contains(out["note"].(string), "Check submitted") {
 		t.Errorf("submit_compaction: %v (error %v)", out, isErr)
 	}
+	// The Auditor (D81): a finding reported with its line as a small model sends it, a string or
+	// a range. The harness refuses what the schema doesn't take, and the agent then never submits.
+	au, err := svc.Audit.AuditNow(t.Context(), lena, repo.ID)
+	if err != nil || au.RunID == nil {
+		t.Fatalf("Audit now: %+v, %v", au, err)
+	}
+	_, audToken, err := svc.Runs.Start(t.Context(), *au.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	as, err := connect(t, srv.URL, audToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer as.Close()
+	finding := map[string]any{
+		"category": "security", "severity": "high", "title": "The query is built from user input",
+		"explanation": "Balance puts the account's name into the SQL text, so a name can change the query.",
+		"path":        "store.go",
+	}
+	for i, line := range []any{11, "11", "11-14"} {
+		finding["line"] = line
+		want := fmt.Sprintf("Finding %d recorded", i+1)
+		if out, isErr := call(t, as, "report_finding", finding); isErr || !strings.Contains(fmt.Sprint(out["note"]), want) {
+			t.Errorf("report_finding with line %#v: %v (error %v)", line, out, isErr)
+		}
+	}
+
 	s, err := connect(t, srv.URL, engToken)
 	if err != nil {
 		t.Fatal(err)

@@ -8,18 +8,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/audit"
+	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
 
 type reportFindingIn struct {
-	Category    string   `json:"category" jsonschema:"One of security, reliability, performance, testing, maintainability, documentation, operations, configuration, dependencies, design"`
-	Severity    string   `json:"severity" jsonschema:"high (fix now), medium (fix soon) or low"`
-	Title       string   `json:"title" jsonschema:"What's wrong, in one line"`
-	Explanation string   `json:"explanation" jsonschema:"Why it matters, with the evidence"`
-	Fix         string   `json:"fix,omitempty" jsonschema:"What to change"`
-	Path        string   `json:"path" jsonschema:"The file, from the repository's root, e.g. internal/ledger/client.go"`
-	Line        int      `json:"line" jsonschema:"The line in that file that shows the problem"`
-	Services    []string `json:"services,omitempty" jsonschema:"The services it affects, if you know them"`
+	Category    string               `json:"category" jsonschema:"One of security, reliability, performance, testing, maintainability, documentation, operations, configuration, dependencies, design"`
+	Severity    string               `json:"severity" jsonschema:"high (fix now), medium (fix soon) or low"`
+	Title       string               `json:"title" jsonschema:"What's wrong, in one line"`
+	Explanation string               `json:"explanation" jsonschema:"Why it matters, with the evidence"`
+	Fix         string               `json:"fix,omitempty" jsonschema:"What to change"`
+	Path        string               `json:"path" jsonschema:"The file, from the repository's root, e.g. internal/ledger/client.go"`
+	Line        modeljson.LineNumber `json:"line" jsonschema:"The line in that file that shows the problem"`
+	Services    []string             `json:"services,omitempty" jsonschema:"The services it affects, if you know them"`
 }
 
 type resolveFindingIn struct {
@@ -54,7 +55,7 @@ func (s *runServer) reportFinding(ctx context.Context, req *mcp.CallToolRequest,
 	var out submitOut
 	n, err := s.audit.ReportFinding(ctx, run, audit.AuditFinding{
 		Category: in.Category, Severity: in.Severity, Title: in.Title, Explanation: in.Explanation, Fix: in.Fix,
-		Path: in.Path, Line: in.Line, Services: in.Services,
+		Path: in.Path, Line: int(in.Line), Services: in.Services,
 	})
 	if err == nil {
 		out.Note = fmt.Sprintf("Finding %d recorded. Zunft checks its file and line when you've submitted the audit.", n)

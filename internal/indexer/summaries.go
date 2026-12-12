@@ -95,16 +95,7 @@ type SummaryReference struct {
 }
 
 // LineNumber is a line in a file. Small models send "12", "12-14" or 12; it's the first number.
-type LineNumber int
-
-func (n *LineNumber) UnmarshalJSON(b []byte) error {
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		return errors.New("expected a line number")
-	}
-	*n = LineNumber(modeljson.Line(v))
-	return nil
-}
+type LineNumber = modeljson.LineNumber
 
 var connectionKinds = map[string]bool{"deploys": true, "calls": true, "library": true}
 

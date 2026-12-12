@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
 
@@ -39,11 +40,11 @@ type FindingCheck struct {
 
 // FindingCheckInput is the submit_check tool's input.
 type FindingCheckInput struct {
-	Holds  bool   `json:"holds" jsonschema:"true when the finding still holds, false when it's fixed"`
-	Reason string `json:"reason" jsonschema:"what you saw, 10 to 1000 characters: where it's fixed and how, or why it still holds"`
-	Path   string `json:"path,omitempty" jsonschema:"when it holds: the file where it still does"`
-	Line   int    `json:"line,omitempty" jsonschema:"when it holds: the line"`
-	Quote  string `json:"quote,omitempty" jsonschema:"when it holds: the text on that line, copied exactly"`
+	Holds  bool                 `json:"holds" jsonschema:"true when the finding still holds, false when it's fixed"`
+	Reason string               `json:"reason" jsonschema:"what you saw, 10 to 1000 characters: where it's fixed and how, or why it still holds"`
+	Path   string               `json:"path,omitempty" jsonschema:"when it holds: the file where it still does"`
+	Line   modeljson.LineNumber `json:"line,omitempty" jsonschema:"when it holds: the line"`
+	Quote  string               `json:"quote,omitempty" jsonschema:"when it holds: the text on that line, copied exactly"`
 }
 
 // StartFindingCheck starts the Auditor on one check of a case's finding; by is nil when Zunft

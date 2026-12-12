@@ -8,16 +8,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/compactor"
+	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
 
 type judgeFindingIn struct {
-	Finding string `json:"finding" jsonschema:"The finding's ID from your briefing, e.g. 3f2a9c1d"`
-	Verdict string `json:"verdict" jsonschema:"elsewhere (a related repository handles it), holds (none does) or unsure (you couldn't tell)"`
-	Reason  string `json:"reason" jsonschema:"What you saw, for an engineer, in a sentence or two"`
-	Repo    string `json:"repo,omitempty" jsonschema:"For elsewhere: the related repository that handles it, as your briefing names it"`
-	Path    string `json:"path,omitempty" jsonschema:"For elsewhere: the file in that repository, from its root"`
-	Line    int    `json:"line,omitempty" jsonschema:"For elsewhere: the line in that file that shows it's handled"`
+	Finding string               `json:"finding" jsonschema:"The finding's ID from your briefing, e.g. 3f2a9c1d"`
+	Verdict string               `json:"verdict" jsonschema:"elsewhere (a related repository handles it), holds (none does) or unsure (you couldn't tell)"`
+	Reason  string               `json:"reason" jsonschema:"What you saw, for an engineer, in a sentence or two"`
+	Repo    string               `json:"repo,omitempty" jsonschema:"For elsewhere: the related repository that handles it, as your briefing names it"`
+	Path    string               `json:"path,omitempty" jsonschema:"For elsewhere: the file in that repository, from its root"`
+	Line    modeljson.LineNumber `json:"line,omitempty" jsonschema:"For elsewhere: the line in that file that shows it's handled"`
 }
 
 type submitCompactionIn struct {
@@ -42,7 +43,7 @@ func (s *runServer) judgeFinding(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	j, err := s.compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: in.Verdict, Reason: in.Reason, Repo: in.Repo, Path: in.Path, Line: in.Line}, in.Finding)
+	j, err := s.compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: in.Verdict, Reason: in.Reason, Repo: in.Repo, Path: in.Path, Line: int(in.Line)}, in.Finding)
 	if err == nil {
 		out.Note = fmt.Sprintf("Judgement of %s recorded: %s.", j.Finding.String()[:8], j.Verdict)
 		if j.Verdict == "elsewhere" {

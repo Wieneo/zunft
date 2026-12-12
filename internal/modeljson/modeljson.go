@@ -5,6 +5,7 @@ package modeljson
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
@@ -49,4 +50,18 @@ func Line(v any) int {
 		return n
 	}
 	return 0
+}
+
+// LineNumber is a line in a file as a tool argument. Models send 12, "12" or "12-14"; it's the
+// first number. A tool that takes one must say so in its schema too (integer or string), since
+// the harness checks arguments against the schema before Zunft sees them.
+type LineNumber int
+
+func (n *LineNumber) UnmarshalJSON(b []byte) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return errors.New("expected a line number")
+	}
+	*n = LineNumber(Line(v))
+	return nil
 }
