@@ -35,8 +35,8 @@
 
 <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] leading-5">
 	<p class="max-w-[46rem] min-w-0 flex-[1_1_20rem] text-muted-foreground">
-		{#if title}<span class="font-medium text-foreground">{title}:</span>{/if}
-		the change is pushed as
+		{#if title}<span class="font-medium text-foreground">{title}:</span> the{:else}The{/if}
+		change is pushed as
 		<span class="font-mono text-xs [overflow-wrap:anywhere] text-foreground">{branch}</span>
 		and waits for someone to merge it into
 		<span class="font-mono text-xs text-foreground">{into}</span>. Zunft looks for it there each
