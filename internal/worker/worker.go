@@ -190,8 +190,12 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	if d.Runs != nil {
 		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
 		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
-		rw := &runWorker{outbox: d.Outbox, runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping, applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign}
+		rw := &runWorker{runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
 		river.AddWorker(workers, rw)
+		river.AddWorker(workers, &runEndedWorker{
+			runs: d.Runs, outbox: d.Outbox, log: d.Log,
+			applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign,
+		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
 		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})
 		expire := &runExpireWorker{runs: d.Runs, log: d.Log}
@@ -401,8 +405,8 @@ func (w *caseSettleWorker) Work(ctx context.Context, _ *river.Job[CaseSettleArgs
 	return w.cases.Settle(ctx)
 }
 
-// QASweepArgs moves on the change sets QA reviewed before the ack whose runs ended without the
-// worker seeing it, e.g. because they expired (D102).
+// QASweepArgs moves on the change sets QA reviewed before the ack whose runs ended without that
+// following (D102): the backstop for the run-ended job.
 type QASweepArgs struct{}
 
 func (QASweepArgs) Kind() string { return "qa_sweep" }
@@ -420,23 +424,22 @@ func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) err
 		return err
 	}
 	for _, id := range ids {
-		moveReviewed(ctx, w.runs, w.outbox, w.log, id)
+		if err := moveReviewed(ctx, w.runs, w.outbox, id); err != nil {
+			w.log.Warn("qa: move the reviewed change set on", "changeSet", id, "err", err)
+		}
 	}
 	return nil
 }
 
 // moveReviewed moves a change set on once QA's runs on it ended: its push waits for the ack now,
 // or the Engineer revises it (D102).
-func moveReviewed(ctx context.Context, r *runs.Service, ob *outbox.Service, log *slog.Logger, id uuid.UUID) {
+func moveReviewed(ctx context.Context, r *runs.Service, ob *outbox.Service, id uuid.UUID) error {
 	cs, err := r.MoveReviewedChangeSet(ctx, id)
-	if err != nil {
-		log.Warn("qa: move the reviewed change set on", "changeSet", id, "err", err)
-		return
-	}
-	if cs == nil || ob == nil {
-		return
+	if err != nil || cs == nil || ob == nil {
+		return err
 	}
 	if _, err := ob.ProposeChangeSet(ctx, *cs); err != nil && !errors.Is(err, outbox.ErrNotLatest) {
-		log.Warn("outbox: propose the reviewed change set", "changeSet", id, "err", err)
+		return fmt.Errorf("propose the reviewed change set: %w", err)
 	}
+	return nil
 }

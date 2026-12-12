@@ -1,9 +1,7 @@
 package mcpserver_test
 
 import (
-	"context"
 	"encoding/json"
-	"github.com/google/jsonschema-go/jsonschema"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,8 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/core"
@@ -21,18 +20,11 @@ import (
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
-type noQueue struct{}
-
-func (noQueue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-
-func (noQueue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-
-func (noQueue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type noQueue struct{ runstest.NoQueue }
 
 // A QA run submits its review over MCP; slips a small model makes don't lose the review.
 func TestSubmitReviewOverMCP(t *testing.T) {

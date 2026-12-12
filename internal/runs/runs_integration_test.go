@@ -17,11 +17,13 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
 // queue records the runs that would be started.
 type queue struct {
+	runstest.NoQueue
 	mu     sync.Mutex
 	ids    []uuid.UUID
 	checks []uuid.UUID

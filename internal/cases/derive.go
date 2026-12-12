@@ -29,7 +29,7 @@ func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
 	for _, it := range p.pushes[wi.ID] {
-		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + pushRepos(wi), Role: "engineer", Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
+		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + pushRepos(wi), Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
 			g.Kind, g.Title = "fix", fmt.Sprintf("Ack a fix for failing checks on #%d", it.ChecksFix.Number)
 		}
@@ -45,7 +45,7 @@ func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
 		out = append(out, g)
 	}
 	if q, ok := p.questions[wi.ID]; ok {
-		out = append(out, CaseGate{Kind: "question", ID: q.ChangeSetID, TicketID: &id, Title: "Answer the Engineer's question", Role: "engineer", Stage: "implement", Repo: wi.Repo.Name, CreatedAt: q.CreatedAt})
+		out = append(out, CaseGate{Kind: "question", ID: q.ChangeSetID, TicketID: &id, Title: "Answer the Engineer's question", Role: runs.RoleEngineer, Stage: "implement", Repo: wi.Repo.Name, CreatedAt: q.CreatedAt})
 	}
 	for _, d := range p.deps[wi.ID] {
 		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, TicketID: &id, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: "implement", Repo: wi.Repo.Name, CreatedAt: d.CreatedAt})
@@ -58,7 +58,7 @@ func reviewGates(rr runs.ReviewRequest, p pending) []CaseGate {
 	var out []CaseGate
 	id := rr.ID
 	for _, it := range p.posts[rr.ID] {
-		out = append(out, CaseGate{Kind: "post", ID: it.ID, ReviewID: &id, Title: "Post QA's review", Role: "qa", Stage: "post", Repo: rr.Repo.Name, CreatedAt: it.CreatedAt})
+		out = append(out, CaseGate{Kind: "post", ID: it.ID, ReviewID: &id, Title: "Post QA's review", Role: runs.RoleQA, Stage: "post", Repo: rr.Repo.Name, CreatedAt: it.CreatedAt})
 	}
 	for _, d := range p.depsByRev[rr.ID] {
 		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, ReviewID: &id, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: "review", Repo: rr.Repo.Name, CreatedAt: d.CreatedAt})
@@ -257,10 +257,10 @@ func deriveReview(rr runs.ReviewRequest, ob *outbox.Item, gates []CaseGate) (sta
 type stageDef struct{ name, label, role string }
 
 var (
-	designStage  = stageDef{"design", "Design", "architect"}
-	verifyStage  = stageDef{"verify", "Verify", "auditor"}
-	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"review", "Review", "qa"}, {"ship", "Ship", "github"}}
-	reviewStages = []stageDef{{"review", "Review", "qa"}, {"post", "Post", "github"}}
+	designStage  = stageDef{"design", "Design", runs.RoleArchitect}
+	verifyStage  = stageDef{"verify", "Verify", runs.RoleAuditor}
+	ticketStages = []stageDef{{"implement", "Implement", runs.RoleEngineer}, {"review", "Review", runs.RoleQA}, {"ship", "Ship", "github"}}
+	reviewStages = []stageDef{{"review", "Review", runs.RoleQA}, {"post", "Post", "github"}}
 	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, "verify": 5, done: 9}
 )
 
@@ -298,7 +298,7 @@ func (c *Case) deriveCase() {
 		}
 	}
 	if c.Kind == "finding" && c.Finding != nil {
-		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: "auditor", State: done, Note: c.Finding.Severity + " finding"})
+		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: runs.RoleAuditor, State: done, Note: c.Finding.Severity + " finding"})
 	}
 	for _, d := range defs {
 		st := CaseStage{Name: d.name, Label: d.label, Role: d.role, State: waiting}
@@ -440,7 +440,7 @@ func (c *Case) verify() (stage, state, status string) {
 		if chk.FinishedAt != nil {
 			at = *chk.FinishedAt
 		}
-		c.Gates = append(c.Gates, CaseGate{Kind: "holds", ID: chk.ID, Title: "The finding still holds", Role: "auditor", Stage: "verify", Repo: c.Finding.Repo, CreatedAt: at})
+		c.Gates = append(c.Gates, CaseGate{Kind: "holds", ID: chk.ID, Title: "The finding still holds", Role: runs.RoleAuditor, Stage: "verify", Repo: c.Finding.Repo, CreatedAt: at})
 		return "verify", you, "The finding still holds"
 	case "failed":
 		return "verify", failed, "Checking the finding failed"

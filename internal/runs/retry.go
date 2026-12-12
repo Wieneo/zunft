@@ -32,7 +32,7 @@ func (s *Service) RetryFailed(ctx context.Context, r Retry) (int, error) {
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		var reviews []dbq.ReviewsToRetryRow
 		var err error
-		if !s.roleOff("qa") {
+		if !s.roleOff(RoleQA) {
 			if reviews, err = q.ReviewsToRetry(ctx, dbq.ReviewsToRetryParams{RetryAfter: interval(r.After), Retries: int32(r.Times)}); err != nil {
 				return err
 			}
@@ -52,7 +52,7 @@ func (s *Service) RetryFailed(ctx context.Context, r Retry) (int, error) {
 			started++
 		}
 		var items []dbq.WorkItemsToRetryRow
-		if !s.roleOff("engineer") {
+		if !s.roleOff(RoleEngineer) {
 			if items, err = q.WorkItemsToRetry(ctx, dbq.WorkItemsToRetryParams{RetryAfter: interval(r.After), Retries: int32(r.Times)}); err != nil {
 				return err
 			}
@@ -88,8 +88,9 @@ type RetryResult struct {
 	Note  string     `json:"note" doc:"What happens next, when no run started yet"`
 }
 
-// RetryRun starts an ended run's work again for a person, as the run's page offers: the
-// repository's summary or audit, the review of the change, or the ticket's Engineer run.
+// RetryRun starts an ended run's work again for a person, as the run's page offers, where its
+// kind of work can be: the repository's summary or audit, the review of the change, or the
+// ticket's Engineer run.
 func (s *Service) RetryRun(ctx context.Context, by core.User, id uuid.UUID) (RetryResult, error) {
 	r, err := s.Run(ctx, id)
 	if err != nil {
@@ -98,19 +99,9 @@ func (s *Service) RetryRun(ctx context.Context, by core.User, id uuid.UUID) (Ret
 	if r.Status == "queued" || r.Status == "running" {
 		return RetryResult{}, core.Invalid("The run hasn't ended.")
 	}
-	switch {
-	case r.Role == "indexer":
-		sum, err := s.SummarizeNow(ctx, by, r.RepoID)
-		return RetryResult{RunID: sum.RunID, Note: "The summary is queued; it starts when a slot is free."}, err
-	case r.Role == "auditor":
-		a, err := s.AuditNow(ctx, by, r.RepoID)
-		return RetryResult{RunID: a.RunID, Note: "The audit is queued; it starts when the running one ends."}, err
-	case r.Role == "qa" && r.ReviewRequestID != nil:
-		_, err := s.ReviewAgain(ctx, by, *r.ReviewRequestID)
-		return RetryResult{Note: "The review is being planned; its run shows on the review's page."}, err
-	case r.Role == "engineer" && r.WorkItemID != nil:
-		run, err := s.StartEngineer(ctx, by, *r.WorkItemID)
-		return RetryResult{RunID: &run.ID}, err
+	k := kinds[r.Kind()]
+	if k.again == nil {
+		return RetryResult{}, core.Invalid("This run's work can't be started again.")
 	}
-	return RetryResult{}, core.Invalid("This run's work can't be started again.")
+	return k.again(s, ctx, by, r)
 }

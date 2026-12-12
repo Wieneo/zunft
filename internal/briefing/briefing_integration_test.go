@@ -1,7 +1,6 @@
 package briefing_test
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"log/slog"
@@ -9,9 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
@@ -22,18 +18,12 @@ import (
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/secretbox"
 	"zunft/internal/testdb"
 )
 
-type noQueue struct{}
-
-func (noQueue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (noQueue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-
-func (noQueue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type noQueue struct{ runstest.NoQueue }
 
 func TestBriefing(t *testing.T) {
 	pool := testdb.New(t)

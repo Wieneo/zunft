@@ -133,7 +133,7 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 		return fmt.Sprintf("#%d is %s", row.Number, row.State), nil
 	case row.Draft:
 		return fmt.Sprintf("#%d is a draft: QA reviews it once it's ready", row.Number), nil
-	case !s.runs.RoleOn("qa"):
+	case !s.runs.RoleOn(runs.RoleQA):
 		return "QA is switched off", nil
 	}
 	_, err = s.runs.ReviewPull(ctx, row.ID, runs.ReviewRequestInput{

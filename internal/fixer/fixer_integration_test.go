@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/catalog"
 	"zunft/internal/core"
@@ -17,16 +16,11 @@ import (
 	"zunft/internal/fixer"
 	"zunft/internal/relations"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
-type noQueue struct{}
-
-func (noQueue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (noQueue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (noQueue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type noQueue struct{ runstest.NoQueue }
 
 func gitRepo(t *testing.T) string {
 	t.Helper()

@@ -427,17 +427,3 @@ func (q *Queries) SetDesignStatus(ctx context.Context, arg SetDesignStatusParams
 	_, err := q.db.Exec(ctx, setDesignStatus, arg.Status, arg.ID)
 	return err
 }
-
-const setRunDesign = `-- name: SetRunDesign :exec
-UPDATE runs SET design_id = $1 WHERE id = $2
-`
-
-type SetRunDesignParams struct {
-	DesignID *uuid.UUID
-	ID       uuid.UUID
-}
-
-func (q *Queries) SetRunDesign(ctx context.Context, arg SetRunDesignParams) error {
-	_, err := q.db.Exec(ctx, setRunDesign, arg.DesignID, arg.ID)
-	return err
-}

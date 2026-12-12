@@ -48,8 +48,8 @@ type FindingCheckInput struct {
 // StartFindingCheck starts the Auditor on one check of a case's finding; by is nil when Zunft
 // starts it on its own.
 func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, findingID uuid.UUID) (FindingCheck, error) {
-	if s.roleOff("auditor") {
-		return FindingCheck{}, s.offErr("auditor")
+	if s.roleOff(RoleAuditor) {
+		return FindingCheck{}, s.offErr(RoleAuditor)
 	}
 	var id uuid.UUID
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -73,20 +73,11 @@ func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, 
 			return err
 		}
 		id = c.ID
-		r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-			Role: "auditor", RepoID: *f.RepoID, TokenBudget: int32(s.cfg.TokenBudget), Backend: s.cfg.Backend, Harness: s.cfg.Harness,
-			CreatedBy: who, TimeLimitSeconds: int32(s.cfg.AuditTimeout.Seconds()),
-		})
+		r, err := s.queueRun(ctx, tx, q, newRun{kind: KindFindingCheck, repo: *f.RepoID, by: who, findingCheck: &c.ID})
 		if err != nil {
 			return err
 		}
-		if err := q.SetRunFindingCheck(ctx, dbq.SetRunFindingCheckParams{ID: r.ID, FindingCheckID: &c.ID}); err != nil {
-			return err
-		}
-		if err := core.WriteAudit(ctx, q, actor, "finding.check", findingID.String(), map[string]any{"case": caseID.String(), "run": r.ID.String()}); err != nil {
-			return err
-		}
-		return s.queue.EnqueueRun(ctx, tx, r.ID)
+		return core.WriteAudit(ctx, q, actor, "finding.check", findingID.String(), map[string]any{"case": caseID.String(), "run": r.ID.String()})
 	})
 	if err != nil {
 		return FindingCheck{}, err
@@ -153,7 +144,7 @@ func (s *Service) FindingChecks(ctx context.Context, caseID uuid.UUID) ([]Findin
 
 // SubmitFindingCheck records what a check run saw. When the finding is gone, it's resolved.
 func (s *Service) SubmitFindingCheck(ctx context.Context, run Run, in FindingCheckInput) (FindingCheck, error) {
-	if run.Role != "auditor" || run.FindingCheckID == nil {
+	if run.Role != RoleAuditor || run.FindingCheckID == nil {
 		return FindingCheck{}, core.Forbidden("Only a check of a finding submits one.")
 	}
 	in.Reason, in.Path, in.Quote = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Path), strings.TrimSpace(in.Quote)
@@ -215,9 +206,9 @@ func (s *Service) FindingCheckRunEnded(ctx context.Context, run Run) error {
 	return err
 }
 
-// findingCheckBriefing fills a check run's briefing: the finding with its places, and what the
+// briefFindingCheck fills a check run's briefing: the finding with its places, and what the
 // case changed.
-func (s *Service) findingCheckBriefing(ctx context.Context, run Run, repo Repo, b *Briefing, vars map[string]string) error {
+func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *draft) error {
 	c, err := s.q.GetFindingCheck(ctx, *run.FindingCheckID)
 	if err != nil {
 		return err
@@ -226,9 +217,9 @@ func (s *Service) findingCheckBriefing(ctx context.Context, run Run, repo Repo, 
 	if err != nil {
 		return err
 	}
-	b.Base, b.Head, b.Title = repo.DefaultBranch, repo.DefaultBranch, "Check again: "+f.Title
-	vars["Title"], vars["Severity"], vars["Explanation"], vars["Fix"] = f.Title, f.Severity, f.Explanation, f.Fix
-	vars["DefaultBranch"] = repo.DefaultBranch
+	b.Title = "Check again: " + f.Title
+	b.vars["Title"], b.vars["Severity"], b.vars["Explanation"], b.vars["Fix"] = f.Title, f.Severity, f.Explanation, f.Fix
+	b.vars["DefaultBranch"] = repo.DefaultBranch
 	var ev []struct {
 		Label   string `json:"label"`
 		Path    string `json:"path"`
@@ -251,7 +242,7 @@ func (s *Service) findingCheckBriefing(ctx context.Context, run Run, repo Repo, 
 		}
 		places = append(places, line)
 	}
-	vars["Places"] = strings.Join(places, "\n")
+	b.vars["Places"] = strings.Join(places, "\n")
 	wis, err := s.q.WorkItemsForCase(ctx, c.CaseID)
 	if err != nil {
 		return err
@@ -264,8 +255,7 @@ func (s *Service) findingCheckBriefing(ctx context.Context, run Run, repo Repo, 
 		}
 		work = append(work, line)
 	}
-	vars["Work"] = strings.Join(work, "\n")
-	b.Reminder = fmt.Sprintf(`You haven't said yet whether the finding still holds. Call the %[1]ssubmit_check tool now, once. Its arguments look like this: {"holds": false, "reason": "The handler checks the signature before parsing (internal/webhooks/handler.go:44)."}, or, when it still holds: {"holds": true, "reason": "Why it still holds.", "path": "internal/webhooks/handler.go", "line": 42, "quote": "body, _ := io.ReadAll(r.Body)"}.`, crushToolPrefix)
+	b.vars["Work"] = strings.Join(work, "\n")
 	return nil
 }
 

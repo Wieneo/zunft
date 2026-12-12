@@ -36,8 +36,6 @@ var qaVerdicts = map[string]string{
 	"request_changes": "asked the Engineer for changes",
 }
 
-var roleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor", "architect": "Architect"}
-
 // Detail returns a case with what happened in it.
 func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) {
 	c, err := s.Get(ctx, id)
@@ -53,7 +51,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 	}
 	add(CaseEvent{At: c.CreatedAt, Role: role, Who: opener, Text: "opened the case"})
 	if f := c.Finding; f != nil {
-		add(CaseEvent{At: f.FirstSeen, Role: "auditor", Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
+		add(CaseEvent{At: f.FirstSeen, Role: runs.RoleAuditor, Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
 	}
 	if d := c.Design; d != nil {
 		if err := s.designEvents(ctx, add, d.Design); err != nil {
@@ -76,13 +74,13 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			if r.ChangeSetID != nil {
 				if rv, err := s.runs.ReviewForRun(ctx, r.ID); err == nil && rv != nil {
 					id := r.ID
-					add(CaseEvent{At: rv.CreatedAt, Role: "qa", Who: "QA", Text: qaVerdicts[rv.Verdict], Detail: clip(rv.Summary, 200), RunID: &id})
+					add(CaseEvent{At: rv.CreatedAt, Role: runs.RoleQA, Who: "QA", Text: qaVerdicts[rv.Verdict], Detail: clip(rv.Summary, 200), RunID: &id})
 				}
 			}
 		}
 		if cs := t.ChangeSet; cs != nil {
 			if cs.Question != "" {
-				add(CaseEvent{At: cs.CreatedAt, Role: "engineer", Who: "Engineer", Text: "asked: " + clip(cs.Question, 200), Detail: t.Repo.Name, RunID: &cs.RunID})
+				add(CaseEvent{At: cs.CreatedAt, Role: runs.RoleEngineer, Who: "Engineer", Text: "asked: " + clip(cs.Question, 200), Detail: t.Repo.Name, RunID: &cs.RunID})
 			}
 			if cs.AnsweredAt != nil {
 				who := "An engineer"
@@ -129,7 +127,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 }
 
 func runEvents(add func(CaseEvent), r runs.Run, repo string) {
-	who := cmp.Or(roleNames[r.Role], r.Role)
+	who := runs.RoleName(r.Role)
 	id := r.ID
 	if r.PartID != nil {
 		repo += " · a part of the split review"
@@ -194,7 +192,7 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d runs.
 	}
 	for _, v := range d.Versions {
 		id := v.RunID
-		add(CaseEvent{At: v.CreatedAt, Role: "architect", Who: "Architect", Text: fmt.Sprintf("proposed %s and %s",
+		add(CaseEvent{At: v.CreatedAt, Role: runs.RoleArchitect, Who: "Architect", Text: fmt.Sprintf("proposed %s and %s",
 			plural(len(v.Options), "option", "options"), plural(len(v.Tickets), "ticket", "tickets")), Detail: clip(v.Summary, 200), RunID: &id})
 		if v.FeedbackAt != nil {
 			add(CaseEvent{At: *v.FeedbackAt, Role: "person", Who: cmp.Or(v.FeedbackBy, "An engineer"), Text: "asked the Architect to change: " + clip(v.Feedback, 200)})
@@ -231,11 +229,11 @@ func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) 
 		}
 		switch chk.Status {
 		case "resolved":
-			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "checked the finding again: it's gone", Detail: clip(chk.Reason, 200), RunID: runID})
+			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "checked the finding again: it's gone", Detail: clip(chk.Reason, 200), RunID: runID})
 		case "holds":
-			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "checked the finding again: it still holds", Detail: clip(chk.Reason, 200), RunID: runID})
+			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "checked the finding again: it still holds", Detail: clip(chk.Reason, 200), RunID: runID})
 		case "failed":
-			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "couldn't check the finding again", Detail: clip(chk.Reason, 200), RunID: runID})
+			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "couldn't check the finding again", Detail: clip(chk.Reason, 200), RunID: runID})
 		}
 	}
 	return nil

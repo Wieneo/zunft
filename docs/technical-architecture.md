@@ -63,7 +63,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
-| `internal/runs` | Runs, review requests, tickets, job files, briefings for runs, and the role prompts (`roles/`) |
+| `internal/runs` | Runs, review requests, tickets, job files, briefings for runs, the kinds of runs (`kinds.go`) and the role prompts (`roles/`); `runstest` has what tests of code built on runs share |
 | `internal/runner` | `zunft run`: inside the sandbox, the briefing, the clone, Crush's configuration, the upload |
 | `internal/sandbox` | Run backends: Kubernetes Jobs, Docker, local process |
 | `internal/organizer` | Plans large reviews in parts (the work organizer) |
@@ -120,6 +120,7 @@ Configuration switches each adapter on or off. When one is off, its triggers, to
 6. It finishes by calling a **submit tool** (`submit_review`, `submit_result`, …). The tool accepts common slips of models (a list sent as a JSON string, a line range instead of a line) and checks the rest; every problem goes back to the agent at once, to fix and submit again. A run submits once. If the agent stops without submitting, the runner reminds it up to twice, with the exact shape of a valid call.
 7. For code changes, `zunft run` packs the diff as a git bundle and uploads it as a change set. CI checks the branch once it's pushed.
 8. Results land in Zunft as findings, drafts or outbox items, and the sandbox is removed. A run that outlives its deadline (e.g. its worker died) is ended by a job that checks every minute.
+9. **What follows a run's end is a job of its own** (`run_ended`, D105): checking what the run reported against the code and recording it, moving on what waited for it (the split review, the change QA reviewed, the design), starting the next sweep. Whatever ends a run queues that job in the transaction that ends it: the worker when the sandbox is done, the server when someone cancels the run, the sweep that ends runs past their deadline. So it happens for every run, also when the worker that watched it dies right after, and River tries it again when a step fails. Every step leaves alone what it did already.
 
 **Built so far (steps 4a to 4c):** QA runs on review requests and Engineer runs on tickets, both created in the UI, with Crush in the Docker sandbox; the process backend (`zunft run` as a child process of the worker) stays for working on the runner. The runs page shows each run's transcript live. Crush names Zunft's MCP tools `mcp__zunft__<tool>`, and the briefing and the reminders use those names.
 
@@ -362,7 +363,19 @@ zunft/
 └── Makefile
 ```
 
-Role prompts are versioned templates, one per role: `internal/runs/roles/qa.md`, `engineer.md`, `indexer.md`, `auditor.md`, `compactor.md`, and the parts and synthesis of a large review.
+Role prompts are versioned templates in `internal/runs/roles/`, one per kind of run: `qa.md`, `qa-change.md` (one of Zunft's own changes before the ack), the parts and synthesis of a large review, `engineer.md`, `indexer.md`, `auditor.md`, `auditor-check.md` (one finding checked again), `compactor.md` and `architect.md`.
+
+### Kinds of runs
+
+A role can do several kinds of work: the Auditor audits a repository and checks one finding again; QA reviews a person's change and one of Zunft's own. What a run does is its **kind** (D105), which follows from its role and what it's attached to (`Run.Kind()`). What Zunft knows about a kind is in one table each, and nowhere else:
+
+| Table | Says per kind |
+|---|---|
+| `kinds` in `internal/runs/kinds.go` | The role, the prompt, the reminder to submit, whether it changes files, reads related repositories and gets Jira issues, its token budget and time limit, the commit it starts from, its part of the briefing, and how its work is started again |
+| `resultTools` in `internal/mcpserver/runs.go` | The tools its agent reports and submits with |
+| `followUps` in `internal/worker/ended.go` | What follows when a run of it ended |
+
+A test next to each table fails when a kind is missing from it, and one checks that the roles in the API are the roles in `runs.Roles`. A new kind of run (or a new agent) is a new entry in each of the three tables, its prompt, and the code of its own work; the run lifecycle, the briefing, the model proxy and the worker don't change.
 
 ## Build order
 

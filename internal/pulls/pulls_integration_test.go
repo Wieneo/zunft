@@ -24,11 +24,13 @@ import (
 	"zunft/internal/pulls"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
 // queue records what would start in the background.
 type queue struct {
+	runstest.NoQueue
 	mu      sync.Mutex
 	events  []int64
 	reviews []uuid.UUID
@@ -43,8 +45,6 @@ func (q *queue) EnqueuePullChecks(_ context.Context, id uuid.UUID, sha string) e
 	return nil
 }
 
-func (q *queue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (q *queue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 func (q *queue) EnqueueReviewStart(_ context.Context, _ pgx.Tx, id, _ uuid.UUID, _ time.Time) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()

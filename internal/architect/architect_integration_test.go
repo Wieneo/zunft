@@ -1,7 +1,6 @@
 package architect_test
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -9,23 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	"zunft/internal/architect"
 	"zunft/internal/core"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
-type queue struct{}
-
-func (queue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (queue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (queue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type queue struct{ runstest.NoQueue }
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()

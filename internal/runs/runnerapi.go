@@ -25,7 +25,7 @@ func (s *Service) RunnerAPI() http.Handler {
 	}))
 	mux.HandleFunc("GET /run/v1/state", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		upload := false
-		if run.Role == "engineer" && run.SubmittedAt != nil {
+		if run.Role == RoleEngineer && run.SubmittedAt != nil {
 			cs, err := s.ChangeSetForRun(r.Context(), run.ID)
 			if err != nil {
 				http.Error(w, "Couldn't read the run's state.", http.StatusInternalServerError)

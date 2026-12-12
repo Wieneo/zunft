@@ -180,7 +180,7 @@ func (s *Service) Briefing(ctx context.Context, repo uuid.UUID, role string) (st
 		default:
 			order, text = 5, other.Name+" uses this repository as a library"
 		}
-		if role == "qa" {
+		if role == runs.RoleQA {
 			// Callers and users first, then the rest in the same order.
 			order = (order + 2) % 6
 		}

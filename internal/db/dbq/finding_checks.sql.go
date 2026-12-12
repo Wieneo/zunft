@@ -267,17 +267,3 @@ func (q *Queries) RunsForFindingCheck(ctx context.Context, findingCheckID *uuid.
 	}
 	return items, nil
 }
-
-const setRunFindingCheck = `-- name: SetRunFindingCheck :exec
-UPDATE runs SET finding_check_id = $1 WHERE id = $2
-`
-
-type SetRunFindingCheckParams struct {
-	FindingCheckID *uuid.UUID
-	ID             uuid.UUID
-}
-
-func (q *Queries) SetRunFindingCheck(ctx context.Context, arg SetRunFindingCheckParams) error {
-	_, err := q.db.Exec(ctx, setRunFindingCheck, arg.FindingCheckID, arg.ID)
-	return err
-}

@@ -123,7 +123,7 @@ var ErrAlreadySubmitted = errors.New("this run has submitted its result already"
 
 // SubmitReview stores a QA run's review. A run submits once.
 func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
-	if run.Role != "qa" || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
+	if run.Role != RoleQA || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
 		return Review{}, core.Forbidden("Only QA runs submit reviews.")
 	}
 	if err := in.Check(); err != nil {

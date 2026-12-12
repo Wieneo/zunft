@@ -93,7 +93,7 @@ func (f *AuditFinding) Check() error {
 
 // ReportFinding stores a finding an Auditor run reports, unchecked until the run ends.
 func (s *Service) ReportFinding(ctx context.Context, run Run, f AuditFinding) (int, error) {
-	if run.Role != "auditor" {
+	if run.Role != RoleAuditor {
 		return 0, core.Forbidden("Only Auditor runs report findings.")
 	}
 	if err := f.Check(); err != nil {
@@ -110,7 +110,7 @@ func (s *Service) ReportFinding(ctx context.Context, run Run, f AuditFinding) (i
 // ResolveFinding records that an Auditor run saw one of the repository's open findings fixed: by
 // its ID, or the first 8 characters of it.
 func (s *Service) ResolveFinding(ctx context.Context, run Run, ref, reason string) (uuid.UUID, error) {
-	if run.Role != "auditor" {
+	if run.Role != RoleAuditor {
 		return uuid.Nil, core.Forbidden("Only Auditor runs resolve findings.")
 	}
 	reason, ref = strings.TrimSpace(reason), strings.ToLower(strings.TrimSpace(ref))
@@ -136,7 +136,7 @@ func (s *Service) ResolveFinding(ctx context.Context, run Run, ref, reason strin
 
 // SubmitAudit ends an Auditor run: what it looked at. A run submits once.
 func (s *Service) SubmitAudit(ctx context.Context, run Run, note string) error {
-	if run.Role != "auditor" {
+	if run.Role != RoleAuditor {
 		return core.Forbidden("Only Auditor runs submit audits.")
 	}
 	note = strings.TrimSpace(note)
@@ -254,7 +254,7 @@ type AuditLimits struct {
 	Retry   Retry
 }
 
-var auditorActor = core.Actor{Kind: "system", ID: "auditor", Name: "Auditor"}
+var auditorActor = core.Actor{Kind: "system", ID: RoleAuditor, Name: "Auditor"}
 
 // auditLockKey identifies the advisory lock that serialises starting audits.
 const auditLockKey int64 = 0x7a756e6674617564 // "zunftaud"
@@ -264,7 +264,7 @@ func (s *Service) auditParallel() int { return max(s.cfg.AuditParallel, 1) }
 // StartAudits starts Auditor runs while fewer than the parallel limit run: queued ones first
 // ("Audit now"), then repositories due for an audit. It returns how many it started.
 func (s *Service) StartAudits(ctx context.Context, l AuditLimits) (int, error) {
-	if s.roleOff("auditor") {
+	if s.roleOff(RoleAuditor) {
 		return 0, nil
 	}
 	started := 0
@@ -343,8 +343,8 @@ func (s *Service) fillAuditSlots(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 // AuditNow queues an audit of a repository's default branch first in line: it starts at once if
 // fewer than the parallel limit run, else when the next one ends.
 func (s *Service) AuditNow(ctx context.Context, by core.User, repoID uuid.UUID) (RepoAudit, error) {
-	if s.roleOff("auditor") {
-		return RepoAudit{}, s.offErr("auditor")
+	if s.roleOff(RoleAuditor) {
+		return RepoAudit{}, s.offErr(RoleAuditor)
 	}
 	var out RepoAudit
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -390,22 +390,44 @@ func (s *Service) AuditNow(ctx context.Context, by core.User, repoID uuid.UUID) 
 
 // startAuditor creates and enqueues an Auditor run of the repository's default branch.
 func (s *Service) startAuditor(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (dbq.Run, error) {
-	run, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "auditor", RepoID: r.ID, TokenBudget: int32(s.cfg.AuditTokenBudget),
-		Backend: s.cfg.Backend, Harness: s.cfg.Harness, CreatedBy: by,
-		TimeLimitSeconds: int32(s.cfg.AuditTimeout.Seconds()),
-	})
+	run, err := s.queueRun(ctx, tx, q, newRun{kind: KindAudit, repo: r.ID, by: by})
 	if err != nil {
 		return dbq.Run{}, err
 	}
-	detail := map[string]any{"role": "auditor", "repo": r.Name, "commit": r.HeadSha}
+	detail := map[string]any{"role": RoleAuditor, "repo": r.Name, "commit": r.HeadSha}
 	if by != nil {
 		detail["requestedBy"] = by.String()
 	}
-	if err := core.WriteAudit(ctx, q, auditorActor, "run.start", run.ID.String(), detail); err != nil {
-		return dbq.Run{}, err
+	return run, core.WriteAudit(ctx, q, auditorActor, "run.start", run.ID.String(), detail)
+}
+
+// auditChange is the commit an Auditor run audits.
+func (s *Service) auditChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+	a, err := s.q.RepoAuditForRun(ctx, &run.ID)
+	return a.CommitSha, a.CommitSha, err
+}
+
+// briefAudit fills an Auditor run's briefing: the open findings, what engineers dismissed, and
+// the repository's neighbours (D88).
+func (s *Service) briefAudit(ctx context.Context, _ Run, repo Repo, b *draft) (err error) {
+	b.Title = "Audit of " + repo.Name
+	b.vars["Commit"], b.vars["DefaultBranch"] = b.Base, repo.DefaultBranch
+	if b.vars["Findings"], err = s.openFindingsFor(ctx, repo.ID); err != nil {
+		return err
 	}
-	return run, s.queue.EnqueueRun(ctx, tx, run.ID)
+	if b.vars["Dismissed"], err = s.dismissedFindingsFor(ctx, repo.ID); err != nil {
+		return err
+	}
+	if s.neighbours != nil {
+		b.vars["Neighbours"], err = s.neighbours(ctx, repo.ID, RoleAuditor)
+	}
+	return err
+}
+
+// auditAgain audits the run's repository again.
+func (s *Service) auditAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+	a, err := s.AuditNow(ctx, by, run.RepoID)
+	return RetryResult{RunID: a.RunID, Note: "The audit is queued; it starts when the running one ends."}, err
 }
 
 // dismissedFindingsFor lists what engineers dismissed in a repository, with their reasons, for

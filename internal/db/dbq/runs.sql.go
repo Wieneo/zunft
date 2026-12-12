@@ -1037,10 +1037,11 @@ func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewReque
 }
 
 const insertRun = `-- name: InsertRun :one
-INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, change_set_id, token_budget, backend, harness,
-  created_by, time_limit_seconds, deadline)
-VALUES ($1, 'queued', $2, $3, $4, $5, $6, $7, $8, $9,
-  $10, $11, now() + make_interval(secs => $11::integer))
+INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, change_set_id, design_id, finding_check_id,
+  token_budget, backend, harness, created_by, time_limit_seconds, deadline)
+VALUES ($1, 'queued', $2, $3, $4, $5, $6, $7,
+  $8, $9, $10, $11, $12, $13,
+  now() + make_interval(secs => $13::integer))
 RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id, finding_check_id
 `
 
@@ -1051,6 +1052,8 @@ type InsertRunParams struct {
 	WorkItemID       *uuid.UUID
 	ReviewPartID     *uuid.UUID
 	ChangeSetID      *uuid.UUID
+	DesignID         *uuid.UUID
+	FindingCheckID   *uuid.UUID
 	TokenBudget      int32
 	Backend          string
 	Harness          string
@@ -1067,6 +1070,8 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) (Run, erro
 		arg.WorkItemID,
 		arg.ReviewPartID,
 		arg.ChangeSetID,
+		arg.DesignID,
+		arg.FindingCheckID,
 		arg.TokenBudget,
 		arg.Backend,
 		arg.Harness,

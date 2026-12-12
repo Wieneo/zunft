@@ -3,9 +3,6 @@ INSERT INTO finding_checks (case_id, finding_id, status, created_by)
 VALUES (@case_id, @finding_id, 'checking', @created_by)
 RETURNING *;
 
--- name: SetRunFindingCheck :exec
-UPDATE runs SET finding_check_id = @finding_check_id WHERE id = @id;
-
 -- name: LatestFindingCheck :one
 SELECT * FROM finding_checks WHERE case_id = @case_id ORDER BY created_at DESC LIMIT 1;
 

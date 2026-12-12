@@ -21,19 +21,16 @@ import (
 	"zunft/internal/outbox"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
 type queue struct {
+	runstest.NoQueue
 	mu     sync.Mutex
 	outbox []uuid.UUID
 }
 
-func (q *queue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (q *queue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (q *queue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
 func (q *queue) EnqueueOutbox(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -240,7 +240,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
 		c.Design = cd
 		if d.Status == "proposed" {
-			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: "architect", Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(*d)})
+			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(*d)})
 		}
 		c.addRepo(d.Repo.Name)
 		c.touch(d.CreatedAt, d.LatestRun, nil)
@@ -299,7 +299,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		c.touch(rr.CreatedAt, rr.LatestRun, v.Outbox)
 	}
 	// A finding's case ends once the Auditor no longer sees the finding (D104).
-	if c.Kind == "finding" && c.Finding != nil && s.runs.RoleOn("auditor") {
+	if c.Kind == "finding" && c.Finding != nil && s.runs.RoleOn(runs.RoleAuditor) {
 		if c.Check, err = s.runs.LatestFindingCheck(ctx, r.ID); err != nil {
 			return c, err
 		}

@@ -222,27 +222,80 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
 func (s *Service) startEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
-	if s.roleOff("engineer") {
-		return Run{}, s.offErr("engineer")
+	if s.roleOff(RoleEngineer) {
+		return Run{}, s.offErr(RoleEngineer)
 	}
-	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "engineer", RepoID: wi.RepoID, WorkItemID: &wi.ID, TokenBudget: int32(s.cfg.TokenBudget),
-		Backend: s.cfg.Backend, Harness: s.cfg.Harness, CreatedBy: by,
-		TimeLimitSeconds: int32(s.cfg.EngineerTimeout.Seconds()),
-	})
+	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindTicket, repo: wi.RepoID, by: by, workItem: &wi.ID})
 	if err != nil {
 		return Run{}, err
 	}
-	if err := s.addReads(ctx, q, r.ID, wi.RepoID, "engineer"); err != nil {
-		return Run{}, err
+	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleEngineer, "workItem": wi.ID.String()})
+}
+
+// ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
+// of failed checks, the commit that failed (step 5b); for a run that continues a paused task,
+// where the paused change started (D99).
+func (s *Service) ticketChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
+		return c.HeadSha, c.HeadSha, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", err
 	}
-	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": "engineer", "workItem": wi.ID.String()}); err != nil {
-		return Run{}, err
+	if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
+		return base, base, err
 	}
-	if err := s.queue.EnqueueRun(ctx, tx, r.ID); err != nil {
-		return Run{}, err
+	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
+	return wi.Base, wi.Base, err
+}
+
+// briefTicket fills an Engineer run's briefing: the ticket, the branch to commit on, and what a
+// follow-up run builds on.
+func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *draft) error {
+	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
+	if err != nil {
+		return err
 	}
-	return runFrom(r), nil
+	b.Title = wi.Title
+	b.Branch = BranchName(wi.ID, wi.Title)
+	b.GitAuthorName, b.GitAuthorEmail = s.cfg.GitAuthorName, s.cfg.GitAuthorEmail
+	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Branch"] = wi.Title, wi.Description, b.Base, b.Branch
+	// A follow-up fix for failed checks: on the pull request's branch, with what failed (step 5b).
+	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
+		pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
+		if err != nil {
+			return err
+		}
+		b.vars["Checks"], b.vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// A run that continues a paused task: on the paused change's commits, if it uploaded any,
+	// told what people decided on its dependencies (D99).
+	if run.ContinuesRunID != nil {
+		if _, b.Continue, err = s.continuedBase(ctx, run); err != nil {
+			return err
+		}
+		if b.vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
+			return err
+		}
+	}
+	if b.Parts, err = s.partsFor(ctx, run); err != nil {
+		return err
+	}
+	var changed []string
+	for _, p := range b.Parts {
+		changed = append(changed, p.Repo)
+	}
+	b.vars["ChangedRepos"] = strings.Join(changed, ", ")
+	// The repositories related to this one, which the Engineer may read (D91).
+	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	return err
+}
+
+// engineerAgain starts the Engineer on the run's ticket again.
+func (s *Service) engineerAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+	r, err := s.StartEngineer(ctx, by, *run.WorkItemID)
+	return RetryResult{RunID: &r.ID}, err
 }
 
 func (s *Service) WorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {
@@ -470,7 +523,7 @@ func (in ResultInput) Check() error {
 // SubmitResult records what an Engineer run did. With a change, the runner then commits,
 // bundles and uploads it; with a question, there's nothing to upload.
 func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (ChangeSet, error) {
-	if run.Role != "engineer" || run.WorkItemID == nil {
+	if run.Role != RoleEngineer || run.WorkItemID == nil {
 		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
 	}
 	if err := in.Check(); err != nil {

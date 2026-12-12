@@ -156,29 +156,17 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 }
 
 func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (Run, error) {
-	if s.roleOff("architect") {
-		return Run{}, s.offErr("architect")
+	if s.roleOff(RoleArchitect) {
+		return Run{}, s.offErr(RoleArchitect)
 	}
-	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "architect", RepoID: d.RepoID, TokenBudget: int32(s.cfg.TokenBudget), Backend: s.cfg.Backend, Harness: s.cfg.Harness,
-		CreatedBy: by, TimeLimitSeconds: int32(s.cfg.ArchitectTimeout.Seconds()),
-	})
+	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindDesign, repo: d.RepoID, by: by, design: &d.ID})
 	if err != nil {
-		return Run{}, err
-	}
-	if err := q.SetRunDesign(ctx, dbq.SetRunDesignParams{ID: r.ID, DesignID: &d.ID}); err != nil {
-		return Run{}, err
-	}
-	if err := s.addReads(ctx, q, r.ID, d.RepoID, "architect"); err != nil {
 		return Run{}, err
 	}
 	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "drafting"}); err != nil {
 		return Run{}, err
 	}
-	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": "architect", "design": d.ID.String()}); err != nil {
-		return Run{}, err
-	}
-	return runFrom(r), s.queue.EnqueueRun(ctx, tx, r.ID)
+	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleArchitect, "design": d.ID.String()})
 }
 
 // Design returns a design with its versions.
@@ -329,7 +317,7 @@ func (in *DesignInput) Problems(repos []string) []string {
 
 // SubmitDesign stores an Architect run's proposal; Zunft checks its evidence once the run ended.
 func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (DesignVersion, error) {
-	if run.Role != "architect" || run.DesignID == nil {
+	if run.Role != RoleArchitect || run.DesignID == nil {
 		return DesignVersion{}, core.Forbidden("Only Architect runs submit designs.")
 	}
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
@@ -404,7 +392,7 @@ type DesignToCheck struct {
 // DesignRunEnded is called once an Architect run ended: it returns the proposal to check, or nil
 // when the run submitted none, and then marks the design failed.
 func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, error) {
-	if run.Role != "architect" || run.DesignID == nil {
+	if run.Role != RoleArchitect || run.DesignID == nil {
 		return nil, nil
 	}
 	v, err := s.q.DesignVersionForRun(ctx, run.ID)
@@ -616,20 +604,20 @@ func (s *Service) CountProposedDesigns(ctx context.Context) (int, error) {
 	return int(n), err
 }
 
-// architectBriefing fills an Architect run's briefing: the ask, the finding it's for, and for a
+// briefDesign fills an Architect run's briefing: the ask, the finding it's for, and for a
 // revision the last version with what an engineer asked to change.
-func (s *Service) architectBriefing(ctx context.Context, run Run, repo Repo, b *Briefing, vars map[string]string) error {
+func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *draft) error {
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
 	if err != nil {
 		return err
 	}
-	b.Base, b.Head, b.Title = repo.DefaultBranch, repo.DefaultBranch, d.Title
-	vars["Title"], vars["Description"], vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
-	vars["MaxOptions"], vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
+	b.Title = d.Title
+	b.vars["Title"], b.vars["Description"], b.vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
+	b.vars["MaxOptions"], b.vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
 	if d.FindingID != nil {
 		f, err := s.q.GetFindingBrief(ctx, *d.FindingID)
 		if err == nil {
-			vars["Finding"] = fmt.Sprintf("%s (%s, %s)\n\n%s\n\nHow to fix it, as the Auditor saw it: %s", f.Title, f.Severity, f.Domain, f.Explanation, f.Fix)
+			b.vars["Finding"] = fmt.Sprintf("%s (%s, %s)\n\n%s\n\nHow to fix it, as the Auditor saw it: %s", f.Title, f.Severity, f.Domain, f.Explanation, f.Fix)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -640,10 +628,10 @@ func (s *Service) architectBriefing(ctx context.Context, run Run, repo Repo, b *
 	}
 	if len(vs) > 0 {
 		v := designVersionFrom(vs[0])
-		vars["Previous"] = designText(v)
-		vars["Feedback"] = v.Feedback
+		b.vars["Previous"] = designText(v)
+		b.vars["Feedback"] = v.Feedback
 	}
-	vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
 	return err
 }
 

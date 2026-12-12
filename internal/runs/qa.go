@@ -33,7 +33,7 @@ type ChangeSetQA struct {
 }
 
 // QABeforeAck says whether QA reviews checked change sets before the ack.
-func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && !s.roleOff("qa") }
+func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && !s.roleOff(RoleQA) }
 
 // insertChangeSetQA queues QA on a checked change set.
 func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queries, cs dbq.ChangeSet) (Run, error) {
@@ -41,22 +41,13 @@ func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queri
 	if err != nil {
 		return Run{}, err
 	}
-	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "qa", RepoID: wi.RepoID, ChangeSetID: &cs.ID, TokenBudget: int32(s.cfg.TokenBudget),
-		Backend: s.cfg.Backend, Harness: s.cfg.Harness, TimeLimitSeconds: int32(s.cfg.QATimeout.Seconds()),
-	})
+	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindChangeReview, repo: wi.RepoID, changeSet: &cs.ID})
 	if err != nil {
 		return Run{}, err
 	}
-	if err := s.addReads(ctx, q, r.ID, wi.RepoID, "qa"); err != nil {
-		return Run{}, err
-	}
-	if err := core.WriteAudit(ctx, q, core.SystemActor(), "run.start", r.ID.String(), map[string]any{
-		"role": "qa", "changeSet": cs.ID.String(), "workItem": wi.ID.String(),
-	}); err != nil {
-		return Run{}, err
-	}
-	return runFrom(r), s.queue.EnqueueRun(ctx, tx, r.ID)
+	return runFrom(r), core.WriteAudit(ctx, q, core.SystemActor(), "run.start", r.ID.String(), map[string]any{
+		"role": RoleQA, "changeSet": cs.ID.String(), "workItem": wi.ID.String(),
+	})
 }
 
 // MoveReviewedChangeSet moves a change set on once QA's runs on it ended: to the ack when QA
@@ -121,7 +112,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return err
 		}
-		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || s.roleOff("engineer") {
+		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || s.roleOff(RoleEngineer) {
 			return ready("QA asks for changes; the change waits for the ack with QA's review.", data)
 		}
 		if _, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "revised"}); err != nil {
@@ -194,9 +185,21 @@ func qaRoundsFor(ctx context.Context, q *dbq.Queries, run Run) (int32, error) {
 	return prev.QaRounds, nil
 }
 
-// qaChangeBriefing fills a QA run's briefing for a change set of Zunft's own: the ticket, the
+// changeReviewChange is the commit QA starts from when it reviews a change set of Zunft's own. The
+// change's commits aren't on any server: the runner puts them on top of this base.
+func (s *Service) changeReviewChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+	cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
+	if err != nil || cs.BundleSize > 0 {
+		return cs.BaseSha, cs.BaseSha, err
+	}
+	// Only other repositories changed (D92): the ticket's own is at its base.
+	wi, err := s.q.GetWorkItem(ctx, cs.WorkItemID)
+	return wi.Base, wi.Base, err
+}
+
+// briefChangeReview fills a QA run's briefing for a change set of Zunft's own: the ticket, the
 // Engineer's summary, Zunft's checks and, from the second round, QA's review of the last version.
-func (s *Service) qaChangeBriefing(ctx context.Context, run Run, b *Briefing, vars map[string]string) error {
+func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *draft) error {
 	cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
 	if err != nil {
 		return err
@@ -206,18 +209,13 @@ func (s *Service) qaChangeBriefing(ctx context.Context, run Run, b *Briefing, va
 		return err
 	}
 	c := changeSetFrom(cs, false)
-	// The change's commits aren't on any server: the runner puts them on top of the base.
-	b.Base, b.Head, b.Continue, b.Title = cs.BaseSha, cs.BaseSha, cs.BundleSize > 0, wi.Title
+	b.Continue, b.Title = cs.BundleSize > 0, wi.Title
+	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
 	if cs.BundleSize == 0 {
-		// Only other repositories changed (D92): the ticket's own is at its base.
-		b.Base, b.Head = wi.Base, wi.Base
+		b.vars["Head"] = b.Base
 	}
-	vars["Title"], vars["Description"], vars["Base"], vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
-	if cs.BundleSize == 0 {
-		vars["Head"] = b.Base
-	}
-	vars["Change"] = strings.TrimSpace(cs.Summary)
-	vars["Round"], vars["Rounds"] = fmt.Sprint(cs.QaRounds+1), fmt.Sprint(maxQARounds+1)
+	b.vars["Change"] = strings.TrimSpace(cs.Summary)
+	b.vars["Round"], b.vars["Rounds"] = fmt.Sprint(cs.QaRounds+1), fmt.Sprint(maxQARounds+1)
 	var checks []string
 	for _, ch := range c.Checks {
 		mark := "passed"
@@ -226,17 +224,17 @@ func (s *Service) qaChangeBriefing(ctx context.Context, run Run, b *Briefing, va
 		}
 		checks = append(checks, fmt.Sprintf("- %s: %s. %s", ch.Name, mark, strings.TrimSpace(ch.Detail)))
 	}
-	vars["Checks"] = strings.Join(checks, "\n")
+	b.vars["Checks"] = strings.Join(checks, "\n")
 	if cs.QaRounds > 0 {
-		if vars["Earlier"], err = s.earlierQAReview(ctx, cs); err != nil {
+		if b.vars["Earlier"], err = s.earlierQAReview(ctx, cs); err != nil {
 			return err
 		}
 	}
 	if b.Parts, err = s.partsOf(ctx, cs.ID); err != nil {
 		return err
 	}
-	vars["Others"] = reposText(b.Parts)
-	vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.vars["Others"] = reposText(b.Parts)
+	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
 	return err
 }
 

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -20,6 +19,7 @@ import (
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/sandbox"
 	"zunft/internal/testdb"
 	"zunft/internal/worker"
@@ -61,13 +61,7 @@ func (k *kube) stopped() int {
 	return k.stops
 }
 
-type noQueue struct{}
-
-func (noQueue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error            { return nil }
-func (noQueue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (noQueue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type noQueue struct{ runstest.NoQueue }
 
 type env struct {
 	pool *pgxpool.Pool

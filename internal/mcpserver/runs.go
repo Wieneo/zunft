@@ -32,23 +32,18 @@ type runServer struct {
 }
 
 // RunHandler serves MCP to agent runs, on the internal port. Every request needs the run's
-// token; the tools act for the run, never for a person. Each role sees its own submit tool.
+// token; the tools act for the run, never for a person. Each kind of run sees its own tools to
+// report and submit with.
 func RunHandler(svc *runs.Service, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
 	s := &runServer{runs: svc, memory: mem, web: webTools, src: src, log: log}
-	// A server per role: each role has its own submit tool.
-	servers := map[string]*mcp.Server{}
-	for role := range runs.RoleNames {
-		servers[role] = s.server(version, role)
+	servers := map[runs.Kind]*mcp.Server{}
+	for _, kind := range runs.Kinds() {
+		servers[kind] = s.server(version, kind)
 	}
-	// An Auditor run that checks one finding again has its own submit tool (D104).
-	servers["auditor-check"] = s.server(version, "auditor-check")
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if info := auth.TokenInfoFromContext(r.Context()); info != nil {
 			if run, ok := info.Extra["run"].(runs.Run); ok {
-				if run.Role == "auditor" && run.FindingCheckID != nil {
-					return servers["auditor-check"]
-				}
-				return servers[run.Role]
+				return servers[run.Kind()]
 			}
 		}
 		return nil
@@ -62,7 +57,8 @@ func RunHandler(svc *runs.Service, mem *memory.Service, webTools *WebTools, src 
 	return auth.RequireBearerToken(s.verify, nil)(h)
 }
 
-func (s *runServer) server(version, role string) *mcp.Server {
+// server is the MCP server for runs of a kind: the tools every run has, and the kind's own.
+func (s *runServer) server(version string, kind runs.Kind) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "zunft", Title: "Zunft", Version: version}, &mcp.ServerOptions{Instructions: runInstructions})
 	addTool(srv, &mcp.Tool{
 		Name:        "search_memory",
@@ -102,41 +98,54 @@ func (s *runServer) server(version, role string) *mcp.Server {
 		s.record(ctx, run, tool, in, out, err)
 		return nil
 	})
-	switch role {
-	case "indexer":
-		addTool(srv, &mcp.Tool{
-			Name:        "submit_summary",
-			Description: "Submit your summary of the repository. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-			InputSchema: runs.SummaryInputSchema,
-		}, s.submitSummary)
-	case "auditor":
-		s.addAuditTools(srv)
-	case "auditor-check":
-		addTool(srv, &mcp.Tool{
-			Name:        "submit_check",
-			Description: "Say whether the finding still holds. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-		}, s.submitCheck)
-	case "compactor":
-		s.addCompactorTools(srv)
-	case "qa":
+	if add, ok := s.resultTools()[kind]; ok {
+		add(srv)
+	}
+	return srv
+}
+
+// resultTools adds, per kind of run, the tools its agent reports and submits with. A test checks
+// that every kind has an entry: a run without a submit tool could never finish.
+func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
+	review := func(srv *mcp.Server) {
 		addTool(srv, &mcp.Tool{
 			Name:        "submit_review",
 			Description: "Submit your review of the change. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
 			InputSchema: runs.ReviewInputSchema,
 		}, s.submitReview)
-	case "architect":
-		addTool(srv, &mcp.Tool{
-			Name:        "submit_design",
-			Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-			InputSchema: runs.DesignInputSchema,
-		}, s.submitDesign)
-	case "engineer":
-		addTool(srv, &mcp.Tool{
-			Name:        "submit_result",
-			Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Call it exactly once; it ends your task. Errors say what to fix.",
-		}, s.submitResult)
 	}
-	return srv
+	return map[runs.Kind]func(*mcp.Server){
+		runs.KindSummary: func(srv *mcp.Server) {
+			addTool(srv, &mcp.Tool{
+				Name:        "submit_summary",
+				Description: "Submit your summary of the repository. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+				InputSchema: runs.SummaryInputSchema,
+			}, s.submitSummary)
+		},
+		runs.KindAudit: s.addAuditTools,
+		runs.KindFindingCheck: func(srv *mcp.Server) {
+			addTool(srv, &mcp.Tool{
+				Name:        "submit_check",
+				Description: "Say whether the finding still holds. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+			}, s.submitCheck)
+		},
+		runs.KindCompaction:   s.addCompactorTools,
+		runs.KindReview:       review,
+		runs.KindChangeReview: review,
+		runs.KindDesign: func(srv *mcp.Server) {
+			addTool(srv, &mcp.Tool{
+				Name:        "submit_design",
+				Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+				InputSchema: runs.DesignInputSchema,
+			}, s.submitDesign)
+		},
+		runs.KindTicket: func(srv *mcp.Server) {
+			addTool(srv, &mcp.Tool{
+				Name:        "submit_result",
+				Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Call it exactly once; it ends your task. Errors say what to fix.",
+			}, s.submitResult)
+		},
+	}
 }
 
 func (s *runServer) verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {

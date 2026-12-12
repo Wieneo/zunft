@@ -21,9 +21,6 @@ UPDATE designs SET status = 'approved', decided_by = @decided_by, decided_at = n
 WHERE id = @id AND status = 'proposed'
 RETURNING *;
 
--- name: SetRunDesign :exec
-UPDATE runs SET design_id = @design_id WHERE id = @id;
-
 -- name: RunsForDesign :many
 SELECT * FROM runs WHERE design_id = @design_id ORDER BY created_at DESC;
 

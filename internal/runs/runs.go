@@ -82,10 +82,15 @@ type Config struct {
 	Roles []string
 }
 
-// Enqueuer starts background work in the same transaction that creates it: a run, the checks
-// of an uploaded change set, or the start of a review, which the worker plans from the repo cache.
+// Enqueuer starts background work in the same transaction that creates it: a run, what follows
+// when one ended, the checks of an uploaded change set, or the start of a review, which the
+// worker plans from the repo cache.
 type Enqueuer interface {
 	EnqueueRun(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
+	// EnqueueRunEnded queues what follows a run's end (recording what it reported, moving on
+	// what waited for it). Whatever ends a run queues it in the transaction that ends the run,
+	// so it happens for every run, also when the process ending it dies right after.
+	EnqueueRunEnded(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
 	EnqueueChangeSetCheck(ctx context.Context, tx pgx.Tx, changeSetID uuid.UUID) error
 	EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewRequestID, userID uuid.UUID, since time.Time) error
 }
@@ -204,7 +209,7 @@ func (s *Service) offErr(role string) error {
 	if s.runsOff() {
 		return ErrRunsOff
 	}
-	return core.Invalid(RoleNames[role] + " runs are off in this deployment (ZUNFT_RUN_ROLES).")
+	return core.Invalid(RoleName(role) + " runs are off in this deployment (ZUNFT_RUN_ROLES).")
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
@@ -431,8 +436,8 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 	case !gitRef.MatchString(in.Head) || strings.HasPrefix(in.Head, "-"):
 		return ReviewRequest{}, core.Invalid("Head must be a branch, tag or commit.")
 	}
-	if s.roleOff("qa") {
-		return ReviewRequest{}, s.offErr("qa")
+	if s.roleOff(RoleQA) {
+		return ReviewRequest{}, s.offErr(RoleQA)
 	}
 	repo, err := s.Repo(ctx, in.RepoID)
 	if err != nil {
@@ -471,8 +476,8 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 // the worker plans it like any review. The pull request's row is locked meanwhile, so two events
 // at once make one review request.
 func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewRequestInput) (uuid.UUID, error) {
-	if s.roleOff("qa") {
-		return uuid.Nil, s.offErr("qa")
+	if s.roleOff(RoleQA) {
+		return uuid.Nil, s.offErr(RoleQA)
 	}
 	in.Title, in.Description = clipBytes(strings.TrimSpace(in.Title), 200), clipBytes(strings.TrimSpace(in.Description), 20000)
 	if in.Title == "" || !gitRef.MatchString(in.Base) || !gitRef.MatchString(in.Head) || strings.HasPrefix(in.Base, "-") || strings.HasPrefix(in.Head, "-") {
@@ -540,8 +545,8 @@ func clipBytes(s string, n int) string {
 
 // ReviewAgain reviews a review request again. Like the first time, the worker plans it.
 func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (ReviewRequest, error) {
-	if s.roleOff("qa") {
-		return ReviewRequest{}, s.offErr("qa")
+	if s.roleOff(RoleQA) {
+		return ReviewRequest{}, s.offErr(RoleQA)
 	}
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		rr, err := q.GetReviewRequest(ctx, id)
@@ -577,33 +582,21 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 	return s.ReviewRequest(ctx, id)
 }
 
-// insertQARun queues a QA run for a review request: the whole change, or a case's task.
-func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, task *uuid.UUID) (Run, error) {
-	if s.roleOff("qa") {
-		return Run{}, s.offErr("qa")
+// insertQARun queues a QA run for a review request: the whole change, or a part of a split
+// review.
+func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID) (Run, error) {
+	if s.roleOff(RoleQA) {
+		return Run{}, s.offErr(RoleQA)
 	}
-	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: "qa", RepoID: rr.RepoID, ReviewRequestID: &rr.ID, ReviewPartID: task, TokenBudget: int32(s.cfg.TokenBudget),
-		Backend: s.cfg.Backend, Harness: s.cfg.Harness, CreatedBy: by,
-		TimeLimitSeconds: int32(s.cfg.QATimeout.Seconds()),
-	})
+	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindReview, repo: rr.RepoID, by: by, reviewRequest: &rr.ID, part: part})
 	if err != nil {
 		return Run{}, err
 	}
-	if err := s.addReads(ctx, q, r.ID, rr.RepoID, "qa"); err != nil {
-		return Run{}, err
+	data := map[string]any{"role": RoleQA, "reviewRequest": rr.ID.String()}
+	if part != nil {
+		data["part"] = part.String()
 	}
-	data := map[string]any{"role": "qa", "reviewRequest": rr.ID.String()}
-	if task != nil {
-		data["part"] = task.String()
-	}
-	if err := core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), data); err != nil {
-		return Run{}, err
-	}
-	if err := s.queue.EnqueueRun(ctx, tx, r.ID); err != nil {
-		return Run{}, err
-	}
-	return runFrom(r), nil
+	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), data)
 }
 
 func (s *Service) ReviewRequest(ctx context.Context, id uuid.UUID) (ReviewRequest, error) {
@@ -719,16 +712,9 @@ func runFrom(r dbq.Run) Run {
 	}
 }
 
-// RoleNames are the roles as people read them.
-var RoleNames = map[string]string{"qa": "QA", "engineer": "Engineer", "indexer": "Indexer", "auditor": "Auditor", "compactor": "Compactor", "architect": "Architect"}
-
 // Actor is the run as the author of what it does, in the audit log and in memory.
 func (r Run) Actor() core.Actor {
-	name := RoleNames[r.Role]
-	if name == "" {
-		name = r.Role
-	}
-	return core.Actor{Kind: "agent", ID: r.ID.String(), Name: name + " run"}
+	return core.Actor{Kind: "agent", ID: r.ID.String(), Name: RoleName(r.Role) + " run"}
 }
 
 // LatestDeadline is the latest its deadline can move to: three times its time limit after its
@@ -774,14 +760,22 @@ func (s *Service) Start(ctx context.Context, id uuid.UUID) (Run, string, error) 
 // Finish ends a run: succeeded when it submitted its result, else failed with the reason.
 // A run that ended already (cancelled, timed out) keeps its outcome.
 func (s *Service) Finish(ctx context.Context, id uuid.UUID, status, reason string) (Run, error) {
-	r, err := s.q.FinishRun(ctx, dbq.FinishRunParams{ID: id, Status: status, Error: reason})
+	var out Run
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		r, err := q.FinishRun(ctx, dbq.FinishRunParams{ID: id, Status: status, Error: reason})
+		if err != nil {
+			return err
+		}
+		out = runFrom(r)
+		return s.queue.EnqueueRunEnded(ctx, tx, id)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.Run(ctx, id)
 	}
 	if err == nil {
 		s.Note(ctx, id, fmt.Sprintf("Run ended: %s.", strings.ReplaceAll(status, "_", " ")))
 	}
-	return runFrom(r), err
+	return out, err
 }
 
 func (s *Service) Cancel(ctx context.Context, by core.User, id uuid.UUID) (Run, error) {
@@ -796,53 +790,60 @@ func (s *Service) Cancel(ctx context.Context, by core.User, id uuid.UUID) (Run, 
 			return err
 		}
 		out = runFrom(r)
-		return core.WriteAudit(ctx, q, core.UserActor(by), "run.cancel", id.String(), nil)
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "run.cancel", id.String(), nil); err != nil {
+			return err
+		}
+		return s.queue.EnqueueRunEnded(ctx, tx, id)
 	})
 	return out, err
 }
 
-// Change returns what a run works on: its repository, the commit it starts from and, for
-// QA, the change's head. An Engineer run starts from its ticket's base and has no head yet.
+// errNoKind: the run isn't attached to anything Zunft knows how to work on.
+var errNoKind = errors.New("run without a review request, ticket or other work")
+
+// Change returns what a run works on: its repository, the commit it starts from and the head of
+// the change it looks at.
 func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head string, err error) {
 	if repo, err = s.Repo(ctx, run.RepoID); err != nil {
 		return
 	}
-	switch {
-	case run.Role == "indexer":
-		sum, err := s.q.SummaryForRun(ctx, &run.ID)
-		return repo, sum.CommitSha, sum.CommitSha, err
-	case run.Role == "auditor" && run.FindingCheckID != nil:
-		return repo, repo.DefaultBranch, repo.DefaultBranch, nil
-	case run.Role == "auditor":
-		a, err := s.q.RepoAuditForRun(ctx, &run.ID)
-		return repo, a.CommitSha, a.CommitSha, err
-	case run.Role == "compactor":
-		c, err := s.q.CompactionForRun(ctx, &run.ID)
-		return repo, c.CommitSha, c.CommitSha, err
-	case run.Role == "architect":
-		return repo, repo.DefaultBranch, repo.DefaultBranch, nil
-	case run.ChangeSetID != nil:
-		// QA on a change set of Zunft's own: its commits are put on top of its base (D102).
-		cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
-		return repo, cs.BaseSha, cs.BaseSha, err
-	case run.ReviewRequestID != nil:
-		rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
-		return repo, rr.Base, rr.Head, err
-	case run.WorkItemID != nil:
-		// A follow-up fix for failed checks starts from the commit that failed (step 5b).
-		if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
-			return repo, c.HeadSha, c.HeadSha, nil
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return repo, "", "", err
-		}
-		// A run that continues a paused task starts where the paused change started (D99).
-		if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
-			return repo, base, base, err
-		}
-		wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
-		return repo, wi.Base, wi.Base, err
+	k, ok := kinds[run.Kind()]
+	if !ok {
+		return repo, "", "", errNoKind
 	}
-	return repo, "", "", errors.New("run without a review request or ticket")
+	base, head, err = k.change(s, ctx, run, repo)
+	return
+}
+
+// reviewChange is the change a review request asks about.
+func (s *Service) reviewChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
+	return rr.Base, rr.Head, err
+}
+
+// briefReview fills a QA run's briefing for a review request. A part of a split review, and its
+// synthesis, have prompts of their own.
+func (s *Service) briefReview(ctx context.Context, run Run, _ Repo, b *draft) error {
+	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
+	if err != nil {
+		return err
+	}
+	b.Title = rr.Title
+	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Head"] = rr.Title, rr.Description, rr.Base, rr.Head
+	// The repositories that call or use this one, which QA may read (D89, D91).
+	if b.vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {
+		return err
+	}
+	if run.PartID != nil {
+		b.prompt, err = s.partBriefing(ctx, run, b.vars)
+	}
+	return err
+}
+
+// reviewAgain reviews the run's review request again.
+func (s *Service) reviewAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+	_, err := s.ReviewAgain(ctx, by, *run.ReviewRequestID)
+	return RetryResult{Note: "The review is being planned; its run shows on the review's page."}, err
 }
 
 // continuedBase is the commit a run that continues a paused task starts from: the paused change's
@@ -863,8 +864,21 @@ func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, err
 
 // ExpireOverdue ends runs that outlived their deadline, e.g. because their worker died.
 func (s *Service) ExpireOverdue(ctx context.Context) (int, error) {
-	ids, err := s.q.ExpireRunsPastDeadline(ctx)
-	return len(ids), err
+	n := 0
+	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		ids, err := q.ExpireRunsPastDeadline(ctx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := s.queue.EnqueueRunEnded(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		n = len(ids)
+		return nil
+	})
+	return n, err
 }
 
 // Tokens
@@ -1039,23 +1053,19 @@ type Briefing struct {
 	Parts []RepoPart `json:"parts,omitempty"`
 }
 
-// reminders tell an agent that stopped without submitting how to do it.
 // crushToolPrefix is how Crush names an MCP server's tools: mcp__<server>__<tool>. The runner
 // registers Zunft's MCP as "zunft", so search_memory is mcp__zunft__search_memory in a run.
 // Prompts and reminders use these names, so the agent doesn't have to guess them.
 const crushToolPrefix = "mcp__zunft__"
 
-// reminders take the tool prefix as their argument.
-var reminders = map[string]string{
-	"engineer":  `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide."`,
-	"indexer":   `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
-	"compactor": `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
-	"auditor":   `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
-	"architect": `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
-	"qa":        `You haven't submitted your review yet. Call the %[1]ssubmit_review tool now, once. Its arguments look like this: {"verdict": "comment", "summary": "What the change does and your main points.", "comments": [{"path": "stats/stats.go", "line": 12, "severity": "major", "body": "What to change and why."}], "missingTests": ["Median with an empty slice"]}. comments is a list, and line is one number.`,
-}
-
+// Briefing is what a run's runner needs to start the harness. What every run gets is put
+// together here; what its kind of work adds (the title, the prompt's variables, the branch to
+// commit on) comes from the kind (kinds.go).
 func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
+	k, ok := kinds[run.Kind()]
+	if !ok {
+		return Briefing{}, errNoKind
+	}
 	repo, err := s.Repo(ctx, run.RepoID)
 	if err != nil {
 		return Briefing{}, err
@@ -1063,160 +1073,40 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	b := Briefing{
 		RunID: run.ID, Role: run.Role, Repo: repo.Name, Harness: run.Harness, Model: s.cfg.Model,
 		ContextWindow: s.cfg.ContextWindow, ReasoningEffort: s.cfg.ReasoningEffort, Deadline: run.Deadline,
-		ReadOnly: run.Role == "qa" || run.Role == "indexer" || run.Role == "auditor" || run.Role == "compactor" || run.Role == "architect", Reminder: fmt.Sprintf(reminders[run.Role], crushToolPrefix),
+		ReadOnly: !k.writes, Reminder: fmt.Sprintf(k.reminder, crushToolPrefix),
 	}
-	vars := map[string]string{"Repo": repo.Name, "Tools": crushToolPrefix, "Summary": s.summaryFor(ctx, repo.ID)}
-	switch {
-	case run.Role == "indexer":
-		sum, err := s.q.SummaryForRun(ctx, &run.ID)
-		if err != nil {
-			return b, err
-		}
-		b.Base, b.Head = sum.CommitSha, sum.CommitSha
-		b.Title = "Summary of " + repo.Name
-		vars["Commit"], vars["DefaultBranch"] = sum.CommitSha, repo.DefaultBranch
-		vars["Summary"] = "" // it writes the new one
-		if s.known != nil {
-			if vars["Known"], err = s.known(ctx, repo.ID); err != nil {
-				return b, err
-			}
-		}
-	case run.Role == "auditor" && run.FindingCheckID != nil:
-		if err := s.findingCheckBriefing(ctx, run, repo, &b, vars); err != nil {
-			return b, err
-		}
-	case run.Role == "auditor":
-		a, err := s.q.RepoAuditForRun(ctx, &run.ID)
-		if err != nil {
-			return b, err
-		}
-		b.Base, b.Head = a.CommitSha, a.CommitSha
-		b.Title = "Audit of " + repo.Name
-		vars["Commit"], vars["DefaultBranch"] = a.CommitSha, repo.DefaultBranch
-		if vars["Findings"], err = s.openFindingsFor(ctx, repo.ID); err != nil {
-			return b, err
-		}
-		if vars["Dismissed"], err = s.dismissedFindingsFor(ctx, repo.ID); err != nil {
-			return b, err
-		}
-		if s.neighbours != nil {
-			if vars["Neighbours"], err = s.neighbours(ctx, repo.ID, "auditor"); err != nil {
-				return b, err
-			}
-		}
-	case run.Role == "compactor":
-		c, err := s.compactorBriefing(ctx, run, vars)
-		if err != nil {
-			return b, err
-		}
-		b.Base, b.Head = c.Commit, c.Commit
-		b.Title = "Findings of " + repo.Name + " against related repositories"
-		vars["Commit"], vars["DefaultBranch"] = c.Commit, repo.DefaultBranch
-	case run.Role == "architect" && run.DesignID != nil:
-		if err := s.architectBriefing(ctx, run, repo, &b, vars); err != nil {
-			return b, err
-		}
-	case run.ChangeSetID != nil:
-		// QA reviews a change of Zunft's own before the ack (D102).
-		if err := s.qaChangeBriefing(ctx, run, &b, vars); err != nil {
-			return b, err
-		}
-	case run.ReviewRequestID != nil:
-		rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
-		if err != nil {
-			return b, err
-		}
-		b.Base, b.Head = rr.Base, rr.Head
-		vars["Title"], vars["Description"], vars["Base"], vars["Head"] = rr.Title, rr.Description, rr.Base, rr.Head
-		b.Title = rr.Title
-		// The repositories that call or use this one, which QA may read (D89, D91).
-		if vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {
-			return b, err
-		}
-	case run.WorkItemID != nil:
-		wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
-		if err != nil {
-			return b, err
-		}
-		b.Base, b.Head = wi.Base, wi.Base
-		b.Branch = BranchName(wi.ID, wi.Title)
-		b.GitAuthorName, b.GitAuthorEmail = s.cfg.GitAuthorName, s.cfg.GitAuthorEmail
-		vars["Title"], vars["Description"], vars["Base"], vars["Branch"] = wi.Title, wi.Description, wi.Base, b.Branch
-		// A follow-up fix for failed checks: on the pull request's branch, at the commit that
-		// failed, with what failed (step 5b).
-		if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
-			pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
-			if err != nil {
-				return b, err
-			}
-			b.Base, b.Head, vars["Base"] = c.HeadSha, c.HeadSha, c.HeadSha
-			vars["Checks"], vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return b, err
-		}
-		// A run that continues a paused task: from the paused change, told what people decided
-		// on its dependencies (D99).
-		if run.ContinuesRunID != nil {
-			if base, ok, err := s.continuedBase(ctx, run); err != nil {
-				return b, err
-			} else if ok {
-				b.Base, b.Head, vars["Base"], b.Continue = base, base, base, true
-			}
-			if vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
-				return b, err
-			}
-		}
-		if b.Parts, err = s.partsFor(ctx, run); err != nil {
-			return b, err
-		}
-		var changed []string
-		for _, p := range b.Parts {
-			changed = append(changed, p.Repo)
-		}
-		vars["ChangedRepos"] = strings.Join(changed, ", ")
-		b.Title = wi.Title
-		// The repositories related to this one, which the Engineer may read (D91).
-		if vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {
-			return b, err
-		}
-	default:
-		return b, errors.New("run without a review request or ticket")
+	if b.Base, b.Head, err = k.change(s, ctx, run, repo); err != nil {
+		return b, err
 	}
-	if s.jira != nil && run.Role != "indexer" && run.Role != "auditor" && run.Role != "compactor" {
-		if err := s.briefIssues(ctx, vars); err != nil {
+	d := &draft{Briefing: &b, prompt: k.prompt, vars: map[string]string{
+		"Repo": repo.Name, "Tools": crushToolPrefix, "Summary": s.summaryFor(ctx, repo.ID),
+	}}
+	if err := k.brief(s, ctx, run, repo, d); err != nil {
+		return b, err
+	}
+	if s.jira != nil && k.issues {
+		if err := s.briefIssues(ctx, d.vars); err != nil {
 			return b, err
 		}
 	}
 	// Addresses in the ticket or the change's description may be fetched as they are.
-	if err := s.AddWebURLs(ctx, run.ID, "briefing", URLsIn(vars["Title"]+"\n"+vars["Description"])); err != nil {
+	if err := s.AddWebURLs(ctx, run.ID, "briefing", URLsIn(d.vars["Title"]+"\n"+d.vars["Description"])); err != nil {
 		return b, err
-	}
-	name := run.Role + ".md"
-	if run.ChangeSetID != nil {
-		name = "qa-change.md"
-	}
-	if run.FindingCheckID != nil {
-		name = "auditor-check.md"
-	}
-	if run.PartID != nil {
-		if name, err = s.partBriefing(ctx, run, vars); err != nil {
-			return b, err
-		}
 	}
 	reads, err := s.RunReads(ctx, run.ID)
 	if err != nil {
 		return b, err
+	}
+	for _, r := range reads {
+		b.Reads = append(b.Reads, r.Name)
 	}
 	if s.deps != nil {
 		if b.Dependencies, err = s.dependencyReplays(ctx, run); err != nil {
 			return b, err
 		}
 	}
-	for _, r := range reads {
-		b.Reads = append(b.Reads, r.Name)
-	}
 	var prompt bytes.Buffer
-	err = roleTemplates.ExecuteTemplate(&prompt, name, vars)
+	err = roleTemplates.ExecuteTemplate(&prompt, d.prompt, d.vars)
 	b.Prompt = prompt.String()
 	return b, err
 }

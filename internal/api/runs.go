@@ -375,7 +375,7 @@ func registerRuns(a huma.API, s *server) {
 			return nil, err
 		}
 		// The Compactor's checks start from its package: they need the map (D90).
-		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Role == "compactor" && r.Status != "queued" && r.Status != "running" {
+		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Kind() == runs.KindCompaction && r.Status != "queued" && r.Status != "running" {
 			if _, err := s.compactor.CheckNow(ctx, u, r.RepoID); err != nil {
 				return nil, apiError(err)
 			}
@@ -415,7 +415,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 			return it, err
 		}
 	}
-	if r.Role == "compactor" {
+	if r.Kind() == runs.KindCompaction {
 		if c, err := s.runs.CompactionOfRun(ctx, r.ID); err == nil {
 			it.Task = fmt.Sprintf("%d findings against related repositories", len(c.Findings))
 		}
@@ -425,7 +425,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 			return it, err
 		}
 	}
-	if r.Role == "indexer" {
+	if r.Kind() == runs.KindSummary {
 		if sum, err := s.runs.SummaryOfRun(ctx, r.ID); err == nil {
 			it.Task = "Summary at commit " + sum.Commit[:min(8, len(sum.Commit))]
 		}

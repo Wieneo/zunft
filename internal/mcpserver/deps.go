@@ -94,7 +94,7 @@ func dependencyAnswer(run runs.Run, d runs.DependencyRequest) requestDepsOut {
 	case d.Status == "delivered":
 		out.Note = "Done. The command ran with internet in a separate sandbox, and what it wrote (in the repository and your home directory) is now in your sandbox. " +
 			"New files it wrote into the repository that git doesn't ignore, except the files you named, are left out of commits (.git/info/exclude); git add -f adds one that belongs in your change."
-	case d.Status == "waiting" && run.Role == "engineer":
+	case d.Status == "waiting" && run.Kind() == runs.KindTicket:
 		out.Note = "An engineer has to approve this (" + whyWaiting(d) + "), and that can take hours. Don't wait for it: finish what you can without it, commit, " +
 			"and call submit_result with a summary that says where you are and what's left. Zunft keeps your change and continues the task in a new run once an engineer decided, " +
 			"with the dependencies in your sandbox if they approved."

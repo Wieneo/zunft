@@ -711,7 +711,7 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 	if err != nil {
 		return err
 	}
-	if run.Status == "queued" || run.Status == "running" || run.Role != "engineer" || run.WorkItemID == nil {
+	if run.Status == "queued" || run.Status == "running" || run.Role != RoleEngineer || run.WorkItemID == nil {
 		return nil
 	}
 	if n, err := s.q.UnsettledDependencyRequestsForRun(ctx, runID); err != nil || n > 0 {

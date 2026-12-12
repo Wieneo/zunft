@@ -1,15 +1,12 @@
 package cases_test
 
 import (
-	"context"
 	"log/slog"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/cases"
@@ -17,19 +14,11 @@ import (
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
-type queue struct{}
-
-func (queue) EnqueueRun(context.Context, pgx.Tx, uuid.UUID) error             { return nil }
-func (queue) EnqueueChangeSetCheck(context.Context, pgx.Tx, uuid.UUID) error  { return nil }
-func (queue) EnqueueOutbox(context.Context, pgx.Tx, uuid.UUID) error          { return nil }
-func (queue) EnqueueDependencyCheck(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (queue) EnqueueDependencyFetch(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-func (queue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, time.Time) error {
-	return nil
-}
+type queue struct{ runstest.NoQueue }
 
 type env struct {
 	pool     *pgxpool.Pool

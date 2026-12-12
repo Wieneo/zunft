@@ -299,7 +299,7 @@ func run(args []string) error {
 				Pulls:           pulls.New(pool, runSvc, log),
 				Fixer: &fixer.Service{
 					Runs: runSvc, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
-					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn("compactor"), Log: log,
+					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn(runs.RoleCompactor), Log: log,
 				},
 				Version: version, Log: log,
 			})
@@ -543,20 +543,19 @@ func modelAuth(cfg config.Config, runSvc *runs.Service) llm.Authenticate {
 		if err != nil {
 			return llm.Caller{}, false
 		}
-		return llm.Caller{Kind: "run", Name: run.Role, RunID: run.ID, Priority: rolePriority(run.Role)}, true
+		return llm.Caller{Kind: "run", Name: run.Role, RunID: run.ID, Priority: rolePriorities[run.Role]}, true
 	}
 }
 
-// rolePriority orders a role's model calls (alerts first, sweeps last).
-func rolePriority(role string) llm.Priority {
-	switch role {
-	case "qa":
-		return llm.PriorityReview
-	case "indexer", "auditor":
-		return llm.PrioritySweep
-	default:
-		return llm.PriorityEngineer
-	}
+// rolePriorities orders each role's model calls: reviews people wait for first, sweeps of whole
+// repositories last. A test checks that every role has one.
+var rolePriorities = map[string]llm.Priority{
+	runs.RoleQA:        llm.PriorityReview,
+	runs.RoleEngineer:  llm.PriorityEngineer,
+	runs.RoleArchitect: llm.PriorityEngineer,
+	runs.RoleCompactor: llm.PriorityEngineer,
+	runs.RoleIndexer:   llm.PrioritySweep,
+	runs.RoleAuditor:   llm.PrioritySweep,
 }
 
 // modelProxy builds the model proxy: this replica's part of the shared gate, with its

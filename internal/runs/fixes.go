@@ -79,7 +79,7 @@ func (s *Service) FixCandidates(ctx context.Context, limit int) ([]FixCandidate,
 // the Engineer is off, parallel fixes run already, or the finding has a ticket by now, and
 // reports whether it started one.
 func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (bool, error) {
-	if s.roleOff("engineer") || parallel <= 0 {
+	if s.roleOff(RoleEngineer) || parallel <= 0 {
 		return false, nil
 	}
 	started := false

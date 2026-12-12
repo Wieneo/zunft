@@ -56,7 +56,6 @@ func (q RunQueue) EnqueueOutbox(ctx context.Context, tx pgx.Tx, id uuid.UUID) er
 type runWorker struct {
 	river.WorkerDefaults[RunArgs]
 	runs    *runs.Service
-	outbox  *outbox.Service // proposes posting reviews of pull requests
 	backend sandbox.Backend
 	url     string // the server's internal address, as the run reaches it
 	gitURL  string // the worker's internal address, as the run reaches it
@@ -65,13 +64,6 @@ type runWorker struct {
 	// the process stops, so it hands its runs over instead of abandoning them.
 	id       string
 	stopping <-chan struct{}
-	// applyAudit records an Auditor run's findings once it ended, applyCatalog an Indexer run's
-	// services (D81).
-	applyAudit ApplyAudit
-	// applyCompaction records a Compactor run's judgements once it ended (D90).
-	applyCompaction func(ctx context.Context, run runs.Run) error
-	applyDesign     func(ctx context.Context, run runs.Run) error
-	applyCatalog    func(ctx context.Context, run runs.Run) error
 }
 
 // A watcher renews its lease every runRenew; it lapses after runLease without renewal, and then
@@ -243,8 +235,9 @@ func stopped(c <-chan struct{}) bool {
 	}
 }
 
-// conclude records how a run ended, once its runner is done or stopped, and moves on what
-// waits for it: the next summary, the review case.
+// conclude records how a run ended, once its runner is done or stopped. What follows from its
+// end (recording what it reported, moving on what waited for it) is queued with it, as the job
+// RunEndedArgs.
 func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runErr error) error {
 	bg := context.WithoutCancel(ctx)
 	run, err := w.runs.Run(bg, id)
@@ -256,7 +249,7 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		// Cancelled, or expired elsewhere: that outcome stands.
 	case timedOut(ctx):
 		_, err = w.runs.Finish(bg, id, "timed_out", "The run took longer than its time limit, with the time it waited for the model added.")
-	case run.SubmittedAt != nil && run.Role == "engineer":
+	case run.SubmittedAt != nil && run.Kind() == runs.KindTicket:
 		// The agent submitted; the runner then had to upload the change.
 		missing, merr := w.runs.MarkChangeSetMissing(bg, id)
 		if merr != nil {
@@ -280,106 +273,7 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		}
 		_, err = w.runs.Finish(bg, id, "failed", reason)
 	}
-	if err != nil {
-		return err
-	}
-	// An Indexer run ended: its summary failed if it has none, and the next summary starts now
-	// rather than at the next sweep.
-	if run.Role == "indexer" {
-		if r, err := w.runs.Run(bg, id); err == nil {
-			if err := w.runs.FinishSummary(bg, r); err != nil {
-				w.log.Warn("summary: finish", "run", id, "err", err)
-			}
-			if w.applyCatalog != nil {
-				if err := w.applyCatalog(bg, r); err != nil {
-					w.log.Warn("catalog: from the summary", "run", id, "err", err)
-				}
-			}
-		}
-		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
-			if _, err := c.Insert(bg, SummarySweepArgs{}, nil); err != nil {
-				w.log.Warn("summary: start the next", "err", err)
-			}
-		}
-	}
-	// An Engineer run ended: if its change waits for decisions on dependencies that are all in
-	// by now, a new run continues it (D99); and the next automatic fix may start now (D95).
-	if run.Role == "engineer" {
-		if err := w.runs.ContinueAfterDependencies(bg, id); err != nil {
-			w.log.Warn("run: continue after dependencies", "run", id, "err", err)
-		}
-		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
-			if _, err := c.Insert(bg, FixSweepArgs{}, nil); err != nil {
-				w.log.Warn("fixer: start the next", "err", err)
-			}
-		}
-	}
-	// An Auditor run ended: Zunft checks what it reported and stores the findings that hold;
-	// the next audit starts now.
-	// An Auditor run that checked one finding again (D104): it either said, or the check failed.
-	if run.Role == "auditor" && run.FindingCheckID != nil {
-		if r, err := w.runs.Run(bg, id); err == nil {
-			if err := w.runs.FindingCheckRunEnded(bg, r); err != nil {
-				w.log.Warn("finding check: end", "run", id, "err", err)
-			}
-		}
-	} else if run.Role == "auditor" {
-		if r, err := w.runs.Run(bg, id); err == nil && w.applyAudit != nil {
-			if err := w.applyAudit(bg, r); err != nil {
-				w.log.Warn("audit: record", "run", id, "err", err)
-			}
-		}
-		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
-			if _, err := c.Insert(bg, AuditSweepArgs{}, nil); err != nil {
-				w.log.Warn("audit: start the next", "err", err)
-			}
-		}
-	}
-	// A Compactor run ended: Zunft checks the evidence of its judgements and stores them; the
-	// next check starts now.
-	if run.Role == "compactor" {
-		if r, err := w.runs.Run(bg, id); err == nil && w.applyCompaction != nil {
-			if err := w.applyCompaction(bg, r); err != nil {
-				w.log.Warn("compactor: record", "run", id, "err", err)
-			}
-		}
-		if c, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
-			if _, err := c.Insert(bg, CompactorSweepArgs{}, nil); err != nil {
-				w.log.Warn("compactor: start the next", "err", err)
-			}
-		}
-	}
-	// An Architect run ended: Zunft checks its design's evidence, and the design waits for an
-	// engineer (D103).
-	if run.Role == "architect" && w.applyDesign != nil {
-		if r, err := w.runs.Run(bg, id); err == nil {
-			if err := w.applyDesign(bg, r); err != nil {
-				w.log.Warn("architect: record the design", "run", id, "err", err)
-			}
-		}
-	}
-	// A case's part or synthesis ended: move the case on.
-	if run.PartID != nil {
-		if r, err := w.runs.Run(bg, id); err == nil && r.PartID != nil {
-			if c, err := w.runs.SplitOfPart(bg, *r.PartID); err == nil {
-				if err := w.runs.AdvanceSplit(bg, c); err != nil {
-					w.log.Warn("case: advance", "case", c, "err", err)
-				}
-			}
-		}
-	}
-	// QA reviewed a change of Zunft's own before the ack: its push waits for the ack now, or the
-	// Engineer revises it (D102).
-	if run.Role == "qa" && run.ChangeSetID != nil {
-		moveReviewed(bg, w.runs, w.outbox, w.log, *run.ChangeSetID)
-	}
-	// A review of a pull request on GitHub is done: posting it waits in its case (step 5b).
-	if run.Role == "qa" && run.ReviewRequestID != nil && w.outbox != nil {
-		if _, err := w.outbox.ProposeReview(bg, *run.ReviewRequestID); err != nil {
-			w.log.Warn("outbox: propose the review", "reviewRequest", *run.ReviewRequestID, "err", err)
-		}
-	}
-	return nil
+	return err
 }
 
 // RunWatchArgs watches a running run on whose worker stopped or died (worker HA).

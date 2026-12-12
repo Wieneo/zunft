@@ -37,10 +37,11 @@ SELECT * FROM review_requests ORDER BY created_at DESC LIMIT @max_rows;
 
 -- name: InsertRun :one
 -- The deadline is set again when the run starts; until then it bounds nothing.
-INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, change_set_id, token_budget, backend, harness,
-  created_by, time_limit_seconds, deadline)
-VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @review_part_id, sqlc.narg(change_set_id), @token_budget, @backend, @harness,
-  @created_by, @time_limit_seconds, now() + make_interval(secs => @time_limit_seconds::integer))
+INSERT INTO runs (role, status, repo_id, review_request_id, work_item_id, review_part_id, change_set_id, design_id, finding_check_id,
+  token_budget, backend, harness, created_by, time_limit_seconds, deadline)
+VALUES (@role, 'queued', @repo_id, @review_request_id, @work_item_id, @review_part_id, sqlc.narg(change_set_id), sqlc.narg(design_id),
+  sqlc.narg(finding_check_id), @token_budget, @backend, @harness, @created_by, @time_limit_seconds,
+  now() + make_interval(secs => @time_limit_seconds::integer))
 RETURNING *;
 
 -- name: GetRun :one

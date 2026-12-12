@@ -69,7 +69,7 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 // of the commit that failed. One run per failed commit; none while another Engineer run of the
 // ticket is queued or running.
 func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run, string, error) {
-	if s.roleOff("engineer") {
+	if s.roleOff(RoleEngineer) {
 		return nil, "The Engineer is switched off.", nil
 	}
 	var out *Run
