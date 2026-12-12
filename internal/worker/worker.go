@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"zunft/internal/agents"
+	"zunft/internal/audit"
 	"zunft/internal/cases"
 	"zunft/internal/changeset"
 	"zunft/internal/compactor"
@@ -68,7 +69,7 @@ type Deps struct {
 	// Summaries bounds the Indexer runs that summarise repositories (D77).
 	Summaries indexer.SummaryLimits
 	// Audits bounds the Auditor runs (D81); ApplyAudit records an audit when its run ends.
-	Audits     runs.AuditLimits
+	Audits     audit.AuditLimits
 	ApplyAudit ApplyAudit
 	// ApplyCatalog takes an Indexer run's services into the catalog when its summary is done (D81).
 	ApplyCatalog func(ctx context.Context, run runs.Run) error
@@ -195,7 +196,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		rw := &runWorker{runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
 		river.AddWorker(workers, rw)
 		river.AddWorker(workers, &runEndedWorker{
-			runs: d.Runs, indexer: d.Indexer, outbox: d.Outbox, log: d.Log,
+			runs: d.Runs, indexer: d.Indexer, audit: d.Audit, outbox: d.Outbox, log: d.Log,
 			applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign,
 		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
@@ -210,7 +211,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &reviewStartWorker{runs: d.Runs, cache: d.Cache, log: d.Log})
 		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, log: d.Log})
 		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
-		river.AddWorker(workers, &auditSweepWorker{runs: d.Runs, limits: d.Audits, log: d.Log})
+		river.AddWorker(workers, &auditSweepWorker{audit: d.Audit, limits: d.Audits, log: d.Log})
 		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})

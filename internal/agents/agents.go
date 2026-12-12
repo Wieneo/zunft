@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/audit"
 	"zunft/internal/compactor"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
@@ -18,6 +19,7 @@ import (
 type Set struct {
 	Runs      *runs.Service
 	Indexer   *indexer.Service
+	Audit     *audit.Service
 	Compactor *compactor.Service
 }
 
@@ -27,6 +29,7 @@ func New(pool *pgxpool.Pool, cfg runs.Config, queue runs.Enqueuer, log *slog.Log
 	return Set{
 		Runs:      rs,
 		Indexer:   indexer.New(pool, rs),
+		Audit:     audit.New(pool, rs),
 		Compactor: compactor.New(pool, rs),
 	}
 }

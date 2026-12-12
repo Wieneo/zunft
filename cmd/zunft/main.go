@@ -199,13 +199,13 @@ func run(args []string) error {
 	}
 	cat := catalog.New(pool)
 	links := relations.New(pool, cat, runSvc)
-	runSvc.WithNeighbours(links.Briefing)
+	ag.Audit.WithNeighbours(links.Briefing)
 	runSvc.WithReads(links.Reads)
 	ag.Indexer.WithKnown(links.Known)
 	findingStore := findings.New(pool)
 	planner := &compactor.Planner{Compactor: ag.Compactor, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
 	outboxSvc := outbox.New(pool, runSvc, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
-	casesSvc := cases.New(pool, runSvc, outboxSvc, findingStore, log)
+	casesSvc := cases.New(pool, ag, outboxSvc, findingStore, log)
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL)
 	}
@@ -292,8 +292,8 @@ func run(args []string) error {
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
 				Retry:           retry,
 				Summaries:       indexer.SummaryLimits{Refresh: cfg.SummaryRefresh, Retry: retry},
-				Audits:          runs.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
-				ApplyAudit:      (&audit.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
+				Audits:          audit.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
+				ApplyAudit:      (&audit.Recorder{Audits: ag.Audit, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				ApplyCatalog:    (&indexer.CatalogRecorder{Summaries: ag.Indexer, Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
 				ApplyDesign:     (&architect.Recorder{Runs: runSvc, Cache: cache, Log: log}).Record,
 				Planner:         planner,

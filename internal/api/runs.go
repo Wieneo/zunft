@@ -422,7 +422,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		it.DesignTitle, it.CaseID = d.Title, &d.CaseID
 	}
 	if r.FindingCheckID != nil {
-		c, err := s.runs.FindingCheck(ctx, *r.FindingCheckID)
+		c, err := s.audit.FindingCheck(ctx, *r.FindingCheckID)
 		if err != nil {
 			return it, err
 		}

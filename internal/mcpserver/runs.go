@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/agents"
+	"zunft/internal/audit"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/indexer"
@@ -29,6 +30,7 @@ const runInstructions = `Zunft is the team's AI hub, and you are one of its agen
 type runServer struct {
 	runs      *runs.Service
 	indexer   *indexer.Service
+	audit     *audit.Service
 	compactor *compactor.Service
 	memory    *memory.Service
 	web       *WebTools
@@ -40,7 +42,7 @@ type runServer struct {
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
 func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
+	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)
@@ -319,13 +321,13 @@ func (s *runServer) submitReview(ctx context.Context, req *mcp.CallToolRequest, 
 	return nil, out, userError(err)
 }
 
-func (s *runServer) submitCheck(ctx context.Context, req *mcp.CallToolRequest, in runs.FindingCheckInput) (*mcp.CallToolResult, submitOut, error) {
+func (s *runServer) submitCheck(ctx context.Context, req *mcp.CallToolRequest, in audit.FindingCheckInput) (*mcp.CallToolResult, submitOut, error) {
 	run, err := s.runOf(ctx, req)
 	if err != nil {
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	_, err = s.runs.SubmitFindingCheck(ctx, run, in)
+	_, err = s.audit.SubmitFindingCheck(ctx, run, in)
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted the check already; your task is done")
 	}

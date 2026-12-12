@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"zunft/internal/audit"
 	"zunft/internal/indexer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -42,6 +43,7 @@ type runEndedWorker struct {
 	river.WorkerDefaults[RunEndedArgs]
 	runs    *runs.Service
 	indexer *indexer.Service
+	audit   *audit.Service
 	outbox  *outbox.Service // nil: nothing is proposed
 	log     *slog.Logger
 	// What the repo cache is needed for comes in from outside (cmd/zunft builds them): checking
@@ -81,7 +83,7 @@ func (w *runEndedWorker) followUps() map[runs.Kind][]followUp {
 		// Zunft checks what the Auditor reported and stores the findings that hold.
 		runs.KindAudit: {optional(w.applyAudit), next(AuditSweepArgs{})},
 		// The check failed if the run didn't say whether the finding holds (D104).
-		runs.KindFindingCheck: {w.runs.FindingCheckRunEnded},
+		runs.KindFindingCheck: {w.audit.FindingCheckRunEnded},
 		// Zunft checks the evidence of the Compactor's judgements and stores them.
 		runs.KindCompaction: {optional(w.applyCompaction), next(CompactorSweepArgs{})},
 		// Zunft checks the design's evidence, and the design waits for an engineer (D103).

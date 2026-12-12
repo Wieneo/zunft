@@ -18,6 +18,7 @@ import (
 // kept only if its file exists at the audited commit and has that line; findings in one file and
 // category become one; the open findings it saw fixed, and those whose file is gone, are resolved.
 type Recorder struct {
+	Audits   *Service
 	Runs     *runs.Service
 	Findings *findings.Store
 	Cache    *repocache.Cache
@@ -27,7 +28,7 @@ type Recorder struct {
 // Record records the audit of an Auditor run that ended; one recorded already is left alone.
 func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 	runSvc, store, cache, log := rec.Runs, rec.Findings, rec.Cache, rec.Log
-	a, err := runSvc.AuditOfRun(ctx, run.ID)
+	a, err := rec.Audits.AuditOfRun(ctx, run.ID)
 	if err != nil || a.Status != "running" {
 		return err // recorded already
 	}
@@ -42,7 +43,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 	}
 	dir, err := cache.Fresh(ctx, repocache.Repo{ID: repo.ID, Remote: repo.Remote, DefaultBranch: repo.DefaultBranch})
 	if err != nil {
-		return runSvc.CompleteAudit(ctx, a.ID, false, 0, len(a.Reported), 0, "Zunft couldn't read the repository to check the findings: "+err.Error())
+		return rec.Audits.CompleteAudit(ctx, a.ID, false, 0, len(a.Reported), 0, "Zunft couldn't read the repository to check the findings: "+err.Error())
 	}
 	files := map[string][]string{} // a file's lines at the commit; nil: not there
 	read := func(p string) []string {
@@ -63,7 +64,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 		}
 		return -1
 	}
-	evidence := func(f runs.AuditFinding) findings.Evidence {
+	evidence := func(f AuditFinding) findings.Evidence {
 		ev := findings.Evidence{Label: fmt.Sprintf("%s:%d", f.Path, f.Line), Repo: repo.Name, Path: f.Path, Line: f.Line, Commit: a.Commit}
 		ev.Snippet, ev.SnippetStart = Snippet(read(f.Path), f.Line)
 		return ev
@@ -84,7 +85,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 		}
 		byKey[key] = len(results)
 		results = append(results, findings.Result{
-			Detector: "auditor:" + f.Category, Fingerprint: key, Domain: runs.AuditCategories[f.Category], Severity: f.Severity,
+			Detector: "auditor:" + f.Category, Fingerprint: key, Domain: AuditCategories[f.Category], Severity: f.Severity,
 			Title: f.Title, Explanation: f.Explanation, Fix: f.Fix, Services: f.Services,
 			Evidence: []findings.Evidence{evidence(f)},
 		})
@@ -109,7 +110,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 		return err
 	}
 	log.Info("audit: recorded", "repo", repo.Name, "commit", short(a.Commit), "found", len(results), "new", opened, "dropped", dropped, "resolved", resolved)
-	return runSvc.CompleteAudit(ctx, a.ID, done, len(results), dropped, resolved, reason)
+	return rec.Audits.CompleteAudit(ctx, a.ID, done, len(results), dropped, resolved, reason)
 }
 
 // Snippet is the lines around a reported line, each cut to a readable length, for the finding to

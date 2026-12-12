@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
+	"zunft/internal/audit"
 	"zunft/internal/cases"
 	"zunft/internal/core"
 	"zunft/internal/findings"
@@ -57,7 +58,7 @@ func setup(t *testing.T) env {
 	}
 	ob := outbox.New(pool, svc.Runs, queue{}, nil, slog.Default())
 	store := findings.New(pool)
-	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc.Runs, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -442,7 +443,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if checks, _ := e.runs.Runs.FindingChecks(ctx, c.ID); len(checks) != 1 {
+	if checks, _ := e.runs.Audit.FindingChecks(ctx, c.ID); len(checks) != 1 {
 		t.Fatalf("settling again started another check: %d", len(checks))
 	}
 
@@ -463,10 +464,10 @@ func TestFindingCaseVerified(t *testing.T) {
 	if !b.ReadOnly || !strings.Contains(b.Reminder, "submit_check") {
 		t.Errorf("briefing: read-only %v, reminder %q", b.ReadOnly, b.Reminder)
 	}
-	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
+	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
 		t.Error("holding without a place must be refused")
 	}
-	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
+	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
@@ -494,7 +495,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check2, runs.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
+	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check2, audit.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, check2.ID, "succeeded", ""); err != nil {
@@ -542,7 +543,7 @@ func TestFindingCheckFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chk, err := e.runs.Runs.StartFindingCheck(ctx, nil, wi.CaseID, open[0].ID)
+	chk, err := e.runs.Audit.StartFindingCheck(ctx, nil, wi.CaseID, open[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,10 +552,10 @@ func TestFindingCheckFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.runs.Runs.FindingCheckRunEnded(ctx, run); err != nil {
+	if err := e.runs.Audit.FindingCheckRunEnded(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := e.runs.Runs.LatestFindingCheck(ctx, wi.CaseID)
+	got, _ := e.runs.Audit.LatestFindingCheck(ctx, wi.CaseID)
 	if got.Status != "failed" || !strings.Contains(got.Reason, "without submitting") {
 		t.Errorf("check = %+v", got)
 	}

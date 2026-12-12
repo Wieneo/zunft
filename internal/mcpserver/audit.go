@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/audit"
 	"zunft/internal/runs"
 )
 
@@ -51,7 +52,7 @@ func (s *runServer) reportFinding(ctx context.Context, req *mcp.CallToolRequest,
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	n, err := s.runs.ReportFinding(ctx, run, runs.AuditFinding{
+	n, err := s.audit.ReportFinding(ctx, run, audit.AuditFinding{
 		Category: in.Category, Severity: in.Severity, Title: in.Title, Explanation: in.Explanation, Fix: in.Fix,
 		Path: in.Path, Line: in.Line, Services: in.Services,
 	})
@@ -68,7 +69,7 @@ func (s *runServer) resolveFinding(ctx context.Context, req *mcp.CallToolRequest
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	id, err := s.runs.ResolveFinding(ctx, run, in.ID, in.Reason)
+	id, err := s.audit.ResolveFinding(ctx, run, in.ID, in.Reason)
 	if err == nil {
 		out.Note = "Finding " + id.String()[:8] + " will be marked resolved when you've submitted the audit."
 	}
@@ -82,7 +83,7 @@ func (s *runServer) submitAudit(ctx context.Context, req *mcp.CallToolRequest, i
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	err = s.runs.SubmitAudit(ctx, run, in.Note)
+	err = s.audit.SubmitAudit(ctx, run, in.Note)
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted the audit already; your task is done")
 	}

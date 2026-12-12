@@ -7,6 +7,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"zunft/internal/audit"
 	"zunft/internal/runs"
 )
 
@@ -25,18 +26,18 @@ func (AuditSweepArgs) InsertOpts() river.InsertOpts {
 
 type auditSweepWorker struct {
 	river.WorkerDefaults[AuditSweepArgs]
-	runs   *runs.Service
-	limits runs.AuditLimits
+	audit  *audit.Service
+	limits audit.AuditLimits
 	log    *slog.Logger
 }
 
 func (w *auditSweepWorker) Work(ctx context.Context, _ *river.Job[AuditSweepArgs]) error {
-	if n, err := w.runs.FailOrphanedAudits(ctx); err != nil {
+	if n, err := w.audit.FailOrphanedAudits(ctx); err != nil {
 		return err
 	} else if n > 0 {
 		w.log.Info("audits: ended without being recorded", "count", n)
 	}
-	n, err := w.runs.StartAudits(ctx, w.limits)
+	n, err := w.audit.StartAudits(ctx, w.limits)
 	if n > 0 {
 		w.log.Info("audits: started", "count", n)
 	}

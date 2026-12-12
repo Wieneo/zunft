@@ -59,7 +59,7 @@ func newServer(t *testing.T) *server {
 	r.Post("/test/login", func(_ http.ResponseWriter, r *http.Request) { _ = auth.Login(r.Context(), sm, u.ID) })
 	api.Register(humachi.New(r, api.Config("test")), api.Services{
 		Core: c, Memory: memory.New(pool, memorytest.New(), time.Hour, slog.Default()), Set: runSvc, Outbox: ob, Findings: store,
-		Cases: cases.New(pool, runSvc.Runs, ob, store, slog.Default()), Sessions: sm, Version: "test",
+		Cases: cases.New(pool, runSvc, ob, store, slog.Default()), Sessions: sm, Version: "test",
 	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

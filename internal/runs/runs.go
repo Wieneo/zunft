@@ -99,8 +99,6 @@ type Service struct {
 	work map[Kind]Work
 	// jira: the Jira issues a task mentions go into its briefing (step 9d); nil: no Jira.
 	jira *jira.Service
-	// neighbours: a repository's neighbours for the Auditor's briefing; nil: none.
-	neighbours func(ctx context.Context, repo uuid.UUID, role string) (string, error)
 	// reads: the repositories a run may read besides its own (D91); nil: none.
 	reads func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)
 	// summaries: what the Indexer wrote about repositories, for briefings; nil: nothing.
@@ -113,13 +111,6 @@ type Service struct {
 
 // WithJira lets briefings carry the Jira issues a task mentions.
 func (s *Service) WithJira(j *jira.Service) { s.jira = j }
-
-// WithNeighbours gives the Auditor's and QA's briefings a repository's neighbours (D87, D88,
-// D89): what deploys it, what it calls and uses, what calls it, in the order the role needs. The
-// relations package works them out; it builds on this one, so it comes in from outside.
-func (s *Service) WithNeighbours(f func(ctx context.Context, repo uuid.UUID, role string) (string, error)) {
-	s.neighbours = f
-}
 
 // Summaries is what the Indexer wrote about repositories, as briefings use it. The Indexer's
 // package builds on this one, so it comes in from outside.

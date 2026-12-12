@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/agents"
+	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/findings"
@@ -27,13 +29,15 @@ type Service struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
 	runs     *runs.Service
+	audit    *audit.Service
 	outbox   *outbox.Service
 	findings *findings.Store
 	log      *slog.Logger
 }
 
-func New(pool *pgxpool.Pool, r *runs.Service, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: r, outbox: o, findings: f, log: log}
+// New makes the service on the agents whose work cases are made of.
+func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, outbox: o, findings: f, log: log}
 }
 
 // Case is a case as people see it.
@@ -53,17 +57,17 @@ type Case struct {
 	// Design is the Architect's design for the case, if it has one (D103).
 	Design *CaseDesign `json:"design"`
 	// Check is the newest check of a finding case's finding, once its work was done (D104).
-	Check       *runs.FindingCheck `json:"check"`
-	Stages      []CaseStage        `json:"stages"`
-	Tickets     []CaseTicket       `json:"tickets"`
-	Reviews     []CaseReview       `json:"reviews"`
-	Gates       []CaseGate         `json:"gates"`
-	CreatedBy   string             `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	UpdatedAt   time.Time          `json:"updatedAt" doc:"Its latest activity"`
-	EndedAt     *time.Time         `json:"endedAt"`
-	ClosedBy    string             `json:"closedBy"`
-	CloseReason string             `json:"closeReason"`
+	Check       *audit.FindingCheck `json:"check"`
+	Stages      []CaseStage         `json:"stages"`
+	Tickets     []CaseTicket        `json:"tickets"`
+	Reviews     []CaseReview        `json:"reviews"`
+	Gates       []CaseGate          `json:"gates"`
+	CreatedBy   string              `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
+	CreatedAt   time.Time           `json:"createdAt"`
+	UpdatedAt   time.Time           `json:"updatedAt" doc:"Its latest activity"`
+	EndedAt     *time.Time          `json:"endedAt"`
+	ClosedBy    string              `json:"closedBy"`
+	CloseReason string              `json:"closeReason"`
 
 	// verifying: the case's finding is checked again once its work is done (D104); needsCheck:
 	// that time came and no check since, so Settle starts one; lastWork is when its tickets last
@@ -300,7 +304,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	}
 	// A finding's case ends once the Auditor no longer sees the finding (D104).
 	if c.Kind == "finding" && c.Finding != nil && s.runs.RoleOn(runs.RoleAuditor) {
-		if c.Check, err = s.runs.LatestFindingCheck(ctx, r.ID); err != nil {
+		if c.Check, err = s.audit.LatestFindingCheck(ctx, r.ID); err != nil {
 			return c, err
 		}
 		c.verifying = true
@@ -405,7 +409,7 @@ func (s *Service) Settle(ctx context.Context) error {
 		switch {
 		case r.Status == "open" && c.needsCheck:
 			// Everything in the finding's case is done: the Auditor checks the finding again.
-			if _, cerr := s.runs.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
+			if _, cerr := s.audit.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
 				s.log.Warn("cases: check the finding again", "case", id, "err", cerr)
 			}
 		case r.Status == "open" && c.State == "done":
@@ -436,12 +440,12 @@ func (s *Service) Recheck(ctx context.Context, by core.User, id uuid.UUID) (Case
 	if r.Status == "closed" {
 		return Case{}, core.Invalid("The case is closed.")
 	}
-	if c, err := s.runs.LatestFindingCheck(ctx, id); err != nil {
+	if c, err := s.audit.LatestFindingCheck(ctx, id); err != nil {
 		return Case{}, err
 	} else if c != nil && c.Status == "checking" {
 		return Case{}, core.Invalid("The Auditor checks it already.")
 	}
-	if _, err := s.runs.StartFindingCheck(ctx, &by, id, *r.FindingID); err != nil {
+	if _, err := s.audit.StartFindingCheck(ctx, &by, id, *r.FindingID); err != nil {
 		return Case{}, err
 	}
 	return s.Get(ctx, id)

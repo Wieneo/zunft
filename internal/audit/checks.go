@@ -1,4 +1,4 @@
-package runs
+package audit
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // Checking a finding again (D104): a finding's case ends only once the Auditor no longer sees the
@@ -33,7 +34,7 @@ type FindingCheck struct {
 	CreatedBy  string     `json:"createdBy" doc:"Who asked for it; empty when Zunft did, once the case's work was done"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
-	Run        *Run       `json:"run"`
+	Run        *runs.Run  `json:"run"`
 }
 
 // FindingCheckInput is the submit_check tool's input.
@@ -48,8 +49,8 @@ type FindingCheckInput struct {
 // StartFindingCheck starts the Auditor on one check of a case's finding; by is nil when Zunft
 // starts it on its own.
 func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, findingID uuid.UUID) (FindingCheck, error) {
-	if !s.RoleOn(RoleAuditor) {
-		return FindingCheck{}, s.OffErr(RoleAuditor)
+	if !s.runs.RoleOn(runs.RoleAuditor) {
+		return FindingCheck{}, s.runs.OffErr(runs.RoleAuditor)
 	}
 	var id uuid.UUID
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -73,7 +74,7 @@ func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, 
 			return err
 		}
 		id = c.ID
-		r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindFindingCheck, Repo: *f.RepoID, By: who, FindingCheck: &c.ID})
+		r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindFindingCheck, Repo: *f.RepoID, By: who, FindingCheck: &c.ID})
 		if err != nil {
 			return err
 		}
@@ -111,7 +112,7 @@ func (s *Service) findingCheckFrom(ctx context.Context, c dbq.FindingCheck) (Fin
 		return out, err
 	}
 	if len(rs) > 0 {
-		r := RunFrom(rs[0])
+		r := runs.RunFrom(rs[0])
 		out.Run = &r
 	}
 	return out, nil
@@ -148,8 +149,8 @@ func (s *Service) FindingChecks(ctx context.Context, caseID uuid.UUID) ([]Findin
 }
 
 // SubmitFindingCheck records what a check run saw. When the finding is gone, it's resolved.
-func (s *Service) SubmitFindingCheck(ctx context.Context, run Run, in FindingCheckInput) (FindingCheck, error) {
-	if run.Role != RoleAuditor || run.FindingCheckID == nil {
+func (s *Service) SubmitFindingCheck(ctx context.Context, run runs.Run, in FindingCheckInput) (FindingCheck, error) {
+	if run.Role != runs.RoleAuditor || run.FindingCheckID == nil {
 		return FindingCheck{}, core.Forbidden("Only a check of a finding submits one.")
 	}
 	in.Reason, in.Path, in.Quote = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Path), strings.TrimSpace(in.Quote)
@@ -175,7 +176,7 @@ func (s *Service) SubmitFindingCheck(ctx context.Context, run Run, in FindingChe
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		c, err := q.FinishFindingCheck(ctx, dbq.FinishFindingCheckParams{
 			ID: *run.FindingCheckID, Status: status, Reason: in.Reason, Path: in.Path, Line: int32(in.Line), Quote: in.Quote,
@@ -199,7 +200,7 @@ func (s *Service) SubmitFindingCheck(ctx context.Context, run Run, in FindingChe
 }
 
 // FindingCheckRunEnded marks a check failed when its run ended without saying.
-func (s *Service) FindingCheckRunEnded(ctx context.Context, run Run) error {
+func (s *Service) FindingCheckRunEnded(ctx context.Context, run runs.Run) error {
 	if run.FindingCheckID == nil {
 		return nil
 	}
@@ -213,7 +214,7 @@ func (s *Service) FindingCheckRunEnded(ctx context.Context, run Run) error {
 
 // briefFindingCheck fills a check run's briefing: the finding with its places, and what the
 // case changed.
-func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *Draft) error {
+func (s *Service) briefFindingCheck(ctx context.Context, run runs.Run, repo runs.Repo, b *runs.Draft) error {
 	c, err := s.q.GetFindingCheck(ctx, *run.FindingCheckID)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/agents/agentstest"
+	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/runs"
 	"zunft/internal/testdb"
@@ -323,10 +324,10 @@ func TestRunRoles(t *testing.T) {
 	if err := svc.Runs.RecordSync(ctx, repo.ID, strings.Repeat("a", 40), nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.Runs.StartAudits(ctx, runs.AuditLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 0 {
+	if n, err := svc.Audit.StartAudits(ctx, audit.AuditLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 0 {
 		t.Errorf("audits while only the Compactor may run: %d, %v", n, err)
 	}
-	if _, err := svc.Runs.AuditNow(ctx, u, repo.ID); err == nil || !strings.Contains(err.Error(), "Auditor runs are off") {
+	if _, err := svc.Audit.AuditNow(ctx, u, repo.ID); err == nil || !strings.Contains(err.Error(), "Auditor runs are off") {
 		t.Errorf("Audit now: %v", err)
 	}
 	if _, err := svc.Runs.CreateWorkItem(ctx, u, runs.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true}); err == nil || !strings.Contains(err.Error(), "Engineer runs are off") {

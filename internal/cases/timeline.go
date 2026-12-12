@@ -208,7 +208,7 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d runs.
 
 // checkEvents are the Auditor's checks of the case's finding (D104).
 func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) error {
-	checks, err := s.runs.FindingChecks(ctx, c.ID)
+	checks, err := s.audit.FindingChecks(ctx, c.ID)
 	if err != nil {
 		return err
 	}
