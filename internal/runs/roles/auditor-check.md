@@ -26,6 +26,8 @@ The repository is checked out at the newest commit of {{.DefaultBranch}}, with t
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. Read the places above as they are now. Code moves: when a line isn't where it was, find it with `rg`.
 2. Decide whether the finding still holds: is the problem it describes still in the code, anywhere it applies? A fix in one place while the same problem is in another still holds.
 3. Call `{{.Tools}}submit_check` exactly once:

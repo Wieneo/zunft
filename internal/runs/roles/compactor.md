@@ -20,6 +20,8 @@ You may read these repositories, and no others. Each line says how it's related 
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. For each finding, read its code in {{.Repo}} first, and work out where else it could be handled.
 2. For a repository's overview, call `{{.Tools}}get_repo_summary` with its name. Then read its checkout above like your own repository: `rg`, `grep`, `find`, the configuration and the templates that use it.
 3. For each finding, call `{{.Tools}}judge_finding` once:

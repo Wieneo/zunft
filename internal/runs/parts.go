@@ -155,7 +155,7 @@ func (s *Service) checkRepoUploads(ctx context.Context, run Run, wi dbq.WorkItem
 func reposText(parts []RepoPart) string {
 	var b strings.Builder
 	for _, p := range parts {
-		fmt.Fprintf(&b, "- %s, checked out in `neighbours/%s` with the change on HEAD: `git -C neighbours/%s diff zunft-base...HEAD`\n", p.Repo, p.Repo, p.Repo)
+		fmt.Fprintf(&b, "- %s, checked out in `../neighbours/%s` with the change on HEAD: `git -C ../neighbours/%s diff zunft-base...HEAD`\n", p.Repo, p.Repo, p.Repo)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

@@ -50,6 +50,8 @@ Report only what you can point to in a file at a line, and that the code itself 
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. Get an overview: `ls`, the README, and the structure in the summary above.
 2. Read the code where problems hide: entry points, request handlers, calls to other services, database access, configuration, deployment manifests, CI.{{if .Neighbours}} Where a problem might be handled in a related repository (above), read its summary before you report it.{{end}}
 3. Call `{{.Tools}}search_memory` with the repository's name, to learn the team's conventions and known problems.

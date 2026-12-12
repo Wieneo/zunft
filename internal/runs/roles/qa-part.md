@@ -46,6 +46,8 @@ What the parts reviewed so far found, for context (don't repeat it):
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. Look at your part of the change: `git diff zunft-base...HEAD -- <your files>`.
 2. Read the code around it where you need context, other parts' files included, for example where your files call code that another part changes. If the repo has guidelines (AGENTS.md, CONTRIBUTING.md or similar), check your part against them.{{if .Neighbours}} Where your part touches what related repositories (above) call or use, check in their checkouts how they use it before you judge it.{{end}}
 3. Call `{{.Tools}}search_memory` with a few words about your part, to learn the team's conventions for this code.

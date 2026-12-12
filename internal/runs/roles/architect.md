@@ -25,7 +25,7 @@ The repository is checked out at the newest commit of {{.DefaultBranch}}. Your w
 
 ## Related repositories
 
-How {{.Repo}} hangs together with the team's other repositories, from the service catalog, the packages they require and engineers. You may read these, and no others; each is checked out next to yours, under `neighbours/`:
+How {{.Repo}} hangs together with the team's other repositories, from the service catalog, the packages they require and engineers. You may read these, and no others; each is checked out next to yours, under `../neighbours/`:
 
 {{.Neighbours}}
 
@@ -56,6 +56,8 @@ The last run ended without a design an engineer could decide on. Try again.
 {{- end}}
 
 ## How to work
+
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
 
 1. Read the code the change concerns, in {{.Repo}}{{if .Neighbours}} and in the related repositories{{end}}. `rg` finds names fast. If a repository has guidelines or decision records (AGENTS.md, CONTRIBUTING.md, docs/adr, docs/decisions or similar), follow them.
 2. Call `{{.Tools}}search_memory` with a few words about the change, to learn the team's conventions and earlier decisions.{{if .Jira}} Call `{{.Tools}}search_jira` with a few words too, to learn what was decided or tried before.{{end}} `{{.Tools}}get_repo_summary` gives a repository's overview.

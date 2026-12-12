@@ -44,6 +44,8 @@ Not reviewed, because their part's run failed twice: {{.Uncovered}}. Say so in y
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. Read the parts' reviews. Where a part names functions, types, APIs or settings that another part uses, check in the diff that both sides agree: `git diff zunft-base...HEAD -- <files>`. Look for callers that weren't updated, changed behaviour other parts rely on, and missing pieces between the parts.
 2. Drop duplicate comments, and where parts contradict each other, look at the code and keep what's right.
 3. Finish by calling `{{.Tools}}submit_review` exactly once, for the whole change:

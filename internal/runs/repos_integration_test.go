@@ -32,7 +32,7 @@ func TestChangeAcrossRepos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b.Prompt, "git -C neighbours/<name>") || len(b.Parts) != 0 {
+	if !strings.Contains(b.Prompt, "git -C ../neighbours/<name>") || len(b.Parts) != 0 {
 		t.Errorf("the Engineer must learn it may change related repositories; parts %v", b.Parts)
 	}
 	if _, err := e.svc.SubmitResult(ctx, run, runs.ResultInput{Summary: "Renamed it in the chart."}); err != nil {
@@ -72,7 +72,7 @@ func TestChangeAcrossRepos(t *testing.T) {
 	// QA reviews it with the related repository's change put on its checkout.
 	full, _ := e.svc.ChangeSet(ctx, cs.ID)
 	qb := e.review(t, full, "request_changes")
-	if qb.Continue || len(qb.Parts) != 1 || qb.Parts[0].Repo != "platform" || qb.Parts[0].Head != h || !strings.Contains(qb.Prompt, "git -C neighbours/platform diff zunft-base...HEAD") {
+	if qb.Continue || len(qb.Parts) != 1 || qb.Parts[0].Repo != "platform" || qb.Parts[0].Head != h || !strings.Contains(qb.Prompt, "git -C ../neighbours/platform diff zunft-base...HEAD") {
 		t.Errorf("QA's briefing: continue %v, parts %+v", qb.Continue, qb.Parts)
 	}
 	if _, err := e.svc.MoveReviewedChangeSet(ctx, cs.ID); err != nil {

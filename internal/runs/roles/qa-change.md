@@ -62,6 +62,8 @@ A change to what this repository offers (an API, an event, a package, configurat
 
 ## How to work
 
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+
 1. Look at the change: `git log --oneline zunft-base..HEAD` and `git diff zunft-base...HEAD`.
 2. Read the code around the change where you need context. If the repo has guidelines (AGENTS.md, CONTRIBUTING.md or similar), check the change against them.{{if .Neighbours}} Where the change touches what related repositories (above) call or use, check in their checkouts how they use it before you judge it.{{end}}
 3. Call `{{.Tools}}search_memory` with a few words about the change, to learn the team's conventions for this code.{{if .Jira}} Call `{{.Tools}}search_jira` with a few words too, to learn what was decided or tried before in Jira issues.{{end}}

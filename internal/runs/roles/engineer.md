@@ -24,7 +24,7 @@ How {{.Repo}} hangs together with the team's other repositories, from the servic
 
 {{.Neighbours}}
 
-Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. When one of them has to change with yours, change it too: each checkout is on the branch `{{.Branch}}` as well, and you commit there like in your own, e.g. `git -C neighbours/<name> add -A && git -C neighbours/<name> commit -m "…"`. Only what you commit counts; Zunft takes each repository you committed in as part of your change, and an engineer acks them all together. Change a related repository only where the ticket needs it, and say in your result what you changed in each.{{if .ChangedRepos}} The previous run's commits in {{.ChangedRepos}} are on their branches already.{{end}}
+Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. When one of them has to change with yours, change it too: each checkout is on the branch `{{.Branch}}` as well, and you commit there like in your own, e.g. `git -C ../neighbours/<name> add -A && git -C ../neighbours/<name> commit -m "…"`. Only what you commit counts; Zunft takes each repository you committed in as part of your change, and an engineer acks them all together. Change a related repository only where the ticket needs it, and say in your result what you changed in each.{{if .ChangedRepos}} The previous run's commits in {{.ChangedRepos}} are on their branches already.{{end}}
 {{- end}}
 {{- if .Issues}}
 
@@ -50,6 +50,8 @@ Fix what makes these checks fail, with new commits on the branch. Change nothing
 {{- end}}
 
 ## How to work
+
+Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
 
 1. Read the code the ticket concerns. If the repo has guidelines (AGENTS.md, CONTRIBUTING.md or similar), follow them.{{if .Neighbours}} Where the change touches what related repositories (above) call or use, check in their checkouts how they use it.{{end}}
 2. Call `{{.Tools}}search_memory` with a few words about the ticket, to learn the team's conventions for this code.{{if .Jira}} Call `{{.Tools}}search_jira` with a few words too, to learn what was decided or tried before in Jira issues.{{end}}
