@@ -64,8 +64,10 @@
 		const count = (k: string) =>
 			s.facts.filter((f) => f.kind === k && f.status === 'active').length;
 		const parts = [];
-		if (count('workload')) parts.push(`${count('workload')} workloads`);
-		if (count('repo')) parts.push(`${count('repo')} repos`);
+		const n = (k: string, one: string, many: string) =>
+			count(k) === 1 ? `1 ${one}` : `${count(k)} ${many}`;
+		if (count('workload')) parts.push(n('workload', 'workload', 'workloads'));
+		if (count('repo')) parts.push(n('repo', 'repository', 'repositories'));
 		const owners = s.facts.filter((f) => f.kind === 'owner' && f.status === 'active');
 		if (owners.length) parts.push(owners.map((o) => o.value).join(', '));
 		return parts.join(' · ') || 'no confirmed facts';

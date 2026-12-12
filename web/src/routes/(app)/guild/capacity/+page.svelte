@@ -21,7 +21,9 @@
 		qa: 'QA',
 		engineer: 'Engineer',
 		indexer: 'Indexer',
-		auditor: 'Auditor'
+		auditor: 'Auditor',
+		compactor: 'Compactor',
+		architect: 'Architect'
 	};
 	function callerName(kind: string, name: string): string {
 		if (kind === 'service' && name === 'mem0') return 'Mem0';

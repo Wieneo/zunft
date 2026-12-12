@@ -115,10 +115,10 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 - [ ] The runs table and the repositories table in Settings › Sources are wider than their cards at 1440 px; "Sync" and the last column are cut off.
 - [ ] On a phone the stage strip cuts its labels ("Implem").
-- [ ] "Inbox" is still in four texts: `ReviewView.svelte:110`, `knowledge/findings/+page.svelte:63`, `work/tasks/[id]/+page.svelte:262`, `knowledge/jira/+page.svelte:132`.
+- [x] "Inbox" is still in four texts: `ReviewView.svelte:110`, `knowledge/findings/+page.svelte:63`, `work/tasks/[id]/+page.svelte:262`, `knowledge/jira/+page.svelte:132`.
 - [ ] A finding that already has a task still offers "Open a case" as its main button (`FindingDetail.svelte:129`).
-- [ ] "1 workloads · 1 repos" (`ServicesView.svelte:67`).
-- [ ] "compactor runs" and "architect runs" in lower case on the capacity page (`roleNames` lacks both roles).
+- [x] "1 workloads · 1 repos" (`ServicesView.svelte:67`).
+- [x] "compactor runs" and "architect runs" in lower case on the capacity page (`roleNames` lacks both roles).
 - [ ] An Engineer's question that is just "None" waits for an answer like a real one; the server should not accept it.
 
 ## Before connecting real systems

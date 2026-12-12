@@ -26,7 +26,7 @@
 	const wi = createQuery(() => workItemQuery(id));
 	const run = $derived(wi.data?.latestRun ?? null);
 	const active = $derived(runActive(run?.status));
-	// The finding this task is made from: it leaves the Inbox when the task is created, so it
+	// The finding this task is made from: it leaves Work's new findings when the task is created, so it
 	// shows here instead.
 	const finding = createQuery(() => ({
 		...findingQuery(wi.data?.findingId ?? ''),
@@ -259,7 +259,7 @@
 											its run
 										</a>. {pr.approvedBy && pr.autoPushes < 3
 											? 'With the approval on GitHub, the fix goes without an ack.'
-											: 'The fix waits in the Inbox like any change.'}
+											: 'The fix waits in Work like any change.'}
 									</p>
 								{:else if ck.note}
 									<p class="text-muted-foreground">{ck.note}</p>

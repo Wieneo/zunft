@@ -60,7 +60,7 @@
 
 <PageHeader
 	title="Findings"
-	description="Every finding, open or decided. New ones also wait in the Inbox. The Auditor reads each repository, and Zunft checks every finding's file and line before it shows here."
+	description="Every finding, open or decided. New ones also wait in Work. The Auditor reads each repository, and Zunft checks every finding's file and line before it shows here."
 />
 
 {#if all.isPending}

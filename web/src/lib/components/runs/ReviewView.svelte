@@ -107,8 +107,8 @@
 
 	{#if !posted}
 		<p class="text-sm text-muted-foreground">
-			A draft for you to check. For a pull request on GitHub, it waits in the Inbox, where you can
-			change it before Zunft posts it; otherwise copy it.
+			A draft for you to check. For a pull request on GitHub, it waits in Work, where you can change
+			it before Zunft posts it; otherwise copy it.
 		</p>
 	{/if}
 </div>
