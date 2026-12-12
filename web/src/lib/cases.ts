@@ -32,20 +32,14 @@ export const gateLabels: Record<CaseGate['kind'], string> = {
 	dependencies: 'Approve dependencies'
 };
 
-/** The columns of the pipeline, in order, and whose they are. */
-export const columns: {
-	id: Case['column'] | 'findings';
-	label: string;
-	who: string;
-	role: string;
-}[] = [
-	{ id: 'findings', label: 'New findings', who: 'no case yet', role: 'auditor' },
+/** The lanes of the pipeline: the stages an open case can stand in, in order, and whose they
+ *  are. New findings and what ended have tabs of their own. */
+export const columns: { id: Case['column']; label: string; who: string; role: string }[] = [
 	{ id: 'design', label: 'Design', who: 'Architect', role: 'architect' },
 	{ id: 'implement', label: 'Implement', who: 'Engineer', role: 'engineer' },
 	{ id: 'review', label: 'Review', who: 'QA', role: 'qa' },
 	{ id: 'ship', label: 'Ship', who: 'GitHub', role: 'github' },
-	{ id: 'verify', label: 'Verify', who: 'Auditor', role: 'auditor' },
-	{ id: 'done', label: 'Ended lately', who: 'last 2 days', role: 'done' }
+	{ id: 'verify', label: 'Verify', who: 'Auditor', role: 'auditor' }
 ];
 
 /** Cases with what waits for people first, then by their latest activity. */

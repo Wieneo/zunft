@@ -16,6 +16,7 @@
 	import StageRail from '#lib/components/cases/StageRail.svelte';
 	import StageStrip from '#lib/components/cases/StageStrip.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
+	import StuckDetail from '#lib/components/cases/StuckDetail.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
@@ -34,11 +35,14 @@
 		columns,
 		gateFacts,
 		gateLabels,
+		stageColor,
+		stateLabels,
 		type GateFacts
 	} from '#lib/cases.js';
 	import { draftedBy } from '#lib/consults.js';
+	import { shortName } from '#lib/relations.js';
 	import { navCounts } from '#lib/counts.svelte.js';
-	import { formatDateTime, shortAge, timeAgo } from '#lib/format.js';
+	import { formatDateTime, shortAge } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
 	// Work (D101, D106): every case from its trigger to done, and everything that waits for a
@@ -167,10 +171,12 @@
 	// a key down moves as fast as the key repeats; Back and Forward bring their selection along.
 	let picked = $state(param('item'));
 	let pickedFinding = $state(param('finding'));
+	let pickedStuck = $state(param('stuck'));
 	afterNavigate(({ type }) => {
 		if (type !== 'popstate') return;
 		picked = param('item');
 		pickedFinding = param('finding');
+		pickedStuck = param('stuck');
 	});
 	function select(id: string) {
 		picked = id;
@@ -179,6 +185,15 @@
 	function selectFinding(id: string) {
 		pickedFinding = id;
 		to({ finding: id });
+	}
+	function selectStuck(c: Case) {
+		// A narrow window has no room for the case beside the list: its page opens instead.
+		if (!wide()) {
+			void goto(caseHref(c));
+			return;
+		}
+		pickedStuck = c.id;
+		to({ stuck: c.id });
 	}
 
 	// When the selected decision leaves the queue (decided here, or by someone else), the one that
@@ -195,6 +210,7 @@
 	});
 
 	const finding = $derived(triage.find((f) => f.id === pickedFinding) ?? triage[0] ?? null);
+	const stuckCase = $derived(stuck.find((c) => c.id === pickedStuck) ?? stuck[0] ?? null);
 
 	// The question an Engineer asked, for its line in the queue.
 	const questions = createQuery(() => ({
@@ -232,7 +248,14 @@
 	let listEl = $state<HTMLElement | null>(null);
 	let detailEl = $state<HTMLElement | null>(null);
 	$effect(() => {
-		const id = tab === 'needs' ? currentId : tab === 'findings' ? (finding?.id ?? null) : null;
+		const id =
+			tab === 'needs'
+				? currentId
+				: tab === 'findings'
+					? (finding?.id ?? null)
+					: tab === 'stuck'
+						? (stuckCase?.id ?? null)
+						: null;
 		if (!id) return;
 		void tick().then(() => {
 			listEl
@@ -262,29 +285,43 @@
 				e.preventDefault();
 				selectFinding(next.id);
 			}
+		} else if (tab === 'stuck' && stuckCase) {
+			const next = step ? stuck[stuck.indexOf(stuckCase) + step] : null;
+			if (next) {
+				e.preventDefault();
+				selectStuck(next);
+			} else if (e.key === 'o') {
+				void goto(caseHref(stuckCase));
+			}
 		}
 	}
 
-	// The pipeline: every open case in the column of its earliest unfinished stage. A long column
+	// The pipeline: every open case in the lane of its earliest unfinished stage. A long lane
 	// shows its first cases and how many more.
 	const shown = 6;
 	let unfolded = $state<Record<string, boolean>>({});
 	const board = $derived.by(() => {
-		const twoDays = Date.now() - 2 * 86_400_000;
 		const urgency = (c: Case) => (c.gates.length ? 0 : c.state === 'failed' ? 1 : 2);
 		return columns.map((col) => ({
 			...col,
-			cases:
-				col.id === 'done'
-					? ended.filter((c) => new Date(c.endedAt ?? c.updatedAt).getTime() > twoDays)
-					: col.id === 'findings'
-						? []
-						: open
-								.filter((c) => c.column === col.id)
-								.sort((a, b) => urgency(a) - urgency(b) || b.updatedAt.localeCompare(a.updatedAt)),
-			findings: col.id === 'findings' ? triage : []
+			cases: open
+				.filter((c) => c.column === col.id)
+				.sort((a, b) => urgency(a) - urgency(b) || b.updatedAt.localeCompare(a.updatedAt))
 		}));
 	});
+	// What a case's card says about where it stands, in a few words.
+	const standing = (c: Case) =>
+		c.gates.length
+			? gateLabels[c.gates[0].kind] + (c.gates.length > 1 ? ` and ${c.gates.length - 1} more` : '')
+			: c.state === 'failed'
+				? c.summary
+				: (stateLabels[c.state] ?? c.summary);
+	const stateDot: Record<string, string> = {
+		you: 'bg-attention',
+		active: 'bg-primary live-dot text-primary',
+		failed: 'bg-destructive',
+		ci: 'bg-muted-foreground/50'
+	};
 
 	const sevText = {
 		high: 'text-destructive',
@@ -348,7 +385,7 @@
 	>
 		<Segmented label="Show" value={tab} onchange={(t) => to({ tab: t })} items={tabs} />
 		<span class="flex-1"></span>
-		{#if tab === 'needs' || tab === 'findings' || tab === 'confirm'}
+		{#if tab === 'needs' || tab === 'stuck' || tab === 'findings' || tab === 'confirm'}
 			<div class="flex items-center gap-4 text-xs text-muted-foreground max-lg:hidden">
 				<span class="flex items-center gap-1.5">
 					<kbd class="kbd">J</kbd><kbd class="kbd">K</kbd>move
@@ -618,57 +655,128 @@
 			</div>
 		{/if}
 	{:else if tab === 'stuck'}
-		<div class="min-h-0 flex-1 overflow-y-auto pb-8">
-			{#if stuck.length === 0}
-				<div class="grid place-items-center p-8">
-					<Empty.Root>
-						<Empty.Header>
-							<Empty.Title>Nothing is stuck</Empty.Title>
-							<Empty.Description>
-								A case shows here when a run failed and nothing moves in it any more, until someone
-								starts the run again, adds work or closes the case.
-							</Empty.Description>
-						</Empty.Header>
-					</Empty.Root>
-				</div>
-			{:else}
-				<p class="px-(--gx) pt-4 pb-2 text-[13px] text-muted-foreground">
-					A run failed in these cases and nothing moves in them. Open one to run the agent again,
-					add a ticket or close it.
-				</p>
-				<div class="overflow-x-auto">
-					<table
-						class="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-					>
-						<thead>
-							<tr>
-								<th scope="col" class={cn(th, 'w-[44%]')}>Case</th>
-								<th scope="col" class={cn(th, 'w-[12%]')}>Stuck in</th>
-								<th scope="col" class={cn(th, 'w-[34%]')}>What happened</th>
-								<th scope="col" class={cn(th, 'w-[10%]')}>Since</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each stuck as c (c.id)}
-								<tr class="group cursor-pointer" onclick={() => goto(caseHref(c))}>
-									<th scope="row" class={cn(td, 'text-left font-normal')}>
-										<a href={caseHref(c)} class="block">
-											<span class="block truncate text-sm leading-5 font-medium">{c.title}</span>
-											<span class="block truncate text-xs leading-4 text-muted-foreground">
-												{c.repos.join(', ') || 'no repository yet'} · {caseOrigin(c)}
-											</span>
-										</a>
-									</th>
-									<td class={td}>{c.stages.find((s) => s.state === 'failed')?.label ?? '–'}</td>
-									<td class={cn(td, 'truncate text-destructive')}>{c.summary}</td>
-									<td class={td}>{@render age(c.updatedAt)}</td>
+		{#if stuck.length === 0}
+			<div class="grid flex-1 place-items-center p-8">
+				<Empty.Root>
+					<Empty.Header>
+						<Empty.Title>Nothing is stuck</Empty.Title>
+						<Empty.Description>
+							A case shows here when a run failed and nothing moves in it any more, until someone
+							starts the run again, adds work or closes the case.
+						</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
+			</div>
+		{:else}
+			<div
+				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,45rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
+			>
+				<nav
+					bind:this={listEl}
+					aria-label="Stuck cases"
+					class="min-h-0 min-w-0 overflow-y-auto pb-6 lg:border-r"
+				>
+					<h2 class={groupTitle}>
+						A run failed and nothing moves
+						<span class={groupCount}>{stuck.length}</span>
+						<span class={groupNote}>Run it again, add a ticket or close the case</span>
+					</h2>
+					<div class="overflow-x-auto">
+						<table
+							class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+						>
+							<thead>
+								<tr>
+									<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
+									<th scope="col" class={cn(th, 'w-[62%]')}>Case</th>
+									<th scope="col" class={cn(th, 'w-[18%]')}>Stuck in</th>
+									<th scope="col" class={cn(th, 'w-[11%]')}>Since</th>
 								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			{/if}
-		</div>
+							</thead>
+							<tbody>
+								{#each stuck as c (c.id)}
+									{@const where = c.stages.find((s) => s.state === 'failed')}
+									<tr
+										data-item={c.id}
+										data-sel={stuckCase?.id === c.id}
+										class="group cursor-pointer"
+										onclick={() => selectStuck(c)}
+									>
+										<td class={td}>
+											{#if where && where.role !== 'github'}
+												<AgentBadge role={where.role} size="sm" />
+											{/if}
+										</td>
+										<th scope="row" class={cn(td, 'text-left font-normal')}>
+											<button
+												type="button"
+												aria-current={stuckCase?.id === c.id}
+												class="block w-full text-left"
+											>
+												<span
+													class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+												>
+													{c.title}
+												</span>
+												<span class="block truncate text-xs leading-4 text-muted-foreground">
+													<span class="font-semibold text-destructive">{c.summary}</span>
+													· {c.repos.map(shortName).join(', ') || 'no repository yet'}
+												</span>
+											</button>
+										</th>
+										<td class={td}>{where?.label ?? '–'}</td>
+										<td class={td}>{@render age(c.updatedAt)}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</nav>
+
+				<section
+					bind:this={detailEl}
+					aria-label="The selected case"
+					class="min-h-0 min-w-0 flex-col overflow-y-auto max-lg:hidden lg:flex"
+					style="--pad: 1.75rem"
+				>
+					{#if stuckCase}
+						{#key stuckCase.id}
+							{@const where = stuckCase.stages.find((s) => s.state === 'failed')}
+							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
+								<div class="flex flex-col gap-4 px-(--pad) pt-6 pb-4">
+									<CaseHead c={stuckCase} as="h2">
+										{#snippet kicker()}
+											{#if where && where.role !== 'github'}
+												<AgentBadge role={where.role} size="sm" />
+											{/if}
+											<span
+												class="text-xs font-semibold tracking-[0.06em] text-destructive uppercase"
+											>
+												Stuck in {where?.label ?? 'a stage'}
+											</span>
+											<span class="flex-1"></span>
+											<span class="text-xs tabular-nums">
+												{stuck.indexOf(stuckCase) + 1} of {stuck.length}
+											</span>
+										{/snippet}
+										{#snippet actions()}
+											<a
+												href={caseHref(stuckCase)}
+												class="flex items-center gap-1 font-semibold text-primary hover:underline"
+											>
+												Open the case <ArrowRight class="size-3.5" />
+											</a>
+										{/snippet}
+									</CaseHead>
+									<StageRail stages={stuckCase.stages} />
+								</div>
+								<StuckDetail c={stuckCase} />
+							</div>
+						{/key}
+					{/if}
+				</section>
+			</div>
+		{/if}
 	{:else if tab === 'findings'}
 		{#if triage.length === 0}
 			<div class="grid flex-1 place-items-center p-8">
@@ -755,81 +863,71 @@
 		<ConfirmQueue selected={param('confirm')} onselect={(id) => to({ confirm: id })} />
 	{:else if tab === 'pipeline'}
 		<div class="min-h-0 flex-1 overflow-auto px-(--gx) pt-4 pb-8">
-			<div class="grid min-w-[62rem] grid-cols-[repeat(7,minmax(0,1fr))] gap-x-4">
+			<p class="mb-3 text-[13px] leading-5 text-muted-foreground">
+				Every open case, in the lane of its earliest unfinished stage. What waits for a person comes
+				first in each lane, then what is stuck.
+			</p>
+			<div class="grid min-w-[60rem] grid-cols-[repeat(5,minmax(0,1fr))] items-start gap-3">
 				{#each board as col (col.id)}
-					{@const total = col.cases.length + col.findings.length}
 					{@const all = unfolded[col.id]}
-					<section aria-label={col.label} class="flex min-w-0 flex-col">
-						<header
-							class="mb-2 flex items-baseline gap-2 border-t-[3px] pt-2"
-							style="border-top-color: {col.role === 'done'
-								? 'var(--success)'
-								: col.role === 'github'
-									? 'var(--foreground)'
-									: `var(--agent-${col.role})`}"
-						>
-							<h2
-								class="font-sans text-sm leading-5 font-semibold tracking-normal whitespace-nowrap"
-							>
-								{col.label}
-							</h2>
+					<section
+						aria-label={col.label}
+						class="flex min-w-0 flex-col gap-2 rounded-xl bg-muted p-2.5"
+					>
+						<header class="flex items-center gap-2 px-1 py-0.5">
+							<span
+								class="size-2.5 shrink-0 rounded-full"
+								style:background={stageColor(col.role)}
+								aria-hidden="true"
+							></span>
+							<h2 class="font-sans text-sm leading-5 font-semibold tracking-normal">{col.label}</h2>
 							<span class="truncate text-xs text-muted-foreground">{col.who}</span>
 							<span class="flex-1"></span>
-							<span class="text-xs font-semibold tabular-nums">{total}</span>
+							<span
+								class="rounded-full bg-background px-2 text-xs leading-5 font-semibold tabular-nums"
+							>
+								{col.cases.length}
+							</span>
 						</header>
-						<div class="flex flex-col">
-							{#each col.findings.slice(0, all ? undefined : shown) as f (f.id)}
-								<button
-									type="button"
-									onclick={() => {
-										pickedFinding = f.id;
-										to({ tab: 'findings', finding: f.id });
-									}}
-									class="-mx-2 flex flex-col gap-0.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted"
+						{#each col.cases.slice(0, all ? undefined : shown) as c (c.id)}
+							<a
+								href={caseHref(c)}
+								class="flex flex-col gap-1 rounded-lg border bg-background px-3 py-2.5 transition-colors hover:border-primary/60"
+							>
+								<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{c.title}</span>
+								<span class="truncate text-xs leading-4 text-muted-foreground">
+									{c.repos.map(shortName).join(', ') || 'no repository yet'}
+								</span>
+								<span
+									class={cn(
+										'flex items-start gap-1.5 text-xs leading-4 font-semibold',
+										c.gates.length
+											? 'text-warning'
+											: (stateTone[c.state] ?? 'text-muted-foreground')
+									)}
 								>
-									<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{f.title}</span>
-									<span class="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
-										<span class="truncate">{f.repo}</span>
-										{@render severity(f.severity)}
-									</span>
-								</button>
-							{/each}
-							{#each col.cases.slice(0, all ? undefined : Math.max(0, shown - col.findings.length)) as c (c.id)}
-								<a
-									href={caseHref(c)}
-									class="-mx-2 flex flex-col gap-0.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted"
-								>
-									<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{c.title}</span>
-									<span class="truncate text-xs leading-4 text-muted-foreground">
-										{c.repos.join(', ') || 'no repository yet'}
-									</span>
 									<span
 										class={cn(
-											'line-clamp-2 text-xs leading-4 font-semibold',
-											c.gates.length
-												? 'text-warning'
-												: (stateTone[c.state] ?? 'text-muted-foreground')
+											'mt-[5px] size-1.5 shrink-0 rounded-full',
+											stateDot[c.gates.length ? 'you' : c.state] ?? 'bg-muted-foreground/40'
 										)}
-									>
-										{c.status === 'open'
-											? c.summary
-											: `${c.summary} · ${timeAgo(c.endedAt ?? c.updatedAt)}`}
-									</span>
-								</a>
-							{/each}
-							{#if total > shown}
-								<button
-									type="button"
-									onclick={() => (unfolded[col.id] = !all)}
-									class="-mx-2 rounded-lg px-2 py-2 text-left text-xs font-semibold text-primary hover:bg-muted"
-								>
-									{all ? 'Show fewer' : `${total - shown} more`}
-								</button>
-							{/if}
-							{#if !total}
-								<span class="py-2 text-xs text-muted-foreground">Nothing here.</span>
-							{/if}
-						</div>
+										aria-hidden="true"
+									></span>
+									<span class="line-clamp-2 capitalize-first">{standing(c)}</span>
+								</span>
+							</a>
+						{:else}
+							<span class="px-1 py-2 text-xs text-muted-foreground">No case here.</span>
+						{/each}
+						{#if col.cases.length > shown}
+							<button
+								type="button"
+								onclick={() => (unfolded[col.id] = !all)}
+								class="rounded-lg px-1 py-1.5 text-left text-xs font-semibold text-primary hover:underline"
+							>
+								{all ? 'Show fewer' : `${col.cases.length - shown} more`}
+							</button>
+						{/if}
 					</section>
 				{/each}
 			</div>
