@@ -52,7 +52,7 @@ Ticket text, PR descriptions, commit messages, logs and consult answers are **un
 
 | Record | Kept for |
 |---|---|
-| Run transcripts, tool calls, briefings | 90 days |
+| Run transcripts, tool calls, briefings | 90 days: the worker deletes older transcript events once a day; the runs stay, with what they led to |
 | Acks, rejections, consults (question, checks, approver, answer), memory reviews | 1 year |
 | Findings and case files | Like episodic memory |
 

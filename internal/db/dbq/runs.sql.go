@@ -338,6 +338,25 @@ func (q *Queries) DeleteRepoDocs(ctx context.Context, repoID uuid.UUID) error {
 	return err
 }
 
+const deleteRunEventsBefore = `-- name: DeleteRunEventsBefore :execrows
+DELETE FROM run_events WHERE id IN (SELECT e.id FROM run_events e WHERE e.at < $1 LIMIT $2)
+`
+
+type DeleteRunEventsBeforeParams struct {
+	Before  time.Time
+	MaxRows int32
+}
+
+// Transcripts older than their retention (D25), a batch at a time, so no delete holds its locks
+// for long.
+func (q *Queries) DeleteRunEventsBefore(ctx context.Context, arg DeleteRunEventsBeforeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRunEventsBefore, arg.Before, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expireRunsPastDeadline = `-- name: ExpireRunsPastDeadline :many
 UPDATE runs SET status = 'timed_out', finished_at = now(),
   error = CASE WHEN status = 'queued' THEN 'The run waited a day without starting.' ELSE 'The run passed its deadline.' END

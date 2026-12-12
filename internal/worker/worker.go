@@ -151,6 +151,25 @@ func (w *llmPruneWorker) Work(ctx context.Context, _ *river.Job[LLMPruneArgs]) e
 	return err
 }
 
+// TranscriptPruneArgs deletes run transcripts older than their retention (D25).
+type TranscriptPruneArgs struct{}
+
+func (TranscriptPruneArgs) Kind() string { return "transcript_prune" }
+
+type transcriptPruneWorker struct {
+	river.WorkerDefaults[TranscriptPruneArgs]
+	runs *runs.Service
+	log  *slog.Logger
+}
+
+func (w *transcriptPruneWorker) Work(ctx context.Context, _ *river.Job[TranscriptPruneArgs]) error {
+	n, err := w.runs.PruneTranscripts(ctx, time.Now().Add(-runs.TranscriptRetention))
+	if n > 0 {
+		w.log.Info("old transcript events deleted", "count", n)
+	}
+	return err
+}
+
 // New builds the River client with all workers and periodic jobs.
 func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
@@ -235,11 +254,19 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	}
 	if d.Runs != nil {
 		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
-		periodic = append(periodic, river.NewPeriodicJob(
-			river.PeriodicInterval(time.Minute),
-			func() (river.JobArgs, *river.InsertOpts) { return QASweepArgs{}, nil },
-			&river.PeriodicJobOpts{RunOnStart: true},
-		))
+		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
+		periodic = append(periodic,
+			river.NewPeriodicJob(
+				river.PeriodicInterval(time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return QASweepArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(24*time.Hour),
+				func() (river.JobArgs, *river.InsertOpts) { return TranscriptPruneArgs{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		)
 	}
 	if d.Cases != nil {
 		river.AddWorker(workers, &caseSettleWorker{cases: d.Cases})

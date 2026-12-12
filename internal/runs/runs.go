@@ -964,6 +964,24 @@ func (s *Service) event(ctx context.Context, id uuid.UUID, kind string, data any
 	return s.q.InsertRunEvent(ctx, dbq.InsertRunEventParams{RunID: id, Kind: kind, Data: b})
 }
 
+// TranscriptRetention is how long a run's transcript is kept (D25): it can hold personal data
+// from tickets and logs.
+const TranscriptRetention = 90 * 24 * time.Hour
+
+// PruneTranscripts deletes the transcripts' events from before a time, in batches. The runs
+// themselves stay, with what they led to.
+func (s *Service) PruneTranscripts(ctx context.Context, before time.Time) (int64, error) {
+	const batch = 10_000
+	var total int64
+	for {
+		n, err := s.q.DeleteRunEventsBefore(ctx, dbq.DeleteRunEventsBeforeParams{Before: before, MaxRows: batch})
+		total += n
+		if err != nil || n < batch {
+			return total, err
+		}
+	}
+}
+
 type Event struct {
 	ID   int64           `json:"id"`
 	At   time.Time       `json:"at"`

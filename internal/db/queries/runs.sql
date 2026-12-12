@@ -94,6 +94,11 @@ INSERT INTO run_events (run_id, kind, data) VALUES (@run_id, @kind, @data);
 -- name: ListRunEvents :many
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
+-- name: DeleteRunEventsBefore :execrows
+-- Transcripts older than their retention (D25), a batch at a time, so no delete holds its locks
+-- for long.
+DELETE FROM run_events WHERE id IN (SELECT e.id FROM run_events e WHERE e.at < @before LIMIT @max_rows);
+
 -- name: InsertReview :one
 INSERT INTO reviews (run_id, review_request_id, change_set_id, verdict, summary, comments, missing_tests, split_id, uncovered)
 VALUES (@run_id, sqlc.narg(review_request_id), sqlc.narg(change_set_id), @verdict, @summary, @comments, @missing_tests, @split_id, @uncovered)

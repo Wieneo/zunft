@@ -252,6 +252,33 @@ func TestRunLifecycle(t *testing.T) {
 	}
 }
 
+// Transcripts are kept 90 days (D25): older events go, the run and newer events stay.
+func TestPruneTranscripts(t *testing.T) {
+	e := setup(t, 1000)
+	ctx := t.Context()
+	rr := e.request(t)
+	run, _, err := e.svc.Start(ctx, rr.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Note(ctx, run.ID, "old")
+	if _, err := e.pool.Exec(ctx, "UPDATE run_events SET at = now() - interval '91 days' WHERE run_id = $1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Note(ctx, run.ID, "new")
+	n, err := e.svc.PruneTranscripts(ctx, time.Now().Add(-runs.TranscriptRetention))
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d events, %v; want the one old event", n, err)
+	}
+	events, err := e.svc.Events(ctx, run.ID, 0, 100)
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), "new") {
+		t.Fatalf("events after pruning = %+v, %v", events, err)
+	}
+	if _, err := e.svc.Run(ctx, run.ID); err != nil {
+		t.Errorf("the run is gone with its transcript: %v", err)
+	}
+}
+
 func TestCancelAndExpire(t *testing.T) {
 	e := setup(t, 1000)
 	ctx := t.Context()
