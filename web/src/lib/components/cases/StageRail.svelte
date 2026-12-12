@@ -27,7 +27,7 @@
 
 <ol
 	class={cn('grid gap-x-1 text-xs leading-4', className)}
-	style="grid-template-columns: repeat({stages.length}, minmax(0, 1fr)); view-transition-name: case-rail"
+	style="grid-template-columns: repeat({stages.length}, minmax(0, 1fr))"
 	aria-label={summary}
 >
 	{#each stages as s (s.name)}

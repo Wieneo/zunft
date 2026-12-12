@@ -185,16 +185,12 @@
 	}
 }
 
-/* Between two pages (see the root layout): a short fade, and a case's rail of stages travelling
-   from where it was to where it is. Titles only fade: one that grows and shrinks on the way reads
-   as zooming. Nothing moves for people who asked for less motion. */
+/* Between two pages (see the root layout): a short fade, and nothing else. A title or a rail of
+   stages carried from one page to the other grows and shrinks on the way, which reads as zooming.
+   Nothing fades for people who asked for less motion. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
 	animation-duration: 160ms;
-}
-::view-transition-group(case-rail) {
-	animation-duration: 260ms;
-	animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 @media (prefers-reduced-motion: reduce) {
 	::view-transition-group(*),
