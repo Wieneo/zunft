@@ -45,7 +45,11 @@
 	--agent-qa: #c2255c;
 	--agent-compactor: #0369a1;
 	--agent-architect: #8a5a14;
+	--band: #16133a;
 	--radius: 0.875rem;
+	/* The top bar's height and the page's side gutters, for layouts that fill the window. */
+	--bar: 3.5rem;
+	--gx: clamp(1rem, 2vw, 2rem);
 }
 
 /* Dark mode is prepared but not switched on yet (see ROADMAP.md). */
@@ -80,6 +84,7 @@
 	--agent-qa: #f472b6;
 	--agent-compactor: #38bdf8;
 	--agent-architect: #e0a45a;
+	--band: #16133a;
 }
 
 @theme inline {
@@ -92,6 +97,7 @@
 	--color-agent-qa: var(--agent-qa);
 	--color-agent-compactor: var(--agent-compactor);
 	--color-agent-architect: var(--agent-architect);
+	--color-band: var(--band);
 	--color-attention-soft: var(--attention-soft);
 	--color-success: var(--success);
 	--color-success-soft: var(--success-soft);
@@ -147,11 +153,11 @@
 	}
 }
 
-/* A band of colour across the whole window behind a page's header, though the page sits in the
-   centred column: the shadow paints the sides, the clip keeps it from making the page scroll. */
-@utility bleed {
-	box-shadow: 0 0 0 100vmax var(--bleed, var(--muted));
-	clip-path: inset(0 -100vmax);
+/* Out to the window's edges from inside the page's gutters: a rule or a band across the whole
+   width, such as the sub-navigation's line or the agents at work. */
+@utility bleed-x {
+	margin-inline: calc(var(--gx) * -1);
+	padding-inline: var(--gx);
 }
 
 @keyframes live-pulse {

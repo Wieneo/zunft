@@ -3,7 +3,8 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { cn } from '#lib/utils.js';
 
-	// The pages of one area (Knowledge, Guild), as a row of links above the page.
+	// The pages of one area (Knowledge, Guild), as a row under the top bar with a line across the
+	// window; `vertical` lists them beside the page instead (Settings).
 	let {
 		label,
 		items,
@@ -18,23 +19,32 @@
 		i.exact ? page.url.pathname === i.href : page.url.pathname.startsWith(i.href);
 </script>
 
-<nav aria-label={label} class={cn('flex gap-1', vertical ? 'flex-col' : 'mb-6 flex-wrap')}>
+<nav
+	aria-label={label}
+	class={cn('flex', vertical ? 'flex-col gap-1' : 'bleed-x -mt-7 mb-6 flex-wrap gap-x-6 border-b')}
+>
 	{#each items as i (i.href)}
 		<a
 			href={i.href}
 			aria-current={isActive(i) ? 'page' : undefined}
 			class={cn(
-				'rounded-[0.65rem] px-3 py-1.5 text-sm transition-colors',
-				vertical && 'px-3 py-2 text-[15px]',
+				'transition-colors',
+				vertical
+					? 'rounded-[0.65rem] px-3 py-2 text-[15px]'
+					: '-mb-px flex h-11 items-center gap-1.5 border-b-2 text-sm',
 				isActive(i)
-					? 'bg-secondary font-semibold text-primary'
-					: 'text-foreground/75 hover:bg-muted hover:text-foreground'
+					? vertical
+						? 'bg-secondary font-semibold text-secondary-foreground'
+						: 'border-foreground font-semibold'
+					: vertical
+						? 'text-foreground/75 hover:bg-muted hover:text-foreground'
+						: 'border-transparent font-medium text-muted-foreground hover:text-foreground'
 			)}
 		>
 			{i.label}
 			{#if i.count}
 				<span
-					class="ml-1 rounded-full bg-attention px-1.5 text-xs font-semibold text-attention-foreground tabular-nums"
+					class="rounded-full bg-attention px-1.5 text-xs leading-[18px] font-semibold text-attention-foreground tabular-nums"
 				>
 					{i.count}<span class="sr-only"> waiting</span>
 				</span>
