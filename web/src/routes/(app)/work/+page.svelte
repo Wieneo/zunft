@@ -857,7 +857,7 @@
 											</span>
 										</a>
 									</th>
-									<td class={td}><StageStrip stages={c.stages} variant="bar" /></td>
+									<td class={td}><StageStrip stages={c.stages} /></td>
 									<td class={cn(td, 'truncate')}>{c.summary}</td>
 									<td class={td}>{@render age(c.endedAt ?? c.updatedAt)}</td>
 								</tr>

@@ -92,9 +92,9 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 **One place for each thing**
 
 - [x] **Needs you as a queue of rows,** one per decision, with what tells them apart: severity, the size of the diff, QA's verdict, the checks, age. Today 16 of 17 are "Ack a push" and look the same, three fit in a window, and the case's title is on screen four times.
-- [ ] **A place for failed cases.** 14 of 32 open cases have failed; they show only in the pipeline and count nowhere. A "Stuck" group in Work, Retry and Close on the case (retry is on the task's page only), and identical failures folded into one.
+- [x] **A place for failed cases.** 14 of 32 open cases have failed; they show only in the pipeline and count nowhere. A "Stuck" group in Work, Retry and Close on the case (retry is on the task's page only), and identical failures folded into one.
 - [ ] **One place to decide.** The same ack is offered in Work, on the case and on the task, laid out three ways. The case's page is the place; a ticket becomes a section of its case (for a case with one ticket the two pages are nearly the same), and Work shows the same block.
-- [ ] **A shorter timeline:** one line per run with how long it took, instead of "started work" and "finished"; repeated failures as one line, with the error behind a click.
+- [x] **A shorter timeline:** one line per run with how long it took, instead of "started work" and "finished"; repeated failures as one line, with the error behind a click.
 - [ ] **New case starts from what you want:** change code, plan a change, review a branch. Today the button says "New case", the dialog "Give the guild a task", and it asks for the agent first; the Indexer, Auditor and Compactor don't open cases and have their buttons on the repository's page.
 - [ ] **Findings are triaged in one place** (Work › New findings); Knowledge › Findings is the record, with search and filters by repository, severity and kind.
 - [ ] **Jira is connected in Settings › Sources,** next to the git servers; Knowledge › Jira is the search.
@@ -107,7 +107,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [ ] **Fewer boxes, and a type scale without a hole.** Work's first screen has 12 boxed surfaces and 15 pills, and its type jumps from 18 px to 40 px. One level of surface, lines and space instead of borders, pills only for states.
 - [x] **The guild at work, live.** "At work now" is one grey line. Give the running agents a band of their own: each with what it works on, in which repository and for how long. Not the command it is running, and no blinking cursor.
 - [ ] **A decision worth looking at:** the diff with syntax colours and QA's comments on its lines (the review lists them as cards that say "line 7"); on the ack the row leaves, the next decision opens and the case's stage moves on.
-- [ ] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
+- [x] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
 - [ ] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
 - [ ] **⌘K** to jump to pages, repositories, cases and runs (from the mockups, D82), and **dark mode** (the colours are prepared in `web/src/routes/layout.css`).
 
