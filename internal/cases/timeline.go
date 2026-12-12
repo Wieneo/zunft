@@ -92,7 +92,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 				add(CaseEvent{At: *cs.AnsweredAt, Role: "person", Who: who, Text: "answered: " + clip(cs.Answer, 200), Detail: t.Repo.Name})
 			}
 		}
-		outboxEvents(add, t.Outbox, "the push to "+t.Repo.Name)
+		outboxEvents(add, t.Outbox, "the push to "+pushRepos(t.WorkItem))
 		if pr := t.PullRequest; pr != nil {
 			switch pr.State {
 			case "merged":
