@@ -18,7 +18,7 @@ Built: the Engineer, QA, the Indexer, the Auditor, the Compactor and the Archite
 | | |
 |---|---|
 | **Purpose** | Implement well-scoped tickets following the team's guidelines |
-| **Trigger** | Ticket labelled `zunft:ready` (planned; a placeholder label, picked up at the next Jira poll), or started manually in the UI, also from a finding (*Make it a task*). And on its own, when the model has room: an open finding nobody took on (D95, below); and when CI fails on the pull request Zunft opened for its change (D97, below) |
+| **Trigger** | A task of the Architect's plan, which every change starts with (D112): one a person asks for in the UI, also from a finding, and on its own, when the model has room, an open finding nobody took on (D95, below). Without a plan only where the Architect doesn't run, or didn't produce one in two runs. Later: a ticket labelled `zunft:ready` (a placeholder label, picked up at the next Jira poll). And when CI fails on the pull request Zunft opened for its change (D97, below) |
 | **Briefing** | Ticket and acceptance criteria, design (if any), summary of the affected repo, guidelines, related memory, and the related repositories from the map, checked out next to it (D91): where the change touches what they use, the Engineer keeps them working, or says in its result what they must change |
 | **Tools** | Sandboxed clone through Zunft's read-only git proxy, and of its direct neighbours on the map (it may change those too, on the same branch: one change per repository, acked together, D92), build, tests, linters, dependencies on request (D99), code search, memory (read) |
 | **Output** | A **change set** in Zunft: diff, test results and a summary linked to the ticket, with a part for each related repository it changed (D92). Or a **question** when it can't go on without a decision: its commits are kept, an engineer answers in the case, the task or Work, and a new run continues from them with the answer (D100). Posting it on the Jira ticket comes with step 5c. |
@@ -106,7 +106,7 @@ The Architect has two modes; plan mode is built (D103).
 | | |
 |---|---|
 | **Purpose** | Plan a change before the Engineer builds it: where it goes, and the tickets for it |
-| **Trigger** | An engineer asks for a design: New case → Architect, or *Ask the Architect* on a case, also for a finding. Later: an epic labelled `zunft:plan` |
+| **Trigger** | Every change (D112): a task a person asks for (New case, or *Add a change* on a case), a finding someone takes on, and an automatic fix when the model has room (D95). Reviews of people's pull requests don't go through it. Later: an epic labelled `zunft:plan` |
 | **Briefing** | The ask, the finding it's for, the repository's summary and its related repositories from the map, checked out next to it (D91), team memory and Jira; for a revision, the last version and what an engineer asked to change |
 | **Tools** | Repo and its related repositories (read, through the git proxy), memory (read), `get_repo_summary`, `search_repos`, Jira search, the web tools, `submit_design`; it doesn't change anything |
 | **Output** | One design: a summary, one option, or up to three when there is a real choice (approach, pros, cons, and 1 to 6 places in the code each rests on: repository, file, line and the quoted text), the recommended option, the risks, and one ticket for each repository that changes, with what makes it done (D112) |

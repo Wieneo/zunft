@@ -143,7 +143,8 @@ type DesignCreate struct {
 	Case        *uuid.UUID
 }
 
-// CreateDesign opens a case (or joins one) and starts the Architect on it.
+// CreateDesign opens a case (or joins one) for what a person asks and starts the Architect on
+// it.
 func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreate) (Design, error) {
 	in.Title, in.Description = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)
 	switch {
@@ -184,6 +185,40 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 		return Design{}, err
 	}
 	return s.Design(ctx, id)
+}
+
+// Plans reports whether the Architect plans cases in this deployment: its runs may start.
+func (s *Service) Plans() bool { return s.runs.RoleOn(runs.RoleArchitect) }
+
+// PlanFix starts an automatic fix of a finding (D95) with the Architect's plan, like every case
+// that implements something (D112): the fix is a case of its own, and its design is nobody's. It
+// starts nothing when fixes run already or the finding is taken by now, and reports whether it
+// started one.
+func (s *Service) PlanFix(ctx context.Context, c engineer.FixCandidate, parallel int) (bool, error) {
+	if !s.Plans() {
+		return false, nil
+	}
+	started := false
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		kase, repo, err := s.engineer.OpenFix(ctx, q, c, parallel)
+		if err != nil || kase == nil {
+			return err
+		}
+		title, text := engineer.FixTask(c)
+		d, err := q.InsertDesign(ctx, dbq.InsertDesignParams{CaseID: kase.ID, RepoID: repo.ID, Title: title, Ask: text, FindingID: &c.Finding})
+		if err != nil {
+			return err
+		}
+		if err := core.WriteAudit(ctx, q, engineer.FixActor, "design.create", d.ID.String(), map[string]any{"repo": repo.Name, "case": kase.ID.String(), "finding": c.Finding}); err != nil {
+			return err
+		}
+		if _, err := s.startArchitect(ctx, tx, q, nil, engineer.FixActor, d); err != nil {
+			return err
+		}
+		started = true
+		return nil
+	})
+	return started, err
 }
 
 func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (runs.Run, error) {

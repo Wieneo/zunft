@@ -72,11 +72,11 @@
 		return act(
 			() =>
 				unwrap(
-					api.POST('/api/work-items', {
-						body: { ...next, caseId, findingId: c.finding?.id, start: true }
+					api.POST('/api/cases', {
+						body: { ...next, caseId, findingId: c.finding?.id }
 					})
 				),
-			'Sent back. The Engineer has started.'
+			'Sent back. The Architect plans what is left.'
 		);
 	};
 	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
@@ -107,9 +107,9 @@
 				{#if closing}
 					Say why the case closes though the finding holds.
 				{:else}
-					The fix is merged and the finding is still there. Send it back to the Engineer with what
-					the Auditor still sees, check again once something changed outside Zunft, or close the
-					case.
+					The fix is merged and the finding is still there. Send it back with what the Auditor still
+					sees (the Architect plans what is left), check again once something changed outside Zunft,
+					or close the case.
 				{/if}
 			{/snippet}
 			{#if closing}
@@ -143,7 +143,7 @@
 					hint="Starts the Engineer on a new task in this case, with what the Auditor still sees and where. Its change waits for your ack like any other."
 					onclick={sendBack}
 				>
-					Send back to the Engineer
+					Send back
 				</HintButton>
 			{/if}
 		</DecisionBar>

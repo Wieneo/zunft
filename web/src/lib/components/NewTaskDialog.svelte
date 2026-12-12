@@ -11,14 +11,15 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import { agents, type Role } from '#lib/agents.js';
-	import { api, unwrap, type ReviewRequest, type WorkItem } from '#lib/api/client.js';
+	import { api, unwrap, type ReviewRequest } from '#lib/api/client.js';
 	import { reposQuery } from '#lib/queries.js';
 	import { newTask } from '#lib/new-task.svelte.js';
 	import { cn } from '#lib/utils.js';
 
-	// One dialog for everything the guild can be asked to do: the Engineer changes code (a work
-	// item), QA reviews a branch (a review request), the Auditor audits and the Indexer summarises
-	// a repository.
+	// One dialog for everything the guild can be asked to do: a change to the code, which the
+	// Architect plans and the Engineer makes (D112); QA reviews a branch (a review request); the
+	// Auditor audits and the Indexer summarises a repository. A change is asked for under the
+	// Engineer: the Architect has no entry of its own, since every change starts with its plan.
 	const qc = useQueryClient();
 	const repos = createQuery(() => ({ ...reposQuery(), enabled: newTask.open }));
 	const active = $derived((repos.data ?? []).filter((r) => !r.archivedAt));
@@ -34,7 +35,7 @@
 		const open = newTask.open;
 		if (open && !wasOpen) {
 			const p = newTask.preset;
-			role = p.role ?? 'engineer';
+			role = !p.role || p.role === 'architect' ? 'engineer' : p.role;
 			form = {
 				repoId: p.repoId ?? '',
 				title: p.title ?? '',
@@ -61,9 +62,9 @@
 			'You approve an option in Work, or ask for changes; the tasks start when you approve.'
 		],
 		engineer: [
-			'Plans the change and makes it in a sandbox, on a new branch.',
-			'Runs the tests and submits the change with its diff.',
-			'Nothing is pushed until a person acks it in Work.'
+			'The Architect plans it first: which repositories change, and one task for each.',
+			'The Engineer makes each task in a sandbox, on a new branch, and QA reviews the change.',
+			"You approve the plan only when Zunft can't find the code it quotes. Nothing is pushed until a person acks it in Work."
 		],
 		qa: [
 			'Reads the change between base and head, the code around it and team memory.',
@@ -88,7 +89,7 @@
 	};
 	const submitLabel: Record<Role, string> = {
 		architect: 'Ask the Architect',
-		engineer: 'Start the Engineer',
+		engineer: 'Plan and build it',
 		qa: 'Request the review',
 		auditor: 'Audit now',
 		indexer: 'Summarise now',
@@ -101,9 +102,9 @@
 		if (!repo) return;
 		busy = true;
 		try {
-			if (role === 'architect') {
-				const d = await unwrap(
-					api.POST('/api/designs', {
+			if (role === 'engineer' || role === 'architect') {
+				const opened = await unwrap(
+					api.POST('/api/cases', {
 						body: {
 							repoId: repo.id,
 							title: form.title,
@@ -113,32 +114,15 @@
 						}
 					})
 				);
-				toast.success('Case opened. The Architect has started on a design.');
-				newTask.open = false;
-				await goto(resolve('/(app)/work/cases/[id]', { id: d.caseId }));
-			} else if (role === 'engineer') {
-				const w = (await unwrap(
-					api.POST('/api/work-items', {
-						body: {
-							repoId: repo.id,
-							title: form.title,
-							base: form.base,
-							description: form.description,
-							start: true,
-							findingId: newTask.preset.findingId,
-							caseId: newTask.preset.caseId
-						}
-					})
-				)) as WorkItem;
 				toast.success(
-					newTask.preset.caseId
-						? 'Task added to the case. The Engineer has started.'
-						: newTask.preset.findingId
-							? 'Case opened for the finding. The Engineer has started.'
-							: 'Case opened. The Engineer has started.'
+					opened.designId
+						? newTask.preset.caseId
+							? 'Added to the case. The Architect plans it first.'
+							: 'Case opened. The Architect plans it first.'
+						: 'Case opened. The Engineer has started.'
 				);
 				newTask.open = false;
-				await goto(resolve('/(app)/work/cases/[id]', { id: w.caseId }));
+				await goto(resolve('/(app)/work/cases/[id]', { id: opened.caseId }));
 			} else if (role === 'qa') {
 				const rr = (await unwrap(
 					api.POST('/api/review-requests', {
@@ -205,11 +189,7 @@
 			<div class="flex flex-col gap-5 overflow-y-auto px-7 pt-6 pb-5">
 				<Dialog.Header>
 					<Dialog.Title class="font-display text-3xl font-bold tracking-tight">
-						{newTask.preset.caseId
-							? role === 'architect'
-								? 'Ask the Architect for a design'
-								: 'Add a task to the case'
-							: 'Give the guild a task'}
+						{newTask.preset.caseId ? 'Add a change to the case' : 'Give the guild a task'}
 					</Dialog.Title>
 					{#if newTask.preset.caseTitle}
 						<p class="text-sm text-muted-foreground">{newTask.preset.caseTitle}</p>
@@ -219,15 +199,10 @@
 					</Dialog.Description>
 				</Dialog.Header>
 
-				<fieldset
-					class={cn(
-						'flex flex-col gap-2',
-						newTask.preset.caseId && newTask.preset.role !== 'architect' && 'hidden'
-					)}
-				>
+				<fieldset class={cn('flex flex-col gap-2', newTask.preset.caseId && 'hidden')}>
 					<legend class="mb-2 text-sm font-semibold">Who takes it?</legend>
 					<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-						{#each agents as a (a.role)}
+						{#each agents.filter((x) => x.role !== 'architect') as a (a.role)}
 							<button
 								type="button"
 								aria-pressed={role === a.role}
@@ -240,24 +215,22 @@
 								<AgentBadge role={a.role} size="sm" />
 								<span class="font-semibold">{a.name}</span>
 								<span class="text-xs text-muted-foreground">
-									{a.role === 'architect'
-										? 'Plan a change'
-										: a.role === 'engineer'
-											? 'Change code'
-											: a.role === 'qa'
-												? 'Review a branch'
-												: a.role === 'auditor'
-													? 'Look for risks'
-													: a.role === 'compactor'
-														? 'Check findings'
-														: 'Summarise again'}
+									{a.role === 'engineer'
+										? 'Change code, planned by the Architect'
+										: a.role === 'qa'
+											? 'Review a branch'
+											: a.role === 'auditor'
+												? 'Look for risks'
+												: a.role === 'compactor'
+													? 'Check findings'
+													: 'Summarise again'}
 								</span>
 							</button>
 						{/each}
 					</div>
 				</fieldset>
 
-				<div class={cn('grid gap-3', role === 'engineer' && 'sm:grid-cols-[1fr_9rem]')}>
+				<div class="grid gap-3">
 					<div class="flex min-w-0 flex-col gap-2">
 						<Label for="nt-repo">Repository</Label>
 						<Select.Root
@@ -278,12 +251,6 @@
 							</Select.Content>
 						</Select.Root>
 					</div>
-					{#if role === 'engineer'}
-						<div class="flex flex-col gap-2">
-							<Label for="nt-base">From branch</Label>
-							<Input id="nt-base" bind:value={form.base} required class="font-mono" />
-						</div>
-					{/if}
 				</div>
 
 				{#if role === 'qa'}
@@ -315,18 +282,12 @@
 							maxlength={200}
 							placeholder={role === 'engineer'
 								? 'Readiness probe for billing-api'
-								: role === 'architect'
-									? 'Verify webhook signatures'
-									: 'Rollout safety of the new probe'}
+								: 'Rollout safety of the new probe'}
 						/>
 					</div>
 					<div class="flex flex-col gap-2">
 						<Label for="nt-desc">
-							{role === 'engineer'
-								? 'What should change?'
-								: role === 'architect'
-									? 'What should the design solve?'
-									: 'What to look at (optional)'}
+							{role === 'engineer' ? 'What should change?' : 'What to look at (optional)'}
 						</Label>
 						<Textarea
 							id="nt-desc"
@@ -334,10 +295,8 @@
 							rows={role === 'qa' ? 3 : 5}
 							maxlength={20000}
 							placeholder={role === 'engineer'
-								? 'What to change, acceptance criteria, where to look.'
-								: role === 'architect'
-									? 'The problem, constraints, what must keep working.'
-									: 'For example: can this take billing down during a deploy?'}
+								? 'What to change, what must keep working, where to look.'
+								: 'For example: can this take billing down during a deploy?'}
 						/>
 					</div>
 				{/if}

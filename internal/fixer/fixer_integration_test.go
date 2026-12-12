@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/agents"
+	"zunft/internal/architect"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
@@ -35,8 +36,9 @@ func gitRepo(t *testing.T) string {
 	return dir
 }
 
-// When the model has room, the Engineer fixes the most severe open finding nobody took on, one
-// at a time; the Compactor goes first where a related repository could handle a finding (D95).
+// When the model has room, Zunft fixes the most severe open finding nobody took on, one at a
+// time; the Compactor goes first where a related repository could handle a finding (D95). Here
+// without the Architect, so the Engineer starts on the finding directly.
 func TestFixer(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := t.Context()
@@ -159,6 +161,101 @@ func TestFixer(t *testing.T) {
 	items, _ = svc.Engineer.ListWorkItems(ctx, 10)
 	if items[0].FindingID == nil || *items[0].FindingID != byTitle["The container has no resource limits"].ID {
 		t.Errorf("billing-api's fix: %+v", items[0])
+	}
+}
+
+// With the Architect, a fix starts with its plan like every case (D112): the finding's case gets
+// a design nobody asked for, and the plan counts as the one fix at work. Its ticket is the
+// finding's and Zunft's own, and the next finding waits until that is through.
+func TestPlannedFix(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	ledger, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "ledger", Remote: gitRepo(t)})
+	store := findings.New(pool)
+	result := func(severity, title string) findings.Result {
+		return findings.Result{
+			Detector: "auditor:correctness", Fingerprint: title, Domain: "code", Severity: severity, Title: title,
+			Explanation: "Seen in the code.", Fix: "Check the length first.",
+			Evidence: []findings.Evidence{{Label: "the slice is indexed", Path: "stats/median.go", Line: 12}},
+		}
+	}
+	if _, _, err := store.Report(ctx, []string{"auditor:correctness"}, &ledger.ID, []findings.Result{
+		result("medium", "Median panics on an empty slice"), result("high", "Totals overflow int32"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fx := &fixer.Service{Architect: svc.Architect, Engineer: svc.Engineer, Relations: relations.New(pool, catalog.New(pool), svc.Runs), Parallel: 1, Log: slog.Default(),
+		Idle: func(context.Context) (bool, error) { return true, nil }}
+	design := func(title string) architect.Design {
+		t.Helper()
+		var id uuid.UUID
+		if err := pool.QueryRow(ctx, `SELECT id FROM designs WHERE title = $1`, title).Scan(&id); err != nil {
+			t.Fatalf("no design %q: %v", title, err)
+		}
+		d, err := svc.Architect.Design(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	if ok, err := fx.Sweep(ctx); !ok || err != nil {
+		t.Fatalf("with room: %v, %v", ok, err)
+	}
+	d := design("Totals overflow int32")
+	if d.Status != "drafting" || d.CreatedBy != "" || d.FindingID == nil || d.LatestRun == nil || d.LatestRun.Role != "architect" || !strings.Contains(d.Ask, "How to fix it: Check the length first.") {
+		t.Fatalf("the fix's design: %+v", d)
+	}
+	if items, _ := svc.Engineer.ListWorkItems(ctx, 10); len(items) != 0 {
+		t.Fatalf("no ticket before the plan: %+v", items)
+	}
+	if ok, _ := fx.Sweep(ctx); ok {
+		t.Error("a second fix while the first is planned")
+	}
+
+	// The plan, with every quote found: its ticket starts, for the finding and for nobody.
+	run, _, err := svc.Runs.Start(ctx, d.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Architect.SubmitDesign(ctx, run, architect.DesignInput{
+		Summary: "The total is an int32.", Recommended: 0,
+		Options: []architect.DesignOption{{Title: "Use int64", Approach: "Widen the total.", Evidence: []architect.DesignEvidence{{Repo: "ledger", Path: "stats/median.go", Line: 12, Quote: "var total int32"}}}},
+		Tickets: []architect.DesignTicket{{Title: "Widen the total", Repo: "ledger", Description: "Use int64.", Done: []string{"Large totals add up"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := svc.Architect.DesignRunEnded(ctx, run)
+	if err != nil || tc == nil {
+		t.Fatalf("to check: %+v, %v", tc, err)
+	}
+	found := true
+	tc.Version.Options[0].Evidence[0].Found = &found
+	if err := svc.Architect.ProposeDesign(ctx, tc.Version.ID, tc.Version.Options); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := svc.Engineer.ListWorkItems(ctx, 10)
+	if len(items) != 1 || !items[0].Automatic || items[0].FindingID == nil || *items[0].FindingID != *d.FindingID || items[0].CaseID != d.CaseID ||
+		items[0].LatestRun == nil || items[0].LatestRun.Role != "engineer" {
+		t.Fatalf("the fix's ticket: %+v", items)
+	}
+	if ok, _ := fx.Sweep(ctx); ok {
+		t.Error("a second fix while the Engineer works on the first")
+	}
+	if _, err := svc.Runs.Finish(ctx, items[0].LatestRun.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := fx.Sweep(ctx); !ok || err != nil {
+		t.Fatalf("the next finding: %v, %v", ok, err)
+	}
+	if next := design("Median panics on an empty slice"); next.Status != "drafting" {
+		t.Errorf("the next fix's design: %+v", next)
 	}
 }
 

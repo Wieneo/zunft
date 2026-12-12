@@ -206,21 +206,6 @@
 				<BackLink href={resolve('/(app)/work')} label="Back to Work" />
 			{/snippet}
 			{#snippet actions()}
-				{#if c.status !== 'closed' && c.kind !== 'review' && !c.design}
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() =>
-							openNewTask({
-								role: 'architect',
-								caseId: c.id,
-								caseTitle: c.title,
-								repoName: c.repos[0]
-							})}
-					>
-						Ask the Architect
-					</Button>
-				{/if}
 				{#if c.status !== 'closed' && c.kind !== 'review'}
 					<Button
 						variant="outline"
@@ -233,7 +218,7 @@
 								repoName: c.repos[0]
 							})}
 					>
-						<Plus /> Add a task
+						<Plus /> Add a change
 					</Button>
 				{/if}
 				{#if c.status !== 'closed'}

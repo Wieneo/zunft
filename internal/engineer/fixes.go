@@ -33,7 +33,8 @@ type FixCandidate struct {
 	Judgement string
 }
 
-var fixActor = core.Actor{Kind: "system", ID: "fixer", Name: "Zunft"}
+// FixActor is Zunft as the one who starts an automatic fix.
+var FixActor = core.Actor{Kind: "system", ID: "fixer", Name: "Zunft"}
 
 // fixLockKey identifies the advisory lock that serialises starting automatic fixes.
 const fixLockKey int64 = 0x7a756e6674666978 // "zunftfix"
@@ -76,43 +77,30 @@ func (s *Service) FixCandidates(ctx context.Context, limit int) ([]FixCandidate,
 	return out, nil
 }
 
-// StartFix makes a ticket from a finding and starts the Engineer on it. It starts nothing when
-// the Engineer is off, parallel fixes run already, or the finding has a ticket by now, and
-// reports whether it started one.
+// StartFix makes a ticket from a finding and starts the Engineer on it, without a plan: what
+// Zunft does where the Architect doesn't run (D112). It starts nothing when the Engineer is off,
+// parallel fixes run already, or the finding is taken by now, and reports whether it started one.
 func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (bool, error) {
-	if !s.runs.RoleOn(runs.RoleEngineer) || parallel <= 0 {
+	if !s.runs.RoleOn(runs.RoleEngineer) {
 		return false, nil
 	}
 	started := false
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		if err := q.LockAuditStarts(ctx, fixLockKey); err != nil {
+		kase, repo, err := s.OpenFix(ctx, q, c, parallel)
+		if err != nil || kase == nil {
 			return err
 		}
-		if n, err := q.RunningFixes(ctx); err != nil || int(n) >= parallel {
-			return err
-		}
-		if taken, err := q.FindingHasWorkItem(ctx, &c.Finding); err != nil || taken {
-			return err
-		}
-		repo, err := q.GetRepo(ctx, c.Repo)
-		if err != nil {
-			return core.NotFound(err)
-		}
-		// The fix is a case of its own, from the finding (D101).
-		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "finding", Title: fixTitle(c.Title), FindingID: &c.Finding})
-		if err != nil {
-			return err
-		}
+		title, text := FixTask(c)
 		wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
-			RepoID: repo.ID, Title: fixTitle(c.Title), Description: fixDescription(c), Base: repo.DefaultBranch, FindingID: &c.Finding, CaseID: kase.ID,
+			RepoID: repo.ID, Title: title, Description: text, Base: repo.DefaultBranch, FindingID: &c.Finding, CaseID: kase.ID,
 		})
 		if err != nil {
 			return err
 		}
-		if err := core.WriteAudit(ctx, q, fixActor, "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "finding": c.Finding}); err != nil {
+		if err := core.WriteAudit(ctx, q, FixActor, "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "finding": c.Finding}); err != nil {
 			return err
 		}
-		if _, err := s.QueueEngineer(ctx, tx, q, nil, fixActor, wi); err != nil {
+		if _, err := s.QueueEngineer(ctx, tx, q, nil, FixActor, wi); err != nil {
 			return err
 		}
 		started = true
@@ -120,6 +108,35 @@ func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (b
 	})
 	return started, err
 }
+
+// OpenFix opens the case of an automatic fix, in the caller's transaction: nil when fixes run
+// already (parallel), or the finding is taken by now. One fix starts at a time, also across
+// replicas.
+func (s *Service) OpenFix(ctx context.Context, q *dbq.Queries, c FixCandidate, parallel int) (*dbq.Case, dbq.Repo, error) {
+	if parallel <= 0 {
+		return nil, dbq.Repo{}, nil
+	}
+	if err := q.LockAuditStarts(ctx, fixLockKey); err != nil {
+		return nil, dbq.Repo{}, err
+	}
+	if n, err := q.RunningFixes(ctx); err != nil || int(n) >= parallel {
+		return nil, dbq.Repo{}, err
+	}
+	if taken, err := q.FindingHasWorkItem(ctx, &c.Finding); err != nil || taken {
+		return nil, dbq.Repo{}, err
+	}
+	repo, err := q.GetRepo(ctx, c.Repo)
+	if err != nil {
+		return nil, dbq.Repo{}, core.NotFound(err)
+	}
+	// The fix is a case of its own, from the finding (D101).
+	kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "finding", Title: fixTitle(c.Title), FindingID: &c.Finding})
+	return &kase, repo, err
+}
+
+// FixTask is the task of an automatic fix: its title from the finding's, and what the agent
+// reads about the finding.
+func FixTask(c FixCandidate) (title, text string) { return fixTitle(c.Title), fixDescription(c) }
 
 // fixTitle is a ticket's title from a finding's: at most 200 bytes.
 func fixTitle(title string) string {
@@ -145,7 +162,7 @@ func fixDescription(c FixCandidate) string {
 		parts = append(parts, "Where:\n- "+strings.Join(c.Where, "\n- "))
 	}
 	parts = append(parts, fmt.Sprintf("Zunft made this task on its own from the Auditor's finding (%s, %s), "+
-		"because the model had room. An engineer reviews your change before anything is pushed. "+
+		"because the model had room. An engineer reviews the change before anything is pushed. "+
 		"If the finding doesn't hold, or fixing it needs a decision, change nothing and say why.", c.Severity, c.Category))
 	out := strings.Join(parts, "\n\n")
 	if r := []rune(out); len(r) > 19000 {

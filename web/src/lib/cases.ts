@@ -92,7 +92,7 @@ export function waitsForMerge(
 }
 
 /**
- * The task that sends a finding back to the Engineer after the Auditor still saw it (D104): what
+ * The change that sends a finding back after the Auditor still saw it (D104, D112): what
  * the Auditor still sees and where, then the finding itself, so nobody has to write it. Null when
  * the case has no task yet whose repository it could go to.
  */

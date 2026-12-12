@@ -85,7 +85,11 @@ export interface paths {
 		/** Open cases and those that ended in the last week, newest first */
 		get: operations['list-cases'];
 		put?: never;
-		post?: never;
+		/**
+		 * Ask for a change
+		 * @description Opens a case for the change, or adds it to an open one. The Architect plans it first: which repositories it touches and a task for each; the Engineer then works on the tasks (D112). Where the Architect doesn't run, the Engineer starts on the task as it was asked.
+		 */
+		post: operations['open-case'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -382,26 +386,6 @@ export interface paths {
 		put?: never;
 		/** Reject a dependency request; the agent goes on without it */
 		post: operations['reject-dependency-request'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/designs': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/**
-		 * Ask the Architect for a design
-		 * @description Opens a case, or joins one, and starts the Architect.
-		 */
-		post: operations['create-design'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1646,11 +1630,7 @@ export interface paths {
 		/** Tasks, newest first */
 		get: operations['list-work-items'];
 		put?: never;
-		/**
-		 * Create a task
-		 * @description Optionally starts the Engineer on it.
-		 */
-		post: operations['create-work-item'];
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2368,25 +2348,6 @@ export interface components {
 			title: string;
 			versions: components['schemas']['DesignVersion'][];
 		};
-		DesignBodyBody: {
-			/**
-			 * Format: uuid
-			 * @description The open case the design joins; without one, it opens a case of its own
-			 */
-			caseId?: string;
-			description?: string;
-			/**
-			 * Format: uuid
-			 * @description The finding it's for: a new one is acknowledged with it
-			 */
-			findingId?: string;
-			/**
-			 * Format: uuid
-			 * @description The repository the change starts from; the Architect reads its related ones too
-			 */
-			repoId: string;
-			title: string;
-		};
 		DesignEvidence: {
 			excerpt?: string;
 			found?: boolean;
@@ -2882,6 +2843,32 @@ export interface components {
 		NotOursInputBody: {
 			from: string;
 			uses: string;
+		};
+		OpenCaseBodyBody: {
+			/**
+			 * Format: uuid
+			 * @description The open case the change joins; without one, it opens a case of its own (D101)
+			 */
+			caseId?: string;
+			description?: string;
+			/**
+			 * Format: uuid
+			 * @description The finding it's for: a new one is acknowledged with it, so it leaves the new findings
+			 */
+			findingId?: string;
+			/**
+			 * Format: uuid
+			 * @description The repository the change starts from; the Architect reads its related ones too
+			 */
+			repoId: string;
+			title: string;
+		};
+		Opened: {
+			caseId: string;
+			/** @description The Architect's design, which plans the case first */
+			designId: string | null;
+			/** @description The task the Engineer started on at once: only where the Architect doesn't run */
+			workItemId: string | null;
 		};
 		Part: {
 			/** Format: int64 */
@@ -3578,45 +3565,6 @@ export interface components {
 			groups: string[];
 			id: string;
 		};
-		WorkItem: {
-			/** @description Zunft made it from a finding on its own, when the model had room (D95) */
-			automatic: boolean;
-			/** @description Branch the change starts from */
-			base: string;
-			caseId: string;
-			changeSet: components['schemas']['ChangeSet'];
-			/** Format: date-time */
-			createdAt: string;
-			description: string;
-			/** @description The finding it's made from, if any */
-			findingId?: string;
-			id: string;
-			latestRun: components['schemas']['Run'];
-			pullRequest: components['schemas']['PullRequest'];
-			pullRequests: components['schemas']['PullRequest'][];
-			repo: components['schemas']['Repo'];
-			title: string;
-		};
-		WorkItemBodyBody: {
-			/** @description Branch to start from; the repository's default branch if empty */
-			base?: string;
-			/**
-			 * Format: uuid
-			 * @description The open case the task joins; without one, the task opens a case of its own (D101)
-			 */
-			caseId?: string;
-			description?: string;
-			/**
-			 * Format: uuid
-			 * @description The finding it's made from: a new one is acknowledged with it, so it leaves the new findings
-			 */
-			findingId?: string;
-			/** Format: uuid */
-			repoId: string;
-			/** @description Start the Engineer right away */
-			start?: boolean;
-			title: string;
-		};
 		WorkItemOut: {
 			/** @description Zunft made it from a finding on its own, when the model had room (D95) */
 			automatic: boolean;
@@ -3789,6 +3737,39 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Case'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'open-case': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['OpenCaseBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Opened'];
 				};
 			};
 			/** @description Error */
@@ -4373,39 +4354,6 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['DependencyRequest'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'create-design': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody: {
-			content: {
-				'application/json': components['schemas']['DesignBodyBody'];
-			};
-		};
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Design'];
 				};
 			};
 			/** @description Error */
@@ -6922,39 +6870,6 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['WorkItemOut'][];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'create-work-item': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody: {
-			content: {
-				'application/json': components['schemas']['WorkItemBodyBody'];
-			};
-		};
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['WorkItem'];
 				};
 			};
 			/** @description Error */

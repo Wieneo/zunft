@@ -301,7 +301,7 @@ func run(args []string) error {
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				Pulls:           pulls.New(pool, ag, log),
 				Fixer: &fixer.Service{
-					Engineer: ag.Engineer, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
+					Architect: ag.Architect, Engineer: ag.Engineer, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
 					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn(runs.RoleCompactor), Log: log,
 				},
 				Version: version, Log: log,

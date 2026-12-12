@@ -2220,39 +2220,6 @@
         ],
         "type": "object"
       },
-      "DesignBodyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "caseId": {
-            "description": "The open case the design joins; without one, it opens a case of its own",
-            "format": "uuid",
-            "type": "string"
-          },
-          "description": {
-            "maxLength": 20000,
-            "type": "string"
-          },
-          "findingId": {
-            "description": "The finding it's for: a new one is acknowledged with it",
-            "format": "uuid",
-            "type": "string"
-          },
-          "repoId": {
-            "description": "The repository the change starts from; the Architect reads its related ones too",
-            "format": "uuid",
-            "type": "string"
-          },
-          "title": {
-            "maxLength": 200,
-            "type": "string"
-          }
-        },
-        "required": [
-          "repoId",
-          "title"
-        ],
-        "type": "object"
-      },
       "DesignEvidence": {
         "additionalProperties": false,
         "properties": {
@@ -3846,6 +3813,67 @@
         "required": [
           "from",
           "uses"
+        ],
+        "type": "object"
+      },
+      "OpenCaseBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "description": "The open case the change joins; without one, it opens a case of its own (D101)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "findingId": {
+            "description": "The finding it's for: a new one is acknowledged with it, so it leaves the new findings",
+            "format": "uuid",
+            "type": "string"
+          },
+          "repoId": {
+            "description": "The repository the change starts from; the Architect reads its related ones too",
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "repoId",
+          "title"
+        ],
+        "type": "object"
+      },
+      "Opened": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "type": "string"
+          },
+          "designId": {
+            "description": "The Architect's design, which plans the case first",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workItemId": {
+            "description": "The task the Engineer started on at once: only where the Architect doesn't run",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "caseId",
+          "designId",
+          "workItemId"
         ],
         "type": "object"
       },
@@ -6242,113 +6270,6 @@
         ],
         "type": "object"
       },
-      "WorkItem": {
-        "additionalProperties": false,
-        "properties": {
-          "automatic": {
-            "description": "Zunft made it from a finding on its own, when the model had room (D95)",
-            "type": "boolean"
-          },
-          "base": {
-            "description": "Branch the change starts from",
-            "type": "string"
-          },
-          "caseId": {
-            "type": "string"
-          },
-          "changeSet": {
-            "$ref": "#/components/schemas/ChangeSet"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "findingId": {
-            "description": "The finding it's made from, if any",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "latestRun": {
-            "$ref": "#/components/schemas/Run"
-          },
-          "pullRequest": {
-            "$ref": "#/components/schemas/PullRequest"
-          },
-          "pullRequests": {
-            "items": {
-              "$ref": "#/components/schemas/PullRequest"
-            },
-            "type": "array"
-          },
-          "repo": {
-            "$ref": "#/components/schemas/Repo"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "caseId",
-          "repo",
-          "title",
-          "description",
-          "base",
-          "createdAt",
-          "automatic",
-          "latestRun",
-          "changeSet",
-          "pullRequest",
-          "pullRequests"
-        ],
-        "type": "object"
-      },
-      "WorkItemBodyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "base": {
-            "description": "Branch to start from; the repository's default branch if empty",
-            "maxLength": 200,
-            "type": "string"
-          },
-          "caseId": {
-            "description": "The open case the task joins; without one, the task opens a case of its own (D101)",
-            "format": "uuid",
-            "type": "string"
-          },
-          "description": {
-            "maxLength": 20000,
-            "type": "string"
-          },
-          "findingId": {
-            "description": "The finding it's made from: a new one is acknowledged with it, so it leaves the new findings",
-            "format": "uuid",
-            "type": "string"
-          },
-          "repoId": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "start": {
-            "description": "Start the Engineer right away",
-            "type": "boolean"
-          },
-          "title": {
-            "maxLength": 200,
-            "type": "string"
-          }
-        },
-        "required": [
-          "repoId",
-          "title"
-        ],
-        "type": "object"
-      },
       "WorkItemOut": {
         "additionalProperties": false,
         "properties": {
@@ -6656,6 +6577,51 @@
           }
         ],
         "summary": "Open cases and those that ended in the last week, newest first",
+        "tags": [
+          "Cases"
+        ]
+      },
+      "post": {
+        "description": "Opens a case for the change, or adds it to an open one. The Architect plans it first: which repositories it touches and a task for each; the Engineer then works on the tasks (D112). Where the Architect doesn't run, the Engineer starts on the task as it was asked.",
+        "operationId": "open-case",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenCaseBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Opened"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Ask for a change",
         "tags": [
           "Cases"
         ]
@@ -7580,53 +7546,6 @@
         "summary": "Reject a dependency request; the agent goes on without it",
         "tags": [
           "Dependencies"
-        ]
-      }
-    },
-    "/api/designs": {
-      "post": {
-        "description": "Opens a case, or joins one, and starts the Architect.",
-        "operationId": "create-design",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DesignBodyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Design"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Ask the Architect for a design",
-        "tags": [
-          "Designs"
         ]
       }
     },
@@ -11447,51 +11366,6 @@
           }
         ],
         "summary": "Tasks, newest first",
-        "tags": [
-          "Tasks"
-        ]
-      },
-      "post": {
-        "description": "Optionally starts the Engineer on it.",
-        "operationId": "create-work-item",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkItemBodyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkItem"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Create a task",
         "tags": [
           "Tasks"
         ]

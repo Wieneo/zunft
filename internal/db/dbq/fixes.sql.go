@@ -12,14 +12,16 @@ import (
 )
 
 const findingHasWorkItem = `-- name: FindingHasWorkItem :one
-SELECT EXISTS (SELECT 1 FROM work_items WHERE finding_id = $1)
+SELECT (EXISTS (SELECT 1 FROM work_items wi WHERE wi.finding_id = $1)
+	OR EXISTS (SELECT 1 FROM designs d WHERE d.finding_id = $1))::bool
 `
 
+// Whether a finding is taken on: a ticket or a design was made from it.
 func (q *Queries) FindingHasWorkItem(ctx context.Context, findingID *uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, findingHasWorkItem, findingID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const findingTasks = `-- name: FindingTasks :many
@@ -80,6 +82,7 @@ LEFT JOIN LATERAL (
 ) j ON true
 WHERE f.status = 'new' AND f.severity IN ('high', 'medium') AND f.detector LIKE 'auditor:%'
 	AND NOT EXISTS (SELECT 1 FROM work_items wi WHERE wi.finding_id = f.id)
+	AND NOT EXISTS (SELECT 1 FROM designs d WHERE d.finding_id = f.id)
 	AND coalesce(j.status, '') <> 'pending'
 ORDER BY CASE f.severity WHEN 'high' THEN 0 ELSE 1 END, f.first_seen
 LIMIT $1
@@ -97,9 +100,10 @@ type FixCandidatesRow struct {
 	Judgement   string
 }
 
-// Open findings the Engineer may fix on its own (D95): new, high or medium, from the Auditor, in
-// an active repository, with no ticket made from them and no "handled elsewhere" waiting; the
-// most severe and oldest first. judgement is the newest judgement's status, empty without one.
+// Open findings Zunft may fix on its own (D95): new, high or medium, from the Auditor, in an
+// active repository, with no ticket and no design made from them and no "handled elsewhere"
+// waiting; the most severe and oldest first. judgement is the newest judgement's status, empty
+// without one.
 func (q *Queries) FixCandidates(ctx context.Context, maxRows int32) ([]FixCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, fixCandidates, maxRows)
 	if err != nil {
@@ -131,11 +135,16 @@ func (q *Queries) FixCandidates(ctx context.Context, maxRows int32) ([]FixCandid
 }
 
 const runningFixes = `-- name: RunningFixes :one
-SELECT count(*)::int FROM runs r JOIN work_items wi ON wi.id = r.work_item_id
-WHERE r.role = 'engineer' AND r.status IN ('queued', 'running') AND wi.finding_id IS NOT NULL AND wi.created_by IS NULL
+SELECT (
+	(SELECT count(*) FROM runs r JOIN work_items wi ON wi.id = r.work_item_id
+		WHERE r.role = 'engineer' AND r.status IN ('queued', 'running') AND wi.finding_id IS NOT NULL AND wi.created_by IS NULL)
+	+ (SELECT count(*) FROM runs r JOIN designs d ON d.id = r.design_id
+		WHERE r.status IN ('queued', 'running') AND d.finding_id IS NOT NULL AND d.created_by IS NULL)
+)::int
 `
 
-// Engineer runs on tickets Zunft made from findings, queued or running.
+// The automatic fixes at work: the Architect's runs on designs Zunft made from findings, and the
+// Engineer's on their tickets, queued or running. A design that waits for an engineer isn't one.
 func (q *Queries) RunningFixes(ctx context.Context) (int32, error) {
 	row := q.db.QueryRow(ctx, runningFixes)
 	var column_1 int32

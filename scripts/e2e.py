@@ -9,15 +9,20 @@ cases and their decisions.
 
 Scenarios (--scenario, default qa):
   qa         QA reviews a branch (a review case).
-  engineer   The Engineer changes a service and the repository that
-             deploys it: one ticket, two repositories (D92). QA reviews the
-             change before the ack (D102); the ack pushes to both.
-  architect  The Architect designs a change (D103); approving it starts
-             its tickets, which go through the Engineer and QA to the ack.
+  engineer   A change to a service and the repository that deploys it. The
+             Architect plans it first, as it does every change (D112); the
+             Engineer builds the plan's tickets; QA reviews each change
+             before the ack (D102); the acks push to both repositories.
+  architect  The same path, looked at for the plan: its options, the
+             evidence Zunft found, and one ticket per repository (D103).
   finding    The Auditor audits a repository with a planted flaw; the case
-             from its finding gets fixed, pushed and merged; the Auditor
-             checks the finding again and the case ends (D104).
+             from its finding gets planned, fixed, pushed and merged; the
+             Auditor checks the finding again and the case ends (D104).
   all        All of them, one after another.
+
+A plan whose every quote Zunft found starts on its own. One with a quote
+it didn't find waits for a person: the script approves it then, as someone
+would who read it.
 
 The dev stack must already be running: make dev-services, make dev-api and
 make dev-web. Stdlib only; no third-party packages.
@@ -409,14 +414,6 @@ def either(*fns):
     return f
 
 
-def ack_and_push(call, case_id, repos, timeout, done=()):
-    """Waits for a push in the case to ack (not one of done), acks it, waits for it, and shows
-    which repositories got the branch."""
-    pick = lambda c: next((g for g in c.get("gates", []) if g["kind"] == "ack" and g["id"] not in done), None)
-    c, g = watch_case(call, case_id, either(pick, stuck), timeout)
-    return ack(call, g, repos)
-
-
 def ack(call, g, repos):
     """Acks a push, waits for it, and shows which repositories got the branch."""
     item = must(*call("GET", "/api/outbox/%s" % g["id"]), "get-outbox-item")
@@ -481,22 +478,69 @@ def greeter_pair(call, a):
     return (svc, rs), (dep, rd)
 
 
+def ask(call, repo, title, description, finding=None):
+    """Asks for a change, as New task does: a case opens, and the Architect plans it."""
+    body = {"repoId": repo["id"], "title": title, "description": description}
+    if finding:
+        body["findingId"] = finding
+    opened = must(*call("POST", "/api/cases", body), "open-case")
+    log("case %s%s" % (opened["caseId"], ", design %s" % opened["designId"] if opened.get("designId") else ""))
+    return opened["caseId"]
+
+
+def planned(call, case_id, timeout):
+    """Waits for the Architect's plan of a case and shows it. Returns its newest version, or None
+    when the Architect produced none and the Engineer started from the task as asked."""
+    decided = lambda c: c if (c.get("design") or {}).get("status") in ("approved", "skipped") else None
+    c, _ = watch_case(call, case_id, either(gate("design"), decided, stuck), timeout)
+    d = c["design"]
+    if d["status"] == "skipped":
+        log("no plan: the Architect's runs ended without one; the Engineer works from the task as asked")
+        return None
+    v = d["versions"][0]
+    log("plan v%d: %s" % (v["version"], v["summary"][:400]))
+    for i, o in enumerate(v["options"]):
+        found = sum(1 for e in o["evidence"] if e.get("found"))
+        log("  option %d%s: %s — evidence found %d of %d" % (
+            i, " (recommended)" if i == v["recommended"] else "", o["title"], found, len(o["evidence"])))
+        for e in o["evidence"]:
+            log("    %s %s/%s:%s %s" % ("found" if e.get("found") else "NOT FOUND", e["repo"], e["path"], e["line"],
+                                       (e.get("excerpt") or e["quote"])[:100]))
+    for t in v["tickets"]:
+        log("  ticket: %s (%s) — done when: %s" % (t["title"], t["repo"], "; ".join(t["done"])[:200]))
+    if d["status"] == "proposed":
+        log("the plan waits: Zunft didn't find every quote. Approving it, as a person who read it would")
+        must(*call("POST", "/api/designs/%s/approve" % d["id"], {"option": v["recommended"]}), "approve-design")
+    else:
+        log("the plan started without an approval: Zunft found every quote")
+    return v
+
+
+def changed_repos(call, case_id, pushed):
+    """The repositories the pushed change sets changed: each one's own, and its parts."""
+    c = must(*call("GET", "/api/cases/%s" % case_id), "get-case")
+    own = {t["id"]: t["repo"]["name"] for t in c.get("tickets", [])}
+    names = []
+    for cs in pushed:
+        if cs.get("bundleSize") and own.get(cs.get("workItemId")):
+            names.append(own[cs["workItemId"]])
+        names += [p["repo"] for p in cs.get("repos", [])]
+    return names
+
+
 def scenario_engineer(call, a):
     (svc, rs), (dep, rd) = greeter_pair(call, a)
-    wi = must(*call("POST", "/api/work-items", {
-        "repoId": rs["id"], "title": "Rename GREETING to APP_GREETING",
-        "description": ("Rename the environment variable GREETING to APP_GREETING everywhere: in this service's code, "
-                        "its test and README, and in the deployment manifest deploy/greeter.yaml of the repository %s, "
-                        "which deploys this service and sets the variable. Both repositories must change together, "
-                        "or the deployed service loses its greeting." % rd["name"]),
-        "start": True}), "create-work-item")
-    log("case %s, ticket %s" % (wi["caseId"], wi["id"]))
-    cs, _ = ack_and_push(call, wi["caseId"], {rs["name"]: svc, rd["name"]: dep}, a.timeout)
-    parts = [p["repo"] for p in cs.get("repos", [])]
-    spans = ([rs["name"]] if cs.get("bundleSize") else []) + parts
+    case_id = ask(call, rs, "Rename GREETING to APP_GREETING",
+                  "Rename the environment variable GREETING to APP_GREETING everywhere: in this service's code, "
+                  "its test and README, and in the deployment manifest deploy/greeter.yaml of the repository %s, "
+                  "which deploys this service and sets the variable. Both repositories must change together, "
+                  "or the deployed service loses its greeting." % rd["name"])
+    planned(call, case_id, a.timeout)
+    pushed = ship_tickets(call, case_id, a.timeout)
+    spans = changed_repos(call, case_id, pushed)
     log("the change spans: %s" % ", ".join(spans))
-    if rd["name"] not in parts:
-        raise Failed("the Engineer didn't change %s, so the change doesn't span both repositories" % rd["name"])
+    if rd["name"] not in spans:
+        raise Failed("nothing changed %s, so the change doesn't span both repositories" % rd["name"])
     if not git(["branch", "--list", "zunft/*"], dep):
         raise Failed("%s didn't get the branch" % rd["name"])
 
@@ -532,43 +576,30 @@ def ship_tickets(call, case_id, timeout):
 
 def scenario_architect(call, a):
     if a.case:
-        # Continue a case whose design is approved: its tickets.
+        # Continue a case whose plan started: its tickets.
         pushed = ship_tickets(call, a.case, a.timeout)
         log("%d change(s) pushed" % len(pushed))
         return
     (svc, rs), (dep, rd) = greeter_pair(call, a)
-    d = must(*call("POST", "/api/designs", {
-        "repoId": rs["id"], "title": "Greet by name",
-        "description": ("The greeter prints one fixed greeting. It should greet a name: the first command-line "
-                        "argument, or 'world' without one, keeping GREETING as the greeting word. Plan where the "
-                        "change goes and the tickets for it.")}), "create-design")
-    log("case %s, design %s" % (d["caseId"], d["id"]))
-    c, _ = watch_case(call, d["caseId"], either(gate("design"), stuck), a.timeout)
-    d = c["design"]
-    v = d["versions"][0]
-    log("design v%d: %s" % (v["version"], v["summary"][:400]))
-    for i, o in enumerate(v["options"]):
-        found = sum(1 for e in o["evidence"] if e.get("found"))
-        log("  option %d%s: %s — evidence found %d of %d" % (
-            i, " (recommended)" if i == v["recommended"] else "", o["title"], found, len(o["evidence"])))
-        for e in o["evidence"]:
-            log("    %s %s/%s:%s %s" % ("found" if e.get("found") else "NOT FOUND", e["repo"], e["path"], e["line"],
-                                       (e.get("excerpt") or e["quote"])[:100]))
-    for t in v["tickets"]:
-        log("  ticket: %s (%s) — done when: %s" % (t["title"], t["repo"], "; ".join(t["done"])[:200]))
-    if not any(e.get("found") for o in v["options"] for e in o["evidence"]):
-        log("warning: Zunft found none of the design's quotes")
-    must(*call("POST", "/api/designs/%s/approve" % d["id"], {"option": v["recommended"]}), "approve-design")
-    log("approved option %d: %d ticket(s) start" % (v["recommended"], len(v["tickets"])))
+    case_id = ask(call, rs, "Greet by name",
+                  "The greeter prints one fixed greeting. It should greet a name: the first command-line "
+                  "argument, or 'world' without one, keeping GREETING as the greeting word. Plan where the "
+                  "change goes and the tickets for it.")
+    v = planned(call, case_id, a.timeout)
+    if v is None:
+        raise Failed("the Architect produced no plan")
+    repos = [t["repo"] for t in v["tickets"]]
+    if len(set(repos)) != len(repos):
+        raise Failed("the plan has more than one ticket for a repository: %s" % ", ".join(repos))
     n = len(v["tickets"])
-    c, _ = watch_case(call, d["caseId"], lambda c: c if len(c.get("tickets", [])) == n else None, 120)
+    c, _ = watch_case(call, case_id, lambda c: c if len(c.get("tickets", [])) == n else None, 120)
     for t in c["tickets"]:
         log("  ticket %s in %s: %s" % (t["title"], t["repo"]["name"], t["status"]))
     # Each ticket goes through the Engineer and QA to the ack, or ends without a change.
-    pushed = ship_tickets(call, d["caseId"], a.timeout)
+    pushed = ship_tickets(call, case_id, a.timeout)
     log("%d change(s) pushed for %d ticket(s)" % (len(pushed), n))
     if not pushed:
-        raise Failed("none of the design's tickets led to a change")
+        raise Failed("none of the plan's tickets led to a change")
 
 
 def scenario_finding(call, a):
@@ -595,22 +626,22 @@ def scenario_finding(call, a):
     rank = {"high": 0, "medium": 1, "low": 2}
     f = sorted(found, key=lambda f: rank.get(f["severity"], 3))[0]
     log("finding: %s (%s) — %s" % (f["title"], f["severity"], f["explanation"][:200]))
-    wi = must(*call("POST", "/api/work-items", {
-        "repoId": repo["id"], "title": ("Fix: " + f["title"])[:200],
-        "description": f["explanation"] + "\n\n" + (f.get("fix") or ""),
-        "findingId": f["id"], "start": True}), "create-work-item")
-    log("case %s from the finding" % wi["caseId"])
-    cs, _ = ack_and_push(call, wi["caseId"], {repo["name"]: path}, a.timeout)
-    # A person merges the branch, as on GitHub; then Zunft fetches the default branch.
-    git(["merge", "-q", "--ff-only", cs["branch"]], path)
-    log("merged %s into main" % cs["branch"])
+    case_id = ask(call, repo, ("Fix: " + f["title"])[:200], f["explanation"] + "\n\n" + (f.get("fix") or ""), f["id"])
+    planned(call, case_id, a.timeout)
+    pushed = ship_tickets(call, case_id, a.timeout)
+    if not pushed:
+        raise Failed("the case's tickets led to no change")
+    # A person merges the branches, as on GitHub; then Zunft fetches the default branch.
+    for cs in pushed:
+        git(["merge", "-q", "--ff-only", cs["branch"]], path)
+        log("merged %s into main" % cs["branch"])
     sync(call, repo["id"])
     checked = lambda c: c.get("check") if (c.get("check") or {}).get("status") in ("resolved", "holds", "failed") else None
-    c, chk = watch_case(call, wi["caseId"], either(checked, stuck), a.timeout)
+    c, chk = watch_case(call, case_id, either(checked, stuck), a.timeout)
     log("check: %s — %s" % (chk["status"], chk["reason"][:300]))
     if chk["status"] != "resolved":
         raise Failed("the Auditor says the finding %s after the merge" % chk["status"])
-    c, _ = watch_case(call, wi["caseId"], lambda c: c if c.get("status") == "done" else None, 180)
+    c, _ = watch_case(call, case_id, lambda c: c if c.get("status") == "done" else None, 180)
     got = must(*call("GET", "/api/findings/%s" % f["id"]), "get-finding")
     log("the case is %s; the finding is %s" % (c["status"], got["status"]))
 
@@ -625,7 +656,7 @@ def main():
     ap.add_argument("--password", default="password")
     ap.add_argument("--scenario", default="qa", choices=sorted(SCENARIOS) + ["all"])
     ap.add_argument("--timeout", type=int, default=3600, help="seconds to wait for each step that waits for agents")
-    ap.add_argument("--case", help="architect: continue the tickets of a case whose design is approved")
+    ap.add_argument("--case", help="architect: continue the tickets of a case whose plan started")
     ap.add_argument("--repo", help="qa: an existing local git repository to review (default: a fresh temp one)")
     ap.add_argument("--base", default="main", help="qa, with --repo: the branch the change starts from")
     ap.add_argument("--head", default="feature/test", help="qa, with --repo: the branch to review")

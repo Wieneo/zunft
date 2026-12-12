@@ -401,6 +401,40 @@ func TestDesignCase(t *testing.T) {
 	}
 }
 
+// Asking for a change opens a case that starts with the Architect's plan (D112); where the
+// Architect doesn't run, the Engineer starts on the task as it was asked.
+func TestOpenCase(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	o, err := e.cases.Open(ctx, e.user, cases.OpenInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Description: "Unsigned webhooks are accepted."})
+	if err != nil || o.DesignID == nil || o.WorkItemID != nil {
+		t.Fatalf("opened = %+v, %v", o, err)
+	}
+	c := e.only(t)
+	if c.ID != o.CaseID || c.Design == nil || c.Design.Ask != "Unsigned webhooks are accepted." || c.Column != "design" || len(c.Tickets) != 0 {
+		t.Fatalf("the case: column %s, design %+v, tickets %d", c.Column, c.Design, len(c.Tickets))
+	}
+	// More for the same case is planned too, in the case.
+	more, err := e.cases.Open(ctx, e.user, cases.OpenInput{RepoID: e.other.ID, Title: "Mount the webhook secret", Case: &o.CaseID})
+	if err != nil || more.CaseID != o.CaseID || more.DesignID == nil || *more.DesignID == *o.DesignID {
+		t.Fatalf("added = %+v, %v", more, err)
+	}
+
+	// Without the Architect: the Engineer at once.
+	alone := agents.New(e.pool, runs.Config{
+		Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer},
+	}, queue{}, slog.Default())
+	direct := cases.New(e.pool, alone, outbox.New(e.pool, alone, queue{}, nil, slog.Default()), e.findings, slog.Default())
+	d, err := direct.Open(ctx, e.user, cases.OpenInput{RepoID: e.repo.ID, Title: "Rotate the secret"})
+	if err != nil || d.DesignID != nil || d.WorkItemID == nil {
+		t.Fatalf("without the Architect = %+v, %v", d, err)
+	}
+	wi, err := alone.Engineer.WorkItem(ctx, *d.WorkItemID)
+	if err != nil || wi.CaseID != d.CaseID || wi.LatestRun == nil || wi.LatestRun.Role != "engineer" {
+		t.Errorf("its task: %+v, %v", wi, err)
+	}
+}
+
 // A finding's case ends only once the Auditor no longer sees the finding (D104): when its work is
 // done, Settle starts a check; a finding that still holds waits for a person; once it's gone,
 // the case is done.

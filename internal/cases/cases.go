@@ -48,6 +48,41 @@ func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store
 	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, qa: ag.QA, deps: ag.Dependencies, outbox: o, findings: f, log: log}
 }
 
+// OpenInput is a change a person asks for: in a repository, for a finding or not, as a case of
+// its own or in an open one.
+type OpenInput struct {
+	RepoID      uuid.UUID
+	Title       string
+	Description string
+	Finding     *uuid.UUID
+	Case        *uuid.UUID
+}
+
+// Opened is what a case was opened with.
+type Opened struct {
+	CaseID     uuid.UUID  `json:"caseId"`
+	DesignID   *uuid.UUID `json:"designId" doc:"The Architect's design, which plans the case first"`
+	WorkItemID *uuid.UUID `json:"workItemId" doc:"The task the Engineer started on at once: only where the Architect doesn't run"`
+}
+
+// Open opens a case for a change, or adds the change to an open one. The Architect plans it
+// first: which repositories it touches, and a task for each (D112). Where the Architect doesn't
+// run, the Engineer starts on the task as it was asked.
+func (s *Service) Open(ctx context.Context, by core.User, in OpenInput) (Opened, error) {
+	if s.architect.Plans() {
+		d, err := s.architect.CreateDesign(ctx, by, architect.DesignCreate{RepoID: in.RepoID, Title: in.Title, Description: in.Description, Finding: in.Finding, Case: in.Case})
+		if err != nil {
+			return Opened{}, err
+		}
+		return Opened{CaseID: d.CaseID, DesignID: &d.ID}, nil
+	}
+	wi, err := s.engineer.CreateWorkItem(ctx, by, engineer.WorkItemInput{RepoID: in.RepoID, Title: in.Title, Description: in.Description, Start: true, Finding: in.Finding, Case: in.Case})
+	if err != nil {
+		return Opened{}, err
+	}
+	return Opened{CaseID: wi.CaseID, WorkItemID: &wi.ID}, nil
+}
+
 // Case is a case as people see it.
 type Case struct {
 	ID     uuid.UUID `json:"id"`

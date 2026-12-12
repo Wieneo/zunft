@@ -8,12 +8,16 @@ import (
 	"log/slog"
 	"slices"
 
+	"zunft/internal/architect"
 	"zunft/internal/compactor"
 	"zunft/internal/engineer"
 	"zunft/internal/relations"
 )
 
 type Service struct {
+	// Architect plans each fix first (D112); nil, or where its runs are off: the Engineer starts
+	// on the finding directly.
+	Architect *architect.Service
 	Engineer  *engineer.Service
 	Relations *relations.Service
 	// Idle reports whether the model has room right now: nothing waits, and a slot is free.
@@ -47,7 +51,11 @@ func (s *Service) Sweep(ctx context.Context) (bool, error) {
 		if s.CompactorOn && c.Judgement == "" && slices.Contains(compactor.Categories, c.Category) && len(hoods[c.Repo]) > 0 {
 			continue // the Compactor checks it first: a related repository may handle it
 		}
-		started, err := s.Engineer.StartFix(ctx, c, s.Parallel)
+		start := s.Engineer.StartFix
+		if s.Architect != nil && s.Architect.Plans() {
+			start = s.Architect.PlanFix
+		}
+		started, err := start(ctx, c, s.Parallel)
 		if started {
 			s.Log.Info("fixer: started", "finding", c.Finding, "severity", c.Severity, "category", c.Category)
 		}

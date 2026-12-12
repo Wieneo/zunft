@@ -31,18 +31,6 @@ type RepoUpdate struct {
 	}
 }
 
-type WorkItemBody struct {
-	Body struct {
-		RepoID      uuid.UUID  `json:"repoId" format:"uuid"`
-		Title       string     `json:"title" maxLength:"200"`
-		Description string     `json:"description,omitempty" maxLength:"20000"`
-		Base        string     `json:"base,omitempty" maxLength:"200" doc:"Branch to start from; the repository's default branch if empty"`
-		Start       bool       `json:"start,omitempty" doc:"Start the Engineer right away"`
-		FindingID   *uuid.UUID `json:"findingId,omitempty" format:"uuid" doc:"The finding it's made from: a new one is acknowledged with it, so it leaves the new findings"`
-		CaseID      *uuid.UUID `json:"caseId,omitempty" format:"uuid" doc:"The open case the task joins; without one, the task opens a case of its own (D101)"`
-	}
-}
-
 // Bundle is a change set's git bundle, as a file download.
 type Bundle struct {
 	ContentType        string `header:"Content-Type"`
@@ -245,20 +233,6 @@ func registerRuns(a huma.API, s *server) {
 			items = append(items, it)
 		}
 		return &Out[[]WorkItemOut]{Body: items}, nil
-	})
-	register(a, huma.Operation{
-		OperationID: "create-work-item", Method: http.MethodPost, Path: "/api/work-items",
-		Summary: "Create a task", Description: "Optionally starts the Engineer on it.",
-		Tags: wiTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *WorkItemBody) (*Out[engineer.WorkItem], error) {
-		u, err := requireUser(ctx)
-		if err != nil {
-			return nil, err
-		}
-		b := in.Body
-		return out(s.engineer.CreateWorkItem(ctx, u, engineer.WorkItemInput{
-			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID, Case: b.CaseID,
-		}))
 	})
 	register(a, huma.Operation{
 		OperationID: "get-work-item", Method: http.MethodGet, Path: "/api/work-items/{id}",

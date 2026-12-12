@@ -38,6 +38,7 @@ type server struct {
 	*httptest.Server
 	client *http.Client
 	user   core.User
+	agents agents.Set
 }
 
 func newServer(t *testing.T) *server {
@@ -65,7 +66,7 @@ func newServer(t *testing.T) *server {
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &server{Server: srv, client: &http.Client{Jar: jar}, user: u}
+	return &server{Server: srv, client: &http.Client{Jar: jar}, user: u, agents: runSvc}
 }
 
 // call makes a request with the session's cookie and decodes a JSON answer into out, if given.
@@ -129,8 +130,8 @@ func TestSession(t *testing.T) {
 	}
 }
 
-// From a request to the database and back: a repository, a ticket and its case, with the errors
-// a person can do something about as 404 and 422, each with its message.
+// From a request to the database and back: a repository, a change someone asks for and its case,
+// with the errors a person can do something about as 404 and 422, each with its message.
 func TestRepositoryTicketAndCase(t *testing.T) {
 	s := newServer(t)
 	s.call(t, http.MethodPost, "/test/login", nil, nil)
@@ -151,20 +152,22 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 		t.Errorf("the same name again: %d %+v", code, p)
 	}
 
-	var wi engineer.WorkItem
-	if code := s.call(t, http.MethodPost, "/api/work-items", map[string]any{"repoId": repo.ID, "title": "Verify webhook signatures"}, &wi); code != http.StatusOK || wi.Title != "Verify webhook signatures" || wi.CaseID == uuid.Nil {
-		t.Fatalf("create a ticket: %d %+v", code, wi)
+	// Asking for a change opens a case, and the Architect plans it first (D112).
+	var opened cases.Opened
+	if code := s.call(t, http.MethodPost, "/api/cases", map[string]any{"repoId": repo.ID, "title": "Verify webhook signatures"}, &opened); code != http.StatusOK ||
+		opened.CaseID == uuid.Nil || opened.DesignID == nil || opened.WorkItemID != nil {
+		t.Fatalf("ask for a change: %d %+v", code, opened)
 	}
-	if code := s.call(t, http.MethodPost, "/api/work-items", map[string]any{"repoId": repo.ID, "title": strings.Repeat("x", 201)}, &p); code != http.StatusUnprocessableEntity {
+	if code := s.call(t, http.MethodPost, "/api/cases", map[string]any{"repoId": repo.ID, "title": strings.Repeat("x", 201)}, &p); code != http.StatusUnprocessableEntity {
 		t.Errorf("a title too long: %d %+v", code, p)
 	}
 	var list []cases.Case
-	if code := s.call(t, http.MethodGet, "/api/cases", nil, &list); code != http.StatusOK || len(list) != 1 || list[0].ID != wi.CaseID ||
-		list[0].Kind != "task" || list[0].CreatedBy != "Lena Hoffmann" || len(list[0].Tickets) != 1 {
-		t.Fatalf("the ticket's case: %d %+v", code, list)
+	if code := s.call(t, http.MethodGet, "/api/cases", nil, &list); code != http.StatusOK || len(list) != 1 || list[0].ID != opened.CaseID ||
+		list[0].Kind != "task" || list[0].CreatedBy != "Lena Hoffmann" || list[0].Design == nil || list[0].Design.ID != *opened.DesignID || len(list[0].Tickets) != 0 {
+		t.Fatalf("the change's case: %d %+v", code, list)
 	}
 	var one cases.CaseDetail
-	if code := s.call(t, http.MethodGet, "/api/cases/"+wi.CaseID.String(), nil, &one); code != http.StatusOK || one.ID != wi.CaseID {
+	if code := s.call(t, http.MethodGet, "/api/cases/"+opened.CaseID.String(), nil, &one); code != http.StatusOK || one.ID != opened.CaseID {
 		t.Errorf("the case: %d %+v", code, one.ID)
 	}
 	if code := s.call(t, http.MethodGet, "/api/cases/"+uuid.NewString(), nil, &p); code != http.StatusNotFound {
@@ -174,16 +177,32 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 		t.Errorf("an ID that isn't one: %d %+v", code, p)
 	}
 
-	// A run says which task and case it works for, so its page can link to both.
+	// A run says which task and case it works for, so its page can link to both: the Architect's
+	// its case and what it designs, the Engineer's its task too.
+	wi, err := s.agents.Engineer.CreateWorkItem(t.Context(), s.user, engineer.WorkItemInput{RepoID: repo.ID, Title: "Verify the signature", Case: &opened.CaseID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code := s.call(t, http.MethodPost, "/api/work-items/"+wi.ID.String()+"/run", nil, nil); code != http.StatusOK {
 		t.Fatalf("start the Engineer: %d", code)
 	}
 	var started []api.RunItem
-	if code := s.call(t, http.MethodGet, "/api/runs", nil, &started); code != http.StatusOK || len(started) != 1 {
+	if code := s.call(t, http.MethodGet, "/api/runs", nil, &started); code != http.StatusOK || len(started) != 2 {
 		t.Fatalf("the runs: %d %+v", code, started)
 	}
-	if r := started[0]; r.Role != "engineer" || r.WorkItemID == nil || *r.WorkItemID != wi.ID || r.CaseID == nil || *r.CaseID != wi.CaseID || r.WorkItemTitle != wi.Title {
-		t.Errorf("the Engineer's run doesn't name its task and case: %+v", r)
+	for _, r := range started {
+		switch r.Role {
+		case "architect":
+			if r.CaseID == nil || *r.CaseID != opened.CaseID || r.DesignTitle != "Verify webhook signatures" {
+				t.Errorf("the Architect's run doesn't name its case and design: %+v", r)
+			}
+		case "engineer":
+			if r.WorkItemID == nil || *r.WorkItemID != wi.ID || r.CaseID == nil || *r.CaseID != wi.CaseID || r.WorkItemTitle != wi.Title {
+				t.Errorf("the Engineer's run doesn't name its task and case: %+v", r)
+			}
+		default:
+			t.Errorf("a run of %s", r.Role)
+		}
 	}
 
 	// What the person did is in the audit log, under their name.
@@ -200,7 +219,7 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 	for _, e := range log.Entries {
 		seen[e.Action] = true
 	}
-	if !seen["repo.add"] || !seen["work_item.create"] {
+	if !seen["repo.add"] || !seen["design.create"] || !seen["work_item.create"] {
 		t.Errorf("the audit log lacks what just happened: %+v", log.Entries)
 	}
 }
