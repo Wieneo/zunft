@@ -31,7 +31,7 @@ func registerCases(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "get-case", Method: http.MethodGet, Path: "/api/cases/{id}",
-		Summary: "A case with its tickets, reviews, decisions and timeline", Tags: tags, Security: sessionOnly,
+		Summary: "A case with its tasks, reviews, decisions and timeline", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[cases.CaseDetail], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err

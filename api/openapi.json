@@ -2511,7 +2511,7 @@
             "type": "string"
           },
           "title": {
-            "description": "The ticket's title",
+            "description": "The task's title",
             "type": "string"
           },
           "workItemId": {
@@ -3367,7 +3367,7 @@
             "type": "integer"
           },
           "automatic": {
-            "description": "Zunft made the ticket from the finding on its own (D95)",
+            "description": "Zunft made the task from the finding on its own (D95)",
             "type": "boolean"
           },
           "changeSetId": {
@@ -3398,7 +3398,7 @@
             "type": "string"
           },
           "findingId": {
-            "description": "The finding the ticket is made from: acking acknowledges it",
+            "description": "The finding the task is made from: acking acknowledges it",
             "type": "string"
           },
           "finishedAt": {
@@ -3450,7 +3450,7 @@
             "type": "string"
           },
           "subject": {
-            "description": "What it's about, e.g. the ticket's title",
+            "description": "What it's about, e.g. the task's title",
             "type": "string"
           },
           "target": {
@@ -6304,7 +6304,7 @@
             "type": "string"
           },
           "caseId": {
-            "description": "The open case the ticket joins; without one, the ticket opens a case of its own (D101)",
+            "description": "The open case the task joins; without one, the task opens a case of its own (D101)",
             "format": "uuid",
             "type": "string"
           },
@@ -6689,7 +6689,7 @@
             "session": []
           }
         ],
-        "summary": "A case with its tickets, reviews, decisions and timeline",
+        "summary": "A case with its tasks, reviews, decisions and timeline",
         "tags": [
           "Cases"
         ]
@@ -7666,7 +7666,7 @@
     },
     "/api/designs/{id}/approve": {
       "post": {
-        "description": "Its tickets join the case, and the Engineer starts on each.",
+        "description": "Its tasks join the case, and the Engineer starts on each.",
         "operationId": "approve-design",
         "parameters": [
           {
@@ -9757,7 +9757,7 @@
     },
     "/api/repos/{id}": {
       "delete": {
-        "description": "Only repositories without review requests, tickets or runs.",
+        "description": "Only repositories without review requests, tasks or runs.",
         "operationId": "delete-repo",
         "parameters": [
           {
@@ -10679,7 +10679,7 @@
     },
     "/api/runs/{id}/retry": {
       "post": {
-        "description": "The repository's summary or audit, the review of the change, or the ticket's Engineer run: a new run, or one queued until a slot is free.",
+        "description": "The repository's summary or audit, the review of the change, or the task's Engineer run: a new run, or one queued until a slot is free.",
         "operationId": "retry-run",
         "parameters": [
           {
@@ -11432,9 +11432,9 @@
             "session": []
           }
         ],
-        "summary": "Tickets, newest first",
+        "summary": "Tasks, newest first",
         "tags": [
-          "Tickets"
+          "Tasks"
         ]
       },
       "post": {
@@ -11477,9 +11477,9 @@
             "session": []
           }
         ],
-        "summary": "Create a ticket",
+        "summary": "Create a task",
         "tags": [
-          "Tickets"
+          "Tasks"
         ]
       }
     },
@@ -11524,9 +11524,9 @@
             "session": []
           }
         ],
-        "summary": "A ticket with its latest run and change set",
+        "summary": "A task with its latest run and change set",
         "tags": [
-          "Tickets"
+          "Tasks"
         ]
       }
     },
@@ -11571,9 +11571,9 @@
             "session": []
           }
         ],
-        "summary": "Start an Engineer run on a ticket",
+        "summary": "Start an Engineer run on a task",
         "tags": [
-          "Tickets"
+          "Tasks"
         ]
       }
     }

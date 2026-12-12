@@ -10,7 +10,7 @@ export type NewTaskPreset = {
 	description?: string;
 	/** The finding an Engineer task is made from: acknowledged with it, so it leaves New findings. */
 	findingId?: string;
-	/** The open case the Engineer's ticket joins (D101); only the Engineer can be picked then. */
+	/** The open case the Engineer's task joins (D101); only the Engineer can be picked then. */
 	caseId?: string;
 	caseTitle?: string;
 };

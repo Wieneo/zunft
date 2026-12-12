@@ -3,6 +3,7 @@
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
 	import Download from '@lucide/svelte/icons/download';
@@ -102,13 +103,13 @@
 		<time datetime={item.createdAt} title={formatDateTime(item.createdAt)}>
 			{timeAgo(item.createdAt)}
 		</time>
-		{#if item.workItemId}
+		{#if item.workItemId && page.params.id !== item.workItemId}
 			·
 			<a
 				href={resolve('/(app)/work/tasks/[id]', { id: item.workItemId })}
 				class="text-primary hover:underline"
 			>
-				the ticket
+				the task
 			</a>
 		{/if}
 		{#if item.runId}

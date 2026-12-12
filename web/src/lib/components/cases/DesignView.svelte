@@ -12,7 +12,7 @@
 	import { cn } from '#lib/utils.js';
 
 	// The Architect's design (D103): its options, each with the code it rests on and whether Zunft
-	// found the quote; the risks; the tickets. An engineer approves an option, and the tickets
+	// found the quote; the risks; the tasks. An engineer approves an option, and the tasks
 	// start, or asks for changes. The case's head stands above it; while it waits, the decision is
 	// on the bar below.
 	let { design: d }: { design: Design } = $props();
@@ -51,7 +51,7 @@
 						body: { option }
 					})
 				),
-			`Design approved. ${v.tickets.length === 1 ? 'The ticket starts' : `${v.tickets.length} tickets start`} now.`
+			`Design approved. ${v.tickets.length === 1 ? 'The task starts' : `${v.tickets.length} tasks start`} now.`
 		);
 	const revise = (e?: SubmitEvent) => {
 		e?.preventDefault();
@@ -211,10 +211,10 @@
 			</section>
 		{/if}
 
-		<section aria-label="Tickets" class="flex flex-col gap-2 text-sm">
+		<section aria-label="Tasks" class="flex flex-col gap-2 text-sm">
 			<h3 class={label}>
-				{v.tickets.length === 1 ? 'The ticket' : `The ${v.tickets.length} tickets`} for the recommended
-				option, in order
+				{v.tickets.length === 1 ? 'The task' : `The ${v.tickets.length} tasks`} for the recommended option,
+				in order
 			</h3>
 			<ol class="flex flex-col border-t border-border/60">
 				{#each v.tickets as t, i (i)}
@@ -265,12 +265,12 @@
 					Say what should change. The Architect drafts a new version, and you decide again.
 				{:else if option === v.recommended}
 					Approving <span class="font-semibold text-foreground">{v.options[option]?.title}</span>
-					starts {v.tickets.length === 1 ? 'its ticket' : `its ${v.tickets.length} tickets`} in this case;
+					starts {v.tickets.length === 1 ? 'its task' : `its ${v.tickets.length} tasks`} in this case;
 					the Engineer takes each.
 				{:else}
-					The tickets are for the recommended option. The Architect plans
+					The tasks are for the recommended option. The Architect plans
 					<span class="font-semibold text-foreground">{v.options[option]?.title}</span> instead, with
-					its own tickets, and you decide again.
+					its own tasks, and you decide again.
 				{/if}
 			{/snippet}
 			{#if revising}
@@ -281,7 +281,7 @@
 						maxlength={4000}
 						rows={3}
 						aria-label="What should the Architect change?"
-						placeholder="What should change? e.g. Keep the secret out of the gateway; one ticket per repository."
+						placeholder="What should change? e.g. Keep the secret out of the gateway; one task per repository."
 					/>
 					<div class="flex justify-end gap-2">
 						<Button type="button" variant="ghost" onclick={() => (revising = false)}>Cancel</Button>
@@ -300,7 +300,7 @@
 				<Button
 					disabled={busy}
 					onclick={() => {
-						feedback = `Plan option ${option} ("${v.options[option]?.title}") instead of the recommended one, with tickets for it.`;
+						feedback = `Plan option ${option} ("${v.options[option]?.title}") instead of the recommended one, with tasks for it.`;
 						void revise();
 					}}
 				>

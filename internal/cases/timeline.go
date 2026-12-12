@@ -194,7 +194,7 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d archi
 	for _, v := range d.Versions {
 		id := v.RunID
 		add(CaseEvent{At: v.CreatedAt, Role: runs.RoleArchitect, Who: "Architect", Text: fmt.Sprintf("proposed %s and %s",
-			plural(len(v.Options), "option", "options"), plural(len(v.Tickets), "ticket", "tickets")), Detail: clip(v.Summary, 200), RunID: &id})
+			plural(len(v.Options), "option", "options"), plural(len(v.Tickets), "task", "tasks")), Detail: clip(v.Summary, 200), RunID: &id})
 		if v.FeedbackAt != nil {
 			add(CaseEvent{At: *v.FeedbackAt, Role: "person", Who: cmp.Or(v.FeedbackBy, "An engineer"), Text: "asked the Architect to change: " + clip(v.Feedback, 200)})
 		}
@@ -202,7 +202,7 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d archi
 	if d.DecidedAt != nil && d.Chosen != nil && len(d.Versions) > 0 && *d.Chosen < len(d.Versions[0].Options) {
 		v := d.Versions[0]
 		add(CaseEvent{At: *d.DecidedAt, Role: "person", Who: cmp.Or(d.DecidedBy, "An engineer"),
-			Text: fmt.Sprintf("approved the design; %s started", plural(len(v.Tickets), "ticket", "tickets")), Detail: "Option: " + v.Options[*d.Chosen].Title})
+			Text: fmt.Sprintf("approved the design; %s started", plural(len(v.Tickets), "task", "tasks")), Detail: "Option: " + v.Options[*d.Chosen].Title})
 	}
 	return nil
 }

@@ -11,7 +11,7 @@
 
 ## What is Zunft?
 
-Zunft runs in your Kubernetes cluster and puts a model you host yourself (any OpenAI-compatible endpoint, such as LiteLLM, vLLM or Ollama) to work for an engineering team. Specialised agents review changes, summarise and audit repositories, and implement tickets. They know the team's repositories, tickets and conventions, and they remember what the team has learned.
+Zunft runs in your Kubernetes cluster and puts a model you host yourself (any OpenAI-compatible endpoint, such as LiteLLM, vLLM or Ollama) to work for an engineering team. Specialised agents review changes, summarise and audit repositories, and implement tasks. They know the team's repositories, tickets and conventions, and they remember what the team has learned.
 
 It's built for teams whose code must stay on internal models. Two rules hold everywhere:
 
@@ -22,11 +22,11 @@ It's built for teams whose code must stay on internal models. Two rules hold eve
 
 - **Agents in sandboxes.** Each run is [Crush](https://github.com/charmbracelet/crush), headless, in a Docker container or a Kubernetes Job without internet. It reaches only Zunft: a read-only git proxy, a model proxy and Zunft's MCP tools.
   - **QA** reviews changes and GitHub pull requests. Large changes are split across several runs and merged into one review.
-  - **Engineer** implements tickets and produces a change set (a git bundle) that waits for an ack; one ticket may change several related repositories. It also tries to fix failing CI on its own pull requests, and works on open findings when the model is idle.
+  - **Engineer** implements tasks and produces a change set (a git bundle) that waits for an ack; one task may change several related repositories. It also tries to fix failing CI on its own pull requests, and works on open findings when the model is idle.
   - **Indexer** summarises every repository and reports its services and how it connects to the others.
   - **Auditor** reports what's wrong in each repository. Zunft checks the file and line of every finding before showing it.
   - **Compactor** checks findings against related repositories and proposes dismissing what another repository already handles.
-  - **Architect** plans a case before the Engineer builds it: a design with options, the evidence in the code each rests on, and the tickets it would take.
+  - **Architect** plans a case before the Engineer builds it: a design with options, the evidence in the code each rests on, and the tasks it would take.
 - **Shared memory** on [Mem0](https://github.com/mem0ai/mem0): personal notes, and team entries that a second engineer confirms. Engineers' OpenCode and Crush reach it over MCP with a personal token, along with briefings, repository summaries and Jira search.
 - **A model proxy** in front of your model: one priority queue, a concurrency limit that adapts to the model's latency under a hard cap, token budgets per run, and a capacity page.
 - **Sources:** GitHub organisations and GitLab groups (read-only tokens, stored encrypted), Jira Data Center projects (polled, read-only), and a map of how the repositories relate.

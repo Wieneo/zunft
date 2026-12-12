@@ -39,7 +39,7 @@ type WorkItemBody struct {
 		Base        string     `json:"base,omitempty" maxLength:"200" doc:"Branch to start from; the repository's default branch if empty"`
 		Start       bool       `json:"start,omitempty" doc:"Start the Engineer right away"`
 		FindingID   *uuid.UUID `json:"findingId,omitempty" format:"uuid" doc:"The finding it's made from: a new one is acknowledged with it, so it leaves the new findings"`
-		CaseID      *uuid.UUID `json:"caseId,omitempty" format:"uuid" doc:"The open case the ticket joins; without one, the ticket opens a case of its own (D101)"`
+		CaseID      *uuid.UUID `json:"caseId,omitempty" format:"uuid" doc:"The open case the task joins; without one, the task opens a case of its own (D101)"`
 	}
 }
 
@@ -159,7 +159,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "delete-repo", Method: http.MethodDelete, Path: "/api/repos/{id}",
-		Summary: "Remove a repository", Description: "Only repositories without review requests, tickets or runs.",
+		Summary: "Remove a repository", Description: "Only repositories without review requests, tasks or runs.",
 		Tags: repoTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
 		u, err := requireUser(ctx)
@@ -224,10 +224,10 @@ func registerRuns(a huma.API, s *server) {
 		return nil, s.qa.CancelSplit(ctx, u, in.ID)
 	})
 
-	wiTags := []string{"Tickets"}
+	wiTags := []string{"Tasks"}
 	register(a, huma.Operation{
 		OperationID: "list-work-items", Method: http.MethodGet, Path: "/api/work-items",
-		Summary: "Tickets, newest first", Tags: wiTags, Security: sessionOnly,
+		Summary: "Tasks, newest first", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ListInput) (*Out[[]WorkItemOut], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
@@ -248,7 +248,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "create-work-item", Method: http.MethodPost, Path: "/api/work-items",
-		Summary: "Create a ticket", Description: "Optionally starts the Engineer on it.",
+		Summary: "Create a task", Description: "Optionally starts the Engineer on it.",
 		Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *WorkItemBody) (*Out[engineer.WorkItem], error) {
 		u, err := requireUser(ctx)
@@ -262,7 +262,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "get-work-item", Method: http.MethodGet, Path: "/api/work-items/{id}",
-		Summary: "A ticket with its latest run and change set", Tags: wiTags, Security: sessionOnly,
+		Summary: "A task with its latest run and change set", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[WorkItemOut], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
@@ -275,7 +275,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "start-engineer", Method: http.MethodPost, Path: "/api/work-items/{id}/run",
-		Summary: "Start an Engineer run on a ticket", Tags: wiTags, Security: sessionOnly,
+		Summary: "Start an Engineer run on a task", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.Run], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
@@ -372,7 +372,7 @@ func registerRuns(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "retry-run", Method: http.MethodPost, Path: "/api/runs/{id}/retry",
 		Summary: "Start an ended run's work again",
-		Description: "The repository's summary or audit, the review of the change, or the ticket's Engineer run: " +
+		Description: "The repository's summary or audit, the review of the change, or the task's Engineer run: " +
 			"a new run, or one queued until a slot is free.",
 		Tags: runTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.RetryResult], error) {

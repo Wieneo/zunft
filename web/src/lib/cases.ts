@@ -3,7 +3,7 @@ import type { Case, CaseEvent, CaseGate, CaseStage } from '#lib/api/client.js';
 // Cases (D101): a piece of work from its trigger to done. The server works out each case's stages,
 // state and what it waits for; these helpers only say it in words and colours.
 
-/** A stage's or ticket's state in words. */
+/** A stage's or task's state in words. */
 export const stateLabels: Record<string, string> = {
 	done: 'done',
 	active: 'in progress',
@@ -15,7 +15,7 @@ export const stateLabels: Record<string, string> = {
 };
 
 /**
- * Where a stage stands, in words. The server's note if it gave one; else what the ticket, review
+ * Where a stage stands, in words. The server's note if it gave one; else what the task, review
  * or design that puts the stage in this state says of itself ("Pushing", "QA reviews the
  * change"): a stage of GitHub's has no agent at work, so the state's own words would mislead.
  */

@@ -162,7 +162,7 @@ func TestArchitectDesign(t *testing.T) {
 		if wi.CaseID != d.CaseID || wi.LatestRun == nil || wi.LatestRun.Role != "engineer" {
 			t.Errorf("ticket %q: case %s, run %+v", wi.Title, wi.CaseID, wi.LatestRun)
 		}
-		if wi.Title == "Add the webhook secret to the chart" && (wi.Repo.ID != platform.ID || !strings.Contains(wi.Description, "This ticket is 2 of 2") || !strings.Contains(wi.Description, "- The secret is in the pod's env")) {
+		if wi.Title == "Add the webhook secret to the chart" && (wi.Repo.ID != platform.ID || !strings.Contains(wi.Description, "This task is 2 of 2") || !strings.Contains(wi.Description, "- The secret is in the pod's env")) {
 			t.Errorf("the chart ticket: repo %s, description:\n%s", wi.Repo.Name, wi.Description)
 		}
 	}

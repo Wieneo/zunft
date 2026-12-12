@@ -61,7 +61,7 @@ func registerDesigns(a huma.API, s *server) {
 	})
 	register(a, huma.Operation{
 		OperationID: "approve-design", Method: http.MethodPost, Path: "/api/designs/{id}/approve",
-		Summary: "Approve an option of the design", Description: "Its tickets join the case, and the Engineer starts on each.",
+		Summary: "Approve an option of the design", Description: "Its tasks join the case, and the Engineer starts on each.",
 		Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ApproveDesignBody) (*Out[architect.Design], error) {
 		u, err := requireUser(ctx)

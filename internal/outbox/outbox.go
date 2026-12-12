@@ -32,7 +32,7 @@ type Item struct {
 	Kind        string     `json:"kind" enum:"push_change_set,post_review"`
 	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded"`
 	Title       string     `json:"title" doc:"What the ack does"`
-	Subject     string     `json:"subject" doc:"What it's about, e.g. the ticket's title"`
+	Subject     string     `json:"subject" doc:"What it's about, e.g. the task's title"`
 	Target      string     `json:"target" doc:"Where it writes, e.g. the repository"`
 	ChangeSetID *uuid.UUID `json:"changeSetId"`
 	WorkItemID  *uuid.UUID `json:"workItemId"`
@@ -44,8 +44,8 @@ type Item struct {
 	// ApprovedOnGitHub: Zunft acked the fix itself, because this person approved the pull request
 	// on GitHub (D98).
 	ApprovedOnGitHub string     `json:"approvedOnGitHub,omitempty" doc:"GitHub login of the person whose approval let Zunft push without an ack (D98)"`
-	FindingID        *uuid.UUID `json:"findingId,omitempty" doc:"The finding the ticket is made from: acking acknowledges it"`
-	Automatic        bool       `json:"automatic" doc:"Zunft made the ticket from the finding on its own (D95)"`
+	FindingID        *uuid.UUID `json:"findingId,omitempty" doc:"The finding the task is made from: acking acknowledges it"`
+	Automatic        bool       `json:"automatic" doc:"Zunft made the task from the finding on its own (D95)"`
 	RunID            *uuid.UUID `json:"runId"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	DecidedBy        string     `json:"decidedBy" doc:"Who acked or rejected it"`
@@ -138,8 +138,8 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 	return it
 }
 
-// ErrNotLatest: the ticket has a newer change set, so this one isn't proposed.
-var ErrNotLatest = errors.New("the ticket has a newer change set")
+// ErrNotLatest: the task has a newer change set, so this one isn't proposed.
+var ErrNotLatest = errors.New("the task has a newer change set")
 
 // ProposeChangeSet proposes pushing a checked change set, the latest of its ticket. It
 // supersedes older pending proposals for the same ticket; proposing twice returns the first.

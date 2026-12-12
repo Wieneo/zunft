@@ -57,8 +57,8 @@
 	const next: Record<Role, string[]> = {
 		architect: [
 			'Reads the repository, the repositories related to it and team memory.',
-			'Proposes up to three options, each with the code it rests on, and the tickets for the one it recommends.',
-			'You approve an option in Work, or ask for changes; the tickets start when you approve.'
+			'Proposes up to three options, each with the code it rests on, and the tasks for the one it recommends.',
+			'You approve an option in Work, or ask for changes; the tasks start when you approve.'
 		],
 		engineer: [
 			'Plans the change and makes it in a sandbox, on a new branch.',
@@ -132,7 +132,7 @@
 				)) as WorkItem;
 				toast.success(
 					newTask.preset.caseId
-						? 'Ticket added to the case. The Engineer has started.'
+						? 'Task added to the case. The Engineer has started.'
 						: newTask.preset.findingId
 							? 'Case opened, the finding acknowledged. The Engineer has started.'
 							: 'Case opened. The Engineer has started.'
@@ -208,7 +208,7 @@
 						{newTask.preset.caseId
 							? role === 'architect'
 								? 'Ask the Architect for a design'
-								: 'Add a ticket to the case'
+								: 'Add a task to the case'
 							: 'Give the guild a task'}
 					</Dialog.Title>
 					{#if newTask.preset.caseTitle}

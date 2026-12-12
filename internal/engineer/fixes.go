@@ -144,7 +144,7 @@ func fixDescription(c FixCandidate) string {
 	if len(c.Where) > 0 {
 		parts = append(parts, "Where:\n- "+strings.Join(c.Where, "\n- "))
 	}
-	parts = append(parts, fmt.Sprintf("Zunft made this ticket on its own from the Auditor's finding (%s, %s), "+
+	parts = append(parts, fmt.Sprintf("Zunft made this task on its own from the Auditor's finding (%s, %s), "+
 		"because the model had room. An engineer reviews your change before anything is pushed. "+
 		"If the finding doesn't hold, or fixing it needs a decision, change nothing and say why.", c.Severity, c.Category))
 	out := strings.Join(parts, "\n\n")

@@ -393,7 +393,7 @@ func TestDesignCase(t *testing.T) {
 		texts = append(texts, ev.Who+" "+ev.Text)
 	}
 	all := strings.Join(texts, "\n")
-	for _, want := range []string{"Architect proposed 1 option and 2 tickets", "Lena Hoffmann approved the design; 2 tickets started", "Architect started work"} {
+	for _, want := range []string{"Architect proposed 1 option and 2 tasks", "Lena Hoffmann approved the design; 2 tasks started", "Architect started work"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("timeline lacks %q:\n%s", want, all)
 		}

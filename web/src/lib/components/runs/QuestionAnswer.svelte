@@ -29,7 +29,7 @@
 {#snippet how()}
 	A new run continues the task {commits
 		? 'from the commits this run made'
-		: 'from the ticket’s base'}, with your answer.
+		: 'from the task’s base'}, with your answer.
 {/snippet}
 
 <form class={cn('flex flex-col gap-2', bar && 'flex-1')} onsubmit={submit}>

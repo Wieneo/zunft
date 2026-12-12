@@ -177,7 +177,7 @@ func (s *Service) DeleteRepo(ctx context.Context, by core.User, id uuid.UUID) er
 			return err
 		}
 		if n == 0 {
-			return core.Invalid("Only repositories without review requests, tickets or runs can be removed.")
+			return core.Invalid("Only repositories without review requests, tasks or runs can be removed.")
 		}
 		return core.WriteAudit(ctx, q, core.UserActor(by), "repo.delete", id.String(), nil)
 	})

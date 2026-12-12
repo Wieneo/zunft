@@ -3,7 +3,8 @@
 | Term | Meaning |
 |---|---|
 | **Ack** | A human engineer's approval of something an agent wants to write, given in Work. Nothing is written outside Zunft without one. |
-| **Case** | One piece of work from its trigger to done, across agents and repositories: a task, a finding someone takes on, or a review of a person's pull request. It holds the tickets and reviews, goes through stages (audit, implement, ship; review, post) and waits at **gates**, decisions for a person; [Work](architecture.md#work-cases-and-what-waits-for-people) shows them (D101). |
+| **Case** | One piece of work from its trigger to done, across agents and repositories: a task, a finding someone takes on, or a review of a person's pull request. It holds the tasks and reviews, goes through stages (audit, implement, ship; review, post) and waits at **gates**, decisions for a person; [Work](architecture.md#work-cases-and-what-waits-for-people) shows them (D101). |
+| **Task** | What the Engineer works on in a case: a title, what is asked for, a repository and the branch to start from. It goes through implement, review and ship, and its page shows its change (D108). The API's fields and the agents' tools and prompts still call it a *ticket* or a *work item*; elsewhere a *ticket* is an issue in the team's tracker, such as Jira. |
 | **Briefing** | Compact context bundle for one task, put together by the orchestrator: ticket, design, affected services, guidelines, related memory. |
 | **Job file** | The work organizer's shared working state of one big job: plan, sub-task status, results, open questions and a running summary. |
 | **Change set** | Code changes an agent produced in its sandbox (diff, test results, summary). Stays in Zunft until acked. |

@@ -99,7 +99,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** A case with its tickets, reviews, decisions and timeline */
+		/** A case with its tasks, reviews, decisions and timeline */
 		get: operations['get-case'];
 		put?: never;
 		post?: never;
@@ -436,7 +436,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Approve an option of the design
-		 * @description Its tickets join the case, and the Engineer starts on each.
+		 * @description Its tasks join the case, and the Engineer starts on each.
 		 */
 		post: operations['approve-design'];
 		delete?: never;
@@ -1104,7 +1104,7 @@ export interface paths {
 		post?: never;
 		/**
 		 * Remove a repository
-		 * @description Only repositories without review requests, tickets or runs.
+		 * @description Only repositories without review requests, tasks or runs.
 		 */
 		delete: operations['delete-repo'];
 		options?: never;
@@ -1402,7 +1402,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Start an ended run's work again
-		 * @description The repository's summary or audit, the review of the change, or the ticket's Engineer run: a new run, or one queued until a slot is free.
+		 * @description The repository's summary or audit, the review of the change, or the task's Engineer run: a new run, or one queued until a slot is free.
 		 */
 		post: operations['retry-run'];
 		delete?: never;
@@ -1640,11 +1640,11 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** Tickets, newest first */
+		/** Tasks, newest first */
 		get: operations['list-work-items'];
 		put?: never;
 		/**
-		 * Create a ticket
+		 * Create a task
 		 * @description Optionally starts the Engineer on it.
 		 */
 		post: operations['create-work-item'];
@@ -1661,7 +1661,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** A ticket with its latest run and change set */
+		/** A task with its latest run and change set */
 		get: operations['get-work-item'];
 		put?: never;
 		post?: never;
@@ -1680,7 +1680,7 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Start an Engineer run on a ticket */
+		/** Start an Engineer run on a task */
 		post: operations['start-engineer'];
 		delete?: never;
 		options?: never;
@@ -2435,7 +2435,7 @@ export interface components {
 			runId: string;
 			/** @description Where the run got to */
 			summary: string;
-			/** @description The ticket's title */
+			/** @description The task's title */
 			title: string;
 			workItemId: string;
 		};
@@ -2706,7 +2706,7 @@ export interface components {
 			approvedOnGitHub?: string;
 			/** Format: int64 */
 			attempts: number;
-			/** @description Zunft made the ticket from the finding on its own (D95) */
+			/** @description Zunft made the task from the finding on its own (D95) */
 			automatic: boolean;
 			changeSetId: string | null;
 			checksFix?: components['schemas']['ChecksFix'];
@@ -2717,7 +2717,7 @@ export interface components {
 			/** @description Who acked or rejected it */
 			decidedBy: string;
 			error: string;
-			/** @description The finding the ticket is made from: acking acknowledges it */
+			/** @description The finding the task is made from: acking acknowledges it */
 			findingId?: string;
 			/** Format: date-time */
 			finishedAt: string | null;
@@ -2732,7 +2732,7 @@ export interface components {
 			runId: string | null;
 			/** @enum {string} */
 			status: 'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded';
-			/** @description What it's about, e.g. the ticket's title */
+			/** @description What it's about, e.g. the task's title */
 			subject: string;
 			/** @description Where it writes, e.g. the repository */
 			target: string;
@@ -3572,7 +3572,7 @@ export interface components {
 			base?: string;
 			/**
 			 * Format: uuid
-			 * @description The open case the ticket joins; without one, the ticket opens a case of its own (D101)
+			 * @description The open case the task joins; without one, the task opens a case of its own (D101)
 			 */
 			caseId?: string;
 			description?: string;

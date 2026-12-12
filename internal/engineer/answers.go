@@ -26,7 +26,7 @@ type EngineerQuestion struct {
 	ChangeSetID uuid.UUID `json:"changeSetId"`
 	RunID       uuid.UUID `json:"runId"`
 	WorkItemID  uuid.UUID `json:"workItemId"`
-	Title       string    `json:"title" doc:"The ticket's title"`
+	Title       string    `json:"title" doc:"The task's title"`
 	Repo        string    `json:"repo"`
 	Question    string    `json:"question"`
 	Summary     string    `json:"summary" doc:"Where the run got to"`

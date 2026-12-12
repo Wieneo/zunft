@@ -55,7 +55,7 @@ export const agents: Agent[] = [
 		icon: DraftingCompass,
 		bg: 'bg-agent-architect',
 		text: 'text-agent-architect',
-		does: 'Plans a change across the repositories it touches: options with the code each rests on, a recommendation, and the tickets; an engineer approves one.',
+		does: 'Plans a change across the repositories it touches: options with the code each rests on, a recommendation, and the tasks; an engineer approves one.',
 		starts: 'when someone asks for a design'
 	},
 	{

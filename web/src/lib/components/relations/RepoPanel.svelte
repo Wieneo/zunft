@@ -60,7 +60,7 @@
 		medium: 'bg-attention/60',
 		low: 'bg-muted-foreground/40'
 	} as const;
-	// Where a finding leads: to the ticket of the case that took it on, or to Work, where new
+	// Where a finding leads: to the task of the case that took it on, or to Work, where new
 	// findings are taken on.
 	const findingHref = (f: Finding) =>
 		f.task

@@ -25,7 +25,7 @@
 	import { cn } from '#lib/utils.js';
 
 	// A case (D101) as one story, stage by stage from its trigger to done: what was found, the
-	// design, the tickets, QA's review, what waits to ship, the check afterwards. A decision that
+	// design, the tasks, QA's review, what waits to ship, the check afterwards. A decision that
 	// waits sits in the stage it belongs to, with its bar in reach while the page scrolls. The
 	// page opens like the case does in Work: the same head, the same rail of stages.
 	const id = $derived(page.params.id ?? '');
@@ -232,7 +232,7 @@
 								repoName: c.repos[0]
 							})}
 					>
-						<Plus /> Add a ticket
+						<Plus /> Add a task
 					</Button>
 				{/if}
 				{#if c.status !== 'closed'}
@@ -350,7 +350,7 @@
 										>
 											<thead>
 												<tr>
-													<th scope="col" class={cn(th, 'w-[44%]')}>Ticket</th>
+													<th scope="col" class={cn(th, 'w-[44%]')}>Task</th>
 													<th scope="col" class={cn(th, 'w-[24%]')}>Repository</th>
 													<th scope="col" class={cn(th, 'w-[12%]')}>Change</th>
 													<th scope="col" class={cn(th, 'w-[20%]')}>Where it stands</th>

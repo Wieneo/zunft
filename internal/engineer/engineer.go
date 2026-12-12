@@ -202,7 +202,7 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 			return err
 		}
 		if len(prior) > 0 && (prior[0].Status == "queued" || prior[0].Status == "running") {
-			return core.Invalid("The Engineer is working on this ticket already.")
+			return core.Invalid("The Engineer is working on this task already.")
 		}
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
 			return err

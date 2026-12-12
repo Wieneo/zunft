@@ -111,7 +111,7 @@
 							description: `The Auditor still sees the finding after the case's work: ${chk.reason}`
 						})}
 				>
-					Add a ticket
+					Add a task
 				</Button>
 			{/if}
 		</DecisionBar>

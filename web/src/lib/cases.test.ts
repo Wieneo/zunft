@@ -158,7 +158,7 @@ describe('compress', () => {
 describe('stageStanding', () => {
 	const stage = (s: object) => ({ note: '', role: 'github', ...s }) as unknown as CaseStage;
 
-	it('says what the ticket in that stage does, not that agents are at work', () => {
+	it('says what the task in that stage does, not that agents are at work', () => {
 		const c = make({
 			reviews: [],
 			tickets: [{ stage: 'ship', state: 'active', status: 'Pushing' }]

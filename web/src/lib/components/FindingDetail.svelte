@@ -188,7 +188,7 @@
 				{:else if f.task.automatic}
 					Zunft gave the Engineer this finding on its own, while the model had room.
 				{:else}
-					A ticket was made from it.
+					A task was made from it.
 				{/if}
 			</span>
 		</p>
@@ -267,7 +267,7 @@
 				</Button>
 			{/if}
 			{#if f.task}
-				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its ticket</Button>
+				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its task</Button>
 			{:else}
 				<Button disabled={busy} onclick={makeTask}>Open a case</Button>
 			{/if}

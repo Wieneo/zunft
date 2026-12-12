@@ -1,6 +1,6 @@
 # Try Zunft on your laptop
 
-A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let Crush use the team's memory with a local model, and finally let Zunft's agents review a change and implement a ticket. Everything runs on your laptop; nothing leaves it.
+A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let Crush use the team's memory with a local model, and finally let Zunft's agents review a change and implement a task. Everything runs on your laptop; nothing leaves it.
 
 You need Go, Node, Docker and Ollama. Steps 6 to 8 also need Crush; steps 9 to 11 bring their own, in the run image.
 
@@ -135,7 +135,7 @@ With the small local model, reviews are hit and miss: it sometimes calls Crush's
 
 Or, without the UI, `make e2e` runs the same QA review headlessly: it logs in as Lena, creates a throwaway repository with a change on a branch, starts the review and prints the drafted verdict and comments once the run finishes. It exercises the whole path — model proxy, Zunft's tools and the run lifecycle — so it is a quick way to verify an image or config change end to end. To review your own repository instead, pass `--repo <path>` with `--base` and `--head` (see `python3 scripts/e2e.py --help`). The dev setup runs one agent run at a time on a laptop.
 
-`make e2e SCENARIO=…` drives the other flows the same way, against throwaway repositories, and acks for you where a person would: `engineer` (one ticket that changes a service and the repository that deploys it, QA before the ack, the push to both), `architect` (a design, approved, whose tickets go through the Engineer and QA), `finding` (an audit of a repository with a planted flaw, a case from the finding fixed and merged, and the Auditor checking it again before the case ends), or `all`. Each prints what happens in its case as it goes; with the small local model they take from minutes to an hour, and the model doesn't always manage.
+`make e2e SCENARIO=…` drives the other flows the same way, against throwaway repositories, and acks for you where a person would: `engineer` (one task that changes a service and the repository that deploys it, QA before the ack, the push to both), `architect` (a design, approved, whose tasks go through the Engineer and QA), `finding` (an audit of a repository with a planted flaw, a case from the finding fixed and merged, and the Auditor checking it again before the case ends), or `all`. Each prints what happens in its case as it goes; with the small local model they take from minutes to an hour, and the model doesn't always manage.
 
 ## 10. Let the Engineer work on a task
 

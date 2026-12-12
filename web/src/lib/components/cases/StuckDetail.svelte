@@ -9,7 +9,7 @@
 	import { ackOutbox } from '#lib/outbox.js';
 
 	// A case a failed run left behind: what failed and why, with the way on from here on the bar
-	// below. Starting the run again is one press; adding a ticket or closing the case is on the
+	// below. Starting the run again is one press; adding a task or closing the case is on the
 	// case's own page.
 	let { c }: { c: Case } = $props();
 
@@ -125,8 +125,7 @@
 
 	<DecisionBar>
 		{#snippet note()}
-			Nothing moves in this case until someone starts the run again, adds a ticket or closes the
-			case.
+			Nothing moves in this case until someone starts the run again, adds a task or closes the case.
 		{/snippet}
 		{#if !tickets.length && !reviews.length}
 			<!-- Nothing to start again from here: the case's page has the rest. -->

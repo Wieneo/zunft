@@ -677,7 +677,7 @@
 					<h2 class={groupTitle}>
 						A run failed and nothing moves
 						<span class={groupCount}>{stuck.length}</span>
-						<span class={groupNote}>Run it again, add a ticket or close the case</span>
+						<span class={groupNote}>Run it again, add a task or close the case</span>
 					</h2>
 					<div class="overflow-x-auto">
 						<table

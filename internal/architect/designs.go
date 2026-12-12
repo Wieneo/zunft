@@ -496,7 +496,7 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 			return core.Invalid("Choose one of the design's options.")
 		}
 		if option != v.Recommended {
-			return core.Invalid("The tickets are for the recommended option; to build another, ask the Architect to plan it.")
+			return core.Invalid("The tasks are for the recommended option; to build another, ask the Architect to plan it.")
 		}
 		if _, err := q.ApproveDesign(ctx, dbq.ApproveDesignParams{ID: d.ID, DecidedBy: &by.ID, Chosen: ptr(int32(option))}); err != nil {
 			return err
@@ -565,9 +565,9 @@ func ticketText(d dbq.Design, v DesignVersion, option, i int) string {
 	if len(t.Also) > 0 {
 		fmt.Fprintf(&b, "\nIt likely changes %s too.\n", strings.Join(t.Also, ", "))
 	}
-	fmt.Fprintf(&b, "\nThis ticket is %d of %d from the design \"%s\", option \"%s\": %s\n", i+1, len(v.Tickets), d.Title, o.Title, o.Approach)
+	fmt.Fprintf(&b, "\nThis task is %d of %d from the design \"%s\", option \"%s\": %s\n", i+1, len(v.Tickets), d.Title, o.Title, o.Approach)
 	if len(v.Tickets) > 1 {
-		b.WriteString("\nThe design's tickets:\n")
+		b.WriteString("\nThe design's tasks:\n")
 		for j, x := range v.Tickets {
 			fmt.Fprintf(&b, "%d. %s (%s)\n", j+1, x.Title, x.Repo)
 		}
