@@ -1911,10 +1911,10 @@ export interface components {
 			/** @enum {string} */
 			state: 'done' | 'active' | 'you' | 'failed' | 'pending';
 			/**
-			 * @description drafting: the Architect works on it; proposed: it waits for an engineer
+			 * @description drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written
 			 * @enum {string}
 			 */
-			status: 'drafting' | 'proposed' | 'approved' | 'failed';
+			status: 'drafting' | 'proposed' | 'approved' | 'failed' | 'skipped';
 			title: string;
 			versions: components['schemas']['DesignVersion'][];
 		};
@@ -2361,10 +2361,10 @@ export interface components {
 			latestRun: components['schemas']['Run'];
 			repo: components['schemas']['Repo'];
 			/**
-			 * @description drafting: the Architect works on it; proposed: it waits for an engineer
+			 * @description drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written
 			 * @enum {string}
 			 */
-			status: 'drafting' | 'proposed' | 'approved' | 'failed';
+			status: 'drafting' | 'proposed' | 'approved' | 'failed' | 'skipped';
 			title: string;
 			versions: components['schemas']['DesignVersion'][];
 		};

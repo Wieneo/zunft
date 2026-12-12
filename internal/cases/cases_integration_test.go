@@ -339,8 +339,8 @@ func TestTicketInReview(t *testing.T) {
 	}
 }
 
-// A case with the Architect's design: it waits in its Design stage, then for an engineer's
-// approval, and the approved design's tickets carry it on (D103).
+// A case with the Architect's design whose quote Zunft didn't find: it waits in its Design stage,
+// then for an engineer's approval, and the approved design's tickets carry it on (D103, D112).
 func TestDesignCase(t *testing.T) {
 	e := setup(t)
 	d, err := e.runs.Architect.CreateDesign(t.Context(), e.user, architect.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
@@ -359,8 +359,7 @@ func TestDesignCase(t *testing.T) {
 		Summary: "Verify where they arrive.", Recommended: 0,
 		Options: []architect.DesignOption{{Title: "In the handler", Approach: "Check first.", Evidence: []architect.DesignEvidence{{Repo: "billing-api", Path: "h.go", Line: 1, Quote: "func Receive("}}}},
 		Tickets: []architect.DesignTicket{
-			{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}},
-			{Title: "Mount the secret", Repo: "billing-api", Description: "Mount it.", Done: []string{"It's mounted"}},
+			{Title: "Verify signatures", Repo: "billing-api", Description: "Check it, and mount the secret.", Done: []string{"401 for unsigned"}},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -383,7 +382,7 @@ func TestDesignCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = e.only(t)
-	if len(c.Gates) != 0 || len(c.Tickets) != 2 || stage(c, "design").State != "done" || c.Column != "implement" || c.State != "pending" {
+	if len(c.Gates) != 0 || len(c.Tickets) != 1 || stage(c, "design").State != "done" || c.Column != "implement" || c.State != "pending" {
 		t.Errorf("approved: gates %+v, tickets %d, column %s, state %s, stages %+v", c.Gates, len(c.Tickets), c.Column, c.State, c.Stages)
 	}
 	det, err := e.cases.Detail(t.Context(), c.ID)
@@ -395,7 +394,7 @@ func TestDesignCase(t *testing.T) {
 		texts = append(texts, ev.Who+" "+ev.Text)
 	}
 	all := strings.Join(texts, "\n")
-	for _, want := range []string{"Architect proposed 1 option and 2 tasks", "Lena Hoffmann approved the design; 2 tasks started", "Architect started work"} {
+	for _, want := range []string{"Architect proposed 1 option and 1 task", "Lena Hoffmann approved the design; 1 task started", "Architect started work"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("timeline lacks %q:\n%s", want, all)
 		}

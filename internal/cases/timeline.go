@@ -205,8 +205,19 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d archi
 	}
 	if d.DecidedAt != nil && d.Chosen != nil && len(d.Versions) > 0 && *d.Chosen < len(d.Versions[0].Options) {
 		v := d.Versions[0]
-		add(CaseEvent{At: *d.DecidedAt, Role: "person", Who: cmp.Or(d.DecidedBy, "An engineer"),
-			Text: fmt.Sprintf("approved the design; %s started", plural(len(v.Tickets), "task", "tasks")), Detail: "Option: " + v.Options[*d.Chosen].Title})
+		started, detail := plural(len(v.Tickets), "task", "tasks"), "Option: "+v.Options[*d.Chosen].Title
+		if d.DecidedBy == "" {
+			// Nobody had to approve it: every quote it rests on was found (D112).
+			add(CaseEvent{At: *d.DecidedAt, Role: "zunft", Who: "Zunft",
+				Text: fmt.Sprintf("found every quote of the design in the code; %s started", started), Detail: detail})
+		} else {
+			add(CaseEvent{At: *d.DecidedAt, Role: "person", Who: d.DecidedBy,
+				Text: fmt.Sprintf("approved the design; %s started", started), Detail: detail})
+		}
+	}
+	if d.Status == "skipped" && d.LatestRun != nil && d.LatestRun.FinishedAt != nil {
+		add(CaseEvent{At: *d.LatestRun.FinishedAt, Role: "zunft", Who: "Zunft",
+			Text: "went on without a design: the Architect's runs ended without one, so the Engineer works from the task as written"})
 	}
 	return nil
 }

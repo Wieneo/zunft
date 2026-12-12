@@ -33,8 +33,8 @@ func designInput() architect.DesignInput {
 	}
 }
 
-// The Architect proposes a design; an engineer asks for a change, then approves an option, and
-// its tickets start in the case (D103).
+// The Architect proposes a design with a quote Zunft doesn't find: it waits. An engineer asks for
+// a change, then approves an option, and its tickets start in the case (D103).
 func TestArchitectDesign(t *testing.T) {
 	e := setup(t, 1_000_000)
 	ctx := t.Context()
@@ -63,7 +63,7 @@ func TestArchitectDesign(t *testing.T) {
 	if !b.ReadOnly || b.Base != "main" || len(b.Reads) != 1 {
 		t.Errorf("briefing: read-only %v, base %s, reads %v", b.ReadOnly, b.Base, b.Reads)
 	}
-	for _, want := range []string{"Verify webhook signatures", "Unsigned webhooks are accepted.", "`mcp__zunft__submit_design`", "1 to 3 ways", "1 to 6 tickets"} {
+	for _, want := range []string{"Verify webhook signatures", "Unsigned webhooks are accepted.", "`mcp__zunft__submit_design`", "at most 3", "one ticket for each repository"} {
 		if !strings.Contains(b.Prompt, want) {
 			t.Errorf("the Architect's prompt lacks %q", want)
 		}
@@ -168,25 +168,152 @@ func TestArchitectDesign(t *testing.T) {
 	}
 }
 
-// An Architect run without a design leaves the design failed; trying again needs no feedback.
-func TestArchitectFails(t *testing.T) {
+// propose submits a design for the run, ends the run and lets Zunft "check" it: every quote
+// found, or none.
+func propose(t *testing.T, e *env, run runs.Run, in architect.DesignInput, found bool) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := e.Architect.SubmitDesign(ctx, run, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := e.Architect.DesignRunEnded(ctx, run)
+	if err != nil || tc == nil {
+		t.Fatalf("to check = %+v, %v", tc, err)
+	}
+	for i := range tc.Version.Options {
+		for j := range tc.Version.Options[i].Evidence {
+			tc.Version.Options[i].Evidence[j].Found = &found
+		}
+	}
+	if err := e.Architect.ProposeDesign(ctx, tc.Version.ID, tc.Version.Options); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oneRepo is a design for the test's own repository alone.
+func oneRepo() architect.DesignInput {
+	in := designInput()
+	in.Options, in.Tickets = in.Options[:1], in.Tickets[:1]
+	return in
+}
+
+// A design whose every quote Zunft found starts at once: nobody approves it, its ticket joins
+// the case and the Engineer begins (D112). A version an engineer asked for waits for them all
+// the same.
+func TestGroundedDesignStarts(t *testing.T) {
 	e := setup(t, 1_000_000)
 	ctx := t.Context()
-	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Plan the move"})
+	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	run, _, _ := e.Runs.Start(ctx, d.LatestRun.ID)
-	if _, err := e.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result."); err != nil {
+
+	var invalid *core.ValidationError
+	split := oneRepo()
+	split.Tickets = append(split.Tickets, architect.DesignTicket{Title: "Run the tests", Repo: "demo", Description: "Run them.", Done: []string{"They pass"}})
+	if _, err := e.Architect.SubmitDesign(ctx, run, split); !errors.As(err, &invalid) || !strings.Contains(err.Error(), "one ticket per repository") {
+		t.Errorf("two tickets in one repository: %v", err)
+	}
+
+	propose(t, e, run, oneRepo(), true)
+	d, _ = e.Architect.Design(ctx, d.ID)
+	if d.Status != "approved" || d.DecidedBy != "" || d.Chosen == nil || *d.Chosen != 0 {
+		t.Fatalf("a design with every quote found: %+v", d)
+	}
+	items, err := e.Engineer.ListWorkItems(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].CaseID != d.CaseID || items[0].LatestRun == nil || items[0].LatestRun.Role != "engineer" {
+		t.Fatalf("its ticket: %+v, %v", items, err)
+	}
+	if n, _ := e.Architect.CountProposedDesigns(ctx); n != 0 {
+		t.Errorf("designs waiting for an engineer = %d", n)
+	}
+
+	// One with a quote Zunft didn't find waits; the version the engineer then asks for waits
+	// too, although every quote of it is found.
+	d2, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Rotate the webhook secret"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if tc, err := e.Architect.DesignRunEnded(ctx, run); err != nil || tc != nil {
-		t.Fatalf("ended = %+v, %v", tc, err)
+	run2, _, _ := e.Runs.Start(ctx, d2.LatestRun.ID)
+	propose(t, e, run2, oneRepo(), false)
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "proposed" {
+		t.Fatalf("a design with a quote not found: %s", d2.Status)
 	}
-	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "failed" {
-		t.Fatalf("status = %s", d.Status)
+	if d2, err = e.Architect.ReviseDesign(ctx, e.User, d2.ID, "Rotate it without downtime."); err != nil {
+		t.Fatal(err)
 	}
-	if d, err = e.Architect.ReviseDesign(ctx, e.User, d.ID, ""); err != nil || d.Status != "drafting" {
-		t.Fatalf("again = %+v, %v", d, err)
+	run3, _, _ := e.Runs.Start(ctx, d2.LatestRun.ID)
+	propose(t, e, run3, oneRepo(), true)
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "proposed" {
+		t.Errorf("the version an engineer asked for: %s", d2.Status)
+	}
+}
+
+// An Architect run without a design: the Architect gets one more try on its own; after a second
+// one the Engineer starts from the task as it was asked, and the design is skipped (D112). A run
+// a person stopped leaves the design failed, and trying again needs no feedback.
+func TestArchitectFails(t *testing.T) {
+	e := setup(t, 1_000_000)
+	ctx := t.Context()
+	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Plan the move", Description: "Move the stats package."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := func(id uuid.UUID) runs.Run {
+		t.Helper()
+		run, _, err := e.Runs.Start(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run, err = e.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result."); err != nil {
+			t.Fatal(err)
+		}
+		if tc, err := e.Architect.DesignRunEnded(ctx, run); err != nil || tc != nil {
+			t.Fatalf("ended = %+v, %v", tc, err)
+		}
+		return run
+	}
+	first := fail(d.LatestRun.ID)
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "drafting" || d.LatestRun.ID == first.ID || d.LatestRun.Status != "queued" {
+		t.Fatalf("after the first run without a design, the Architect tries again: %s, run %+v", d.Status, d.LatestRun)
+	}
+	// The same end handled twice, as a retried job would, starts nothing more.
+	if _, err := e.Architect.DesignRunEnded(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := e.Architect.DesignRuns(ctx, d.ID); len(rs) != 2 {
+		t.Fatalf("runs = %d", len(rs))
+	}
+	fail(d.LatestRun.ID)
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "skipped" {
+		t.Fatalf("after the second: %s", d.Status)
+	}
+	items, err := e.Engineer.ListWorkItems(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].Title != "Plan the move" || items[0].Description != "Move the stats package." ||
+		items[0].CaseID != d.CaseID || items[0].LatestRun == nil || items[0].LatestRun.Role != "engineer" {
+		t.Fatalf("the Engineer starts from the task as asked: %+v, %v", items, err)
+	}
+
+	// A run a person cancels isn't tried again.
+	d2, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Plan the next move"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := e.Runs.Cancel(ctx, e.User, d2.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Architect.DesignRunEnded(ctx, stopped); err != nil {
+		t.Fatal(err)
+	}
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "failed" {
+		t.Fatalf("after a cancel: %s", d2.Status)
+	}
+	if d2, err = e.Architect.ReviseDesign(ctx, e.User, d2.ID, ""); err != nil || d2.Status != "drafting" {
+		t.Fatalf("again = %+v, %v", d2, err)
 	}
 }

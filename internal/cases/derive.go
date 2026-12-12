@@ -412,8 +412,10 @@ func deriveDesign(d architect.Design) (stage, state, status string) {
 	switch d.Status {
 	case "approved":
 		return done, done, "Design approved"
+	case "skipped":
+		return done, done, "No design: the Architect's runs ended without one"
 	case "proposed":
-		return "design", you, "The design waits for your approval"
+		return "design", you, "The design has a quote Zunft didn't find; it waits for your approval"
 	case "failed":
 		return "design", failed, "The Architect's run ended without a design"
 	}

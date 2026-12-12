@@ -603,12 +603,13 @@
             "type": "string"
           },
           "status": {
-            "description": "drafting: the Architect works on it; proposed: it waits for an engineer",
+            "description": "drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written",
             "enum": [
               "drafting",
               "proposed",
               "approved",
-              "failed"
+              "failed",
+              "skipped"
             ],
             "type": "string"
           },
@@ -2181,12 +2182,13 @@
             "$ref": "#/components/schemas/Repo"
           },
           "status": {
-            "description": "drafting: the Architect works on it; proposed: it waits for an engineer",
+            "description": "drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written",
             "enum": [
               "drafting",
               "proposed",
               "approved",
-              "failed"
+              "failed",
+              "skipped"
             ],
             "type": "string"
           },

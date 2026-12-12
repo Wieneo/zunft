@@ -21,16 +21,24 @@ import (
 	"zunft/internal/runs"
 )
 
-// The Architect in plan mode (D103): for a case, it proposes a design: up to three options with a
-// recommendation, the risks and up to six tickets. Each claim about the code carries a file, line
-// and quote that Zunft checks after the run. An engineer approves an option, and the tickets
-// start in the case; or asks for changes, and a new run revises the design.
+// The Architect in plan mode (D103, D112): for a case, it proposes a design: up to three options
+// with a recommendation, the risks, and one ticket for each repository that changes. Each claim
+// about the code carries a file, line and quote that Zunft checks after the run. A design whose
+// every quote was found starts at once: its tickets join the case and the Engineer begins. One
+// with a quote Zunft didn't find waits for an engineer, who approves it or asks for changes.
 
 const (
 	maxDesignOptions  = 3
 	maxDesignTickets  = 6
 	maxOptionEvidence = 6
+	// planTries is how many runs the Architect gets to plan a case before the Engineer starts
+	// from the task as written.
+	planTries = 2
 )
+
+// planActor is Zunft as the one who starts a plan's tickets, tries a failed plan again, or
+// skips it.
+var planActor = core.Actor{Kind: "system", ID: "plan", Name: "Zunft"}
 
 // Service holds the designs (D103): what an engineer asks the Architect for, what its runs
 // submit, and the decisions on them.
@@ -57,12 +65,13 @@ type Design struct {
 	Title     string     `json:"title"`
 	Ask       string     `json:"ask"`
 	FindingID *uuid.UUID `json:"findingId"`
-	Status    string     `json:"status" enum:"drafting,proposed,approved,failed" doc:"drafting: the Architect works on it; proposed: it waits for an engineer"`
+	Status    string     `json:"status" enum:"drafting,proposed,approved,failed,skipped" doc:"drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written"`
 	CreatedBy string     `json:"createdBy"`
 	CreatedAt time.Time  `json:"createdAt"`
 	DecidedBy string     `json:"decidedBy"`
 	DecidedAt *time.Time `json:"decidedAt"`
-	// Chosen is the option an engineer approved, from 0.
+	// Chosen is the option that was approved, from 0: by an engineer (DecidedBy), or by Zunft
+	// when every quote was found.
 	Chosen    *int            `json:"chosen"`
 	LatestRun *runs.Run       `json:"latestRun"`
 	Versions  []DesignVersion `json:"versions"`
@@ -122,7 +131,7 @@ type DesignInput struct {
 	Options     []DesignOption `json:"options" jsonschema:"1 to 3 options"`
 	Recommended int            `json:"recommended" jsonschema:"the option you recommend, counted from 0"`
 	Risks       []string       `json:"risks,omitempty" jsonschema:"at most 6"`
-	Tickets     []DesignTicket `json:"tickets" jsonschema:"1 to 6 tickets for the recommended option, in the order to do them"`
+	Tickets     []DesignTicket `json:"tickets" jsonschema:"the tickets for the recommended option: one for each repository that changes, in the order to do them"`
 }
 
 // DesignCreate is a person's ask for a design.
@@ -320,9 +329,15 @@ func (in *DesignInput) Problems(repos []string) []string {
 	if len(in.Tickets) < 1 || len(in.Tickets) > maxDesignTickets {
 		p = append(p, fmt.Sprintf("give 1 to %d tickets", maxDesignTickets))
 	}
+	first := map[string]int{}
 	for i := range in.Tickets {
 		t := &in.Tickets[i]
 		t.Title, t.Repo, t.Description = strings.TrimSpace(t.Title), strings.TrimSpace(t.Repo), strings.TrimSpace(t.Description)
+		if j, dup := first[t.Repo]; dup && t.Repo != "" {
+			p = append(p, fmt.Sprintf("tickets %d and %d are both in %s: give one ticket per repository, with everything that changes there", j, i, t.Repo))
+		} else {
+			first[t.Repo] = i
+		}
 		switch {
 		case t.Title == "" || len(t.Title) > 200:
 			p = append(p, fmt.Sprintf("ticket %d needs a title of at most 200 characters", i))
@@ -412,22 +427,40 @@ type DesignToCheck struct {
 }
 
 // DesignRunEnded is called once an Architect run ended: it returns the proposal to check, or nil
-// when the run submitted none, and then marks the design failed.
+// when the run submitted none. Then the Architect gets one more try on its own; after a second
+// run without a plan the Engineer starts from the task as written, and the design is skipped
+// (D112). A run a person stopped, and a revision without a result, leave the design failed for a
+// person to decide.
 func (s *Service) DesignRunEnded(ctx context.Context, run runs.Run) (*DesignToCheck, error) {
 	if run.Role != runs.RoleArchitect || run.DesignID == nil {
 		return nil, nil
 	}
 	v, err := s.q.DesignVersionForRun(ctx, run.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
+		return nil, dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 			d, err := q.LockDesign(ctx, *run.DesignID)
 			if err != nil || d.Status != "drafting" {
 				return err
 			}
-			if rs, err := q.RunsForDesign(ctx, &d.ID); err != nil || (len(rs) > 0 && rs[0].ID != run.ID) {
+			rs, err := q.RunsForDesign(ctx, &d.ID)
+			if err != nil || (len(rs) > 0 && rs[0].ID != run.ID) {
 				return err // a newer run works on it
 			}
-			return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "failed"})
+			vs, err := q.DesignVersions(ctx, d.ID)
+			if err != nil {
+				return err
+			}
+			fail := func() error { return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "failed"}) }
+			switch {
+			case run.Status == "cancelled" || len(vs) > 0:
+				return fail()
+			case len(rs) < planTries && s.runs.RoleOn(runs.RoleArchitect):
+				_, err := s.startArchitect(ctx, tx, q, d.CreatedBy, planActor, d)
+				return err
+			case !s.runs.RoleOn(runs.RoleEngineer):
+				return fail()
+			}
+			return s.skip(ctx, tx, q, d)
 		})
 	}
 	if err != nil {
@@ -455,11 +488,12 @@ func (s *Service) DesignRunEnded(ctx context.Context, run runs.Run) (*DesignToCh
 	return out, nil
 }
 
-// ProposeDesign stores what Zunft found of a proposal's quotes, and the design waits for an
-// engineer.
+// ProposeDesign stores what Zunft found of a proposal's quotes. A design whose every quote was
+// found starts at once (D112): its tickets join the case and the Engineer begins. One with a
+// quote Zunft didn't find waits for an engineer, and so does a version an engineer asked for.
 func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options []DesignOption) error {
 	b, _ := json.Marshal(options)
-	return dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.CheckDesignVersion(ctx, dbq.CheckDesignVersionParams{ID: version, Options: b}); err != nil {
 			return err
 		}
@@ -471,8 +505,33 @@ func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options 
 		if err != nil || d.Status != "drafting" {
 			return err
 		}
-		return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "proposed"})
+		if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "proposed"}); err != nil {
+			return err
+		}
+		vs, err := q.DesignVersions(ctx, d.ID)
+		if err != nil || len(vs) == 0 || vs[0].ID != version {
+			return err
+		}
+		asked := len(vs) > 1 && vs[1].Feedback != ""
+		if asked || !grounded(options) || !s.runs.RoleOn(runs.RoleEngineer) {
+			return nil
+		}
+		return s.start(ctx, tx, q, d, designVersionFrom(vs[0]), nil, d.CreatedBy, planActor)
 	})
+}
+
+// grounded reports whether Zunft found every quote a design rests on.
+func grounded(options []DesignOption) bool {
+	n := 0
+	for _, o := range options {
+		for _, e := range o.Evidence {
+			if e.Found == nil || !*e.Found {
+				return false
+			}
+			n++
+		}
+	}
+	return n > 0
 }
 
 // ApproveDesign approves the recommended option of the design's newest version, which its tickets
@@ -498,51 +557,77 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 		if option != v.Recommended {
 			return core.Invalid("The tasks are for the recommended option; to build another, ask the Architect to plan it.")
 		}
-		if _, err := q.ApproveDesign(ctx, dbq.ApproveDesignParams{ID: d.ID, DecidedBy: &by.ID, Chosen: ptr(int32(option))}); err != nil {
-			return err
-		}
-		if err := core.WriteAudit(ctx, q, core.UserActor(by), "design.approve", d.ID.String(), map[string]any{
-			"version": v.Version, "option": v.Options[option].Title, "tickets": len(v.Tickets),
-		}); err != nil {
-			return err
-		}
-		repos := map[string]uuid.UUID{}
-		for _, r := range append([]runs.ReadRepo{}, s.mustReads(ctx, v.RunID)...) {
-			repos[r.Name] = r.ID
-		}
-		own, err := s.runs.Repo(ctx, d.RepoID)
-		if err != nil {
-			return err
-		}
-		repos[own.Name] = own.ID
-		for i, t := range v.Tickets {
-			repoID, ok := repos[t.Repo]
-			if !ok {
-				repoID = own.ID
-			}
-			repo, err := s.runs.Repo(ctx, repoID)
-			if err != nil {
-				return err
-			}
-			wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
-				RepoID: repo.ID, Title: t.Title, Description: ticketText(d, v, option, i), Base: repo.DefaultBranch, CreatedBy: &by.ID, CaseID: d.CaseID,
-			})
-			if err != nil {
-				return err
-			}
-			if err := core.WriteAudit(ctx, q, core.UserActor(by), "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
-				return err
-			}
-			if _, err := s.engineer.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.start(ctx, tx, q, d, v, &by.ID, &by.ID, core.UserActor(by))
 	})
 	if err != nil {
 		return Design{}, err
 	}
 	return s.Design(ctx, id)
+}
+
+// start approves a proposed design's recommended option and starts its tickets in the case.
+// decidedBy is the engineer who approved it, nil when Zunft starts it because every quote was
+// found; owner is whose tickets they are.
+func (s *Service) start(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.Design, v DesignVersion, decidedBy, owner *uuid.UUID, actor core.Actor) error {
+	if _, err := q.ApproveDesign(ctx, dbq.ApproveDesignParams{ID: d.ID, DecidedBy: decidedBy, Chosen: ptr(int32(v.Recommended))}); err != nil {
+		return err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "design.approve", d.ID.String(), map[string]any{
+		"version": v.Version, "option": v.Options[v.Recommended].Title, "tickets": len(v.Tickets), "automatic": decidedBy == nil,
+	}); err != nil {
+		return err
+	}
+	repos := map[string]uuid.UUID{}
+	for _, r := range s.mustReads(ctx, v.RunID) {
+		repos[r.Name] = r.ID
+	}
+	own, err := s.runs.Repo(ctx, d.RepoID)
+	if err != nil {
+		return err
+	}
+	repos[own.Name] = own.ID
+	for i, t := range v.Tickets {
+		repoID, ok := repos[t.Repo]
+		if !ok {
+			repoID = own.ID
+		}
+		if err := s.ticket(ctx, tx, q, d, repoID, t.Title, ticketText(d, v, v.Recommended, i), owner, actor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ticket makes one of a design's tickets in its case and starts the Engineer on it. A ticket of
+// a finding's design remembers the finding, as one made from it directly does (D95).
+func (s *Service) ticket(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.Design, repoID uuid.UUID, title, text string, owner *uuid.UUID, actor core.Actor) error {
+	repo, err := s.runs.Repo(ctx, repoID)
+	if err != nil {
+		return err
+	}
+	wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
+		RepoID: repo.ID, Title: title, Description: text, Base: repo.DefaultBranch, CreatedBy: owner, CaseID: d.CaseID, FindingID: d.FindingID,
+	})
+	if err != nil {
+		return err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
+		return err
+	}
+	_, err = s.engineer.QueueEngineer(ctx, tx, q, owner, actor, wi)
+	return err
+}
+
+// skip gives up on a plan the Architect didn't produce: the Engineer starts from the task as
+// it was asked, in the design's repository.
+func (s *Service) skip(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.Design) error {
+	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "skipped"}); err != nil {
+		return err
+	}
+	if err := core.WriteAudit(ctx, q, planActor, "design.skip", d.ID.String(), map[string]any{"tries": planTries}); err != nil {
+		return err
+	}
+	return s.ticket(ctx, tx, q, d, d.RepoID, d.Title, d.Ask, d.CreatedBy, planActor)
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -80,6 +80,9 @@
 		{#if d.status === 'approved' && d.decidedBy}
 			· approved by {d.decidedBy}{#if d.decidedAt}
 				<Ago at={d.decidedAt} />{/if}
+		{:else if d.status === 'approved'}
+			· started without an approval, since Zunft found every quote{#if d.decidedAt}
+				<Ago at={d.decidedAt} />{/if}
 		{/if}
 	</p>
 
@@ -98,6 +101,11 @@
 					? 'The Architect reads the code and drafts the design.'
 					: 'Zunft checks the evidence of the design.'}
 			{#if v}The last version is below.{/if}
+		</p>
+	{:else if d.status === 'skipped'}
+		<p class="text-sm text-muted-foreground">
+			The Architect's runs ended without a design, so the Engineer works from the task as it was
+			asked.
 		</p>
 	{:else if d.status === 'failed'}
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] leading-5">
