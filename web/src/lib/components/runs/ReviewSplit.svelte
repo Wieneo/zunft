@@ -3,7 +3,6 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import * as Card from '#lib/components/ui/card/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Verdict from '#lib/components/runs/Verdict.svelte';
@@ -68,11 +67,11 @@
 	};
 </script>
 
-<Card.Root>
-	<Card.Header class="flex flex-row flex-wrap items-start justify-between gap-3">
-		<div class="flex min-w-0 flex-col gap-1.5">
-			<Card.Title>Review in parts</Card.Title>
-			<p class="text-sm text-muted-foreground">
+<section class="flex flex-col gap-4 text-sm">
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div class="flex min-w-0 flex-col gap-1">
+			<h2 class="text-lg leading-7 font-bold">Review in parts</h2>
+			<p class="max-w-[46rem] leading-6 text-muted-foreground">
 				{n(item.plan.files.length)} files, about {n(item.plan.tokens)} tokens of diff.
 				{#if parts.length}
 					Split into {parts.length} parts by directory; QA reviews {item.parallel >= parts.length
@@ -98,17 +97,17 @@
 				<Button size="sm" variant="outline" disabled={busy} onclick={onAgain}>Review again</Button>
 			{/if}
 		</div>
-	</Card.Header>
-	<Card.Content class="flex flex-col gap-4 text-sm">
+	</div>
+	<div class="flex flex-col gap-4">
 		{#if item.error}
-			<p class="rounded-md bg-muted px-3 py-2">{item.error}</p>
+			<p class="leading-6 [overflow-wrap:anywhere] text-destructive">{item.error}</p>
 		{/if}
 
 		{#if item.tasks.length}
-			<ol class="flex flex-col divide-y rounded-lg border">
+			<ol class="flex flex-col divide-y divide-border/60 border-y border-border/60">
 				{#each item.tasks as t (t.id)}
 					{@const s = taskState(t)}
-					<li class="flex flex-col gap-2 px-3 py-2.5">
+					<li class="flex flex-col gap-2 py-2.5">
 						<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 							<span class="min-w-0">
 								<span class="font-medium">
@@ -182,5 +181,5 @@
 				<dd class="font-mono text-xs break-all">{item.plan.skipped.join(', ')}</dd>
 			{/if}
 		</dl>
-	</Card.Content>
-</Card.Root>
+	</div>
+</section>

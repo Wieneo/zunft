@@ -15,7 +15,12 @@
 	// An Engineer run's result: its summary or question, Zunft's checks, the rerun tests, how to
 	// try it locally, and the diff.
 	// answerable: the question may be answered here (the task's latest result, nothing running).
-	let { cs, answerable = false }: { cs: ChangeSet; answerable?: boolean } = $props();
+	// asked: show the question the run ended with; off where the question is shown beside it.
+	let {
+		cs,
+		answerable = false,
+		asked = true
+	}: { cs: ChangeSet; answerable?: boolean; asked?: boolean } = $props();
 
 	const file = $derived(`cs-${cs.id.slice(0, 8)}.bundle`);
 	const fetchCommand = $derived(`git fetch ${file} ${cs.branch}:${cs.branch}`);
@@ -33,7 +38,9 @@
 </script>
 
 <div class="flex flex-col gap-6 text-sm">
-	{#if cs.status === 'question'}
+	{#if !asked}
+		<!-- The question is shown by the decision above. -->
+	{:else if cs.status === 'question'}
 		<div class="flex flex-col gap-4 rounded-lg border border-attention/60 bg-attention/10 p-4">
 			<div>
 				<p class="font-medium">The Engineer needs a decision</p>

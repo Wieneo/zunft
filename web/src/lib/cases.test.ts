@@ -6,8 +6,11 @@ import {
 	caseOrigin,
 	compress,
 	gateFacts,
+	itemSteps,
+	reviewSteps,
 	stageColor,
-	stageStanding
+	stageStanding,
+	taskSteps
 } from '#lib/cases.js';
 
 const make = (c: object) =>
@@ -177,5 +180,45 @@ describe('stageStanding', () => {
 		const c = make({ reviews: [], tickets: [] });
 		expect(stageStanding(c, stage({ name: 'ship', state: 'active' }))).toBe('in progress');
 		expect(stageStanding(c, stage({ name: 'verify', state: 'pending' }))).toBe('not yet');
+	});
+});
+
+describe('itemSteps', () => {
+	const of = (item: object, steps = taskSteps) =>
+		itemSteps(item as Parameters<typeof itemSteps>[0], steps).map((s) => `${s.state}: ${s.words}`);
+
+	it('has what is behind a task done, where it stands in its words, the rest still to come', () => {
+		expect(of({ stage: 'ship', state: 'you', status: 'The change waits for your ack' })).toEqual([
+			'done: done',
+			'done: done',
+			'you: The change waits for your ack'
+		]);
+		expect(
+			of({ stage: 'implement', state: 'failed', status: 'The run ended without a result' })
+		).toEqual(['failed: The run ended without a result', 'pending: not yet', 'pending: not yet']);
+	});
+
+	it('has every step done once the item is', () => {
+		expect(of({ stage: 'done', state: 'done', status: 'Pushed' })).toEqual([
+			'done: done',
+			'done: done',
+			'done: done'
+		]);
+	});
+
+	it('falls back to the state when the case gives no words', () => {
+		expect(of({ stage: 'review', state: 'active', status: '' }, reviewSteps)).toEqual([
+			'active: in progress',
+			'pending: not yet'
+		]);
+	});
+
+	it('draws an agent’s step in the agent’s colour and GitHub’s in ink', () => {
+		const steps = itemSteps({ stage: 'done', state: 'done', status: '' }, taskSteps);
+		expect(steps.map((s) => s.color)).toEqual([
+			'var(--agent-engineer)',
+			'var(--agent-qa)',
+			'var(--foreground)'
+		]);
 	});
 });

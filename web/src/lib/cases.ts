@@ -42,6 +42,39 @@ export function stageColor(role: string): string {
 		: 'var(--foreground)';
 }
 
+/** The steps a task goes through, and a review of a pull request, in their case's words. */
+export const taskSteps = [
+	{ id: 'implement', label: 'Implement', role: 'engineer' },
+	{ id: 'review', label: 'Review', role: 'qa' },
+	{ id: 'ship', label: 'Ship', role: 'github' }
+];
+export const reviewSteps = [
+	{ id: 'review', label: 'Review', role: 'qa' },
+	{ id: 'post', label: 'Post', role: 'github' }
+];
+
+/**
+ * One task's or one review's own steps, for the rail on its page, from the stage its case says
+ * it is in: the steps before that are done, that one has the item's state and words, the ones
+ * after it are still to come. An item that is done has every step done.
+ */
+export function itemSteps(
+	item: { stage: string; state: CaseStage['state']; status: string },
+	steps: { id: string; label: string; role: string }[]
+) {
+	const at = item.stage === 'done' ? steps.length : steps.findIndex((s) => s.id === item.stage);
+	return steps.map((s, i) => {
+		const state: CaseStage['state'] = i < at ? 'done' : i > at ? 'pending' : item.state;
+		return {
+			id: s.id,
+			label: s.label,
+			color: stageColor(s.role),
+			state,
+			words: i === at && item.status ? item.status : stateLabels[state]
+		};
+	});
+}
+
 /** What a decision is, in a few words, for the lists. */
 export const gateLabels: Record<CaseGate['kind'], string> = {
 	design: 'Approve a design',
