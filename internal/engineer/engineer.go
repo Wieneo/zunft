@@ -418,6 +418,9 @@ type ChangeSet struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	UploadedAt *time.Time `json:"uploadedAt"`
 	CheckedAt  *time.Time `json:"checkedAt"`
+	// MergedAt: when Zunft saw the pushed change on the default branch, or a person said it was
+	// merged (D111). Only for a change pushed as a branch; a pull request says so itself.
+	MergedAt *time.Time `json:"mergedAt" doc:"When the change pushed as a branch was seen on the default branch, or a person said it was merged"`
 	// QA's review before the ack (D102), and how often QA asked for changes before this version.
 	QA       *ChangeSetQA `json:"qa"`
 	QARounds int          `json:"qaRounds"`
@@ -444,7 +447,8 @@ func changeSetFrom(c dbq.ChangeSet) ChangeSet {
 		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
-		Files: []File{}, Checks: []Check{}, QARounds: int(c.QaRounds), Repos: []ChangeSetRepo{},
+		MergedAt: c.MergedAt,
+		Files:    []File{}, Checks: []Check{}, QARounds: int(c.QaRounds), Repos: []ChangeSetRepo{},
 	}
 	if c.TestExit != nil {
 		n := int(*c.TestExit)

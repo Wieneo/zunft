@@ -81,7 +81,11 @@ func hasKind(gates []CaseGate, kinds ...string) bool {
 }
 
 // deriveTicket says at which stage a ticket is, its state there, and its status in a few words.
-func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
+// A change pushed as a branch, without a pull request, waits for its merge into the default
+// branch (D111) while awaitsMerge: in a case that is open and whose finding, if it has one, is.
+// In a case that ended, and once the finding is gone or dismissed, the push is its end, as it
+// was before Zunft looked for merges.
+func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, awaitsMerge bool) (stage, state, status string) {
 	run, cs, pr := wi.LatestRun, wi.ChangeSet, wi.PullRequest
 	prOpen := pr != nil && pr.State == "open"
 	switch {
@@ -152,6 +156,12 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate) (stag
 		return "implement", active, "A newer change replaces it"
 	}
 	if pr == nil && len(wi.PullRequests) == 0 {
+		switch {
+		case cs.MergedAt != nil:
+			return done, done, "Merged into " + wi.Repo.DefaultBranch
+		case awaitsMerge:
+			return "ship", ci, "Pushed, waits for a merge into " + wi.Repo.DefaultBranch
+		}
 		return done, done, "Pushed"
 	}
 	return shipTicket(wi)

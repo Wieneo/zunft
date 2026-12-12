@@ -14,11 +14,12 @@
 	import Ago from '#lib/components/Ago.svelte';
 	import Ask from '#lib/components/Ask.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
+	import MergeWait from '#lib/components/cases/MergeWait.svelte';
 	import ChangeSetStatus from '#lib/components/runs/ChangeSetStatus.svelte';
 	import ChangeSetView from '#lib/components/runs/ChangeSetView.svelte';
 	import OutboxDecision from '#lib/components/OutboxDecision.svelte';
 	import { api, unwrap } from '#lib/api/client.js';
-	import { gateLabels, itemSteps, taskSteps } from '#lib/cases.js';
+	import { gateLabels, itemSteps, taskSteps, waitsForMerge } from '#lib/cases.js';
 	import { taskState } from '#lib/work.js';
 	import { cn } from '#lib/utils.js';
 	import {
@@ -165,6 +166,17 @@
 						/>
 					</section>
 				{/each}
+
+				{#if mine && waitsForMerge(mine)}
+					<section class="flex flex-col gap-2">
+						<h2 class={h2}>Waits for a merge</h2>
+						<MergeWait
+							taskId={w.id}
+							branch={mine.changeSet?.branch ?? ''}
+							into={w.repo.defaultBranch}
+						/>
+					</section>
+				{/if}
 
 				{#if !pushWaits}
 					<section class="flex flex-col gap-3">

@@ -1,4 +1,4 @@
-import type { Case, CaseEvent, CaseGate, CaseStage } from '#lib/api/client.js';
+import type { Case, CaseEvent, CaseGate, CaseStage, CaseTicket } from '#lib/api/client.js';
 
 // Cases (D101): a piece of work from its trigger to done. The server works out each case's stages,
 // state and what it waits for; these helpers only say it in words and colours.
@@ -73,6 +73,50 @@ export function itemSteps(
 			words: i === at && item.status ? item.status : stateLabels[state]
 		};
 	});
+}
+
+/**
+ * Whether a task's change is pushed as a branch and waits for someone to merge it (D111): no
+ * pull request says when that happened, so Zunft looks for it after each fetch.
+ */
+export function waitsForMerge(
+	t: Pick<CaseTicket, 'stage' | 'state' | 'outbox' | 'pullRequest' | 'pullRequests'>
+): boolean {
+	return (
+		t.stage === 'ship' &&
+		t.state === 'ci' &&
+		t.outbox?.status === 'done' &&
+		!t.pullRequest &&
+		!t.pullRequests?.length
+	);
+}
+
+/**
+ * The task that sends a finding back to the Engineer after the Auditor still saw it (D104): what
+ * the Auditor still sees and where, then the finding itself, so nobody has to write it. Null when
+ * the case has no task yet whose repository it could go to.
+ */
+export function followUp(
+	c: Pick<Case, 'finding' | 'check' | 'tickets'>
+): { repoId: string; title: string; description: string } | null {
+	const f = c.finding;
+	const chk = c.check;
+	const repo = (c.tickets.find((t) => t.repo.name === f?.repo) ?? c.tickets[0])?.repo;
+	if (!f || !chk || !repo) return null;
+	const where = chk.path ? `Where: ${chk.path}:${chk.line}\n${chk.quote}` : '';
+	return {
+		repoId: repo.id,
+		title: `Fix what is left: ${f.title}`.slice(0, 200),
+		description: [
+			`An earlier fix for this finding is on ${repo.defaultBranch}, and the Auditor still sees the finding there.`,
+			`What the Auditor still sees: ${chk.reason}`,
+			where,
+			`The finding: ${f.explanation}`,
+			f.fix && `How to fix it: ${f.fix}`
+		]
+			.filter(Boolean)
+			.join('\n\n')
+	};
 }
 
 /** What a decision is, in a few words, for the lists. */

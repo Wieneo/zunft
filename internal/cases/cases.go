@@ -264,6 +264,9 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	if err != nil {
 		return c, err
 	}
+	// A pushed branch waits for its merge in a case that is still open, and only while the case's
+	// finding is: once that is gone or dismissed, nothing is left to wait for (D111).
+	awaitsMerge := r.Status == "open" && (c.Finding == nil || c.Finding.Status == "new" || c.Finding.Status == "acknowledged")
 	for _, w := range wis {
 		wi, err := s.engineer.WorkItem(ctx, w.ID)
 		if err != nil {
@@ -276,7 +279,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 			}
 		}
 		gates := ticketGates(wi, p)
-		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates)
+		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates, awaitsMerge)
 		c.Gates = append(c.Gates, gates...)
 		c.Tickets = append(c.Tickets, t)
 		c.worked(wi, t.Outbox)
@@ -322,7 +325,8 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	return c, nil
 }
 
-// worked moves lastWork to the ticket's latest run, push or pull request merged or closed.
+// worked moves lastWork to the ticket's latest run, push, merge of a pushed branch, or pull
+// request merged or closed.
 func (c *Case) worked(wi engineer.WorkItem, ob *outbox.Item) {
 	later := func(t *time.Time) {
 		if t != nil && t.After(c.lastWork) {
@@ -334,6 +338,9 @@ func (c *Case) worked(wi engineer.WorkItem, ob *outbox.Item) {
 	}
 	if ob != nil {
 		later(ob.FinishedAt)
+	}
+	if wi.ChangeSet != nil {
+		later(wi.ChangeSet.MergedAt)
 	}
 	for i := range wi.PullRequests {
 		if p := &wi.PullRequests[i]; p.State != "open" {

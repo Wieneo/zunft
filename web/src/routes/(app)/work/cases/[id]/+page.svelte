@@ -14,11 +14,12 @@
 	import CaseHead from '#lib/components/cases/CaseHead.svelte';
 	import StageRail from '#lib/components/cases/StageRail.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
+	import MergeWait from '#lib/components/cases/MergeWait.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import { api, unwrap, type CaseGate, type CaseStage } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
-	import { compress, gateLabels, stageStanding, type CaseLine } from '#lib/cases.js';
+	import { compress, gateLabels, stageStanding, waitsForMerge, type CaseLine } from '#lib/cases.js';
 	import { agentOf } from '#lib/agents.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
 	import { formatDateTime, formatDuration, formatTime, timeAgo } from '#lib/format.js';
@@ -447,6 +448,14 @@
 									</div>
 								{/each}
 							{:else if s.name === 'ship' || s.name === 'post'}
+								{#each c.tickets.filter(waitsForMerge) as t (t.id)}
+									<MergeWait
+										taskId={t.id}
+										title={c.tickets.length > 1 ? t.title : ''}
+										branch={t.changeSet?.branch ?? ''}
+										into={t.repo.defaultBranch}
+									/>
+								{/each}
 								{#each pulls as p (p.pr.id)}
 									<a
 										href={p.pr.url}
@@ -462,7 +471,11 @@
 								{/each}
 							{:else if s.name === 'verify'}
 								<p class="max-w-[46rem] text-sm leading-6 text-muted-foreground">
-									{#if c.check?.status === 'resolved'}
+									{#if s.state === 'pending'}
+										Once the work is merged, the Auditor checks the finding again on the default
+										branch. If it is gone, the case closes by itself; if it still holds, the case
+										comes back to you.
+									{:else if c.check?.status === 'resolved'}
 										The Auditor checked again and no longer sees the finding.
 									{:else if c.check?.status === 'checking'}
 										The Auditor checks the finding again on the default branch.

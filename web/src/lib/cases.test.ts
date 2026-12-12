@@ -5,12 +5,14 @@ import {
 	byUrgency,
 	caseOrigin,
 	compress,
+	followUp,
 	gateFacts,
 	itemSteps,
 	reviewSteps,
 	stageColor,
 	stageStanding,
-	taskSteps
+	taskSteps,
+	waitsForMerge
 } from '#lib/cases.js';
 
 const make = (c: object) =>
@@ -220,5 +222,80 @@ describe('itemSteps', () => {
 			'var(--agent-qa)',
 			'var(--foreground)'
 		]);
+	});
+});
+
+describe('waitsForMerge', () => {
+	const t = (o: object) =>
+		waitsForMerge({
+			stage: 'ship',
+			state: 'ci',
+			outbox: { status: 'done' },
+			pullRequest: null,
+			pullRequests: [],
+			...o
+		} as unknown as Parameters<typeof waitsForMerge>[0]);
+
+	it('is a pushed branch that nobody merged yet, without a pull request to say so', () => {
+		expect(t({})).toBe(true);
+	});
+
+	it('is not a pull request that waits for CI or its merge: GitHub says when', () => {
+		expect(t({ pullRequest: { number: 4 } })).toBe(false);
+		expect(t({ pullRequests: [{ number: 4 }] })).toBe(false);
+	});
+
+	it('is not a task that is still being pushed, or done', () => {
+		expect(t({ outbox: { status: 'running' }, state: 'active' })).toBe(false);
+		expect(t({ stage: 'done', state: 'done' })).toBe(false);
+	});
+});
+
+describe('followUp', () => {
+	const c = (o: object = {}) =>
+		({
+			finding: {
+				title: 'No probes',
+				repo: 'deploy',
+				explanation: 'The container has no probes.',
+				fix: 'Add them.'
+			},
+			check: {
+				reason: 'Line 10 still has none.',
+				path: 'deploy/greeter.yaml',
+				line: 10,
+				quote: 'image: greeter:1.0'
+			},
+			tickets: [
+				{ repo: { id: 'r-other', name: 'service', defaultBranch: 'trunk' } },
+				{ repo: { id: 'r-deploy', name: 'deploy', defaultBranch: 'main' } }
+			],
+			...o
+		}) as unknown as Parameters<typeof followUp>[0];
+
+	it('writes the task from the check: what is still seen, where, then the finding', () => {
+		const next = followUp(c());
+		expect(next?.repoId).toBe('r-deploy');
+		expect(next?.title).toBe('Fix what is left: No probes');
+		expect(next?.description).toBe(
+			[
+				'An earlier fix for this finding is on main, and the Auditor still sees the finding there.',
+				'What the Auditor still sees: Line 10 still has none.',
+				'Where: deploy/greeter.yaml:10\nimage: greeter:1.0',
+				'The finding: The container has no probes.',
+				'How to fix it: Add them.'
+			].join('\n\n')
+		);
+	});
+
+	it('keeps the title within what a task takes', () => {
+		const long = followUp(
+			c({ finding: { title: 'x'.repeat(300), repo: 'deploy', explanation: '' } })
+		);
+		expect(long?.title.length).toBe(200);
+	});
+
+	it('has nothing to send without a task whose repository it could go to', () => {
+		expect(followUp(c({ tickets: [] }))).toBeNull();
 	});
 });

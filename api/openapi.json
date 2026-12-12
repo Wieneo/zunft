@@ -1338,6 +1338,14 @@
           "id": {
             "type": "string"
           },
+          "mergedAt": {
+            "description": "When the change pushed as a branch was seen on the default branch, or a person said it was merged",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "qa": {
             "$ref": "#/components/schemas/ChangeSetQA"
           },
@@ -1424,6 +1432,7 @@
           "createdAt",
           "uploadedAt",
           "checkedAt",
+          "mergedAt",
           "qa",
           "qaRounds",
           "repos"
@@ -11528,6 +11537,54 @@
           }
         ],
         "summary": "A task with its latest run and change set",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/work-items/{id}/merged": {
+      "post": {
+        "description": "A change pushed as a branch waits for its merge into the default branch, which Zunft sees after a fetch. A squash or a rebase makes new commits it can't see: this records a person's word for it.",
+        "operationId": "mark-task-merged",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Say that the task's pushed change was merged",
         "tags": [
           "Tasks"
         ]

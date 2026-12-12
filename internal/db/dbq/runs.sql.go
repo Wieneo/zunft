@@ -142,7 +142,7 @@ func (q *Queries) ChangeSetDiffs(ctx context.Context, changeSetID uuid.UUID) ([]
 }
 
 const changeSetForRun = `-- name: ChangeSetForRun :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE run_id = $1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at FROM change_sets WHERE run_id = $1
 `
 
 func (q *Queries) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (ChangeSet, error) {
@@ -171,6 +171,7 @@ func (q *Queries) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (ChangeS
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -436,7 +437,7 @@ func (q *Queries) ExtendRunDeadline(ctx context.Context, arg ExtendRunDeadlinePa
 const finishChangeSetCheck = `-- name: FinishChangeSetCheck :one
 UPDATE change_sets SET status = $1, files = $2, checks = $3, checked_at = now()
 WHERE id = $4 AND status = 'checking'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 type FinishChangeSetCheckParams struct {
@@ -477,6 +478,7 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -552,7 +554,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 }
 
 const getChangeSet = `-- name: GetChangeSet :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE id = $1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at FROM change_sets WHERE id = $1
 `
 
 func (q *Queries) GetChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error) {
@@ -581,6 +583,7 @@ func (q *Queries) GetChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, er
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -806,7 +809,7 @@ func (q *Queries) GetWorkItem(ctx context.Context, id uuid.UUID) (WorkItem, erro
 const insertChangeSet = `-- name: InsertChangeSet :one
 INSERT INTO change_sets (run_id, work_item_id, status, summary, question, qa_rounds)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 type InsertChangeSetParams struct {
@@ -851,6 +854,7 @@ func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -1187,7 +1191,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 }
 
 const latestChangeSetForWorkItem = `-- name: LatestChangeSetForWorkItem :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE work_item_id = $1 ORDER BY created_at DESC LIMIT 1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at FROM change_sets WHERE work_item_id = $1 ORDER BY created_at DESC LIMIT 1
 `
 
 func (q *Queries) LatestChangeSetForWorkItem(ctx context.Context, workItemID uuid.UUID) (ChangeSet, error) {
@@ -1216,6 +1220,7 @@ func (q *Queries) LatestChangeSetForWorkItem(ctx context.Context, workItemID uui
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -1501,7 +1506,7 @@ func (q *Queries) MarkRunSubmitted(ctx context.Context, id uuid.UUID) (int64, er
 
 const moveChangeSet = `-- name: MoveChangeSet :one
 UPDATE change_sets SET status = $1 WHERE id = $2 AND status = 'reviewing'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 type MoveChangeSetParams struct {
@@ -1536,6 +1541,7 @@ func (q *Queries) MoveChangeSet(ctx context.Context, arg MoveChangeSetParams) (C
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }
@@ -2146,7 +2152,7 @@ const uploadChangeSet = `-- name: UploadChangeSet :one
 UPDATE change_sets SET status = CASE WHEN status IN ('paused', 'question') THEN status ELSE $1 END,
   branch = $2, base_sha = $3, head_sha = $4, bundle_size = $5, uploaded_at = now()
 WHERE run_id = $6 AND (status = 'pending' OR (status IN ('paused', 'question') AND uploaded_at IS NULL))
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 type UploadChangeSetParams struct {
@@ -2194,6 +2200,7 @@ func (q *Queries) UploadChangeSet(ctx context.Context, arg UploadChangeSetParams
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }

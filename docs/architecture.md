@@ -45,7 +45,7 @@ The concept: what Zunft is made of and how work flows through it. Parts of it ar
 
 ## Work: cases and what waits for people
 
-Work is organised in **cases** (D101). A case is one piece of work from its trigger to done, across agents and repositories: a task someone gives the Engineer, a finding someone (or an automatic fix) takes on, or a review of a person's pull request. Its tasks and reviews belong to it, a task can join an open case, and a case goes through stages: the audit that found its finding, then implement and ship for each task, or review and post for a review. Where each stage stands, and what the case waits for, is worked out from the runs, change sets, the outbox and pull requests; nothing about it is kept twice. The worker marks a case done once everything in it shipped or was decided, and opens it again when something new starts in it; an engineer can close a case with a reason.
+Work is organised in **cases** (D101). A case is one piece of work from its trigger to done, across agents and repositories: a task someone gives the Engineer, a finding someone (or an automatic fix) takes on, or a review of a person's pull request. Its tasks and reviews belong to it, a task can join an open case, and a case goes through stages: the audit that found its finding, then implement and ship for each task, or review and post for a review. A task is shipped once its change is on the default branch: a pull request says when it was merged; a branch pushed without one waits until Zunft sees its commit there after a fetch, or a person says it was merged (D111). Where each stage stands, and what the case waits for, is worked out from the runs, change sets, the outbox and pull requests; nothing about it is kept twice. The worker marks a case done once everything in it shipped or was decided, and opens it again when something new starts in it; an engineer can close a case with a reason.
 
 Everything that waits for a human lands in **Work**, inside the case it belongs to:
 
@@ -59,7 +59,7 @@ Everything that waits for a human lands in **Work**, inside the case it belongs 
 | Drafted Jira ticket or comment | The outbox creates it in Jira |
 | Design (Architect) | Its tickets start in the case, the Engineer on each (D103); later, the outbox also opens a PR to the docs repo |
 | Large work plan | The orchestrator starts the sub-tasks ([work organizer](work-organizer.md)) |
-| A finding that still holds after its case's work | Nothing to ack: an engineer adds a task, asks the Auditor to check again, or closes the case (D104) |
+| A finding that still holds after its case's work is merged | Nothing to ack: an engineer sends it back to the Engineer (one press: the task is written from what the Auditor still sees), asks the Auditor to check again, or closes the case (D104, D111) |
 
 Work has four tabs: **Needs you** (each decision inside its case, next to the case's stages and tasks), **New findings** (risks no case covers yet: open a case for one, or dismiss it with a reason), **Pipeline** (every open case in the column of its earliest unfinished stage) and **Done this week**; above them, what the agents are doing right now. Each case has its page with its stages, decisions, tickets, reviews and a timeline of what happened.
 

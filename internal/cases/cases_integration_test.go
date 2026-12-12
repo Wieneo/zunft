@@ -1,12 +1,14 @@
 package cases_test
 
 import (
+	"context"
 	"log/slog"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
@@ -470,7 +472,8 @@ func TestFindingCaseVerified(t *testing.T) {
 	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
 		t.Error("holding without a place must be refused")
 	}
-	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
+	// The Auditor names the file as its sandbox has it; the check keeps the path in the repository.
+	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "/home/agent/work/repo/internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
@@ -479,6 +482,9 @@ func TestFindingCaseVerified(t *testing.T) {
 	c = e.only(t)
 	if c.State != "you" || len(c.Gates) != 1 || c.Gates[0].Kind != "holds" || c.Gates[0].ID != c.Check.ID || stage(c, "verify").State != "you" {
 		t.Fatalf("holds: state %s, gates %+v", c.State, c.Gates)
+	}
+	if c.Check.Path != "internal/webhooks/handler.go" {
+		t.Errorf("the check's path = %q, want the path in the repository", c.Check.Path)
 	}
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
@@ -561,5 +567,170 @@ func TestFindingCheckFails(t *testing.T) {
 	got, _ := e.runs.Audit.LatestFindingCheck(ctx, wi.CaseID)
 	if got.Status != "failed" || !strings.Contains(got.Reason, "without submitting") {
 		t.Errorf("check = %+v", got)
+	}
+}
+
+// pushed makes the ticket's change one that was acked and pushed as a branch, without a pull
+// request: what the outbox leaves behind for a repository that isn't on GitHub.
+func (e env) pushed(t *testing.T, wi engineer.WorkItem, sha string) uuid.UUID {
+	t.Helper()
+	ctx := t.Context()
+	run, _, err := e.runs.Runs.Start(ctx, wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Fixed."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	var cs uuid.UUID
+	if err := e.pool.QueryRow(ctx, `UPDATE change_sets SET status = 'ready', branch = 'zunft/fix', head_sha = $2, bundle_size = 10 WHERE work_item_id = $1 RETURNING id`, wi.ID, sha).Scan(&cs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO outbox_items (kind, status, title, target, change_set_id, work_item_id, finished_at)
+		VALUES ('push_change_set', 'done', 'Push the change', 'billing-api', $1, $2, now())`, cs, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+// A change pushed as a branch isn't on the default branch until someone merges it (D111). Its
+// task waits for that, and the Auditor checks the case's finding only afterwards: checked before,
+// it would still see the finding, and the case would say the fix failed.
+func TestPushedBranchWaitsForItsMerge(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, _, err := e.findings.Report(ctx, []string{"auditor:security"}, &e.repo.ID, []findings.Result{{
+		Detector: "auditor:security", Fingerprint: "webhooks", Domain: "code", Severity: "high",
+		Title: "Webhooks are accepted unsigned", Explanation: "The handler never checks X-Signature.",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := e.findings.OpenInRepo(ctx, e.repo.ID)
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &open[0].ID, Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.MarkMerged(ctx, e.user, wi.ID); err == nil {
+		t.Error("a task without a pushed change was marked merged")
+	}
+	sha := strings.Repeat("ab", 20)
+	e.pushed(t, wi, sha)
+
+	c := e.only(t)
+	if tk := c.Tickets[0]; tk.Stage != "ship" || tk.State != "ci" || tk.Status != "Pushed, waits for a merge into main" {
+		t.Fatalf("pushed: %s, %s, %q", tk.Stage, tk.State, tk.Status)
+	}
+	if c.Column != "ship" || c.State != "ci" || stage(c, "verify").State != "pending" || len(c.Gates) != 0 {
+		t.Fatalf("pushed: column %s, state %s, stages %+v, gates %+v", c.Column, c.State, c.Stages, c.Gates)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); c.Status != "open" || c.Check != nil {
+		t.Fatalf("settling before the merge: status %s, check %+v", c.Status, c.Check)
+	}
+
+	// A fetch that doesn't show the commit on main changes nothing; one that does is the merge.
+	var asked []engineer.Landing
+	on := func(yes bool) func(context.Context, engineer.Landing) bool {
+		return func(_ context.Context, l engineer.Landing) bool {
+			asked = append(asked, l)
+			return yes
+		}
+	}
+	if n, err := e.runs.Engineer.SeeMerges(ctx, e.repo.ID, on(false)); err != nil || n != 0 {
+		t.Fatalf("not merged yet: %d, %v", n, err)
+	}
+	if len(asked) != 1 || asked[0] != (engineer.Landing{RepoID: e.repo.ID, DefaultBranch: "main", Commit: sha}) {
+		t.Fatalf("asked about %+v", asked)
+	}
+	if n, err := e.runs.Engineer.SeeMerges(ctx, e.other.ID, on(true)); err != nil || n != 0 {
+		t.Errorf("a fetch of another repository: %d, %v", n, err)
+	}
+	if n, err := e.runs.Engineer.SeeMerges(ctx, e.repo.ID, on(true)); err != nil || n != 1 {
+		t.Fatalf("merged: %d, %v", n, err)
+	}
+	if n, err := e.runs.Engineer.SeeMerges(ctx, e.repo.ID, on(true)); err != nil || n != 0 {
+		t.Errorf("seen once already: %d, %v", n, err)
+	}
+	c = e.only(t)
+	if tk := c.Tickets[0]; tk.Stage != "done" || tk.Status != "Merged into main" || tk.ChangeSet.MergedAt == nil {
+		t.Fatalf("merged: %s, %q, %+v", tk.Stage, tk.Status, tk.ChangeSet.MergedAt)
+	}
+	if c.Column != "verify" {
+		t.Fatalf("merged: column %s, state %s", c.Column, c.State)
+	}
+	// Now the Auditor checks the finding again.
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); c.Check == nil || c.Check.Status != "checking" {
+		t.Fatalf("after the merge: check %+v", c.Check)
+	}
+	d, err := e.cases.Detail(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, ev := range d.Timeline {
+		seen = seen || ev.Text == "saw the change on main"
+	}
+	if !seen {
+		t.Errorf("the timeline doesn't say the change was seen on main: %+v", d.Timeline)
+	}
+}
+
+// A merge a fetch can't show, such as a squash, is a person's word; and a pushed branch is the end
+// of its task once nothing waits for the merge any more: the finding is gone, or the case ended.
+func TestPushedBranchWithoutSeeingTheMerge(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Round cents", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := e.pushed(t, wi, strings.Repeat("cd", 20))
+	if c := e.only(t); c.State != "ci" || c.Summary != "Pushed, waits for a merge into main" {
+		t.Fatalf("pushed: state %s, summary %q", c.State, c.Summary)
+	}
+	// A case that ended before keeps its end: the push was its end then.
+	if _, err := e.pool.Exec(ctx, `UPDATE cases SET status = 'done', ended_at = now() WHERE id = $1`, wi.CaseID); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.only(t); c.State != "done" || c.Tickets[0].Status != "Pushed" {
+		t.Fatalf("an ended case: state %s, %q", c.State, c.Tickets[0].Status)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.only(t); c.Status != "done" {
+		t.Fatalf("settling opened an ended case again: %s", c.Status)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE cases SET status = 'open', ended_at = NULL WHERE id = $1`, wi.CaseID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Squashed on the server: Lena says so, and the case can end.
+	got, err := e.runs.Engineer.MarkMerged(ctx, e.user, wi.ID)
+	if err != nil || got.ChangeSet == nil || got.ChangeSet.ID != cs || got.ChangeSet.MergedAt == nil {
+		t.Fatalf("marked merged = %+v, %v", got.ChangeSet, err)
+	}
+	if _, err := e.runs.Engineer.MarkMerged(ctx, e.user, wi.ID); err == nil {
+		t.Error("marked merged twice")
+	}
+	if c := e.only(t); c.State != "done" || c.Tickets[0].Status != "Merged into main" {
+		t.Fatalf("after her word: state %s, %q", c.State, c.Tickets[0].Status)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.only(t); c.Status != "done" {
+		t.Errorf("the case didn't end: %s", c.Status)
 	}
 }

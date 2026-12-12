@@ -80,7 +80,7 @@ Built: the Engineer, QA, the Indexer, the Auditor, the Compactor and the Archite
 - **Capacity:** the lowest priority at the model, `ZUNFT_AUDIT_PARALLEL` (1) at once; a run's limit is `ZUNFT_AUDIT_TIMEOUT` (45 minutes).
 - **The whole context (D88):** an audit judges one repository, but some problems are handled in another: authentication at a gateway, limits and probes in the repository that deploys it, timeouts in a shared client. The briefing lists the repository's neighbours from the map (D87), what deploys it first, and tells the Auditor to read a neighbour's summary before reporting what that neighbour might handle; if the summary doesn't say, the finding names what was checked. It also lists the latest 30 dismissed findings with their reasons, so a dismissal teaches the next audit.
 
-- **Checking a finding again (D104):** when everything in a finding's case is done, a narrow Auditor run checks that one finding at the default branch's newest commit, with the places it was seen and what the case did, and submits whether it still holds (`submit_check`, with a place where it does). When it's gone, the finding is resolved and the case ends; when it holds, the case waits for a person.
+- **Checking a finding again (D104):** when everything in a finding's case is done, which for a pushed change means merged into the default branch (D111), a narrow Auditor run checks that one finding at the default branch's newest commit, with the places it was seen and what the case did, and submits whether it still holds (`submit_check`, with a place where it does). When it's gone, the finding is resolved and the case ends; when it holds, the case waits for a person.
 
 ## Compactor
 

@@ -102,7 +102,7 @@ func (s *Service) findingCheck(ctx context.Context, id uuid.UUID) (FindingCheck,
 
 func (s *Service) findingCheckFrom(ctx context.Context, c dbq.FindingCheck) (FindingCheck, error) {
 	out := FindingCheck{
-		ID: c.ID, CaseID: c.CaseID, FindingID: c.FindingID, Status: c.Status, Reason: c.Reason, Path: c.Path, Line: int(c.Line),
+		ID: c.ID, CaseID: c.CaseID, FindingID: c.FindingID, Status: c.Status, Reason: c.Reason, Path: repoPath(c.Path), Line: int(c.Line),
 		Quote: c.Quote, CreatedAt: c.CreatedAt, FinishedAt: c.FinishedAt,
 	}
 	if c.CreatedBy != nil {
@@ -149,12 +149,22 @@ func (s *Service) FindingChecks(ctx context.Context, caseID uuid.UUID) ([]Findin
 	return out, nil
 }
 
+// repoPath is a path as it is in the repository. The Auditor may give it as its sandbox has it:
+// absolute, under the directory its checkout is in, or starting with "./".
+func repoPath(path string) string {
+	p := strings.TrimSpace(path)
+	for _, own := range []string{"/home/agent/work/repo/", "./"} {
+		p = strings.TrimPrefix(p, own)
+	}
+	return p
+}
+
 // SubmitFindingCheck records what a check run saw. When the finding is gone, it's resolved.
 func (s *Service) SubmitFindingCheck(ctx context.Context, run runs.Run, in FindingCheckInput) (FindingCheck, error) {
 	if run.Role != runs.RoleAuditor || run.FindingCheckID == nil {
 		return FindingCheck{}, core.Forbidden("Only a check of a finding submits one.")
 	}
-	in.Reason, in.Path, in.Quote = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Path), strings.TrimSpace(in.Quote)
+	in.Reason, in.Path, in.Quote = strings.TrimSpace(in.Reason), repoPath(in.Path), strings.TrimSpace(in.Quote)
 	var p []string
 	if n := len(in.Reason); n < 10 || n > 1000 {
 		p = append(p, "reason must be 10 to 1000 characters")

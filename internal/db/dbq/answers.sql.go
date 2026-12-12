@@ -15,7 +15,7 @@ import (
 const answerChangeSet = `-- name: AnswerChangeSet :one
 UPDATE change_sets SET status = 'continued', answer = $1, answered_by = $2, answered_at = now()
 WHERE id = $3 AND status = 'question'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 type AnswerChangeSetParams struct {
@@ -51,6 +51,7 @@ func (q *Queries) AnswerChangeSet(ctx context.Context, arg AnswerChangeSetParams
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }

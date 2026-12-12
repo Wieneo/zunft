@@ -52,6 +52,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db"
 	"zunft/internal/egress"
+	"zunft/internal/engineer"
 	"zunft/internal/fetch"
 	"zunft/internal/findings"
 	"zunft/internal/fixer"
@@ -59,6 +60,7 @@ import (
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/gitproxy"
+	"zunft/internal/gitx"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
 	"zunft/internal/jira/jiratest"
@@ -288,7 +290,7 @@ func run(args []string) error {
 			return worker.Run(ctx, pool, worker.Deps{
 				Core: c, Memory: mem, LLM: store, Set: ag, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
 				Cache: cache, RepoSyncInterval: cfg.RepoSyncInterval,
-				AfterSync: afterSync(runSvc, links, prints, cache, log),
+				AfterSync: afterSync(runSvc, ag.Engineer, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
 				Retry:           retry,
 				Summaries:       indexer.SummaryLimits{Refresh: cfg.SummaryRefresh, Retry: retry},
@@ -314,8 +316,20 @@ func run(args []string) error {
 // last pass: it keeps the guideline files for briefings and the code fingerprint for the egress
 // check. (The catalog and the findings come from agents, D81.) Each head is done once per Zunft
 // version, by the worker that fetched it first.
-func afterSync(runSvc *runs.Service, links *relations.Service, prints *codeprint.Store, cache *repocache.Cache, log *slog.Logger) worker.AfterSync {
+func afterSync(runSvc *runs.Service, eng *engineer.Service, links *relations.Service, prints *codeprint.Store, cache *repocache.Cache, log *slog.Logger) worker.AfterSync {
+	// Whether a pushed commit is on its repository's default branch, as the repo cache has it.
+	onDefault := func(ctx context.Context, l engineer.Landing) bool {
+		_, err := gitx.Git(ctx, cache.Path(l.RepoID), "", "merge-base", "--is-ancestor", l.Commit, "refs/heads/"+l.DefaultBranch)
+		return err == nil
+	}
 	return func(ctx context.Context, r runs.Repo, head string) {
+		// After every fetch, whether the default branch moved or not: the changes pushed here as
+		// branches that someone merged since (D111). Their tasks waited for that.
+		if n, err := eng.SeeMerges(ctx, r.ID, onDefault); err != nil {
+			log.Warn("pushed changes: look for merges", "repo", r.Name, "err", err)
+		} else if n > 0 {
+			log.Info("pushed changes: merged", "repo", r.Name, "changes", n)
+		}
 		key := head + " " + version
 		if mine, err := runSvc.ClaimAnalysis(ctx, r.ID, key); err != nil || !mine {
 			return

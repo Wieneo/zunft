@@ -283,6 +283,22 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.engineer.StartEngineer(ctx, u, in.ID))
 	})
+	register(a, huma.Operation{
+		OperationID: "mark-task-merged", Method: http.MethodPost, Path: "/api/work-items/{id}/merged",
+		Summary:     "Say that the task's pushed change was merged",
+		Description: "A change pushed as a branch waits for its merge into the default branch, which Zunft sees after a fetch. A squash or a rebase makes new commits it can't see: this records a person's word for it.",
+		Tags:        wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[WorkItemOut], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		w, err := s.engineer.MarkMerged(ctx, u, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.workItemOut(ctx, w))
+	})
 
 	csTags := []string{"Change sets"}
 	register(a, huma.Operation{

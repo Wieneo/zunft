@@ -76,6 +76,7 @@ type ChangeSet struct {
 	AnsweredBy  *uuid.UUID
 	AnsweredAt  *time.Time
 	QaRounds    int32
+	MergedAt    *time.Time
 }
 
 type ChangeSetBundle struct {

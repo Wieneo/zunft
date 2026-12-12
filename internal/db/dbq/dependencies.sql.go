@@ -93,7 +93,7 @@ func (q *Queries) CancelDependencyFilesOfEndedRuns(ctx context.Context) (int64, 
 
 const continueChangeSet = `-- name: ContinueChangeSet :one
 UPDATE change_sets SET status = 'continued' WHERE run_id = $1 AND status = 'paused'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at
 `
 
 // The paused change goes on in a new run, once.
@@ -123,6 +123,7 @@ func (q *Queries) ContinueChangeSet(ctx context.Context, runID uuid.UUID) (Chang
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.QaRounds,
+		&i.MergedAt,
 	)
 	return i, err
 }

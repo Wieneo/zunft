@@ -92,6 +92,10 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			}
 		}
 		outboxEvents(add, t.Outbox, "the push to "+pushRepos(t.WorkItem))
+		// A branch pushed without a pull request: when it was seen merged, or said to be (D111).
+		if cs := t.ChangeSet; cs != nil && cs.MergedAt != nil {
+			add(CaseEvent{At: *cs.MergedAt, Role: "zunft", Who: "Zunft", Text: "saw the change on " + t.Repo.DefaultBranch, Detail: cs.Branch + " is merged"})
+		}
 		if pr := t.PullRequest; pr != nil {
 			switch pr.State {
 			case "merged":

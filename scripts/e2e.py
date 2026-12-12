@@ -507,13 +507,19 @@ def local_repos(call):
     return {r["name"]: r["remote"] for r in (repos if isinstance(repos, list) else []) if os.path.isdir(r.get("remote", ""))}
 
 
+def shipped(t):
+    """A ticket Zunft has nothing more to do on: done, or its change is pushed and waits for
+    someone to merge the branch (D111), which nobody does in these throwaway repositories."""
+    return t["stage"] == "done" or (t["stage"] == "ship" and t["state"] == "ci")
+
+
 def ship_tickets(call, case_id, timeout):
-    """Takes each of the case's tickets to its end: acks every push it waits for, until all its
-    tickets are done (pushed, or no change needed). Returns the change sets pushed."""
+    """Takes each of the case's tickets as far as Zunft takes it: acks every push it waits for,
+    until all its tickets are pushed or need no change. Returns the change sets pushed."""
     acked, pushed = set(), []
     while True:
         pick = lambda c: next((g for g in c.get("gates", []) if g["kind"] == "ack" and g["id"] not in acked), None)
-        all_done = lambda c: c if c.get("tickets") and all(t["stage"] == "done" for t in c["tickets"]) else None
+        all_done = lambda c: c if c.get("tickets") and all(shipped(t) for t in c["tickets"]) else None
         c, got = watch_case(call, case_id, either(pick, all_done, stuck), timeout)
         if got is c:
             for t in c["tickets"]:

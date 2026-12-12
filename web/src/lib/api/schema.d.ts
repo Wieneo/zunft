@@ -1674,6 +1674,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/work-items/{id}/merged': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Say that the task's pushed change was merged
+		 * @description A change pushed as a branch waits for its merge into the default branch, which Zunft sees after a fetch. A squash or a rebase makes new commits it can't see: this records a person's word for it.
+		 */
+		post: operations['mark-task-merged'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/work-items/{id}/run': {
 		parameters: {
 			query?: never;
@@ -2091,6 +2111,11 @@ export interface components {
 			files: components['schemas']['File'][];
 			headSha: string;
 			id: string;
+			/**
+			 * Format: date-time
+			 * @description When the change pushed as a branch was seen on the default branch, or a person said it was merged
+			 */
+			mergedAt: string | null;
 			qa: components['schemas']['ChangeSetQA'];
 			/** Format: int64 */
 			qaRounds: number;
@@ -6944,6 +6969,37 @@ export interface operations {
 		};
 	};
 	'get-work-item': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WorkItemOut'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'mark-task-merged': {
 		parameters: {
 			query?: never;
 			header?: never;
