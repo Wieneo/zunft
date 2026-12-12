@@ -258,9 +258,10 @@ type stageDef struct{ name, label, role string }
 
 var (
 	designStage  = stageDef{"design", "Design", "architect"}
+	verifyStage  = stageDef{"verify", "Verify", "auditor"}
 	ticketStages = []stageDef{{"implement", "Implement", "engineer"}, {"review", "Review", "qa"}, {"ship", "Ship", "github"}}
 	reviewStages = []stageDef{{"review", "Review", "qa"}, {"post", "Post", "github"}}
-	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, done: 9}
+	order        = map[string]int{"audit": 0, "design": 1, "implement": 2, "review": 3, "ship": 4, "post": 4, "verify": 5, done: 9}
 )
 
 // deriveCase works out the case's stages, column, state and summary from its tickets and reviews.
@@ -282,6 +283,19 @@ func (c *Case) deriveCase() {
 	}
 	if c.Design != nil {
 		defs = append([]stageDef{designStage}, defs...)
+	}
+	// A finding's case ends once the Auditor no longer sees the finding (D104): checked when
+	// everything else in it is done.
+	if c.verifying {
+		defs = append(append([]stageDef{}, defs...), verifyStage)
+		allDone := len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return it.stage != done })
+		switch open := c.Finding.Status == "new" || c.Finding.Status == "acknowledged"; {
+		case !open && len(items) > 0:
+			items = append(items, item{done, done, "The finding is " + c.Finding.Status})
+		case open && allDone:
+			stage, state, status := c.verify()
+			items = append(items, item{stage, state, status})
+		}
 	}
 	if c.Kind == "finding" && c.Finding != nil {
 		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: "auditor", State: done, Note: c.Finding.Severity + " finding"})
@@ -405,4 +419,31 @@ func designAt(d runs.Design) time.Time {
 		return d.Versions[0].CreatedAt
 	}
 	return d.CreatedAt
+}
+
+// verify says where checking the finding again stands, once everything else in its case is
+// done (D104). A check from before the case's latest work doesn't count: Settle starts a new one.
+func (c *Case) verify() (stage, state, status string) {
+	chk := c.Check
+	if chk == nil || chk.CreatedAt.Before(c.lastWork) {
+		c.needsCheck = c.Status == "open"
+		return "verify", waiting, "The Auditor checks the finding again"
+	}
+	switch chk.Status {
+	case "checking":
+		if chk.Run != nil && chk.Run.Status == "queued" {
+			return "verify", waiting, "The Auditor waits for a model slot"
+		}
+		return "verify", active, "The Auditor checks the finding again"
+	case "holds":
+		at := chk.CreatedAt
+		if chk.FinishedAt != nil {
+			at = *chk.FinishedAt
+		}
+		c.Gates = append(c.Gates, CaseGate{Kind: "holds", ID: chk.ID, Title: "The finding still holds", Role: "auditor", Stage: "verify", Repo: c.Finding.Repo, CreatedAt: at})
+		return "verify", you, "The finding still holds"
+	case "failed":
+		return "verify", failed, "Checking the finding failed"
+	}
+	return done, done, "The finding is gone"
 }

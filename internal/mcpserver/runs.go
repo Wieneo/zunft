@@ -40,9 +40,14 @@ func RunHandler(svc *runs.Service, mem *memory.Service, webTools *WebTools, src 
 	for role := range runs.RoleNames {
 		servers[role] = s.server(version, role)
 	}
+	// An Auditor run that checks one finding again has its own submit tool (D104).
+	servers["auditor-check"] = s.server(version, "auditor-check")
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if info := auth.TokenInfoFromContext(r.Context()); info != nil {
 			if run, ok := info.Extra["run"].(runs.Run); ok {
+				if run.Role == "auditor" && run.FindingCheckID != nil {
+					return servers["auditor-check"]
+				}
 				return servers[run.Role]
 			}
 		}
@@ -106,6 +111,11 @@ func (s *runServer) server(version, role string) *mcp.Server {
 		}, s.submitSummary)
 	case "auditor":
 		s.addAuditTools(srv)
+	case "auditor-check":
+		addTool(srv, &mcp.Tool{
+			Name:        "submit_check",
+			Description: "Say whether the finding still holds. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+		}, s.submitCheck)
 	case "compactor":
 		s.addCompactorTools(srv)
 	case "qa":
@@ -291,6 +301,23 @@ func (s *runServer) submitReview(ctx context.Context, req *mcp.CallToolRequest, 
 		out.Note = "Review submitted. Your task is done: stop now."
 	}
 	s.record(ctx, run, "submit_review", raw, out, err)
+	return nil, out, userError(err)
+}
+
+func (s *runServer) submitCheck(ctx context.Context, req *mcp.CallToolRequest, in runs.FindingCheckInput) (*mcp.CallToolResult, submitOut, error) {
+	run, err := s.runOf(ctx, req)
+	if err != nil {
+		return nil, submitOut{}, err
+	}
+	var out submitOut
+	_, err = s.runs.SubmitFindingCheck(ctx, run, in)
+	if errors.Is(err, runs.ErrAlreadySubmitted) {
+		err = errors.New("you submitted the check already; your task is done")
+	}
+	if err == nil {
+		out.Note = "Check submitted. Your task is done: stop now."
+	}
+	s.record(ctx, run, "submit_check", in, out, err)
 	return nil, out, userError(err)
 }
 

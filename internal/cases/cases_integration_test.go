@@ -31,11 +31,12 @@ func (queue) EnqueueReviewStart(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, t
 }
 
 type env struct {
-	runs  *runs.Service
-	cases *cases.Service
-	user  core.User
-	repo  runs.Repo
-	other runs.Repo
+	findings *findings.Store
+	runs     *runs.Service
+	cases    *cases.Service
+	user     core.User
+	repo     runs.Repo
+	other    runs.Repo
 }
 
 func setup(t *testing.T) env {
@@ -63,7 +64,8 @@ func setup(t *testing.T) env {
 		return r
 	}
 	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
-	return env{runs: svc, cases: cases.New(pool, svc, ob, findings.New(pool), slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	store := findings.New(pool)
+	return env{findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -346,5 +348,169 @@ func TestDesignCase(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("timeline lacks %q:\n%s", want, all)
 		}
+	}
+}
+
+// A finding's case ends only once the Auditor no longer sees the finding (D104): when its work is
+// done, Settle starts a check; a finding that still holds waits for a person; once it's gone,
+// the case is done.
+func TestFindingCaseVerified(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, _, err := e.findings.Report(ctx, []string{"auditor:security"}, &e.repo.ID, []findings.Result{{
+		Detector: "auditor:security", Fingerprint: "webhooks", Domain: "code", Severity: "high",
+		Title: "Webhooks are accepted unsigned", Explanation: "The handler never checks X-Signature.",
+		Evidence: []findings.Evidence{{Label: "the handler", Path: "internal/webhooks/handler.go", Line: 42, Snippet: "body, _ := io.ReadAll(r.Body)"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := e.findings.OpenInRepo(ctx, e.repo.ID)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("findings = %v, %v", open, err)
+	}
+	f := open[0]
+	wi, err := e.runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &f.ID, Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, _ := e.runs.Start(ctx, wi.LatestRun.ID)
+	if _, err := e.runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "It's verified already."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.UploadChangeSet(ctx, run, runs.Upload{Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if c.Column != "verify" || c.State != "pending" || stage(c, "verify").State != "pending" || c.Check != nil {
+		t.Fatalf("work done: column %s, state %s, stages %+v, check %+v", c.Column, c.State, c.Stages, c.Check)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if c.Status != "open" || c.Check == nil || c.Check.Status != "checking" || c.Check.Run == nil || c.Check.Run.Role != "auditor" || c.Summary != "The Auditor waits for a model slot" {
+		t.Fatalf("after settling: status %s, check %+v, summary %q", c.Status, c.Check, c.Summary)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if checks, _ := e.runs.FindingChecks(ctx, c.ID); len(checks) != 1 {
+		t.Fatalf("settling again started another check: %d", len(checks))
+	}
+
+	// The check: its briefing, and its answer that the finding still holds.
+	check, _, err := e.runs.Start(ctx, c.Check.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.runs.Briefing(ctx, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Webhooks are accepted unsigned", "internal/webhooks/handler.go:42", "body, _ := io.ReadAll(r.Body)", "Verify webhook signatures", "`mcp__zunft__submit_check`"} {
+		if !strings.Contains(b.Prompt, want) {
+			t.Errorf("the check's prompt lacks %q", want)
+		}
+	}
+	if !b.ReadOnly || !strings.Contains(b.Reminder, "submit_check") {
+		t.Errorf("briefing: read-only %v, reminder %q", b.ReadOnly, b.Reminder)
+	}
+	if _, err := e.runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
+		t.Error("holding without a place must be refused")
+	}
+	if _, err := e.runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if c.State != "you" || len(c.Gates) != 1 || c.Gates[0].Kind != "holds" || c.Gates[0].ID != c.Check.ID || stage(c, "verify").State != "you" {
+		t.Fatalf("holds: state %s, gates %+v", c.State, c.Gates)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); c.Status != "open" {
+		t.Errorf("a case whose finding holds ended: %s", c.Status)
+	}
+
+	// Someone fixed it outside Zunft and asks again; this time it's gone.
+	if c, err = e.cases.Recheck(ctx, e.user, c.ID); err != nil || c.Check.Status != "checking" || c.Check.CreatedBy != "Lena Hoffmann" {
+		t.Fatalf("recheck = %+v, %v", c.Check, err)
+	}
+	if _, err := e.cases.Recheck(ctx, e.user, c.ID); err == nil {
+		t.Error("a second check while one runs must be refused")
+	}
+	check2, _, err := e.runs.Start(ctx, c.Check.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.SubmitFindingCheck(ctx, check2, runs.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Finish(ctx, check2.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := e.findings.Get(ctx, f.ID); got.Status != "resolved" || !strings.Contains(got.Reason, "verifies the HMAC") {
+		t.Errorf("the finding = %s, %q", got.Status, got.Reason)
+	}
+	if c = e.only(t); c.State != "done" || stage(c, "verify").State != "done" {
+		t.Errorf("gone: state %s, stages %+v", c.State, c.Stages)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); c.Status != "done" {
+		t.Errorf("the case didn't end: %s", c.Status)
+	}
+	d, err := e.cases.Detail(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, ev := range d.Timeline {
+		texts = append(texts, ev.Who+" "+ev.Text)
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{"Auditor checked the finding again: it still holds", "Lena Hoffmann asked the Auditor to check the finding again", "Auditor checked the finding again: it's gone"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("timeline lacks %q:\n%s", want, all)
+		}
+	}
+}
+
+// A check whose run ended without saying fails; the case shows it.
+func TestFindingCheckFails(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, _, err := e.findings.Report(ctx, []string{"auditor:security"}, &e.repo.ID, []findings.Result{{
+		Detector: "auditor:security", Fingerprint: "x", Domain: "code", Severity: "high", Title: "A risk", Explanation: "It's risky.",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := e.findings.OpenInRepo(ctx, e.repo.ID)
+	wi, err := e.runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Fix the risk", Finding: &open[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chk, err := e.runs.StartFindingCheck(ctx, nil, wi.CaseID, open[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, _ := e.runs.Start(ctx, chk.Run.ID)
+	run, err = e.runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.runs.FindingCheckRunEnded(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := e.runs.LatestFindingCheck(ctx, wi.CaseID)
+	if got.Status != "failed" || !strings.Contains(got.Reason, "without submitting") {
+		t.Errorf("check = %+v", got)
 	}
 }

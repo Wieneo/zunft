@@ -46,12 +46,12 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **9e. Agents instead of rules** (D81): the Indexer reports each repository's services for the catalog, and the Auditor finds what's wrong; Zunft checks the evidence ([how](docs/context-layer.md#agents-instead-of-rules-d81)).
   - [x] **9f. The whole context:** the map of how repositories relate (D87), the neighbours in the Auditor's and QA's briefings (D88, D89), the connections the Indexer reads (D93), and the Compactor, which checks open findings against related repositories it may read whole (D90) ([how](docs/roles.md#compactor)).
 - [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](docs/roles.md#engineer)).
-- [ ] **11. Cases** (D101), in steps:
+- [x] **11. Cases** (D101), in steps:
   - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
   - [x] **11b. QA before the ack** (D102): QA reviews each of Zunft's own change sets that passed its checks; when it asks for changes, the Engineer revises the change, at most twice; then it waits for the ack with QA's review next to it.
   - [x] **11c. Tickets across repositories** (D92): the Engineer may change the repositories related to its ticket's; each becomes a part of the change set, checked against its own repository and seen by QA, and one ack pushes them all, with a draft pull request in each.
   - [x] **11d. The Architect, plan mode** (D103): a design for a case with up to 3 options, each with quoted evidence Zunft checks, a recommendation, risks and up to 6 tickets; any engineer approves it and the tickets start, or asks for changes and a new run revises it.
-  - [ ] **11e. Closing cases by checking the finding again** once everything in them is merged.
+  - [x] **11e. Closing cases by checking the finding again** (D104): when a finding's case is done, a narrow Auditor run checks the finding at the default branch; gone, the finding is resolved and the case ends; still there, the case waits for a person.
 
 ## Next
 

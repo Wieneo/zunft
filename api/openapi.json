@@ -393,6 +393,9 @@
       "Case": {
         "additionalProperties": false,
         "properties": {
+          "check": {
+            "$ref": "#/components/schemas/FindingCheck"
+          },
           "closeReason": {
             "type": "string"
           },
@@ -405,6 +408,7 @@
               "implement",
               "review",
               "ship",
+              "verify",
               "done"
             ],
             "type": "string"
@@ -516,6 +520,7 @@
           "repos",
           "finding",
           "design",
+          "check",
           "stages",
           "tickets",
           "reviews",
@@ -641,6 +646,9 @@
       "CaseDetail": {
         "additionalProperties": false,
         "properties": {
+          "check": {
+            "$ref": "#/components/schemas/FindingCheck"
+          },
           "closeReason": {
             "type": "string"
           },
@@ -653,6 +661,7 @@
               "implement",
               "review",
               "ship",
+              "verify",
               "done"
             ],
             "type": "string"
@@ -771,6 +780,7 @@
           "repos",
           "finding",
           "design",
+          "check",
           "stages",
           "tickets",
           "reviews",
@@ -834,7 +844,8 @@
               "fix",
               "post",
               "question",
-              "dependencies"
+              "dependencies",
+              "holds"
             ],
             "type": "string"
           },
@@ -979,7 +990,8 @@
               "implement",
               "review",
               "ship",
-              "post"
+              "post",
+              "verify"
             ],
             "type": "string"
           },
@@ -2998,6 +3010,77 @@
         ],
         "type": "object"
       },
+      "FindingCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "Who asked for it; empty when Zunft did, once the case's work was done",
+            "type": "string"
+          },
+          "findingId": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Where it still holds",
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "status": {
+            "description": "resolved: the finding is gone; holds: the Auditor still sees it",
+            "enum": [
+              "checking",
+              "resolved",
+              "holds",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "caseId",
+          "findingId",
+          "status",
+          "reason",
+          "path",
+          "line",
+          "quote",
+          "createdBy",
+          "createdAt",
+          "finishedAt",
+          "run"
+        ],
+        "type": "object"
+      },
       "GateStatus": {
         "additionalProperties": false,
         "properties": {
@@ -4946,6 +5029,12 @@
           "error": {
             "type": "string"
           },
+          "findingCheckId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "finishedAt": {
             "format": "date-time",
             "type": [
@@ -5050,7 +5139,8 @@
           "error",
           "continuesRunId",
           "changeSetId",
-          "designId"
+          "designId",
+          "findingCheckId"
         ],
         "type": "object"
       },
@@ -5092,6 +5182,12 @@
           },
           "error": {
             "type": "string"
+          },
+          "findingCheckId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "finishedAt": {
             "format": "date-time",
@@ -5224,7 +5320,8 @@
           "error",
           "continuesRunId",
           "changeSetId",
-          "designId"
+          "designId",
+          "findingCheckId"
         ],
         "type": "object"
       },
@@ -6636,6 +6733,53 @@
           }
         ],
         "summary": "Close a case nobody should work on any more",
+        "tags": [
+          "Cases"
+        ]
+      }
+    },
+    "/api/cases/{id}/recheck": {
+      "post": {
+        "operationId": "recheck-case",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Ask the Auditor to check the case's finding again",
         "tags": [
           "Cases"
         ]

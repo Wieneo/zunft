@@ -126,6 +126,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/cases/{id}/recheck': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Ask the Auditor to check the case's finding again */
+		post: operations['recheck-case'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/catalog/repos': {
 		parameters: {
 			query?: never;
@@ -1811,10 +1828,11 @@ export interface components {
 			since: string;
 		};
 		Case: {
+			check: components['schemas']['FindingCheck'];
 			closeReason: string;
 			closedBy: string;
 			/** @enum {string} */
-			column: 'design' | 'implement' | 'review' | 'ship' | 'done';
+			column: 'design' | 'implement' | 'review' | 'ship' | 'verify' | 'done';
 			/** Format: date-time */
 			createdAt: string;
 			/** @description Who opened it; empty when Zunft did */
@@ -1878,10 +1896,11 @@ export interface components {
 			versions: components['schemas']['DesignVersion'][];
 		};
 		CaseDetail: {
+			check: components['schemas']['FindingCheck'];
 			closeReason: string;
 			closedBy: string;
 			/** @enum {string} */
-			column: 'design' | 'implement' | 'review' | 'ship' | 'done';
+			column: 'design' | 'implement' | 'review' | 'ship' | 'verify' | 'done';
 			/** Format: date-time */
 			createdAt: string;
 			/** @description Who opened it; empty when Zunft did */
@@ -1932,7 +1951,7 @@ export interface components {
 			createdAt: string;
 			id: string;
 			/** @enum {string} */
-			kind: 'design' | 'ack' | 'fix' | 'post' | 'question' | 'dependencies';
+			kind: 'design' | 'ack' | 'fix' | 'post' | 'question' | 'dependencies' | 'holds';
 			repo: string;
 			reviewId: string | null;
 			/** @description The agent that asks */
@@ -1968,7 +1987,7 @@ export interface components {
 		CaseStage: {
 			label: string;
 			/** @enum {string} */
-			name: 'audit' | 'design' | 'implement' | 'review' | 'ship' | 'post';
+			name: 'audit' | 'design' | 'implement' | 'review' | 'ship' | 'post' | 'verify';
 			note: string;
 			/** @description The agent whose stage it is, or github */
 			role: string;
@@ -2575,6 +2594,29 @@ export interface components {
 			task?: components['schemas']['Task'];
 			title: string;
 		};
+		FindingCheck: {
+			caseId: string;
+			/** Format: date-time */
+			createdAt: string;
+			/** @description Who asked for it; empty when Zunft did, once the case's work was done */
+			createdBy: string;
+			findingId: string;
+			/** Format: date-time */
+			finishedAt: string | null;
+			id: string;
+			/** Format: int64 */
+			line: number;
+			/** @description Where it still holds */
+			path: string;
+			quote: string;
+			reason: string;
+			run: components['schemas']['Run'];
+			/**
+			 * @description resolved: the finding is gone; holds: the Auditor still sees it
+			 * @enum {string}
+			 */
+			status: 'checking' | 'resolved' | 'holds' | 'failed';
+		};
 		GateStatus: {
 			/** Format: int64 */
 			adaptiveLimit: number;
@@ -3145,6 +3187,7 @@ export interface components {
 			deadline: string;
 			designId: string | null;
 			error: string;
+			findingCheckId: string | null;
 			/** Format: date-time */
 			finishedAt: string | null;
 			harness: string;
@@ -3183,6 +3226,7 @@ export interface components {
 			deadline: string;
 			designId: string | null;
 			error: string;
+			findingCheckId: string | null;
 			/** Format: date-time */
 			finishedAt: string | null;
 			harness: string;
@@ -3764,6 +3808,37 @@ export interface operations {
 				'application/json': components['schemas']['CloseCaseBodyBody'];
 			};
 		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Case'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'recheck-case': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
 		responses: {
 			/** @description OK */
 			200: {

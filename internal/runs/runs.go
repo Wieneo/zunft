@@ -705,6 +705,8 @@ type Run struct {
 	ChangeSetID *uuid.UUID `json:"changeSetId"`
 	// DesignID: the design an Architect run drafts (D103).
 	DesignID *uuid.UUID `json:"designId"`
+	// FindingCheckID: the check of one finding an Auditor run makes (D104).
+	FindingCheckID *uuid.UUID `json:"findingCheckId"`
 }
 
 func runFrom(r dbq.Run) Run {
@@ -713,7 +715,7 @@ func runFrom(r dbq.Run) Run {
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
 		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
-		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID,
+		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID, FindingCheckID: r.FindingCheckID,
 	}
 }
 
@@ -809,6 +811,8 @@ func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head st
 	case run.Role == "indexer":
 		sum, err := s.q.SummaryForRun(ctx, &run.ID)
 		return repo, sum.CommitSha, sum.CommitSha, err
+	case run.Role == "auditor" && run.FindingCheckID != nil:
+		return repo, repo.DefaultBranch, repo.DefaultBranch, nil
 	case run.Role == "auditor":
 		a, err := s.q.RepoAuditForRun(ctx, &run.ID)
 		return repo, a.CommitSha, a.CommitSha, err
@@ -1059,6 +1063,10 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 				return b, err
 			}
 		}
+	case run.Role == "auditor" && run.FindingCheckID != nil:
+		if err := s.findingCheckBriefing(ctx, run, repo, &b, vars); err != nil {
+			return b, err
+		}
 	case run.Role == "auditor":
 		a, err := s.q.RepoAuditForRun(ctx, &run.ID)
 		if err != nil {
@@ -1168,6 +1176,9 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	name := run.Role + ".md"
 	if run.ChangeSetID != nil {
 		name = "qa-change.md"
+	}
+	if run.FindingCheckID != nil {
+		name = "auditor-check.md"
 	}
 	if run.PartID != nil {
 		if name, err = s.partBriefing(ctx, run, vars); err != nil {

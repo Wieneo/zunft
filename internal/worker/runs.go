@@ -316,7 +316,14 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 	}
 	// An Auditor run ended: Zunft checks what it reported and stores the findings that hold;
 	// the next audit starts now.
-	if run.Role == "auditor" {
+	// An Auditor run that checked one finding again (D104): it either said, or the check failed.
+	if run.Role == "auditor" && run.FindingCheckID != nil {
+		if r, err := w.runs.Run(bg, id); err == nil {
+			if err := w.runs.FindingCheckRunEnded(bg, r); err != nil {
+				w.log.Warn("finding check: end", "run", id, "err", err)
+			}
+		}
+	} else if run.Role == "auditor" {
 		if r, err := w.runs.Run(bg, id); err == nil && w.applyAudit != nil {
 			if err := w.applyAudit(bg, r); err != nil {
 				w.log.Warn("audit: record", "run", id, "err", err)

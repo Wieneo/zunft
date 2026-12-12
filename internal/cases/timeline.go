@@ -60,6 +60,11 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			return CaseDetail{}, err
 		}
 	}
+	if c.verifying {
+		if err := s.checkEvents(ctx, add, c); err != nil {
+			return CaseDetail{}, err
+		}
+	}
 	for _, t := range c.Tickets {
 		rs, err := s.runs.WorkItemRuns(ctx, t.ID)
 		if err != nil {
@@ -199,6 +204,39 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d runs.
 		v := d.Versions[0]
 		add(CaseEvent{At: *d.DecidedAt, Role: "person", Who: cmp.Or(d.DecidedBy, "An engineer"),
 			Text: fmt.Sprintf("approved the design; %s started", plural(len(v.Tickets), "ticket", "tickets")), Detail: "Option: " + v.Options[*d.Chosen].Title})
+	}
+	return nil
+}
+
+// checkEvents are the Auditor's checks of the case's finding (D104).
+func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) error {
+	checks, err := s.runs.FindingChecks(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	for _, chk := range checks {
+		if chk.CreatedBy != "" {
+			add(CaseEvent{At: chk.CreatedAt, Role: "person", Who: chk.CreatedBy, Text: "asked the Auditor to check the finding again"})
+		}
+		if chk.Run != nil {
+			runEvents(add, *chk.Run, c.Finding.Repo)
+		}
+		if chk.FinishedAt == nil {
+			continue
+		}
+		var runID *uuid.UUID
+		if chk.Run != nil {
+			id := chk.Run.ID
+			runID = &id
+		}
+		switch chk.Status {
+		case "resolved":
+			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "checked the finding again: it's gone", Detail: clip(chk.Reason, 200), RunID: runID})
+		case "holds":
+			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "checked the finding again: it still holds", Detail: clip(chk.Reason, 200), RunID: runID})
+		case "failed":
+			add(CaseEvent{At: *chk.FinishedAt, Role: "auditor", Who: "Auditor", Text: "couldn't check the finding again", Detail: clip(chk.Reason, 200), RunID: runID})
+		}
 	}
 	return nil
 }

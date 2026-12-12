@@ -5,6 +5,7 @@
 	import DependencyRequestDetail from '#lib/components/DependencyRequestDetail.svelte';
 	import EngineerQuestionDetail from '#lib/components/EngineerQuestionDetail.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
+	import HoldsDetail from '#lib/components/cases/HoldsDetail.svelte';
 	import type { CaseGate, Finding } from '#lib/api/client.js';
 	import {
 		dependencyRequestsQuery,
@@ -15,7 +16,11 @@
 
 	// One decision a case waits for, with what to decide it on: each kind keeps the component it
 	// always had (the push and its diff, the review to post, the question, the dependencies).
-	let { gate, finding = null }: { gate: CaseGate; finding?: Finding | null } = $props();
+	let {
+		gate,
+		caseId,
+		finding = null
+	}: { gate: CaseGate; caseId: string; finding?: Finding | null } = $props();
 
 	const outbox = createQuery(() => ({
 		...outboxQuery('pending'),
@@ -46,7 +51,9 @@
 	);
 </script>
 
-{#if gate.kind === 'design' && design.data}
+{#if gate.kind === 'holds'}
+	<HoldsDetail {caseId} />
+{:else if gate.kind === 'design' && design.data}
 	<DesignView design={design.data} />
 {:else if (gate.kind === 'ack' || gate.kind === 'fix') && item}
 	<OutboxDetail {item} {finding} />

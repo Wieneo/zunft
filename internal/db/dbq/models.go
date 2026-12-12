@@ -233,6 +233,20 @@ type Finding struct {
 	RunID       *uuid.UUID
 }
 
+type FindingCheck struct {
+	ID         uuid.UUID
+	CaseID     uuid.UUID
+	FindingID  uuid.UUID
+	Status     string
+	Reason     string
+	Path       string
+	Line       int32
+	Quote      string
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	FinishedAt *time.Time
+}
+
 type FindingJudgement struct {
 	ID           uuid.UUID
 	FindingID    uuid.UUID
@@ -611,6 +625,7 @@ type Run struct {
 	ContinuesRunID   *uuid.UUID
 	ChangeSetID      *uuid.UUID
 	DesignID         *uuid.UUID
+	FindingCheckID   *uuid.UUID
 }
 
 type RunEvent struct {

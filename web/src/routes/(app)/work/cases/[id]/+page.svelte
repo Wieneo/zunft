@@ -203,7 +203,7 @@
 								<span class="text-muted-foreground">· {g.repo} · {timeAgo(g.createdAt)}</span>
 							</p>
 							<div class="max-h-[75vh] overflow-y-auto">
-								<GateDetail gate={g} finding={c.finding ?? null} />
+								<GateDetail gate={g} caseId={c.id} finding={c.finding ?? null} />
 							</div>
 						</article>
 					{/each}

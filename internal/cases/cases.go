@@ -45,28 +45,36 @@ type Case struct {
 	// State is where it stands as a whole; Column is its earliest unfinished stage, where the
 	// pipeline shows it; Summary says it in a few words.
 	State   string   `json:"state" enum:"you,active,ci,failed,pending,done,closed" doc:"you: it waits for a person; active: agents at work; ci: waits for CI or a merge"`
-	Column  string   `json:"column" enum:"design,implement,review,ship,done"`
+	Column  string   `json:"column" enum:"design,implement,review,ship,verify,done"`
 	Summary string   `json:"summary"`
 	Repos   []string `json:"repos"`
 	// Finding is what started a case of kind finding.
 	Finding *findings.Finding `json:"finding"`
 	// Design is the Architect's design for the case, if it has one (D103).
-	Design      *CaseDesign  `json:"design"`
-	Stages      []CaseStage  `json:"stages"`
-	Tickets     []CaseTicket `json:"tickets"`
-	Reviews     []CaseReview `json:"reviews"`
-	Gates       []CaseGate   `json:"gates"`
-	CreatedBy   string       `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
-	CreatedAt   time.Time    `json:"createdAt"`
-	UpdatedAt   time.Time    `json:"updatedAt" doc:"Its latest activity"`
-	EndedAt     *time.Time   `json:"endedAt"`
-	ClosedBy    string       `json:"closedBy"`
-	CloseReason string       `json:"closeReason"`
+	Design *CaseDesign `json:"design"`
+	// Check is the newest check of a finding case's finding, once its work was done (D104).
+	Check       *runs.FindingCheck `json:"check"`
+	Stages      []CaseStage        `json:"stages"`
+	Tickets     []CaseTicket       `json:"tickets"`
+	Reviews     []CaseReview       `json:"reviews"`
+	Gates       []CaseGate         `json:"gates"`
+	CreatedBy   string             `json:"createdBy" doc:"Who opened it; empty when Zunft did"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	UpdatedAt   time.Time          `json:"updatedAt" doc:"Its latest activity"`
+	EndedAt     *time.Time         `json:"endedAt"`
+	ClosedBy    string             `json:"closedBy"`
+	CloseReason string             `json:"closeReason"`
+
+	// verifying: the case's finding is checked again once its work is done (D104); needsCheck:
+	// that time came and no check since, so Settle starts one; lastWork is when its tickets last
+	// moved, which a check must be newer than.
+	verifying, needsCheck bool
+	lastWork              time.Time
 }
 
 // CaseStage is one step of a case, done by one agent, with its state across the case's tickets.
 type CaseStage struct {
-	Name  string `json:"name" enum:"audit,design,implement,review,ship,post"`
+	Name  string `json:"name" enum:"audit,design,implement,review,ship,post,verify"`
 	Label string `json:"label"`
 	Role  string `json:"role" doc:"The agent whose stage it is, or github"`
 	State string `json:"state" enum:"done,active,you,ci,failed,pending"`
@@ -103,7 +111,7 @@ type CaseDesign struct {
 // CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
 // fix, post), the change set (question) or the dependency request (dependencies).
 type CaseGate struct {
-	Kind      string     `json:"kind" enum:"design,ack,fix,post,question,dependencies"`
+	Kind      string     `json:"kind" enum:"design,ack,fix,post,question,dependencies,holds"`
 	ID        uuid.UUID  `json:"id"`
 	TicketID  *uuid.UUID `json:"ticketId"`
 	ReviewID  *uuid.UUID `json:"reviewId"`
@@ -259,6 +267,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates)
 		c.Gates = append(c.Gates, gates...)
 		c.Tickets = append(c.Tickets, t)
+		c.worked(wi, t.Outbox)
 		c.addRepo(wi.Repo.Name)
 		if wi.ChangeSet != nil {
 			for _, p := range wi.ChangeSet.Repos {
@@ -289,9 +298,36 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		c.addRepo(rr.Repo.Name)
 		c.touch(rr.CreatedAt, rr.LatestRun, v.Outbox)
 	}
+	// A finding's case ends once the Auditor no longer sees the finding (D104).
+	if c.Kind == "finding" && c.Finding != nil && s.runs.RoleOn("auditor") {
+		if c.Check, err = s.runs.LatestFindingCheck(ctx, r.ID); err != nil {
+			return c, err
+		}
+		c.verifying = true
+	}
 	slices.SortFunc(c.Gates, func(a, b CaseGate) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	c.deriveCase()
 	return c, nil
+}
+
+// worked moves lastWork to the ticket's latest run, push or pull request merged or closed.
+func (c *Case) worked(wi runs.WorkItem, ob *outbox.Item) {
+	later := func(t *time.Time) {
+		if t != nil && t.After(c.lastWork) {
+			c.lastWork = *t
+		}
+	}
+	if wi.LatestRun != nil {
+		later(wi.LatestRun.FinishedAt)
+	}
+	if ob != nil {
+		later(ob.FinishedAt)
+	}
+	for i := range wi.PullRequests {
+		if p := &wi.PullRequests[i]; p.State != "open" {
+			later(&p.UpdatedAt)
+		}
+	}
 }
 
 func (c *Case) addRepo(name string) {
@@ -365,6 +401,11 @@ func (s *Service) Settle(ctx context.Context) error {
 			return err
 		}
 		switch {
+		case r.Status == "open" && c.needsCheck:
+			// Everything in the finding's case is done: the Auditor checks the finding again.
+			if _, cerr := s.runs.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
+				s.log.Warn("cases: check the finding again", "case", id, "err", cerr)
+			}
 		case r.Status == "open" && c.State == "done":
 			_, err = s.q.EndCase(ctx, id)
 		case r.Status == "done" && c.State != "done":
@@ -375,4 +416,31 @@ func (s *Service) Settle(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Recheck asks the Auditor to check the case's finding again (D104), e.g. after it said the
+// finding still holds and someone changed something outside Zunft.
+func (s *Service) Recheck(ctx context.Context, by core.User, id uuid.UUID) (Case, error) {
+	r, err := s.q.GetCase(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Case{}, core.ErrNotFound
+	}
+	if err != nil {
+		return Case{}, err
+	}
+	if r.Kind != "finding" || r.FindingID == nil {
+		return Case{}, core.Invalid("Only a finding's case has a finding to check.")
+	}
+	if r.Status == "closed" {
+		return Case{}, core.Invalid("The case is closed.")
+	}
+	if c, err := s.runs.LatestFindingCheck(ctx, id); err != nil {
+		return Case{}, err
+	} else if c != nil && c.Status == "checking" {
+		return Case{}, core.Invalid("The Auditor checks it already.")
+	}
+	if _, err := s.runs.StartFindingCheck(ctx, &by, id, *r.FindingID); err != nil {
+		return Case{}, err
+	}
+	return s.Get(ctx, id)
 }

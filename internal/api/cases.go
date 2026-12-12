@@ -39,6 +39,16 @@ func registerCases(a huma.API, s *server) {
 		return out(s.cases.Detail(ctx, in.ID))
 	})
 	huma.Register(a, huma.Operation{
+		OperationID: "recheck-case", Method: http.MethodPost, Path: "/api/cases/{id}/recheck",
+		Summary: "Ask the Auditor to check the case's finding again", Tags: tags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[cases.Case], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.cases.Recheck(ctx, u, in.ID))
+	})
+	huma.Register(a, huma.Operation{
 		OperationID: "close-case", Method: http.MethodPost, Path: "/api/cases/{id}/close",
 		Summary: "Close a case nobody should work on any more", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *CloseCaseBody) (*Out[cases.Case], error) {

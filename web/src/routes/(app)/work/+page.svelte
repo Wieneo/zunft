@@ -291,7 +291,11 @@
 				>
 					{#if current?.kind === 'gate'}
 						{#key current.gate.id}
-							<GateDetail gate={current.gate} finding={current.c.finding ?? null} />
+							<GateDetail
+								gate={current.gate}
+								caseId={current.c.id}
+								finding={current.c.finding ?? null}
+							/>
 						{/key}
 					{:else if current?.kind === 'consult'}
 						{#key current.consult.id}
@@ -477,7 +481,7 @@
 			case or dismisses them.
 		</p>
 		<div class="overflow-x-auto pb-2">
-			<div class="grid min-w-[1100px] grid-cols-5 gap-3.5">
+			<div class="grid min-w-[1500px] grid-cols-7 gap-3.5">
 				{#each board as col (col.id)}
 					<section
 						aria-label={col.label}

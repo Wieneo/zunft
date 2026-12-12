@@ -348,7 +348,7 @@ func (q *Queries) LockDesign(ctx context.Context, id uuid.UUID) (Design, error) 
 }
 
 const runsForDesign = `-- name: RunsForDesign :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id FROM runs WHERE design_id = $1 ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id, finding_check_id FROM runs WHERE design_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) RunsForDesign(ctx context.Context, designID *uuid.UUID) ([]Run, error) {
@@ -387,6 +387,7 @@ func (q *Queries) RunsForDesign(ctx context.Context, designID *uuid.UUID) ([]Run
 			&i.ContinuesRunID,
 			&i.ChangeSetID,
 			&i.DesignID,
+			&i.FindingCheckID,
 		); err != nil {
 			return nil, err
 		}
