@@ -42,6 +42,8 @@ func TestDecodeDesignInput(t *testing.T) {
 	}
 	for path, want := range map[string][2]string{
 		"/home/agent/work/repo/main.go":               {"", "main.go"},
+		"home/agent/work/repo/main.go":                {"", "main.go"},
+		"home/agent/work/neighbours/deploy/a/b.yaml":  {"deploy", "a/b.yaml"},
 		"./cmd/app/main.go":                           {"", "cmd/app/main.go"},
 		"../neighbours/deploy/greeter.yaml":           {"deploy", "greeter.yaml"},
 		"/home/agent/work/neighbours/deploy/a/b.yaml": {"deploy", "a/b.yaml"},

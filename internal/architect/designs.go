@@ -982,14 +982,15 @@ func objList(v any) []map[string]any {
 }
 
 // placeIn reads a path the way an agent in its sandbox may write it: relative to its repository,
-// absolute, or into a related repository's checkout. It returns the repository it's in (empty
-// when the path doesn't say) and the path relative to it.
+// absolute (with or without the first slash), or into a related repository's checkout. It
+// returns the repository it's in (empty when the path doesn't say) and the path relative to it.
+// A path Zunft doesn't recognise is looked for as it is, and its quote then counts as not found.
 func placeIn(path string) (repo, rel string) {
 	p := strings.TrimSpace(path)
-	for _, own := range []string{"/home/agent/work/repo/", "./"} {
+	for _, own := range []string{"/home/agent/work/repo/", "home/agent/work/repo/", "./"} {
 		p = strings.TrimPrefix(p, own)
 	}
-	for _, n := range []string{"/home/agent/work/neighbours/", "../neighbours/", "neighbours/"} {
+	for _, n := range []string{"/home/agent/work/neighbours/", "home/agent/work/neighbours/", "../neighbours/", "neighbours/"} {
 		if rest, ok := strings.CutPrefix(p, n); ok {
 			if name, file, ok := strings.Cut(rest, "/"); ok {
 				return name, file
