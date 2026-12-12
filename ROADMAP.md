@@ -99,7 +99,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 - [x] **Findings are triaged in one place** (Work › New findings); Knowledge › Findings is the record, with search and filters by repository, severity and kind.
 - [ ] **Jira is connected in Settings › Sources,** next to the git servers; Knowledge › Jira is the search.
 - [ ] **Names match:** a page's title is its tab's name (Team memory is titled "Memory", Agents "The guild", Sources "Git servers and repositories"). Done for Repositories; what waits to be confirmed shows its count once now, in Work (D106).
-- [ ] **Runs: filters by agent, status and repository,** and the agents' badges as in Recent runs. Today 100 rows without either.
+- [x] **Runs: filters by agent, status and repository,** and the agents' badges as in Recent runs. The filters are in the address, so Back from a run returns to the same list.
 
 **A look that impresses**
 
@@ -113,7 +113,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 **Defects**
 
-- [ ] The runs table and the repositories table in Settings › Sources are wider than their cards at 1440 px; "Sync" and the last column are cut off.
+- [ ] The repositories table in Settings › Sources is wider than its card at 1440 px; "Sync" and the last column are cut off. (The runs table fits now.)
 - [ ] On a phone the stage strip cuts its labels ("Implem").
 - [x] "Inbox" is still in four texts: `ReviewView.svelte:110`, `knowledge/findings/+page.svelte:63`, `work/tasks/[id]/+page.svelte:262`, `knowledge/jira/+page.svelte:132`.
 - [x] A finding that already has a task still offers "Open a case" as its main button (`FindingDetail.svelte:129`).
