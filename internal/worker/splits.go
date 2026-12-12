@@ -15,7 +15,6 @@ import (
 	"zunft/internal/organizer"
 	"zunft/internal/qa"
 	"zunft/internal/repocache"
-	"zunft/internal/runs"
 )
 
 // ReviewStartArgs plans and starts a review: one QA run, or a case of parts for a large change
@@ -37,7 +36,6 @@ func (q RunQueue) EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewReque
 
 type reviewStartWorker struct {
 	river.WorkerDefaults[ReviewStartArgs]
-	runs  *runs.Service
 	qa    *qa.Service
 	cache *repocache.Cache
 	log   *slog.Logger
@@ -100,9 +98,8 @@ func (CaseSweepArgs) Kind() string { return "case_sweep" }
 
 type caseSweepWorker struct {
 	river.WorkerDefaults[CaseSweepArgs]
-	runs *runs.Service
-	qa   *qa.Service
-	log  *slog.Logger
+	qa  *qa.Service
+	log *slog.Logger
 }
 
 func (w *caseSweepWorker) Work(ctx context.Context, _ *river.Job[CaseSweepArgs]) error {

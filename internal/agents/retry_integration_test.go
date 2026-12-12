@@ -1,4 +1,4 @@
-package runs_test
+package agents_test
 
 import (
 	"strings"

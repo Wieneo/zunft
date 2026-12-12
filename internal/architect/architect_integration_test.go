@@ -78,7 +78,7 @@ func TestEvidenceChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = svc.Runs.Run(ctx, run.ID)
-	rec := &architect.Recorder{Designs: svc.Architect, Runs: svc.Runs, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	rec := &architect.Recorder{Designs: svc.Architect, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}

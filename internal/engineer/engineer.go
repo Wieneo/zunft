@@ -162,7 +162,7 @@ func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]runs.Run, e
 	return out, nil
 }
 
-// caseFor is the case a new ticket belongs to: the open case it joins, or a new one with the
+// CaseFor is the case a new ticket belongs to: the open case it joins, or a new one with the
 // ticket's title, made from the finding if there is one.
 func (s *Service) CaseFor(ctx context.Context, q *dbq.Queries, by core.User, in WorkItemInput) (uuid.UUID, error) {
 	if in.Case != nil {
@@ -213,7 +213,7 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 	return out, err
 }
 
-// startEngineer queues an Engineer run on a ticket for a person, or for nobody (by nil) when
+// QueueEngineer queues an Engineer run on a ticket for a person, or for nobody (by nil) when
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
 func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (runs.Run, error) {

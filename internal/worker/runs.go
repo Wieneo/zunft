@@ -388,7 +388,6 @@ func (ChangeSetCheckArgs) InsertOpts() river.InsertOpts { return river.InsertOpt
 
 type changeSetCheckWorker struct {
 	river.WorkerDefaults[ChangeSetCheckArgs]
-	runs     *runs.Service
 	engineer *engineer.Service
 	outbox   *outbox.Service
 	checker  *changeset.Checker

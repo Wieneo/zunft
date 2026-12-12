@@ -1,5 +1,8 @@
-// Package runs is about agent runs: the repositories they work on, review requests, the
-// run lifecycle and its token, budget and transcript, and the results runs submit.
+// Package runs is what every agent run shares: the repositories runs work on, the run lifecycle
+// with its token, budget and transcript, the kinds of run there are, the briefing a runner
+// starts from, and what a run may read. What an agent does with its runs is in the agent's own
+// package (indexer, audit, compactor, architect, engineer, qa), which registers the work of its
+// kinds here (Handle) and builds on this package; this one knows none of them (D107).
 package runs
 
 import (
@@ -28,7 +31,8 @@ import (
 // TokenPrefix marks run tokens, so they're never mistaken for personal tokens.
 const TokenPrefix = "zrt_"
 
-// Config holds the settings for runs.
+// Config holds the settings for runs, the agents' included: each agent's package reads its own
+// from here.
 type Config struct {
 	Backend         string        // where runs execute: "process" (the runner on this machine)
 	Harness         string        // "crush"
@@ -76,9 +80,8 @@ type Config struct {
 	Roles []string
 }
 
-// Enqueuer starts background work in the same transaction that creates it: a run, what follows
-// when one ended, the checks of an uploaded change set, or the start of a review, which the
-// worker plans from the repo cache.
+// Enqueuer starts background work in the same transaction that creates it: a run, and what
+// follows when one ended. The agents' packages have queues of their own for their work.
 type Enqueuer interface {
 	EnqueueRun(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
 	// EnqueueRunEnded queues what follows a run's end (recording what it reported, moving on

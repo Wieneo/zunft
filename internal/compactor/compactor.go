@@ -1,6 +1,8 @@
-// Package compactor runs the Compactor (D90): it checks a repository's open findings against the
-// repositories related to it on the map (D87), which its runs may read whole, and proposes to
+// Package compactor is the Compactor's work (D90): it checks a repository's open findings against
+// the repositories related to it on the map (D87), which its runs may read whole, and proposes to
 // dismiss the ones a related repository handles. Engineers confirm before anything is dismissed.
+// The checks and what its runs submit are in compactions.go; planning which findings to check
+// and recording a run's judgements are here.
 package compactor
 
 import (

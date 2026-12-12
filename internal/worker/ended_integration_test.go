@@ -64,7 +64,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	go func() {
 		done <- worker.Run(wctx, pool, worker.Deps{
 			Core: e.core, Memory: e.mem, Set: svc, Backend: e.kube, RunWorkers: 1, Version: "test", Log: slog.Default(),
-			ApplyDesign: (&architect.Recorder{Designs: svc.Architect, Runs: svc.Runs, Log: slog.Default()}).Record,
+			ApplyDesign: (&architect.Recorder{Designs: svc.Architect, Log: slog.Default()}).Record,
 		})
 	}()
 	defer func() {

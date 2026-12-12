@@ -27,7 +27,6 @@ func (RetrySweepArgs) InsertOpts() river.InsertOpts {
 
 type retrySweepWorker struct {
 	river.WorkerDefaults[RetrySweepArgs]
-	runs     *runs.Service
 	qa       *qa.Service
 	engineer *engineer.Service
 	retry    runs.Retry

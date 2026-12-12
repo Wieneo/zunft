@@ -295,7 +295,7 @@ func run(args []string) error {
 				Audits:          audit.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
 				ApplyAudit:      (&audit.Recorder{Audits: ag.Audit, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				ApplyCatalog:    (&indexer.CatalogRecorder{Summaries: ag.Indexer, Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
-				ApplyDesign:     (&architect.Recorder{Designs: ag.Architect, Runs: runSvc, Cache: cache, Log: log}).Record,
+				ApplyDesign:     (&architect.Recorder{Designs: ag.Architect, Cache: cache, Log: log}).Record,
 				Planner:         planner,
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				Pulls:           pulls.New(pool, ag, log),

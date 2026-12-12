@@ -63,7 +63,11 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
-| `internal/runs` | Runs, review requests, tickets, job files, briefings for runs, the kinds of runs (`kinds.go`) and the role prompts (`roles/`); `runstest` has what tests of code built on runs share |
+| `internal/runs` | What every agent run shares: repositories, the run lifecycle with its token, budget and transcript, the kinds of runs (`kinds.go`), the role prompts (`roles/`), briefings, and what a run may read; `runstest` has what tests of code built on runs share |
+| `internal/indexer`, `internal/audit`, `internal/compactor`, `internal/architect`, `internal/engineer`, `internal/qa` | One package per agent (D107): its state, what its runs submit, the sweep that starts them, and checking what a run reported against the code. `engineer` also holds change sets and QA's review of one before the ack |
+| `internal/dependencies` | Dependency requests of runs (D99): the requests, people's decisions, the fetches |
+| `internal/agents` | Makes the runs core and each agent's service in the order they build on each other; `agentstest` is the setup their integration tests share |
+| `internal/modeljson` | Reads the almost-right JSON models send as tool arguments |
 | `internal/runner` | `zunft run`: inside the sandbox, the briefing, the clone, Crush's configuration, the upload |
 | `internal/sandbox` | Run backends: Kubernetes Jobs, Docker, local process |
 | `internal/organizer` | Plans large reviews in parts (the work organizer) |
@@ -76,8 +80,8 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/repocache`, `internal/gitauth`, `internal/gitx` | The worker's repo cache, credentials for remotes, git helpers |
 | `internal/sources` | Git servers as sources: GitHub organisations, GitLab groups |
 | `internal/jira` | Jira Data Center as a source; `jiratest` is a fake Jira |
-| `internal/indexer`, `internal/catalog`, `internal/relations` | What the Indexer reported, checked; the service catalog; how repositories relate |
-| `internal/audit`, `internal/findings`, `internal/compactor`, `internal/fixer` | The Auditor's findings, findings and judgements, the Compactor, automatic fixes |
+| `internal/catalog`, `internal/relations` | The service catalog; how repositories relate |
+| `internal/findings`, `internal/fixer` | Findings and the judgements on them; automatic fixes |
 | `internal/briefing` | `get_briefing` for laptop tools |
 | `internal/memory` | Memory service on top of Mem0: scopes, review, provenance; `memorytest` is an in-memory engine |
 | `internal/egress`, `internal/codeprint`, `internal/consult` | The checks for everything outbound, code fingerprints, consults |
@@ -368,15 +372,35 @@ Role prompts are versioned templates in `internal/runs/roles/`, one per kind of 
 
 ### Kinds of runs
 
-A role can do several kinds of work: the Auditor audits a repository and checks one finding again; QA reviews a person's change and one of Zunft's own. What a run does is its **kind** (D105), which follows from its role and what it's attached to (`Run.Kind()`). What Zunft knows about a kind is in one table each, and nowhere else:
+A role can do several kinds of work: the Auditor audits a repository and checks one finding again; QA reviews a person's change and one of Zunft's own. What a run does is its **kind** (D105), which follows from its role and what it's attached to (`Run.Kind()`). What Zunft knows about a kind is in one place per concern, and nowhere else:
 
-| Table | Says per kind |
+| Where | Says per kind |
 |---|---|
-| `kinds` in `internal/runs/kinds.go` | The role, the prompt, the reminder to submit, whether it changes files, reads related repositories and gets Jira issues, its token budget and time limit, the commit it starts from, its part of the briefing, and how its work is started again |
+| `kinds` in `internal/runs/kinds.go` | The facts that need no code: the role, the prompt, the reminder to submit, whether it changes files, reads related repositories and gets Jira issues, its token budget and time limit |
+| `runs.Work`, registered by the agent's package in its `New` | The commit it starts from, its part of the briefing, how its work is started again, and whether its runner uploads something |
 | `resultTools` in `internal/mcpserver/runs.go` | The tools its agent reports and submits with |
 | `followUps` in `internal/worker/ended.go` | What follows when a run of it ended |
 
-A test next to each table fails when a kind is missing from it, and one checks that the roles in the API are the roles in `runs.Roles`. A new kind of run (or a new agent) is a new entry in each of the three tables, its prompt, and the code of its own work; the run lifecycle, the briefing, the model proxy and the worker don't change.
+A test next to each fails when a kind is missing: the one in `internal/agents` checks that every kind has a package that registered its work. One more checks that the roles in the API are the roles in `runs.Roles`.
+
+### One package per agent
+
+`internal/runs` is the core every run shares, and knows no agent. Each agent's code is a package of its own that builds on the core (D107):
+
+```
+runs            repositories, run lifecycle, kinds, briefing, reads
+ ├─ indexer       summaries
+ ├─ audit         audits, checks of single findings
+ ├─ compactor     checks of findings against related repositories
+ ├─ qa            review requests, reviews, large reviews in parts
+ ├─ dependencies  dependency requests of runs
+ ├─ engineer      tickets, change sets, questions, fixes   (builds on qa, dependencies)
+ └─ architect     designs                                  (builds on engineer)
+```
+
+A package depends on the core and on those it builds on, never the other way; the compiler keeps that. Where the core needs something from above, it takes a hook: the Indexer's summaries for briefings (`WithSummaries`), the dependency requests a runner repeats (`WithReplays`), the related repositories a run may read (`WithReads`). `internal/agents` makes all of them in order, and the server, the worker and the tests get them from there.
+
+A new kind of run is an entry in the `kinds` table, its prompt, its work registered by its package, its tools and its follow-ups. A new agent is a new package with a `New` that registers its kinds, and a line in `agents.New`; the run lifecycle, the briefing, the model proxy and the worker's run handling don't change.
 
 ## Build order
 

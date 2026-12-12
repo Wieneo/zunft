@@ -1,4 +1,6 @@
-// Package audit records what the Auditor (D81) reported, once its run ended: the findings whose
+// Package audit is the Auditor's work: audits of repositories (D81), the sweep that starts them
+// and what its runs report (audits.go), the check of one finding once its case shipped (D104,
+// checks.go), and recording what an audit reported, once its run ended: the findings whose
 // evidence holds at the audited commit, and the open findings it saw fixed.
 package audit
 

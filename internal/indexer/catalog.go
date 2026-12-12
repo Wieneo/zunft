@@ -1,5 +1,6 @@
-// Package indexer records what the Indexer (D77, D81, D93) reported about a repository, once its
-// summary is done: in the service catalog, the services whose evidence holds at the summarised
+// Package indexer is the Indexer's work (D77, D81, D93): the repositories' summaries, the sweep
+// that starts its runs and what they submit (summaries.go), and recording what a summary reported
+// once it is done: in the service catalog, the services whose evidence holds at the summarised
 // commit, and the links between repositories that build and deploy the same image; in relations,
 // the connections and references whose file and line hold.
 package indexer

@@ -689,7 +689,11 @@ func (s *Service) WaitForDependencies(ctx context.Context, run runs.Run, id uuid
 // dependencyReplays are what a run repeats before its agent starts: for a run that continues
 // another, every request that run fetched cleanly, in order; else the repository's last one.
 // Each goes through only without a person: with the base commit's files, or contents approved.
+// None where runs can't ask for dependencies.
 func (s *Service) dependencyReplays(ctx context.Context, run runs.Run) ([]runs.DependencyReplay, error) {
+	if s.deps == nil {
+		return nil, nil
+	}
 	var rows []dbq.DependencyRequest
 	if run.ContinuesRunID != nil {
 		all, err := s.q.DependencyRequestsForRun(ctx, *run.ContinuesRunID)
@@ -724,7 +728,7 @@ func (s *Service) dependencyReplays(ctx context.Context, run runs.Run) ([]runs.D
 	return out, nil
 }
 
-// pausesForDependencies reports whether an Engineer run's change waits for a person's decision
+// PausesForDependencies reports whether an Engineer run's change waits for a person's decision
 // on its dependencies.
 func (s *Service) PausesForDependencies(ctx context.Context, q *dbq.Queries, run runs.Run) (bool, error) {
 	n, err := q.PersonDependencyRequestsForRun(ctx, run.ID)
@@ -750,7 +754,7 @@ func (s *Service) SweepDependencies(ctx context.Context, fetchTimeout time.Durat
 	return nil
 }
 
-// tailString is the end of s, at most n bytes of it.
+// TailString is the end of s, at most n bytes of it.
 func TailString(s string, n int) string {
 	if len(s) <= n {
 		return s

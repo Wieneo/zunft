@@ -1,6 +1,7 @@
-// Package architect checks the Architect's designs once its run ended (D103): each piece of
-// evidence is kept only where Zunft finds its quote in the file, at the newest commit of the
-// repository's default branch, so an engineer sees what each option rests on.
+// Package architect is the Architect's work (D103): the designs engineers ask for, what its runs
+// submit and the decisions on them (designs.go), and checking a design once its run ended: each
+// piece of evidence is kept only where Zunft finds its quote in the file, at the newest commit of
+// the repository's default branch, so an engineer sees what each option rests on.
 package architect
 
 import (
@@ -18,7 +19,6 @@ const maxFile = 2 << 20
 
 type Recorder struct {
 	Designs *Service
-	Runs    *runs.Service
 	Cache   *repocache.Cache
 	Log     *slog.Logger
 }

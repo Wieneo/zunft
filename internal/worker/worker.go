@@ -192,7 +192,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		),
 	}
 	if d.Runs != nil {
-		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, engineer: d.Engineer, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
+		river.AddWorker(workers, &changeSetCheckWorker{engineer: d.Engineer, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
 		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
 		rw := &runWorker{runs: d.Runs, engineer: d.Engineer, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
 		river.AddWorker(workers, rw)
@@ -209,14 +209,14 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 			expire.fetchTimeout = d.Fetch.Timeout
 		}
 		river.AddWorker(workers, expire)
-		river.AddWorker(workers, &reviewStartWorker{runs: d.Runs, qa: d.QA, cache: d.Cache, log: d.Log})
-		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, qa: d.QA, log: d.Log})
+		river.AddWorker(workers, &reviewStartWorker{qa: d.QA, cache: d.Cache, log: d.Log})
+		river.AddWorker(workers, &caseSweepWorker{qa: d.QA, log: d.Log})
 		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{audit: d.Audit, limits: d.Audits, log: d.Log})
-		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, qa: d.QA, engineer: d.Engineer, retry: d.Retry, log: d.Log})
+		river.AddWorker(workers, &retrySweepWorker{qa: d.QA, engineer: d.Engineer, retry: d.Retry, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
-		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, engineer: d.Engineer, outbox: d.Outbox, log: d.Log})
+		river.AddWorker(workers, &qaSweepWorker{engineer: d.Engineer, outbox: d.Outbox, log: d.Log})
 		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
 		periodic = append(periodic,
 			river.NewPeriodicJob(
@@ -413,7 +413,6 @@ func (QASweepArgs) Kind() string { return "qa_sweep" }
 
 type qaSweepWorker struct {
 	river.WorkerDefaults[QASweepArgs]
-	runs     *runs.Service
 	engineer *engineer.Service
 	outbox   *outbox.Service
 	log      *slog.Logger
