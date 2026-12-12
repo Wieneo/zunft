@@ -5151,6 +5151,14 @@
           "backend": {
             "type": "string"
           },
+          "caseId": {
+            "description": "The case the run works for: its task's, its review's, its design's or its finding check's. None for a run about a repository alone: an audit, a summary, a compaction.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "changeSet": {
             "$ref": "#/components/schemas/ChangeSet",
             "description": "The run's result, for Engineer runs that submitted"
@@ -5181,6 +5189,10 @@
               "null"
             ]
           },
+          "designTitle": {
+            "description": "For an Architect run: what it designs",
+            "type": "string"
+          },
           "error": {
             "type": "string"
           },
@@ -5189,6 +5201,10 @@
               "string",
               "null"
             ]
+          },
+          "findingTitle": {
+            "description": "For an Auditor run that checks one finding again: the finding",
+            "type": "string"
           },
           "finishedAt": {
             "format": "date-time",
@@ -5300,6 +5316,7 @@
         },
         "required": [
           "repo",
+          "caseId",
           "review",
           "changeSet",
           "id",

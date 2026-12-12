@@ -15,6 +15,13 @@ describe('runTitle', () => {
 		expect(runTitle(run({ role: 'indexer', repo: 'a/b' }))).toBe('Summary of a/b');
 		expect(runTitle(run({ role: 'auditor', repo: 'a/b' }))).toBe('Audit of a/b');
 		expect(runTitle(run({ role: 'architect', repo: 'a/b' }))).toBe('a/b');
+		expect(runTitle(run({ role: 'architect', repo: 'a/b', designTitle: 'Greet by name' }))).toBe(
+			'Design: Greet by name'
+		);
+		// The Auditor checking one finding again isn't an audit of the repository.
+		expect(runTitle(run({ role: 'auditor', repo: 'a/b', findingTitle: 'No probes' }))).toBe(
+			'Check: No probes'
+		);
 	});
 });
 

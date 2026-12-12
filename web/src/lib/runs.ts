@@ -2,10 +2,15 @@ import type { RunItem } from '#lib/api/client.js';
 
 /** What a run works on, in a few words. */
 export function runTitle(
-	r: Pick<RunItem, 'role' | 'repo' | 'workItemTitle' | 'reviewRequestTitle'>
+	r: Pick<
+		RunItem,
+		'role' | 'repo' | 'workItemTitle' | 'reviewRequestTitle' | 'designTitle' | 'findingTitle'
+	>
 ) {
 	if (r.workItemTitle) return r.workItemTitle;
 	if (r.reviewRequestTitle) return `Review: ${r.reviewRequestTitle}`;
+	if (r.designTitle) return `Design: ${r.designTitle}`;
+	if (r.findingTitle) return `Check: ${r.findingTitle}`;
 	if (r.role === 'indexer') return `Summary of ${r.repo}`;
 	if (r.role === 'auditor') return `Audit of ${r.repo}`;
 	if (r.role === 'compactor') return `Findings of ${r.repo}, against related repositories`;

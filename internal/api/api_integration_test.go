@@ -172,6 +172,18 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 		t.Errorf("an ID that isn't one: %d %+v", code, p)
 	}
 
+	// A run says which task and case it works for, so its page can link to both.
+	if code := s.call(t, http.MethodPost, "/api/work-items/"+wi.ID.String()+"/run", nil, nil); code != http.StatusOK {
+		t.Fatalf("start the Engineer: %d", code)
+	}
+	var started []api.RunItem
+	if code := s.call(t, http.MethodGet, "/api/runs", nil, &started); code != http.StatusOK || len(started) != 1 {
+		t.Fatalf("the runs: %d %+v", code, started)
+	}
+	if r := started[0]; r.Role != "engineer" || r.WorkItemID == nil || *r.WorkItemID != wi.ID || r.CaseID == nil || *r.CaseID != wi.CaseID || r.WorkItemTitle != wi.Title {
+		t.Errorf("the Engineer's run doesn't name its task and case: %+v", r)
+	}
+
 	// What the person did is in the audit log, under their name.
 	var log struct {
 		Entries []struct {

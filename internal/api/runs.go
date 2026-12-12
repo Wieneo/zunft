@@ -62,12 +62,16 @@ type ListInput struct {
 	Limit int `query:"limit" minimum:"1" maximum:"200" default:"50"`
 }
 
-// RunItem is a run with what it worked on, for lists and the run page.
+// RunItem is a run with what it worked on, for lists and the run page. Its workItemId is the
+// task it works for: the Engineer's own, and for QA on a change before the ack the change's.
 type RunItem struct {
 	runs.Run
 	Repo               string          `json:"repo"`
+	CaseID             *uuid.UUID      `json:"caseId" format:"uuid" doc:"The case the run works for: its task's, its review's, its design's or its finding check's. None for a run about a repository alone: an audit, a summary, a compaction."`
 	ReviewRequestTitle string          `json:"reviewRequestTitle,omitempty"`
 	WorkItemTitle      string          `json:"workItemTitle,omitempty"`
+	DesignTitle        string          `json:"designTitle,omitempty" doc:"For an Architect run: what it designs"`
+	FindingTitle       string          `json:"findingTitle,omitempty" doc:"For an Auditor run that checks one finding again: the finding"`
 	Task               string          `json:"task,omitempty" doc:"For a run of a review in parts: which part, or the synthesis"`
 	Review             *runs.Review    `json:"review" doc:"The run's result, for QA runs that submitted"`
 	Reads              []runs.ReadRepo `json:"reads,omitempty" doc:"The other repositories the run may read (D90, D91)"`
@@ -408,7 +412,24 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		if err != nil {
 			return it, err
 		}
-		it.ReviewRequestTitle = rr.Title
+		it.ReviewRequestTitle, it.CaseID = rr.Title, &rr.CaseID
+	}
+	if r.DesignID != nil {
+		d, err := s.runs.Design(ctx, *r.DesignID)
+		if err != nil {
+			return it, err
+		}
+		it.DesignTitle, it.CaseID = d.Title, &d.CaseID
+	}
+	if r.FindingCheckID != nil {
+		c, err := s.runs.FindingCheck(ctx, *r.FindingCheckID)
+		if err != nil {
+			return it, err
+		}
+		it.CaseID = &c.CaseID
+		if f, err := s.findings.Get(ctx, c.FindingID); err == nil {
+			it.FindingTitle = f.Title
+		}
 	}
 	if r.PartID != nil {
 		if it.Task, err = s.runs.PartLabel(ctx, *r.PartID); err != nil {
@@ -444,7 +465,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		if err != nil {
 			return it, err
 		}
-		it.WorkItemTitle = wi.Title
+		it.WorkItemID, it.WorkItemTitle, it.CaseID = ticket, wi.Title, &wi.CaseID
 	}
 	if withReview {
 		if it.Review, err = s.runs.ReviewForRun(ctx, r.ID); err != nil {

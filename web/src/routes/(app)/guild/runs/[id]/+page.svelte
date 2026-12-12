@@ -186,17 +186,18 @@
 				<BackLink href={resolve('/(app)/guild/runs')} label="Back to Runs" />
 			{/snippet}
 			{#snippet meta()}
-				A run of the {agent.name} in {r.repo}{r.task
-					? ` · ${r.task}`
-					: ''}{#if r.startedAt}{' · started '}<Ago at={r.startedAt} />{/if}
+				A run of the {agent.name} in {r.repo}{r.task ? ` · ${r.task}` : ''} ·
+				{#if r.startedAt}started <Ago at={r.startedAt} />{:else}not started yet{/if}
 			{/snippet}
 			{#snippet actions()}
-				{#if r.reviewRequestId}
+				<!-- What the run works for. A run about a repository alone (an audit, a summary, a
+				compaction) has no case; its repository is beside the transcript. -->
+				{#if r.caseId}
 					<a
-						href={resolve('/(app)/work/reviews/[id]', { id: r.reviewRequestId })}
+						href={resolve('/(app)/work/cases/[id]', { id: r.caseId })}
 						class={buttonVariants({ variant: 'outline', size: 'sm' })}
 					>
-						The review
+						The case
 					</a>
 				{/if}
 				{#if r.workItemId}
@@ -204,7 +205,15 @@
 						href={resolve('/(app)/work/tasks/[id]', { id: r.workItemId })}
 						class={buttonVariants({ variant: 'outline', size: 'sm' })}
 					>
-						The ticket
+						The task
+					</a>
+				{/if}
+				{#if r.reviewRequestId}
+					<a
+						href={resolve('/(app)/work/reviews/[id]', { id: r.reviewRequestId })}
+						class={buttonVariants({ variant: 'outline', size: 'sm' })}
+					>
+						The review
 					</a>
 				{/if}
 				{#if active}

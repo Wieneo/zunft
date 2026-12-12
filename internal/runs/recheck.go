@@ -85,6 +85,11 @@ func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, 
 	return s.findingCheck(ctx, id)
 }
 
+// FindingCheck returns one check of a finding.
+func (s *Service) FindingCheck(ctx context.Context, id uuid.UUID) (FindingCheck, error) {
+	return s.findingCheck(ctx, id)
+}
+
 func (s *Service) findingCheck(ctx context.Context, id uuid.UUID) (FindingCheck, error) {
 	c, err := s.q.GetFindingCheck(ctx, id)
 	if err != nil {

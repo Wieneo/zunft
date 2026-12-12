@@ -3216,6 +3216,11 @@ export interface components {
 		};
 		RunItem: {
 			backend: string;
+			/**
+			 * Format: uuid
+			 * @description The case the run works for: its task's, its review's, its design's or its finding check's. None for a run about a repository alone: an audit, a summary, a compaction.
+			 */
+			caseId: string | null;
 			/** @description The run's result, for Engineer runs that submitted */
 			changeSet: components['schemas']['ChangeSet'];
 			changeSetId: string | null;
@@ -3225,8 +3230,12 @@ export interface components {
 			/** Format: date-time */
 			deadline: string;
 			designId: string | null;
+			/** @description For an Architect run: what it designs */
+			designTitle?: string;
 			error: string;
 			findingCheckId: string | null;
+			/** @description For an Auditor run that checks one finding again: the finding */
+			findingTitle?: string;
 			/** Format: date-time */
 			finishedAt: string | null;
 			harness: string;
