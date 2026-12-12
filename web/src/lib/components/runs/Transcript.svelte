@@ -5,8 +5,10 @@
 	import { formatClock } from '#lib/format.js';
 
 	// A run's transcript as a terminal: Zunft's and the runner's notes, what the model got, what
-	// it answered (text and tool calls), and calls to Zunft's tools. While the run is active it
-	// follows new output; scrolling up pauses that until the reader jumps back to the end.
+	// it answered (text and tool calls), and calls to Zunft's tools. It is as long as it is and
+	// scrolls with its page: nothing in it has a scroll bar of its own, and long output is folded.
+	// While the run is active and the reader is at its end, it follows new output; scrolling up
+	// pauses that until the reader goes back to the end.
 	let {
 		events,
 		active,
@@ -21,25 +23,33 @@
 		tool_calls?: { id: string; function: { name: string; arguments: string } }[];
 	};
 
-	let box: HTMLDivElement | undefined = $state();
-	let follow = $state(untrack(() => active));
+	let section: HTMLElement | undefined = $state();
+	let end: HTMLElement | undefined = $state();
+	// Whether the transcript's end is on screen, and whether any of it is.
+	let atEnd = $state(true);
+	let inView = $state(false);
 	let seenWhenPaused = $state(0);
-	const unseen = $derived(follow ? 0 : Math.max(0, events.length - seenWhenPaused));
+	const follow = $derived(active && atEnd);
+	const unseen = $derived(atEnd ? 0 : Math.max(0, events.length - seenWhenPaused));
 
-	// Keep the end in view while following: after every update, and when following resumes.
+	function measure() {
+		if (!section || !end) return;
+		const box = section.getBoundingClientRect();
+		inView = box.top < window.innerHeight && box.bottom > 0;
+		const now = end.getBoundingClientRect().top - window.innerHeight < 48;
+		if (now === atEnd) return;
+		atEnd = now;
+		if (!now) seenWhenPaused = untrack(() => events.length);
+	}
+	const toEnd = (smooth = true) =>
+		end?.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' });
+
+	// Keep the end in view while following; else only note where the reader is.
 	$effect(() => {
 		void events.length;
-		if (follow && box) box.scrollTop = box.scrollHeight;
+		if (untrack(() => follow)) toEnd(false);
+		else measure();
 	});
-
-	function onscroll() {
-		if (!box) return;
-		const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 32;
-		if (atEnd !== follow) {
-			follow = atEnd;
-			if (!atEnd) seenWhenPaused = events.length;
-		}
-	}
 
 	function text(content: unknown): string {
 		if (typeof content === 'string') return content;
@@ -112,7 +122,7 @@
 				{lines(out) === 1 ? 'line' : 'lines'}, {out.length.toLocaleString('en')} characters
 			</summary>
 			<pre
-				class="mt-1 max-h-80 overflow-auto border-l-2 border-zinc-800 pl-3 whitespace-pre-wrap text-zinc-400">{clip(
+				class="mt-1 border-l-2 border-zinc-800 pl-3 break-words whitespace-pre-wrap text-zinc-400">{clip(
 					out,
 					8000
 				)}</pre>
@@ -120,12 +130,15 @@
 	{/if}
 {/snippet}
 
+<svelte:window onscroll={measure} onresize={measure} />
+
 <section
-	class="relative flex h-[calc(100dvh-10rem)] min-h-[24rem] dark-scroll flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200 shadow-sm"
+	bind:this={section}
+	class="dark-scroll rounded-xl bg-zinc-950 text-zinc-200"
 	aria-label="Transcript"
 >
 	<header
-		class="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 px-4 py-2 font-mono text-xs"
+		class="sticky top-[calc(var(--bar)+1px)] z-10 flex items-center justify-between gap-3 rounded-t-xl border-b border-zinc-800 bg-zinc-950 px-4 py-2 font-mono text-xs"
 	>
 		<span class="flex items-center gap-2">
 			<span class="font-semibold text-zinc-100">Transcript</span>
@@ -142,11 +155,9 @@
 	</header>
 
 	<div
-		bind:this={box}
-		{onscroll}
-		class="min-h-0 flex-1 overflow-y-auto px-4 py-3 font-mono text-[12.5px] leading-relaxed"
+		class="px-4 py-3 font-mono text-[12.5px] leading-relaxed"
 		role="log"
-		aria-live={active && follow ? 'polite' : 'off'}
+		aria-live={follow ? 'polite' : 'off'}
 	>
 		{#if !events.length}
 			<p class="text-zinc-500">
@@ -172,7 +183,7 @@
 											system prompt · {text(m.content).length.toLocaleString('en')} characters
 										</summary>
 										<pre
-											class="mt-1 max-h-96 overflow-auto border-l-2 border-zinc-800 pl-3 whitespace-pre-wrap text-zinc-400">{text(
+											class="mt-1 border-l-2 border-zinc-800 pl-3 break-words whitespace-pre-wrap text-zinc-400">{text(
 												m.content
 											)}</pre>
 									</details>
@@ -246,8 +257,7 @@
 									zunft · {t.name}{#if t.failed}<span class="text-red-400"> · failed</span>{/if}
 								</summary>
 								<div class="mt-1 flex flex-col gap-1 border-l-2 border-zinc-800 pl-3">
-									<pre
-										class="max-h-60 overflow-auto whitespace-pre-wrap text-zinc-400">{JSON.stringify(
+									<pre class="break-words whitespace-pre-wrap text-zinc-400">{JSON.stringify(
 											t.input,
 											null,
 											2
@@ -270,11 +280,13 @@
 		{/if}
 	</div>
 
-	{#if !follow && events.length}
+	<span bind:this={end} aria-hidden="true"></span>
+
+	{#if inView && !atEnd && events.length}
 		<button
 			type="button"
-			class="absolute right-4 bottom-4 flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 shadow-lg hover:bg-zinc-800"
-			onclick={() => (follow = true)}
+			class="fixed right-(--gx) bottom-4 z-20 flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 shadow-lg hover:bg-zinc-800"
+			onclick={() => toEnd()}
 		>
 			<ArrowDown class="size-3.5" />
 			{#if active}

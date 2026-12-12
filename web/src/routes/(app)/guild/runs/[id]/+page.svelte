@@ -5,22 +5,27 @@
 	import { goto } from '$app/navigation';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import { toast } from 'svelte-sonner';
-	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
-	import PageHeader from '#lib/components/PageHeader.svelte';
-	import RunStatus from '#lib/components/runs/RunStatus.svelte';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import Head from '#lib/components/Head.svelte';
+	import Rail, { type RailStep } from '#lib/components/Rail.svelte';
+	import BackLink from '#lib/components/BackLink.svelte';
+	import Ago from '#lib/components/Ago.svelte';
+	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
 	import ChangeSetStatus from '#lib/components/runs/ChangeSetStatus.svelte';
 	import ChangeSetView from '#lib/components/runs/ChangeSetView.svelte';
 	import Transcript from '#lib/components/runs/Transcript.svelte';
-	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import { api, unwrap, type RunItem } from '#lib/api/client.js';
 	import { agentOf } from '#lib/agents.js';
-	import { phaseLabels, runPhase, runTitle } from '#lib/runs.js';
-	import { cn } from '#lib/utils.js';
+	import { stageColor } from '#lib/cases.js';
+	import { outcomeLabels, phaseLabels, runPhase, runTitle } from '#lib/runs.js';
 	import { runActive, runEventsQuery, runQuery } from '#lib/queries.js';
 	import { formatClock, formatDateTime, formatDuration } from '#lib/format.js';
 
+	// A run's page, built like a case's: the same head, a rail of its three steps, then what it
+	// produced and its transcript in one column that scrolls with the page, and what there is to
+	// know about the run beside it.
 	const id = $derived(page.params.id ?? '');
 	const qc = useQueryClient();
 	const run = createQuery(() => runQuery(id));
@@ -28,29 +33,91 @@
 	const events = createQuery(() => runEventsQuery(id, active));
 
 	// What Zunft knows of a run: its sandbox started, the agent works, it reported. The agent's
-	// own work has no phases; the transcript shows it.
-	function steps(r: RunItem) {
+	// own work has no steps; the transcript shows it. A run that didn't succeed stopped in one of
+	// the three.
+	function steps(r: RunItem): RailStep[] {
 		const phase = runPhase(r);
 		const ended = !runActive(r.status);
-		const at = (iso?: string | null) => (iso ? ` · ${formatClock(iso)}` : '');
+		const ok = r.status === 'succeeded';
+		const stopped = ended && !ok ? (!r.startedAt ? 0 : !r.submittedAt ? 1 : 2) : -1;
+		const outcome = outcomeLabels[r.status] ?? r.status;
+		const color = stageColor(r.role);
+		const agentDone = !!r.submittedAt || (ended && !!r.startedAt);
 		return [
 			{
-				label:
-					r.status === 'queued' ? 'Waits for a model slot' : `Sandbox started${at(r.startedAt)}`,
-				state: r.startedAt ? 'done' : phase === 'starting' || phase === 'queued' ? 'now' : 'todo'
+				id: 'sandbox',
+				label: 'Sandbox',
+				color,
+				state: r.startedAt ? 'done' : stopped === 0 ? 'failed' : 'active',
+				words: r.startedAt
+					? `started ${formatClock(r.startedAt)}`
+					: stopped === 0
+						? outcome
+						: r.status === 'queued'
+							? 'waits for a model slot'
+							: 'starting'
 			},
 			{
-				label: 'Agent at work',
+				id: 'agent',
+				label: `${agentOf(r.role).name} at work`,
+				color,
 				state:
-					r.submittedAt || (ended && r.startedAt) ? 'done' : phase === 'working' ? 'now' : 'todo'
+					stopped === 1
+						? 'failed'
+						: agentDone
+							? 'done'
+							: phase === 'working'
+								? 'active'
+								: 'pending',
+				words:
+					stopped === 1
+						? outcome
+						: agentDone && r.startedAt
+							? `for ${formatDuration(r.startedAt, r.submittedAt ?? r.finishedAt)}`
+							: phase === 'working' && r.startedAt
+								? `for ${formatDuration(r.startedAt, null, now)}`
+								: 'not yet'
 			},
 			{
-				label: ended
-					? `${r.status === 'succeeded' ? 'Reported' : 'Ended'}${at(r.finishedAt)}`
-					: 'Report: Zunft checks and saves it',
-				state: ended ? 'done' : phase === 'reporting' ? 'now' : 'todo'
+				id: 'report',
+				label: 'Report',
+				color,
+				state:
+					stopped === 2
+						? 'failed'
+						: ended && ok
+							? 'done'
+							: phase === 'reporting'
+								? 'active'
+								: 'pending',
+				words:
+					stopped === 2
+						? outcome
+						: ended && ok
+							? `saved ${r.finishedAt ? formatClock(r.finishedAt) : ''}`
+							: phase === 'reporting'
+								? 'Zunft checks and saves it'
+								: 'not yet'
 			}
 		];
+	}
+
+	// Where the run stands, in a few words, and the state that colours them.
+	function standing(r: RunItem): { text: string; state?: string } {
+		if (active) {
+			const phase = runPhase(r);
+			return {
+				text: `${phaseLabels[phase]}${r.startedAt ? ` · ${elapsed(r)}` : ''}`,
+				state: 'active'
+			};
+		}
+		const took = r.startedAt ? ` · took ${formatDuration(r.startedAt, r.finishedAt)}` : '';
+		if (r.status === 'succeeded') return { text: `Done${took}`, state: 'done' };
+		if (r.status === 'cancelled') return { text: `Stopped${took}` };
+		return {
+			text: `${r.status === 'timed_out' ? 'Ran out of time' : 'Failed'}${took}`,
+			state: 'failed'
+		};
 	}
 
 	// How long the run has worked, against its time limit.
@@ -108,174 +175,169 @@
 	}
 </script>
 
+<svelte:head><title>{run.data ? runTitle(run.data) : 'Run'} · Zunft</title></svelte:head>
+
 {#if run.data}
 	{@const r = run.data}
-	{@const phase = runPhase(r)}
-	<PageHeader band title={runTitle(r)} description={r.task || undefined}>
-		{#snippet crumbs()}
-			<a href={resolve('/(app)/guild')} class="text-primary hover:underline">Guild</a> /
-			<a href={resolve('/(app)/guild/runs')} class="text-primary hover:underline">Runs</a>
-		{/snippet}
-		{#snippet lead()}<AgentBadge role={r.role} size="lg" />{/snippet}
-		{#snippet meta()}
-			<span class="font-semibold">{agentOf(r.role).name}</span>
-			<span class="text-muted-foreground">· {r.repo}</span>
-			{#if active}
-				<span
-					class="ml-1 flex items-center gap-2 rounded-full bg-background px-3 py-1 font-semibold text-success"
-				>
-					<span class="size-2 live-dot rounded-full bg-success"></span>
-					{phaseLabels[phase]}{r.startedAt ? ` · ${elapsed(r)}` : ''}
-				</span>
-			{:else}
-				<RunStatus status={r.status} />
-			{/if}
-		{/snippet}
-		{#snippet actions()}
-			{#if r.reviewRequestId}
-				<a
-					href={resolve('/(app)/work/reviews/[id]', { id: r.reviewRequestId })}
-					class={buttonVariants({ variant: 'outline' })}
-				>
-					The review
-				</a>
-			{/if}
-			{#if r.workItemId}
-				<a
-					href={resolve('/(app)/work/tasks/[id]', { id: r.workItemId })}
-					class={buttonVariants({ variant: 'outline' })}
-				>
-					The task
-				</a>
-			{/if}
-			{#if active}
-				<Button variant="outline" class="border-destructive/40 text-destructive" onclick={cancel}>
-					Stop run
-				</Button>
-			{:else if r.status !== 'succeeded'}
-				<Button disabled={retrying} onclick={retry}>
-					<RotateCcw />
-					Start again
-				</Button>
-			{/if}
-		{/snippet}
-	</PageHeader>
-
-	<ol aria-label="Where the run stands" class="mb-7 grid grid-cols-3 gap-2">
-		{#each steps(r) as st (st.label)}
-			<li class="flex min-w-0 flex-col gap-1.5">
-				<span
-					class={cn(
-						'h-1.5 rounded-full',
-						st.state === 'done'
-							? agentOf(r.role).bg
-							: st.state === 'now'
-								? 'bg-primary/40'
-								: 'bg-muted'
-					)}
-				></span>
-				<span
-					class={cn(
-						'text-[13px]',
-						st.state === 'now'
-							? 'font-semibold'
-							: st.state === 'done'
-								? ''
-								: 'text-muted-foreground'
-					)}
-				>
-					{st.label}
-				</span>
-			</li>
-		{/each}
-	</ol>
-
-	<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-		<Card.Root class="min-w-0 lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1 lg:self-start">
-			<Card.Header class="flex flex-row items-center justify-between gap-3">
-				<Card.Title>Run</Card.Title>
-				<RunStatus status={r.status} />
-			</Card.Header>
-			<Card.Content class="flex flex-col gap-4 text-sm">
-				<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-					<dt class="text-muted-foreground">Repository</dt>
-					<dd class="font-mono break-all">{r.repo}</dd>
-					<dt class="text-muted-foreground">Started</dt>
-					<dd>{r.startedAt ? formatDateTime(r.startedAt) : 'not yet'}</dd>
-					<dt class="text-muted-foreground">Took</dt>
-					<dd>{r.startedAt ? formatDuration(r.startedAt, r.finishedAt, now) : '–'}</dd>
-					<dt class="text-muted-foreground">Time limit</dt>
-					<dd>
-						{limitText(r)}{active ? `, until ${formatDateTime(r.deadline)}` : ''}
-					</dd>
-					<dt class="text-muted-foreground">Runs on</dt>
-					<dd>{r.harness}, {r.backend} backend</dd>
-				</dl>
-				{#if r.reads?.length}
-					<div class="flex flex-col gap-1.5">
-						<span class="text-muted-foreground">May also read</span>
-						<ul class="flex flex-col gap-1">
-							{#each r.reads as x (x.id)}
-								<li class="leading-tight">
-									<a
-										href={resolve('/(app)/knowledge/repos/[id]', { id: x.id })}
-										class="font-mono text-xs text-primary hover:underline"
-									>
-										{x.name}
-									</a>
-									<span class="block text-xs text-muted-foreground">{x.relation}</span>
-								</li>
-							{/each}
-						</ul>
-						<span class="text-xs text-muted-foreground">
-							Fixed when the run started; each fetch is in the transcript and the audit log.
-						</span>
-					</div>
-				{/if}
-				<div class="flex flex-col gap-1.5">
-					<span class="flex justify-between text-muted-foreground">
-						<span>Tokens</span>
-						<span class="tabular-nums">
-							{r.tokensUsed.toLocaleString('en')} of {r.tokenBudget.toLocaleString('en')}
-						</span>
-					</span>
-					<div class="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-						<div
-							class="h-full rounded-full bg-primary"
-							style:width="{Math.min(100, (r.tokensUsed / r.tokenBudget) * 100)}%"
-						></div>
-					</div>
-				</div>
-				{#if r.error}
-					<p
-						class="rounded-md border border-destructive/40 p-3 whitespace-pre-wrap text-destructive"
+	{@const agent = agentOf(r.role)}
+	<div class="mx-auto max-w-[76rem]">
+		<Head title={runTitle(r)} standing={standing(r)}>
+			{#snippet kicker()}
+				<BackLink href={resolve('/(app)/guild/runs')} label="Back to Runs" />
+			{/snippet}
+			{#snippet meta()}
+				A run of the {agent.name} in {r.repo}{r.task
+					? ` · ${r.task}`
+					: ''}{#if r.startedAt}{' · started '}<Ago at={r.startedAt} />{/if}
+			{/snippet}
+			{#snippet actions()}
+				{#if r.reviewRequestId}
+					<a
+						href={resolve('/(app)/work/reviews/[id]', { id: r.reviewRequestId })}
+						class={buttonVariants({ variant: 'outline', size: 'sm' })}
 					>
-						{r.error}
-					</p>
+						The review
+					</a>
 				{/if}
-			</Card.Content>
-		</Card.Root>
+				{#if r.workItemId}
+					<a
+						href={resolve('/(app)/work/tasks/[id]', { id: r.workItemId })}
+						class={buttonVariants({ variant: 'outline', size: 'sm' })}
+					>
+						The ticket
+					</a>
+				{/if}
+				{#if active}
+					<Button
+						variant="outline"
+						size="sm"
+						class="border-destructive/40 text-destructive"
+						onclick={cancel}
+					>
+						Stop the run
+					</Button>
+				{:else if r.status !== 'succeeded'}
+					<Button size="sm" disabled={retrying} onclick={retry}>
+						<RotateCcw />
+						Start again
+					</Button>
+				{/if}
+			{/snippet}
+		</Head>
+	</div>
 
-		<div class="flex min-w-0 flex-col gap-5 lg:col-start-1 lg:row-start-1">
+	<div class="bleed-x mt-5 border-b">
+		<div class="mx-auto max-w-[76rem]"><Rail steps={steps(r)} label="Where the run stands" /></div>
+	</div>
+
+	<div class="mx-auto flex max-w-[76rem] flex-wrap items-start gap-x-14 gap-y-8 pt-8">
+		<div class="flex min-w-0 flex-[999_1_40rem] flex-col gap-8">
+			{#if r.error}
+				<p class="text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap text-destructive">
+					{r.error}
+				</p>
+			{/if}
 			{#if r.review}
-				<Card.Root>
-					<Card.Header><Card.Title>Result</Card.Title></Card.Header>
-					<Card.Content><ReviewView review={r.review} /></Card.Content>
-				</Card.Root>
+				<section class="flex flex-col gap-3">
+					<h2 class="text-lg leading-7 font-bold">Result</h2>
+					<ReviewView review={r.review} />
+				</section>
 			{:else if r.changeSet}
-				<Card.Root>
-					<Card.Header class="flex flex-row flex-wrap items-center justify-between gap-3">
-						<Card.Title>Result</Card.Title>
+				<section class="flex flex-col gap-3">
+					<div class="flex flex-wrap items-center gap-3">
+						<h2 class="text-lg leading-7 font-bold">Result</h2>
 						<ChangeSetStatus status={r.changeSet.status} />
-					</Card.Header>
-					<Card.Content><ChangeSetView cs={r.changeSet} /></Card.Content>
-				</Card.Root>
+					</div>
+					<ChangeSetView cs={r.changeSet} />
+				</section>
 			{/if}
 			<Transcript events={events.data ?? []} {active} pending={events.isPending} />
 		</div>
+
+		<aside
+			aria-label="About the run"
+			class="flex min-w-0 flex-[1_1_16rem] flex-col gap-3 lg:sticky lg:top-24 lg:max-w-80"
+		>
+			<p
+				class="text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+			>
+				This run
+			</p>
+			<dl class="grid grid-cols-[5.75rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px] leading-5">
+				<dt class="text-muted-foreground">Agent</dt>
+				<dd class="flex items-center gap-2">
+					<AgentBadge role={r.role} size="sm" class="size-5 rounded-md [&_svg]:size-3" />
+					{agent.name}
+				</dd>
+				<dt class="text-muted-foreground">Repository</dt>
+				<dd class="[overflow-wrap:anywhere]">
+					<a
+						href={resolve('/(app)/knowledge/repos/[id]', { id: r.repoId })}
+						class="text-primary hover:underline"
+					>
+						{r.repo}
+					</a>
+				</dd>
+				<dt class="text-muted-foreground">Started</dt>
+				<dd>{r.startedAt ? formatDateTime(r.startedAt) : 'not yet'}</dd>
+				<dt class="text-muted-foreground">Took</dt>
+				<dd>{r.startedAt ? formatDuration(r.startedAt, r.finishedAt, now) : '–'}</dd>
+				<dt class="text-muted-foreground">Time limit</dt>
+				<dd>{limitText(r)}{active ? `, until ${formatDateTime(r.deadline)}` : ''}</dd>
+				<dt class="text-muted-foreground">Runs on</dt>
+				<dd>{r.harness}, {r.backend} backend</dd>
+				<dt class="text-muted-foreground">Tokens</dt>
+				<dd class="flex flex-col gap-1.5">
+					<span class="tabular-nums">
+						{r.tokensUsed.toLocaleString('en')} of {r.tokenBudget.toLocaleString('en')}
+					</span>
+					<span class="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+						<span
+							class="block h-full rounded-full bg-primary"
+							style:width="{Math.min(100, (r.tokensUsed / r.tokenBudget) * 100)}%"
+						></span>
+					</span>
+				</dd>
+			</dl>
+			{#if r.reads?.length}
+				<div class="flex flex-col gap-1.5 border-t pt-3 text-[13px] leading-5">
+					<span class="text-muted-foreground">May also read</span>
+					<ul class="flex flex-col gap-1.5">
+						{#each r.reads as x (x.id)}
+							<li>
+								<a
+									href={resolve('/(app)/knowledge/repos/[id]', { id: x.id })}
+									class="text-primary hover:underline"
+								>
+									{x.name}
+								</a>
+								<span class="block text-xs leading-4 text-muted-foreground">{x.relation}</span>
+							</li>
+						{/each}
+					</ul>
+					<span class="text-xs leading-4 text-muted-foreground">
+						Fixed when the run started; each fetch is in the transcript and the audit log.
+					</span>
+				</div>
+			{/if}
+		</aside>
 	</div>
 {:else if run.isError}
-	<PageHeader title="Run" description="This run doesn't exist." />
+	<div class="mx-auto max-w-[76rem]">
+		<Head title="Run" standing={{ text: "This run doesn't exist.", state: 'failed' }}>
+			{#snippet kicker()}
+				<BackLink href={resolve('/(app)/guild/runs')} label="Back to Runs" />
+			{/snippet}
+		</Head>
+	</div>
 {:else}
-	<p class="text-muted-foreground">Loading…</p>
+	<div
+		class="mx-auto flex max-w-[76rem] flex-col gap-4"
+		aria-busy="true"
+		aria-label="Loading the run"
+	>
+		<Skeleton class="h-5 w-32" />
+		<Skeleton class="h-10 w-2/3" />
+		<Skeleton class="h-14 w-full" />
+	</div>
 {/if}
