@@ -58,6 +58,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 - **Jira writes (5c):** tickets and comments drafted by agents, created after an ack.
 - **Observability (8b):** ingestion from Mimir, Loki, Alertmanager and Kubernetes rollouts; then the SRE and the Architect.
 - **The rest of the work organizer:** a plan by concern made by the model, plans that wait for an ack, follow-up rounds, merging in levels, explorations and discussions ([work organizer](docs/work-organizer.md)).
+- **The UI rework:** one scroll per screen, a UI that keeps your place, one place for each thing, and a look that impresses ([the list](#ui-rework)).
 - **Consults from agent runs,** and runs that continue with the answer.
 - **Less parsing in Zunft (D93):** switch what Zunft still parses or matches itself to the Indexer's reports, and remove it:
   - Go library links: `go.mod` read after every fetch (D87; `relations.ParseGoMod`, `repos.go_module`, `repos.go_requires`).
@@ -65,6 +66,60 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - Calls from cluster addresses: `name.namespace.svc` in a summary's uses matched to workloads (D87; `dnsName` in `relations.go`).
   - The same-image rule: a repository that deploys an image another repository reports (D81; `CatalogRecorder.links` in `internal/indexer`).
   - The catalog facts the fixed rules found before D81 (origin `rule` and `guess`), and the rules' explanations in the UI, once every repository has a summary with its services.
+
+## UI rework
+
+From a review of the running UI on 12 December 2026: every page at 1440 px and at phone width, with 17 decisions waiting and 32 open cases. The bar: **the UI should impress, and it must not feel clunky.** Today it doesn't feel intuitive or fluid: a page scrolls in several places at once, it loses your place, the same thing is done in several places, and everything is a box. Loading is not the cause (a first visit shows "Loading…" for under 100 ms, and nothing shifts). In the order to do it:
+
+**One scroll per screen**
+
+- [ ] **Queues fill the window and never scroll as a whole:** Work › Needs you and New findings, and Knowledge › Findings, Services, Consults and To review. Only the list and the selected item scroll. Today the panes' height is a guess (`100dvh - 16rem` in Work, `- 17rem` in `SplitView`), so the page scrolls by another 100 px or so next to its two panes, and in Services and New findings the selected item scrolls for its last 20 to 40 px.
+- [ ] **Pages about one thing scroll only as a page:** a case, a task, a review, a run, a repository. No box with its own height inside them: not the decision on a case's page (75% of the window's height, which cuts the diff), and not a tool's output inside a run's transcript (a third scroll bar inside the second). The decision's buttons stay in view while the page scrolls.
+- [ ] **The pipeline fits the window's width.** It is at least 1500 px wide, so at 1440 px the last column is cut off, and its scroll bar sits below a board 3,000 px tall. A long column shows its first cases and how many more.
+- [ ] **Less above the content.** Work spends 300 px on its title, description, the agents at work and the tabs before the first case; a case's title fills six lines on a phone. One compact line for Work, and titles that follow the window's width.
+
+**Keep your place**
+
+- [ ] **After a decision, the next one opens.** Today the first in the list does (`current` falls back to `flat[0]` in `web/src/routes/(app)/work/+page.svelte`).
+- [ ] **The selected decision or finding is in the address,** so Back from a case returns to it (today to the first one) and a decision has a link.
+- [ ] **`j` and `k` keep the selection in view** (after nine presses the selected row is 1,100 px below the list's edge), **and an item opens at its top** (today where the last one was scrolled to).
+- [ ] **Keys for the decisions** (`a` ack, `e` edit, `r` reject), and a line on the page that says the keys exist.
+- [ ] **Work's tabs switch in place.** `show` calls `goto`, which jumps to the top of the page and drops the keyboard's focus to the start of the document.
+- [ ] **Below 1024 px, picking a decision opens it.** Today it appears 3,000 px further down, under the list, and nothing seems to happen.
+- [ ] **Movement where an action changes something:** an acked decision leaving the list, the selected item changing, a stage moving on. Nothing in the app is animated today. Short, and off with `prefers-reduced-motion`.
+- [ ] **The exact time on hover** wherever "2 hours ago" stands (71 places, none has it), and skeletons instead of "Loading…" (28 places; the component is installed and unused).
+
+**One place for each thing**
+
+- [ ] **Needs you as a queue of rows,** one per decision, with what tells them apart: severity, the size of the diff, QA's verdict, the checks, age. Today 16 of 17 are "Ack a push" and look the same, three fit in a window, and the case's title is on screen four times.
+- [ ] **A place for failed cases.** 14 of 32 open cases have failed; they show only in the pipeline and count nowhere. A "Stuck" group in Work, Retry and Close on the case (retry is on the task's page only), and identical failures folded into one.
+- [ ] **One place to decide.** The same ack is offered in Work, on the case and on the task, laid out three ways. The case's page is the place; a ticket becomes a section of its case (for a case with one ticket the two pages are nearly the same), and Work shows the same block.
+- [ ] **A shorter timeline:** one line per run with how long it took, instead of "started work" and "finished"; repeated failures as one line, with the error behind a click.
+- [ ] **New case starts from what you want:** change code, plan a change, review a branch. Today the button says "New case", the dialog "Give the guild a task", and it asks for the agent first; the Indexer, Auditor and Compactor don't open cases and have their buttons on the repository's page.
+- [ ] **Findings are triaged in one place** (Work › New findings); Knowledge › Findings is the record, with search and filters by repository, severity and kind.
+- [ ] **Jira is connected in Settings › Sources,** next to the git servers; Knowledge › Jira is the search.
+- [ ] **Names match:** a page's title is its tab's name (Repositories is titled "Knowledge", Team memory "Memory", Agents "The guild", Sources "Git servers and repositories"), and "To review" shows its count once, not three times.
+- [ ] **Runs: filters by agent, status and repository,** and the agents' badges as in Recent runs. Today 100 rows without either.
+
+**A look that impresses**
+
+- [ ] **Mock the three screens that carry it first** (Work, a case, the map) and agree on them before building; the other pages follow their look.
+- [ ] **Fewer boxes, and a type scale without a hole.** Work's first screen has 12 boxed surfaces and 15 pills, and its type jumps from 18 px to 40 px. One level of surface, lines and space instead of borders, pills only for states.
+- [ ] **The guild at work, live.** "At work now" is one grey line. Show each running agent with the step it is on, from its run's transcript, so the page moves while agents do.
+- [ ] **A decision worth looking at:** the diff with syntax colours and QA's comments on its lines (the review lists them as cards that say "line 7"); on the ack the row leaves, the next decision opens and the case's stage moves on.
+- [ ] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
+- [ ] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
+- [ ] **⌘K** to jump to pages, repositories, cases and runs (from the mockups, D82), and **dark mode** (the colours are prepared in `web/src/routes/layout.css`).
+
+**Defects**
+
+- [ ] The runs table and the repositories table in Settings › Sources are wider than their cards at 1440 px; "Sync" and the last column are cut off.
+- [ ] On a phone the stage strip cuts its labels ("Implem").
+- [ ] "Inbox" is still in four texts: `ReviewView.svelte:110`, `knowledge/findings/+page.svelte:63`, `work/tasks/[id]/+page.svelte:262`, `knowledge/jira/+page.svelte:132`.
+- [ ] A finding that already has a task still offers "Open a case" as its main button (`FindingDetail.svelte:129`).
+- [ ] "1 workloads · 1 repos" (`ServicesView.svelte:67`).
+- [ ] "compactor runs" and "architect runs" in lower case on the capacity page (`roleNames` lacks both roles).
+- [ ] An Engineer's question that is just "None" waits for an answer like a real one; the server should not accept it.
 
 ## Before connecting real systems
 
@@ -121,8 +176,6 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 
 ## Ideas
 
-- Keyboard shortcuts in Work for the decisions: `a` ack, `e` edit, `r` reject (moving with `j`/`k` exists).
-- Dark mode: the colours are already prepared in `web/src/routes/layout.css`.
 - Search Mem0 only within the scopes the viewer may see (filter by group), instead of fetching more hits and filtering them in Zunft. Matters once memory holds many personal entries.
 - Show the original text next to what Mem0 extracted, in Knowledge › To review, so reviewers can check the extraction.
 - Capacity chart: zoom to the last hour. On a 24-hour axis, a burst of a few minutes is under a pixel wide.
