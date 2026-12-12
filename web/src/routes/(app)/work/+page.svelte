@@ -609,8 +609,8 @@
 						{/key}
 					{:else if current?.kind === 'consult'}
 						{#key current.consult.id}
-							<div class="animate-in duration-200 fade-in">
-								<ConsultDetail item={current.consult} />
+							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
+								<ConsultDetail item={current.consult} keys />
 							</div>
 						{/key}
 					{/if}
@@ -738,11 +738,14 @@
 				<section
 					bind:this={detailEl}
 					aria-label="The selected finding"
-					class="min-h-0 min-w-0 overflow-y-auto max-lg:hidden"
+					class="min-h-0 min-w-0 flex-col overflow-y-auto max-lg:hidden lg:flex"
+					style="--pad: 1.75rem"
 				>
 					{#if finding}
 						{#key finding.id}
-							<div class="animate-in duration-200 fade-in"><FindingDetail {finding} /></div>
+							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
+								<FindingDetail {finding} />
+							</div>
 						{/key}
 					{/if}
 				</section>

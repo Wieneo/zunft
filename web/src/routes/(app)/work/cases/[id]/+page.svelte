@@ -89,9 +89,6 @@
 		)
 	);
 	// What the finding says stands in its own stage, so a decision here doesn't repeat it.
-	// A push and a question bring their own bar and sit in the page as they are; the others still
-	// bring a head of their own and get a frame.
-	const framed = (g: CaseGate) => g.kind !== 'ack' && g.kind !== 'fix' && g.kind !== 'question';
 
 	const pulls = $derived([
 		...(c?.tickets ?? []).flatMap((t) =>
@@ -196,13 +193,7 @@
 
 {#snippet decisions(list: CaseGate[])}
 	{#each list as g (g.id)}
-		<section
-			aria-label={gateLabels[g.kind]}
-			class={cn(
-				'flex flex-col',
-				framed(g) && 'overflow-hidden rounded-2xl border border-attention/60'
-			)}
-		>
+		<section aria-label={gateLabels[g.kind]} class="flex flex-col">
 			<GateDetail gate={g} caseId={id} />
 		</section>
 	{/each}
@@ -344,19 +335,12 @@
 										<summary class="cursor-pointer py-1 font-medium text-primary hover:underline">
 											The whole design, with the code each option rests on
 										</summary>
-										<div class="mt-2 overflow-hidden rounded-2xl border">
+										<div class="mt-2 border-l-2 border-agent-architect/40 pl-4">
 											<DesignView {design} />
 										</div>
 									</details>
 								{:else if design}
-									<div
-										class={cn(
-											'overflow-hidden rounded-2xl border',
-											design.status === 'proposed' && 'border-attention/60'
-										)}
-									>
-										<DesignView {design} />
-									</div>
+									<DesignView {design} />
 								{/if}
 							{:else if s.name === 'implement'}
 								{#if c.tickets.length}

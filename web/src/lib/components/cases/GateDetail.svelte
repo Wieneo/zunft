@@ -60,9 +60,9 @@
 {:else if (gate.kind === 'ack' || gate.kind === 'fix') && item}
 	<OutboxDetail {item} {finding} {keys} />
 {:else if gate.kind === 'post' && item}
-	<ReviewPost {item} />
+	<ReviewPost {item} {keys} />
 {:else if gate.kind === 'dependencies' && dep}
-	<DependencyRequestDetail item={dep} />
+	<DependencyRequestDetail item={dep} {keys} />
 {:else if gate.kind === 'question' && question}
 	<EngineerQuestionDetail item={question} />
 {:else if pending}

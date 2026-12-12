@@ -140,7 +140,9 @@
 			{#snippet detail()}
 				{#if selected}
 					{#key selected.id}
-						<div class="animate-in duration-200 fade-in"><ConsultDetail item={selected} /></div>
+						<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
+							<ConsultDetail item={selected} />
+						</div>
 					{/key}
 				{/if}
 			{/snippet}

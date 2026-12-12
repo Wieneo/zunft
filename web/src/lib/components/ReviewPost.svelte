@@ -8,6 +8,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
 	import {
 		api,
 		unwrap,
@@ -17,12 +19,12 @@
 	} from '#lib/api/client.js';
 	import { outboxReviewQuery } from '#lib/queries.js';
 	import { ackOutbox, rejectOutbox } from '#lib/outbox.js';
-	import { timeAgo } from '#lib/format.js';
 
 	// QA's review of a person's pull request, waiting to be posted on GitHub (step 5b). The
 	// engineer reads it, changes what they'd say differently (D31), and acks: the App posts it as
-	// a review that only comments, naming them (D34).
-	let { item }: { item: OutboxItem } = $props();
+	// a review that only comments, naming them (D34). The case's head stands above it; the
+	// decision is on the bar below.
+	let { item, keys = false }: { item: OutboxItem; keys?: boolean } = $props();
 
 	const qc = useQueryClient();
 	const query = createQuery(() => outboxReviewQuery(item.id));
@@ -100,69 +102,55 @@
 		{ value: 'request_changes', label: 'Changes suggested' }
 	];
 	const severities = ['blocker', 'major', 'minor', 'nit'];
-	const chip = 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5';
 	const field =
 		'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50';
+
+	// With `keys`, `a` and `r` take the decision: only where one decision is on screen.
+	let reasonInput = $state<HTMLTextAreaElement | null>(null);
+	function onkeydown(e: KeyboardEvent) {
+		if (!keys || busy || e.metaKey || e.ctrlKey || e.altKey) return;
+		const t = e.target as HTMLElement;
+		if (t.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
+		if (e.key === 'a' && !editing && !!review) {
+			e.preventDefault();
+			void ack();
+		} else if (e.key === 'r' && true) {
+			e.preventDefault();
+			rejecting = true;
+			queueMicrotask(() => reasonInput?.focus());
+		}
+	}
+	const where = $derived(item.title.replace(/^Post QA's review on /, ''));
 </script>
 
-<header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-4 backdrop-blur">
-	<div class="flex flex-wrap items-start justify-between gap-3">
-		<h2 class="min-w-0 text-lg leading-snug font-semibold">
-			{#if item.reviewRequestId}
-				<a
-					href={resolve('/(app)/work/reviews/[id]', { id: item.reviewRequestId })}
-					class="hover:underline"
-				>
-					{item.subject || item.title}
-				</a>
-			{:else}
-				{item.subject || item.title}
-			{/if}
-		</h2>
-		<div class="flex shrink-0 gap-2">
-			<Button variant="outline" disabled={busy} onclick={() => (rejecting = !rejecting)}>
-				Reject
-			</Button>
-			<Button disabled={busy || editing || !review} onclick={ack}>Ack and post</Button>
-		</div>
-	</div>
-	<div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-		<span class={chip}>{item.title.replace(/^Post QA's review on /, 'on ')}</span>
-		<span class="ml-1 text-muted-foreground">
-			QA, {timeAgo(item.createdAt)}{#if item.runId}<span class="mx-1" aria-hidden="true">·</span><a
-					href={resolve('/(app)/guild/runs/[id]', { id: item.runId })}
-					class="hover:underline"
-				>
-					run
-				</a>{/if}
-		</span>
-	</div>
-	{#if rejecting}
-		<form class="mt-3 flex flex-col gap-2" onsubmit={reject}>
-			<Textarea
-				bind:value={reason}
-				required
-				maxlength={1000}
-				rows={2}
-				aria-label="Why not?"
-				placeholder="Why not? e.g. It misreads the retry loop; nothing here is worth posting."
-			/>
-			<div class="flex justify-end gap-2">
-				<Button type="button" variant="ghost" onclick={() => (rejecting = false)}>Cancel</Button>
-				<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
-					Reject
-				</Button>
-			</div>
-		</form>
-	{/if}
-</header>
+<svelte:window {onkeydown} />
 
-<div class="flex flex-col gap-5 px-6 py-5">
-	<p class="text-sm text-muted-foreground">
-		After your ack, Zunft posts this on the pull request as a review that only comments, with your
-		name. Comments on lines outside the pull request's changes go into its text.
-		{#if review?.editedAt}Changed in Zunft {timeAgo(review.editedAt)}.{/if}
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1">
+	<p class="text-[13px] leading-5 text-muted-foreground">
+		<span class="font-medium text-foreground">QA's review of {where}</span>, <Ago
+			at={item.createdAt}
+		/>
+		{#if item.reviewRequestId}
+			·
+			<a
+				href={resolve('/(app)/work/reviews/[id]', { id: item.reviewRequestId })}
+				class="text-primary hover:underline"
+			>
+				the review's page
+			</a>
+		{/if}
+		{#if item.runId}
+			·
+			<a
+				href={resolve('/(app)/guild/runs/[id]', { id: item.runId })}
+				class="text-primary hover:underline"
+			>
+				the run
+			</a>
+		{/if}
+		{#if review?.editedAt}· changed in Zunft <Ago at={review.editedAt} />{/if}
 	</p>
+
 	{#if review && editing}
 		<form class="flex flex-col gap-4" onsubmit={save}>
 			<fieldset class="flex flex-wrap gap-1.5">
@@ -183,7 +171,7 @@
 			<div class="flex flex-col gap-3">
 				<span class="text-sm font-medium">Comments</span>
 				{#each draft.comments as c, i (i)}
-					<div class="flex flex-col gap-2 rounded-lg border p-3">
+					<div class="flex flex-col gap-2 border-l-2 pl-3">
 						<div class="flex flex-wrap items-center gap-2">
 							<Input
 								bind:value={c.path}
@@ -243,9 +231,52 @@
 			</div>
 		</form>
 	{:else if review}
-		<Button variant="outline" size="sm" class="self-start" onclick={edit}>Change the review</Button>
 		<ReviewView {review} posted />
 	{:else if query.isPending}
 		<p class="text-sm text-muted-foreground">Loading the review…</p>
 	{/if}
+
+	<DecisionBar>
+		{#snippet note()}
+			{#if rejecting}
+				Say why not. Nothing is posted, and the reason stays with the review.
+			{:else}
+				One ack posts this on the pull request as a review that only comments, with your name.
+				Comments on lines outside the pull request's changes go into its text.
+			{/if}
+		{/snippet}
+		{#if rejecting}
+			<form class="flex flex-[1_1_100%] flex-col gap-2" onsubmit={reject}>
+				<Textarea
+					bind:ref={reasonInput}
+					bind:value={reason}
+					required
+					maxlength={1000}
+					rows={2}
+					aria-label="Why not?"
+					placeholder="Why not? e.g. It misreads the retry loop; nothing here is worth posting."
+				/>
+				<div class="flex justify-end gap-2">
+					<Button type="button" variant="ghost" onclick={() => (rejecting = false)}>Cancel</Button>
+					<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
+						Reject
+					</Button>
+				</div>
+			</form>
+		{:else}
+			<Button variant="ghost" disabled={busy || editing || !review} onclick={edit}>
+				Change the review
+			</Button>
+			<Button variant="outline" disabled={busy} onclick={() => (rejecting = true)}>
+				Reject
+				{#if keys}<kbd class="kbd">R</kbd>{/if}
+			</Button>
+			<Button disabled={busy || editing || !review} onclick={ack}>
+				Ack and post
+				{#if keys}<kbd class="kbd border-white/40 bg-transparent text-primary-foreground">
+						A
+					</kbd>{/if}
+			</Button>
+		{/if}
+	</DecisionBar>
 </div>

@@ -3,7 +3,8 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { api, unwrap, type ServiceFact } from '#lib/api/client.js';
-	import { timeAgo } from '#lib/format.js';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
 	import { factSentence } from '#lib/catalog.js';
 
 	// A guess of the catalog discovery, waiting for someone to confirm or reject it.
@@ -42,20 +43,15 @@
 	}
 </script>
 
-<header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-4 backdrop-blur">
-	<div class="flex flex-wrap items-start justify-between gap-3">
-		<p class="min-w-0 text-sm text-muted-foreground">
-			Catalog guess for <span class="font-mono">{fact.service}</span>, {timeAgo(fact.createdAt)}
-		</p>
-		<div class="flex shrink-0 gap-2">
-			<Button variant="outline" disabled={busy} onclick={() => decide(false)}>Reject</Button>
-			<Button disabled={busy} onclick={() => decide(true)}>Confirm</Button>
-		</div>
-	</div>
-</header>
-<div class="flex flex-col gap-4 px-6 py-5 text-sm">
-	<p class="text-lg leading-relaxed">{factSentence(fact)}</p>
-	<p>{why[fact.rule] ?? `Found by the ${fact.rule} rule.`}</p>
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-6 text-sm">
+	<p class="text-[13px] leading-5 text-muted-foreground">
+		<span class="font-medium text-foreground">A guess of the catalog</span> about
+		<span class="font-mono">{fact.service}</span>, <Ago at={fact.createdAt} />
+	</p>
+	<p class="border-l-2 border-primary/40 pl-4 text-lg leading-8 font-medium">
+		{factSentence(fact)}
+	</p>
+	<p class="leading-6">{why[fact.rule] ?? `Found by the ${fact.rule} rule.`}</p>
 	{#if fact.repo}
 		<p class="font-mono text-xs text-muted-foreground">
 			{fact.repo}{fact.path ? `:${fact.path}` : ''}{fact.commit
@@ -63,7 +59,12 @@
 				: ''}
 		</p>
 	{/if}
-	<p class="text-muted-foreground">
-		Confirmed, it counts in briefings and checks. Rejected, discovery won’t propose it again.
-	</p>
+
+	<DecisionBar>
+		{#snippet note()}
+			Confirmed, it counts in briefings and checks. Rejected, discovery won’t propose it again.
+		{/snippet}
+		<Button variant="outline" disabled={busy} onclick={() => decide(false)}>Reject</Button>
+		<Button disabled={busy} onclick={() => decide(true)}>Confirm</Button>
+	</DecisionBar>
 </div>

@@ -3,11 +3,11 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
 	import { api, unwrap } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
-	import { timeAgo } from '#lib/format.js';
 
 	// The Auditor checked the case's finding again once its work was done, and it still holds
 	// (D104): add work, check again after a change outside Zunft, or close the case.
@@ -49,49 +49,57 @@
 			'Case closed.'
 		);
 	};
+	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 {#if c && chk}
-	<div class="flex flex-col gap-4 p-5 text-sm">
-		<header class="flex items-start gap-3">
-			<AgentBadge role="auditor" size="md" />
-			<div class="flex min-w-0 flex-col gap-0.5">
-				<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-					Checked again {chk.finishedAt ? timeAgo(chk.finishedAt) : ''}
-				</span>
-				<h3 class="font-display text-xl leading-snug font-bold">The finding still holds</h3>
-				{#if c.finding}<span class="text-muted-foreground">
-						{c.finding.title} · {c.finding.repo}
-					</span>{/if}
-			</div>
-		</header>
-		<p class="leading-relaxed whitespace-pre-wrap">{chk.reason}</p>
-		{#if chk.path}
-			<div class="flex flex-col gap-1">
-				<span class="font-mono text-xs">{chk.path}:{chk.line}</span>
-				<code class="rounded bg-muted px-2 py-1 font-mono text-xs break-all">{chk.quote}</code>
-			</div>
-		{/if}
-		<p class="text-muted-foreground">
-			Everything in the case is done, but the Auditor still sees the finding on the default branch.
-			Add work for it, check again once something changed, or close the case.
+	<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1 text-sm">
+		<p class="text-[13px] leading-5 text-muted-foreground">
+			<span class="font-medium text-foreground">
+				The Auditor checked the finding again
+			</span>{#if chk.finishedAt}, <Ago at={chk.finishedAt} />{/if}, and still sees it on the
+			default branch.
 		</p>
-		{#if closing}
-			<form class="flex flex-col gap-2" onsubmit={close}>
-				<Textarea
-					bind:value={reason}
-					maxlength={1000}
-					rows={2}
-					aria-label="Why close it?"
-					placeholder="Why close it? e.g. The rest is fixed by the gateway move next quarter."
-				/>
-				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (closing = false)}>Cancel</Button>
-					<Button type="submit" variant="destructive" disabled={busy}>Close the case</Button>
-				</div>
-			</form>
-		{:else}
-			<div class="flex flex-wrap gap-2">
+		<section class="flex flex-col gap-1">
+			<h3 class={label}>What it still sees</h3>
+			<p class="leading-6 whitespace-pre-wrap">{chk.reason}</p>
+		</section>
+		{#if chk.path}
+			<section class="flex flex-col gap-1.5">
+				<h3 class={label}>Where</h3>
+				<span class="font-mono text-xs">{chk.path}:{chk.line}</span>
+				<code class="rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all">{chk.quote}</code>
+			</section>
+		{/if}
+
+		<DecisionBar>
+			{#snippet note()}
+				{#if closing}
+					Say why the case closes though the finding holds.
+				{:else}
+					Everything in the case is done. Add work for what is left, check again once something
+					changed outside Zunft, or close the case.
+				{/if}
+			{/snippet}
+			{#if closing}
+				<form class="flex flex-[1_1_100%] flex-col gap-2" onsubmit={close}>
+					<Textarea
+						bind:value={reason}
+						maxlength={1000}
+						rows={2}
+						aria-label="Why close it?"
+						placeholder="Why close it? e.g. The rest is fixed by the gateway move next quarter."
+					/>
+					<div class="flex justify-end gap-2">
+						<Button type="button" variant="ghost" onclick={() => (closing = false)}>Cancel</Button>
+						<Button type="submit" variant="destructive" disabled={busy}>Close the case</Button>
+					</div>
+				</form>
+			{:else}
+				<Button variant="ghost" disabled={busy} onclick={() => (closing = true)}>
+					Close the case
+				</Button>
+				<Button variant="outline" disabled={busy} onclick={recheck}>Check again</Button>
 				<Button
 					disabled={busy}
 					onclick={() =>
@@ -105,13 +113,9 @@
 				>
 					Add a ticket
 				</Button>
-				<Button variant="outline" disabled={busy} onclick={recheck}>Check again</Button>
-				<Button variant="ghost" disabled={busy} onclick={() => (closing = true)}>
-					Close the case
-				</Button>
-			</div>
-		{/if}
+			{/if}
+		</DecisionBar>
 	</div>
 {:else if query.isPending}
-	<p class="p-6 text-muted-foreground">Loading…</p>
+	<p class="px-(--pad,0px) py-4 text-sm text-muted-foreground">Loading…</p>
 {/if}

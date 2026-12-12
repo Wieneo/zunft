@@ -169,7 +169,7 @@
 		{#snippet detail()}
 			{#if current}
 				{#key current.kind + current.id}
-					<div class="animate-in duration-200 fade-in">
+					<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
 						{#if current.kind === 'memory'}
 							<MemoryProposal entry={current.item} role={current.role} />
 						{:else}

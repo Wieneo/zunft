@@ -6,14 +6,15 @@
 	import Star from '@lucide/svelte/icons/star';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
 	import { api, unwrap, type Design } from '#lib/api/client.js';
-	import { timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
 	// The Architect's design (D103): its options, each with the code it rests on and whether Zunft
 	// found the quote; the risks; the tickets. An engineer approves an option, and the tickets
-	// start, or asks for changes.
+	// start, or asks for changes. The case's head stands above it; while it waits, the decision is
+	// on the bar below.
 	let { design: d }: { design: Design } = $props();
 
 	const qc = useQueryClient();
@@ -65,29 +66,28 @@
 			'The Architect revises the design.'
 		);
 	};
+	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 	const found = (o: (typeof v.options)[number]) =>
 		o.evidence.filter((e) => e.found).length + ' of ' + o.evidence.length;
 </script>
 
-<div class="flex flex-col gap-5 p-5">
-	<header class="flex flex-wrap items-start gap-3">
-		<AgentBadge role="architect" size="md" />
-		<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-			<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-				The Architect's design{v ? ` · version ${v.version}` : ''}
-			</span>
-			<h3 class="font-display text-xl leading-snug font-bold">{d.title}</h3>
-			<span class="text-sm text-muted-foreground">
-				From {d.repo.name}{d.createdBy ? `, asked by ${d.createdBy}` : ''}
-				{#if d.status === 'approved' && d.decidedBy}
-					· approved by {d.decidedBy}{d.decidedAt ? ` ${timeAgo(d.decidedAt)}` : ''}
-				{/if}
-			</span>
-		</div>
-	</header>
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1">
+	<p class="text-[13px] leading-5 text-muted-foreground">
+		<span class="font-medium text-foreground">
+			The Architect's design{v ? `, version ${v.version}` : ''}
+		</span>
+		· from {d.repo.name}{d.createdBy ? `, asked by ${d.createdBy}` : ''}
+		{#if d.status === 'approved' && d.decidedBy}
+			· approved by {d.decidedBy}{#if d.decidedAt}
+				<Ago at={d.decidedAt} />{/if}
+		{/if}
+	</p>
 
 	{#if d.ask}
-		<p class="rounded-lg bg-muted px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap">{d.ask}</p>
+		<section class="flex flex-col gap-1">
+			<h3 class={label}>What was asked</h3>
+			<p class="text-sm leading-6 whitespace-pre-wrap">{d.ask}</p>
+		</section>
 	{/if}
 
 	{#if d.status === 'drafting'}
@@ -100,22 +100,23 @@
 			{#if v}The last version is below.{/if}
 		</p>
 	{:else if d.status === 'failed'}
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 p-4 text-sm"
-		>
-			<span>
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] leading-5">
+			<span class="min-w-0 flex-[1_1_20rem] text-destructive">
 				The Architect's last run ended without a design{d.latestRun?.error
 					? `: ${d.latestRun.error}`
 					: '.'}
 			</span>
-			<Button variant="outline" disabled={busy} onclick={() => revise()}>
+			<Button size="sm" variant="outline" disabled={busy} onclick={() => revise()}>
 				Run the Architect again
 			</Button>
 		</div>
 	{/if}
 
 	{#if v}
-		<p class="leading-relaxed whitespace-pre-wrap">{v.summary}</p>
+		<section class="flex flex-col gap-1">
+			<h3 class={label}>What the Architect proposes</h3>
+			<p class="text-sm leading-6 whitespace-pre-wrap">{v.summary}</p>
+		</section>
 
 		<section
 			aria-label="Options"
@@ -203,7 +204,7 @@
 
 		{#if v.risks.length}
 			<section aria-label="Risks" class="flex flex-col gap-1.5 text-sm">
-				<h4 class="font-semibold">Risks</h4>
+				<h3 class={label}>Risks</h3>
 				<ul class="list-disc pl-5">
 					{#each v.risks as r (r)}<li>{r}</li>{/each}
 				</ul>
@@ -211,13 +212,13 @@
 		{/if}
 
 		<section aria-label="Tickets" class="flex flex-col gap-2 text-sm">
-			<h4 class="font-semibold">
-				{v.tickets.length === 1 ? 'The ticket' : `The ${v.tickets.length} tickets`}
-				<span class="font-normal text-muted-foreground">for the recommended option, in order</span>
-			</h4>
-			<ol class="flex flex-col gap-2">
+			<h3 class={label}>
+				{v.tickets.length === 1 ? 'The ticket' : `The ${v.tickets.length} tickets`} for the recommended
+				option, in order
+			</h3>
+			<ol class="flex flex-col border-t border-border/60">
 				{#each v.tickets as t, i (i)}
-					<li class="flex gap-3 rounded-lg border px-4 py-3">
+					<li class="flex gap-3 border-b border-border/60 py-3">
 						<span class="font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
 						<span class="flex min-w-0 flex-1 flex-col gap-1">
 							<span class="font-semibold">{t.title}</span>
@@ -235,63 +236,6 @@
 				{/each}
 			</ol>
 		</section>
-
-		{#if d.status === 'proposed'}
-			<div class="flex flex-col gap-3 rounded-xl border-2 border-attention bg-attention-soft p-4">
-				{#if revising}
-					<form class="flex flex-col gap-2" onsubmit={revise}>
-						<Textarea
-							bind:value={feedback}
-							required
-							maxlength={4000}
-							rows={3}
-							aria-label="What should the Architect change?"
-							placeholder="What should change? e.g. Keep the secret out of the gateway; one ticket per repository."
-						/>
-						<div class="flex justify-end gap-2">
-							<Button type="button" variant="ghost" onclick={() => (revising = false)}>
-								Cancel
-							</Button>
-							<Button type="submit" disabled={busy || !feedback.trim()}>Ask for the changes</Button>
-						</div>
-					</form>
-				{:else}
-					{#if option === v.recommended}
-						<p class="text-sm">
-							Approving <span class="font-semibold">{v.options[option]?.title}</span> starts
-							{v.tickets.length === 1 ? 'its ticket' : `its ${v.tickets.length} tickets`} in this case;
-							the Engineer takes each.
-						</p>
-						<div class="flex flex-wrap gap-2">
-							<Button disabled={busy} onclick={approve}>Approve and start</Button>
-							<Button variant="outline" disabled={busy} onclick={() => (revising = true)}>
-								Ask for changes
-							</Button>
-						</div>
-					{:else}
-						<p class="text-sm">
-							The tickets are for the recommended option. The Architect plans
-							<span class="font-semibold">{v.options[option]?.title}</span> instead, with its own tickets,
-							and you decide again.
-						</p>
-						<div class="flex flex-wrap gap-2">
-							<Button
-								disabled={busy}
-								onclick={() => {
-									feedback = `Plan option ${option} ("${v.options[option]?.title}") instead of the recommended one, with tickets for it.`;
-									void revise();
-								}}
-							>
-								Plan this option instead
-							</Button>
-							<Button variant="ghost" disabled={busy} onclick={() => (picked = v.recommended)}>
-								Back to the recommendation
-							</Button>
-						</div>
-					{/if}
-				{/if}
-			</div>
-		{/if}
 
 		{#if d.versions.length > 1}
 			<details class="text-sm">
@@ -312,5 +256,57 @@
 				</ul>
 			</details>
 		{/if}
+	{/if}
+
+	{#if v && d.status === 'proposed'}
+		<DecisionBar>
+			{#snippet note()}
+				{#if revising}
+					Say what should change. The Architect drafts a new version, and you decide again.
+				{:else if option === v.recommended}
+					Approving <span class="font-semibold text-foreground">{v.options[option]?.title}</span>
+					starts {v.tickets.length === 1 ? 'its ticket' : `its ${v.tickets.length} tickets`} in this case;
+					the Engineer takes each.
+				{:else}
+					The tickets are for the recommended option. The Architect plans
+					<span class="font-semibold text-foreground">{v.options[option]?.title}</span> instead, with
+					its own tickets, and you decide again.
+				{/if}
+			{/snippet}
+			{#if revising}
+				<form class="flex flex-[1_1_100%] flex-col gap-2" onsubmit={revise}>
+					<Textarea
+						bind:value={feedback}
+						required
+						maxlength={4000}
+						rows={3}
+						aria-label="What should the Architect change?"
+						placeholder="What should change? e.g. Keep the secret out of the gateway; one ticket per repository."
+					/>
+					<div class="flex justify-end gap-2">
+						<Button type="button" variant="ghost" onclick={() => (revising = false)}>Cancel</Button>
+						<Button type="submit" disabled={busy || !feedback.trim()}>Ask for the changes</Button>
+					</div>
+				</form>
+			{:else if option === v.recommended}
+				<Button variant="outline" disabled={busy} onclick={() => (revising = true)}>
+					Ask for changes
+				</Button>
+				<Button disabled={busy} onclick={approve}>Approve and start</Button>
+			{:else}
+				<Button variant="ghost" disabled={busy} onclick={() => (picked = v.recommended)}>
+					Back to the recommendation
+				</Button>
+				<Button
+					disabled={busy}
+					onclick={() => {
+						feedback = `Plan option ${option} ("${v.options[option]?.title}") instead of the recommended one, with tickets for it.`;
+						void revise();
+					}}
+				>
+					Plan this option instead
+				</Button>
+			{/if}
+		</DecisionBar>
 	{/if}
 </div>

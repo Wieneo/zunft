@@ -9,7 +9,7 @@
 	let { item }: { item: EngineerQuestion } = $props();
 </script>
 
-<div class="flex flex-col gap-5 px-(--pad,0px) pt-1 pb-6 text-sm">
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1 text-sm">
 	<p class="text-[13px] leading-5 text-muted-foreground">
 		<a
 			href={resolve('/(app)/work/tasks/[id]', { id: item.workItemId })}
@@ -30,5 +30,5 @@
 		<h3 class="text-xs leading-4 font-semibold text-muted-foreground">Where the run got to</h3>
 		<p class="leading-6 whitespace-pre-wrap">{item.summary}</p>
 	</section>
-	<QuestionAnswer changeSetId={item.changeSetId} commits={item.commits} />
+	<QuestionAnswer changeSetId={item.changeSetId} commits={item.commits} bar />
 </div>

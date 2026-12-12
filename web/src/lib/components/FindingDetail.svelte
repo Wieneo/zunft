@@ -6,14 +6,16 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import CodeEvidence from '#lib/components/CodeEvidence.svelte';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
 	import { api, unwrap, type Finding } from '#lib/api/client.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
-	import { timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
 	// A finding with its decisions (D81): engineers turn it into a task (which acknowledges it),
 	// acknowledge, resolve or dismiss it with a reason; a dismissed one stays dismissed when the
-	// Auditor reports it again.
+	// Auditor reports it again. It opens like a case does: a line above the title, the title, then
+	// where it stands; what one can do with it is on the bar below.
 	let { finding: f }: { finding: Finding } = $props();
 
 	const qc = useQueryClient();
@@ -97,99 +99,51 @@
 		low: { dot: 'bg-muted-foreground/50', text: 'text-muted-foreground', label: 'Low' }
 	};
 	const sev = $derived(severity[f.severity] ?? severity.low);
-	const chip = 'inline-flex items-center rounded-full bg-muted px-2.5 py-0.5';
 	// The kind of finding: the Auditor's category, or the rule of a finding from before (D81).
 	const category = $derived(f.detector.replace(/^auditor:/, ''));
 	const byAgent = $derived(f.detector.startsWith('auditor'));
 	const open = $derived(f.status === 'new' || f.status === 'acknowledged');
+	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
-<header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-5 backdrop-blur">
-	<div class="flex items-center gap-2.5 text-sm text-muted-foreground">
-		{#if byAgent}<AgentBadge role="auditor" size="sm" />{/if}
-		<span>
-			{#if byAgent}<span class="font-semibold text-foreground">Auditor</span> found a risk{:else}A
-				check found a risk{/if}{f.repo ? ` in ${f.repo}` : ''}
-		</span>
-		<span class="ml-auto">{timeAgo(f.firstSeen)}</span>
-	</div>
-	<h2 class="mt-2.5 text-[1.75rem] leading-tight font-bold">{f.title}</h2>
-	<div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-		<span class={cn(chip, 'font-semibold', sev.text)}>
-			<span class={cn('mr-1.5 size-1.5 rounded-full', sev.dot)}></span>
-			{sev.label}
-		</span>
-		<span class={chip}>{f.domain}</span>
-		{#if category !== f.domain}<span class={chip}>{category}</span>{/if}
-		{#each f.services as s (s)}<span class={chip}>{s}</span>{/each}
-		<span class="ml-1 text-muted-foreground">last seen {timeAgo(f.lastSeen)}</span>
-	</div>
-	<div class="mt-4 flex flex-wrap gap-2">
-		{#if open}
-			{#if f.task}
-				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its ticket</Button>
-			{:else}
-				<Button disabled={busy} onclick={makeTask}>Open a case</Button>
-			{/if}
-			{#if f.status === 'new'}
-				<Button variant="outline" disabled={busy} onclick={() => decide('acknowledged')}>
-					Acknowledge
-				</Button>
-			{/if}
-			<Button variant="outline" disabled={busy} onclick={() => decide('resolved')}>Resolved</Button>
-			<Button variant="ghost" disabled={busy} onclick={() => (dismissing = !dismissing)}>
-				Dismiss
-			</Button>
-		{:else}
-			<Button variant="outline" disabled={busy} onclick={() => decide('new')}>Reopen</Button>
-		{/if}
-	</div>
-	{#if dismissing}
-		<form
-			class="mt-3 flex flex-col gap-2"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void decide('dismissed', reason);
-			}}
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-6 text-sm">
+	<header class="flex flex-col gap-2">
+		<div class="flex min-h-6 flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+			{#if byAgent}<AgentBadge role="auditor" size="sm" />{/if}
+			<span>
+				{#if byAgent}<span class="font-medium text-foreground">The Auditor</span> found a risk{:else}A
+					check found a risk{/if}{f.repo ? ` in ${f.repo}` : ''}, <Ago at={f.firstSeen} />
+			</span>
+		</div>
+		<h2 class="text-[1.625rem] leading-8 font-bold [overflow-wrap:anywhere]">{f.title}</h2>
+		<p
+			class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 text-muted-foreground"
 		>
-			<Textarea
-				bind:value={reason}
-				required
-				maxlength={1000}
-				rows={2}
-				aria-label="Why dismiss it?"
-				placeholder="Why dismiss it? e.g. The platform team owns this service."
-			/>
-			<div class="flex items-center justify-between gap-2">
-				<span class="text-xs text-muted-foreground">
-					It stays dismissed when the Auditor reports it again.
-				</span>
-				<div class="flex gap-2">
-					<Button type="button" variant="ghost" onclick={() => (dismissing = false)}>Cancel</Button>
-					<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
-						Dismiss
-					</Button>
-				</div>
-			</div>
-		</form>
-	{/if}
-</header>
-<div class="flex flex-col gap-5 px-6 py-5 text-sm">
+			<span class={cn('flex items-center gap-1.5 font-semibold', sev.text)}>
+				<span class={cn('size-2 rounded-full', sev.dot)} aria-hidden="true"></span>{sev.label}
+			</span>
+			· {f.domain}{category !== f.domain ? ` · ${category}` : ''}{f.services.length
+				? ` · ${f.services.join(', ')}`
+				: ''} · last seen <Ago at={f.lastSeen} />
+		</p>
+	</header>
+
 	{#if f.status === 'dismissed'}
-		<p class="rounded-lg bg-muted px-3 py-2">
+		<p class="text-[13px] leading-5 text-muted-foreground">
 			Dismissed by {f.decidedBy}: <span class="italic">{f.reason}</span>
 		</p>
 	{:else if f.status === 'resolved'}
-		<p class="rounded-lg bg-muted px-3 py-2">
-			Resolved {f.resolvedAt ? timeAgo(f.resolvedAt) : ''}{f.decidedBy
+		<p class="text-[13px] leading-5 text-muted-foreground">
+			Resolved {#if f.resolvedAt}<Ago at={f.resolvedAt} />{/if}{f.decidedBy
 				? ` by ${f.decidedBy}.`
 				: `: ${f.reason || 'the check no longer sees it.'}`}
 		</p>
 	{/if}
+
 	{#if j && j.status === 'pending' && open}
 		<section
 			aria-label="The Compactor's judgement"
-			class="flex flex-col gap-3 rounded-xl border border-agent-compactor/40 bg-agent-compactor/5 p-4"
+			class="flex flex-col gap-3 border-l-2 border-agent-compactor pl-4"
 		>
 			<p class="flex items-center gap-2.5">
 				<AgentBadge role="compactor" size="sm" />
@@ -198,17 +152,21 @@
 					<span class="font-semibold">{j.evidence?.repo ?? 'a related repository'}</span>
 				</span>
 			</p>
-			<p class="leading-relaxed">{j.reason}</p>
+			<p class="leading-6">{j.reason}</p>
 			{#if j.evidence}<CodeEvidence e={j.evidence} />{/if}
 			<div class="flex flex-wrap gap-2">
-				<Button disabled={busy} onclick={() => judge(true)}>Dismiss: handled there</Button>
-				<Button variant="outline" disabled={busy} onclick={() => judge(false)}>Still holds</Button>
+				<Button size="sm" disabled={busy} onclick={() => judge(true)}>
+					Dismiss: handled there
+				</Button>
+				<Button size="sm" variant="outline" disabled={busy} onclick={() => judge(false)}>
+					Still holds
+				</Button>
 			</div>
 		</section>
 	{:else if j && (j.status === 'noted' || j.status === 'kept')}
-		<p class="flex items-start gap-2 text-muted-foreground">
+		<p class="flex items-start gap-2.5 text-[13px] leading-5 text-muted-foreground">
 			<AgentBadge role="compactor" size="sm" />
-			<span>
+			<span class="pt-1">
 				{#if j.status === 'kept'}
 					The Compactor thought a related repository handles it; an engineer said it holds.
 				{:else if j.verdict === 'holds'}
@@ -221,42 +179,37 @@
 	{/if}
 	{#if f.task}
 		<!-- The task made from it: by a person, or by Zunft while the model had room (D95). -->
-		<p class="flex items-start gap-2 text-muted-foreground">
+		<p class="flex items-start gap-2.5 text-[13px] leading-5 text-muted-foreground">
 			<AgentBadge role="engineer" size="sm" />
-			<span>
+			<span class="pt-1">
 				{#if f.task.automatic && (f.task.runStatus === 'queued' || f.task.runStatus === 'running')}
 					Zunft gave the Engineer this finding on its own, while the model had room; it's working on
 					a fix.
 				{:else if f.task.automatic}
 					Zunft gave the Engineer this finding on its own, while the model had room.
 				{:else}
-					A task was made from it.
+					A ticket was made from it.
 				{/if}
-				<a
-					href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}
-					class="text-primary hover:underline"
-				>
-					Open the task
-				</a>
 			</span>
 		</p>
 	{/if}
-	<p class="text-base leading-relaxed">{f.explanation}</p>
+
+	<p class="text-base leading-7">{f.explanation}</p>
 	{#if f.fix}
-		<div>
-			<h3 class="font-semibold">How to fix it</h3>
-			<p class="mt-1 leading-relaxed">{f.fix}</p>
-		</div>
+		<section class="flex flex-col gap-1">
+			<h3 class={label}>How to fix it</h3>
+			<p class="leading-6">{f.fix}</p>
+		</section>
 	{/if}
 	{#if f.evidence.length}
-		<div>
-			<h3 class="font-semibold">Evidence</h3>
-			<ul class="mt-1.5 flex flex-col gap-2">
+		<section class="flex flex-col gap-1.5">
+			<h3 class={label}>Evidence</h3>
+			<ul class="flex flex-col gap-2">
 				{#each f.evidence as e, i (i)}
 					<li><CodeEvidence {e} /></li>
 				{/each}
 			</ul>
-		</div>
+		</section>
 	{/if}
 	{#if byAgent}
 		<p class="text-xs text-muted-foreground">
@@ -268,4 +221,58 @@
 			{/if}
 		</p>
 	{/if}
+
+	<DecisionBar>
+		{#snippet note()}
+			{#if dismissing}
+				Say why. It stays dismissed when the Auditor reports it again, and the next audit reads the
+				reason.
+			{:else if !open}
+				Decided. Reopening puts it back among the open findings.
+			{:else if f.task}
+				A case covers it. You can still decide it yourself.
+			{:else}
+				Open a case to have it fixed, or decide it yourself.
+			{/if}
+		{/snippet}
+		{#if dismissing}
+			<form
+				class="flex flex-[1_1_100%] flex-col gap-2"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void decide('dismissed', reason);
+				}}
+			>
+				<Textarea
+					bind:value={reason}
+					required
+					maxlength={1000}
+					rows={2}
+					aria-label="Why dismiss it?"
+					placeholder="Why dismiss it? e.g. The platform team owns this service."
+				/>
+				<div class="flex justify-end gap-2">
+					<Button type="button" variant="ghost" onclick={() => (dismissing = false)}>Cancel</Button>
+					<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
+						Dismiss
+					</Button>
+				</div>
+			</form>
+		{:else if open}
+			<Button variant="ghost" disabled={busy} onclick={() => (dismissing = true)}>Dismiss</Button>
+			<Button variant="outline" disabled={busy} onclick={() => decide('resolved')}>Resolved</Button>
+			{#if f.status === 'new'}
+				<Button variant="outline" disabled={busy} onclick={() => decide('acknowledged')}>
+					Acknowledge
+				</Button>
+			{/if}
+			{#if f.task}
+				<Button href={resolve('/(app)/work/tasks/[id]', { id: f.task.id })}>Open its ticket</Button>
+			{:else}
+				<Button disabled={busy} onclick={makeTask}>Open a case</Button>
+			{/if}
+		{:else}
+			<Button variant="outline" disabled={busy} onclick={() => decide('new')}>Reopen</Button>
+		{/if}
+	</DecisionBar>
 </div>

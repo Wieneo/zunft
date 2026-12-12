@@ -1,19 +1,19 @@
 <script lang="ts">
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import DiffView from '#lib/components/runs/DiffView.svelte';
-	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Ago from '#lib/components/Ago.svelte';
+	import { agentOf } from '#lib/agents.js';
 	import type { DependencyRequest } from '#lib/api/client.js';
 	import { decideDependencies, fileDiff, whyWaiting } from '#lib/dependencies.js';
-	import { timeAgo } from '#lib/format.js';
 
 	// One dependency request (D99): an agent asks Zunft to run a command that installs dependencies,
 	// in a sandbox with internet that holds only the files it names. The decision covers exactly
 	// this command with these files; approving also approves the command for the repository, so
-	// later runs with the base commit's files need no one.
-	let { item }: { item: DependencyRequest } = $props();
+	// later runs with the base commit's files need no one. The decision is on the bar below.
+	let { item, keys = false }: { item: DependencyRequest; keys?: boolean } = $props();
 	const qc = useQueryClient();
 	let busy = $state(false);
 	let rejecting = $state(false);
@@ -31,76 +31,55 @@
 		}
 		busy = false;
 	}
+
+	// With `keys`, `a` and `r` take the decision: only where one decision is on screen.
+	let reasonInput = $state<HTMLTextAreaElement | null>(null);
+	function onkeydown(e: KeyboardEvent) {
+		if (!keys || busy || e.metaKey || e.ctrlKey || e.altKey) return;
+		const t = e.target as HTMLElement;
+		if (t.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
+		if (e.key === 'a' && true) {
+			e.preventDefault();
+			void decide(true);
+		} else if (e.key === 'r' && true) {
+			e.preventDefault();
+			rejecting = true;
+			queueMicrotask(() => reasonInput?.focus());
+		}
+	}
+	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
-<header class="sticky top-0 z-10 border-b bg-card/95 px-6 py-4 backdrop-blur">
-	<div class="flex flex-wrap items-start justify-between gap-3">
-		<div class="flex min-w-0 flex-col gap-1">
-			<span class="flex flex-wrap items-center gap-2">
-				<AgentBadge role={item.role} size="sm" />
-				<Badge class="bg-attention text-attention-foreground">Waits for you</Badge>
-				<span class="text-sm text-muted-foreground">
-					{item.repo} · asked {timeAgo(item.createdAt)}
-				</span>
-			</span>
-			<p class="text-sm text-muted-foreground">{whyWaiting(item)}</p>
-		</div>
-		<div class="flex shrink-0 flex-wrap gap-2">
-			<Button variant="outline" disabled={busy} onclick={() => (rejecting = !rejecting)}>
-				Reject
-			</Button>
-			<Button disabled={busy} onclick={() => decide(true)}>Approve</Button>
-		</div>
-	</div>
-	{#if rejecting}
-		<form
-			class="mt-3 flex flex-col gap-2"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void decide(false);
-			}}
-		>
-			<Textarea
-				bind:value={reason}
-				rows={2}
-				maxlength={2000}
-				aria-label="Reason"
-				placeholder="Why not? The agent reads it, e.g. Use the standard library's sort instead."
-			/>
-			<div class="flex justify-end gap-2">
-				<Button type="button" variant="ghost" onclick={() => (rejecting = false)}>Cancel</Button>
-				<Button type="submit" variant="destructive" disabled={busy}>Reject</Button>
-			</div>
-		</form>
-	{/if}
-</header>
+<svelte:window {onkeydown} />
 
-<div class="flex flex-col gap-5 px-6 py-5 text-sm">
-	<div>
-		<h3 class="mb-1.5 font-medium text-muted-foreground">The command</h3>
+<div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1 text-sm">
+	<p class="text-[13px] leading-5 text-muted-foreground">
+		<span class="font-medium text-foreground">
+			The {agentOf(item.role).name} asks for dependencies in {item.repo}
+		</span>, <Ago at={item.createdAt} />. {whyWaiting(item)}
+	</p>
+
+	<section class="flex flex-col gap-1.5">
+		<h3 class={label}>The command</h3>
 		<pre
-			class="overflow-x-auto rounded-lg border bg-muted/40 px-4 py-3 font-mono text-[13px] whitespace-pre-wrap">{item.command}</pre>
-	</div>
+			class="overflow-x-auto rounded-lg bg-muted px-4 py-3 font-mono text-[13px] whitespace-pre-wrap">{item.command}</pre>
+	</section>
 
 	{#if item.reason}
-		<div>
-			<h3 class="mb-1.5 font-medium text-muted-foreground">Why the agent needs it</h3>
-			<p class="leading-relaxed whitespace-pre-wrap">{item.reason}</p>
-		</div>
+		<section class="flex flex-col gap-1">
+			<h3 class={label}>Why the agent needs it</h3>
+			<p class="leading-6 whitespace-pre-wrap">{item.reason}</p>
+		</section>
 	{/if}
 
-	<div>
-		<h3 class="mb-1.5 font-medium text-muted-foreground">
-			The files it gets, against the base commit
-		</h3>
+	<section class="flex flex-col gap-2">
+		<h3 class={label}>The files it gets, against the base commit</h3>
 		{#if unchanged.length}
-			<p class="mb-2 text-muted-foreground">
-				Unchanged: {unchanged.map((c) => c.path).join(', ')}
-			</p>
+			<p class="text-muted-foreground">Unchanged: {unchanged.map((c) => c.path).join(', ')}</p>
 		{/if}
 		{#each changed as c (c.path)}
-			<div class="mb-3">
-				<p class="mb-1 font-medium">
+			<div class="flex flex-col gap-1">
+				<p class="font-medium">
 					{c.path}
 					<span class="font-normal text-muted-foreground">
 						· {c.change === 'new' ? 'new file' : 'changed'}
@@ -110,29 +89,63 @@
 			</div>
 		{/each}
 		{#if changed.length}
-			<p class="text-muted-foreground">
+			<p class="text-[13px] leading-5 text-muted-foreground">
 				Read every line: some dependency files hold scripts that run during the install (such as
 				<code>scripts</code> in package.json).
 			</p>
 		{/if}
-	</div>
+	</section>
 
-	<div class="rounded-md bg-muted px-3 py-2 leading-relaxed">
-		<p>
-			Approving runs exactly this command, with exactly these files, in a sandbox that reaches the
-			internet but holds none of the code, and puts what it writes into the agent's sandbox. It also
-			approves the command for {item.repo}: asked for again with the base commit's files, it goes
-			through without anyone.
-		</p>
+	<p class="text-[13px] leading-5 text-muted-foreground">
 		{#if engineer}
-			<p class="mt-2">
-				The Engineer doesn't wait: its change pauses, and once every decision is in, a new run
-				continues the task, with the dependencies if you approve, or with your reason if you reject.
-			</p>
+			The Engineer doesn't wait: its change pauses, and once every decision is in, a new run
+			continues the task, with the dependencies if you approve, or with your reason if you reject.
 		{:else}
-			<p class="mt-2">
-				The agent went on without it; later runs in {item.repo} get it if you approve.
-			</p>
+			The agent went on without it; later runs in {item.repo} get it if you approve.
 		{/if}
-	</div>
+	</p>
+
+	<DecisionBar>
+		{#snippet note()}
+			{#if rejecting}
+				Say why not, if you like. The agent reads it.
+			{:else}
+				Approving runs exactly this command with exactly these files, in a sandbox that reaches the
+				internet but holds none of the code. It also approves the command for {item.repo}.
+			{/if}
+		{/snippet}
+		{#if rejecting}
+			<form
+				class="flex flex-[1_1_100%] flex-col gap-2"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void decide(false);
+				}}
+			>
+				<Textarea
+					bind:ref={reasonInput}
+					bind:value={reason}
+					rows={2}
+					maxlength={2000}
+					aria-label="Reason"
+					placeholder="Why not? The agent reads it, e.g. Use the standard library's sort instead."
+				/>
+				<div class="flex justify-end gap-2">
+					<Button type="button" variant="ghost" onclick={() => (rejecting = false)}>Cancel</Button>
+					<Button type="submit" variant="destructive" disabled={busy}>Reject</Button>
+				</div>
+			</form>
+		{:else}
+			<Button variant="outline" disabled={busy} onclick={() => (rejecting = true)}>
+				Reject
+				{#if keys}<kbd class="kbd">R</kbd>{/if}
+			</Button>
+			<Button disabled={busy} onclick={() => decide(true)}>
+				Approve
+				{#if keys}<kbd class="kbd border-white/40 bg-transparent text-primary-foreground">
+						A
+					</kbd>{/if}
+			</Button>
+		{/if}
+	</DecisionBar>
 </div>

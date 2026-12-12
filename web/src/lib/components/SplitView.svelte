@@ -4,7 +4,8 @@
 
 	// A list beside the selected item, each scrolling on its own, for a page that fills the window
 	// (the `fill-window` utility): the split takes the room that is left. On a narrow window the
-	// two stack and the page scrolls; `reveal` in split.ts then brings the item into view.
+	// two stack and the page scrolls; `reveal` in split.ts then brings the item into view. The item's
+	// side is a column with `--pad` as its gutter, so what it shows can keep a bar at its bottom.
 	let {
 		label,
 		list,
@@ -30,7 +31,7 @@
 		'grid min-h-0 flex-1 lg:grid-cols-[minmax(0,var(--list))_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]',
 		className
 	)}
-	style="--list: {listWidth}"
+	style="--list: {listWidth}; --pad: 1.75rem"
 >
 	<nav
 		bind:this={listElement}
@@ -41,7 +42,7 @@
 	</nav>
 	<section
 		bind:this={detailElement}
-		class="min-h-0 min-w-0 scroll-mt-16 overflow-y-auto"
+		class="flex min-h-0 min-w-0 scroll-mt-16 flex-col overflow-y-auto"
 		aria-label="Selected item"
 	>
 		{@render detail()}
