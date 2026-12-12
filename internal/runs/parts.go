@@ -57,7 +57,7 @@ type RepoPart struct {
 	Head   string `json:"head"`
 }
 
-func (s *Service) changeSetRepos(ctx context.Context, id uuid.UUID, withDiff bool) ([]ChangeSetRepo, error) {
+func (s *Service) changeSetRepos(ctx context.Context, id uuid.UUID) ([]ChangeSetRepo, error) {
 	rows, err := s.q.ChangeSetRepos(ctx, id)
 	if err != nil {
 		return nil, err
@@ -70,9 +70,6 @@ func (s *Service) changeSetRepos(ctx context.Context, id uuid.UUID, withDiff boo
 		}
 		_ = json.Unmarshal(r.Files, &p.Files)
 		_ = json.Unmarshal(r.Checks, &p.Checks)
-		if withDiff {
-			p.Diff = r.Diff
-		}
 		out[i] = p
 	}
 	return out, nil
@@ -85,12 +82,17 @@ func (s *Service) RecordRepoCheck(ctx context.Context, id, repo uuid.UUID, check
 	}
 	fb, _ := json.Marshal(files)
 	cb, _ := json.Marshal(checks)
-	return s.q.FinishChangeSetRepoCheck(ctx, dbq.FinishChangeSetRepoCheckParams{ChangeSetID: id, RepoID: repo, Files: fb, Checks: cb, Diff: diff})
+	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		if err := q.FinishChangeSetRepoCheck(ctx, dbq.FinishChangeSetRepoCheckParams{ChangeSetID: id, RepoID: repo, Files: fb, Checks: cb}); err != nil || diff == "" {
+			return err
+		}
+		return q.SetChangeSetRepoDiff(ctx, dbq.SetChangeSetRepoDiffParams{ChangeSetID: id, RepoID: repo, Diff: diff})
+	})
 }
 
 // partsOf is what a run starting from a change set needs about its parts.
 func (s *Service) partsOf(ctx context.Context, id uuid.UUID) ([]RepoPart, error) {
-	rs, err := s.changeSetRepos(ctx, id, false)
+	rs, err := s.changeSetRepos(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +105,7 @@ func (s *Service) partsOf(ctx context.Context, id uuid.UUID) ([]RepoPart, error)
 
 // partBundle is a part's bundle, by its repository's name.
 func (s *Service) partBundle(ctx context.Context, id uuid.UUID, repo string) (ChangeSetRepo, []byte, error) {
-	rs, err := s.changeSetRepos(ctx, id, false)
+	rs, err := s.changeSetRepos(ctx, id)
 	if err != nil {
 		return ChangeSetRepo{}, nil, err
 	}

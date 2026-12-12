@@ -161,7 +161,7 @@ WHERE run_id = @run_id AND (status = 'pending' OR (status IN ('paused', 'questio
 RETURNING *;
 
 -- name: FinishChangeSetCheck :one
-UPDATE change_sets SET status = @status, diff = @diff, files = @files, checks = @checks, checked_at = now()
+UPDATE change_sets SET status = @status, files = @files, checks = @checks, checked_at = now()
 WHERE id = @id AND status = 'checking'
 RETURNING *;
 
@@ -311,7 +311,7 @@ VALUES (@change_set_id, @repo_id, @branch, @base_sha, @head_sha, @bundle, @bundl
 
 -- name: ChangeSetRepos :many
 -- The other repositories a change set changes, without their bundles.
-SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks, csr.diff
+SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks
 FROM change_set_repos csr JOIN repos r ON r.id = csr.repo_id
 WHERE csr.change_set_id = @change_set_id
 ORDER BY r.name;
@@ -320,5 +320,22 @@ ORDER BY r.name;
 SELECT bundle FROM change_set_repos WHERE change_set_id = @change_set_id AND repo_id = @repo_id;
 
 -- name: FinishChangeSetRepoCheck :exec
-UPDATE change_set_repos SET files = @files, checks = @checks, diff = @diff
+UPDATE change_set_repos SET files = @files, checks = @checks
 WHERE change_set_id = @change_set_id AND repo_id = @repo_id;
+
+-- A change set's diffs, kept apart from its rows: only the view of one change set reads them.
+
+-- name: SetChangeSetDiff :exec
+-- The diff in the ticket's own repository.
+INSERT INTO change_set_diffs (change_set_id, repo_id, diff)
+SELECT cs.id, wi.repo_id, @diff::text FROM change_sets cs JOIN work_items wi ON wi.id = cs.work_item_id
+WHERE cs.id = @change_set_id
+ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff;
+
+-- name: SetChangeSetRepoDiff :exec
+-- The diff in another repository the change spans (D92).
+INSERT INTO change_set_diffs (change_set_id, repo_id, diff) VALUES (@change_set_id, @repo_id, @diff)
+ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff;
+
+-- name: ChangeSetDiffs :many
+SELECT repo_id, diff FROM change_set_diffs WHERE change_set_id = @change_set_id;

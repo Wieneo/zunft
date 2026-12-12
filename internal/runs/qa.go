@@ -80,7 +80,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 			if err != nil {
 				return err
 			}
-			ch := changeSetFrom(c, false)
+			ch := changeSetFrom(c)
 			out, note, noteRun = &ch, reason, c.RunID
 			return core.WriteAudit(ctx, q, core.SystemActor(), "change_set.qa", id.String(), data)
 		}
@@ -208,7 +208,7 @@ func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *dra
 	if err != nil {
 		return err
 	}
-	c := changeSetFrom(cs, false)
+	c := changeSetFrom(cs)
 	b.Continue, b.Title = cs.BundleSize > 0, wi.Title
 	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
 	if cs.BundleSize == 0 {

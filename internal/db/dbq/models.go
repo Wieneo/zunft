@@ -67,7 +67,6 @@ type ChangeSet struct {
 	TestCommand string
 	TestExit    *int32
 	TestOutput  string
-	Diff        string
 	Files       []byte
 	Checks      []byte
 	CreatedAt   time.Time
@@ -84,6 +83,12 @@ type ChangeSetBundle struct {
 	Bundle      []byte
 }
 
+type ChangeSetDiff struct {
+	ChangeSetID uuid.UUID
+	RepoID      uuid.UUID
+	Diff        string
+}
+
 type ChangeSetRepo struct {
 	ChangeSetID uuid.UUID
 	RepoID      uuid.UUID
@@ -94,7 +99,6 @@ type ChangeSetRepo struct {
 	BundleSize  int32
 	Files       []byte
 	Checks      []byte
-	Diff        string
 	CreatedAt   time.Time
 }
 

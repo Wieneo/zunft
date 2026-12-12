@@ -112,8 +112,37 @@ func (q *Queries) CancelRun(ctx context.Context, arg CancelRunParams) (Run, erro
 	return i, err
 }
 
+const changeSetDiffs = `-- name: ChangeSetDiffs :many
+SELECT repo_id, diff FROM change_set_diffs WHERE change_set_id = $1
+`
+
+type ChangeSetDiffsRow struct {
+	RepoID uuid.UUID
+	Diff   string
+}
+
+func (q *Queries) ChangeSetDiffs(ctx context.Context, changeSetID uuid.UUID) ([]ChangeSetDiffsRow, error) {
+	rows, err := q.db.Query(ctx, changeSetDiffs, changeSetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeSetDiffsRow{}
+	for rows.Next() {
+		var i ChangeSetDiffsRow
+		if err := rows.Scan(&i.RepoID, &i.Diff); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const changeSetForRun = `-- name: ChangeSetForRun :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE run_id = $1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE run_id = $1
 `
 
 func (q *Queries) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (ChangeSet, error) {
@@ -133,7 +162,6 @@ func (q *Queries) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (ChangeS
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -164,7 +192,7 @@ func (q *Queries) ChangeSetRepoBundle(ctx context.Context, arg ChangeSetRepoBund
 }
 
 const changeSetRepos = `-- name: ChangeSetRepos :many
-SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks, csr.diff
+SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks
 FROM change_set_repos csr JOIN repos r ON r.id = csr.repo_id
 WHERE csr.change_set_id = $1
 ORDER BY r.name
@@ -179,7 +207,6 @@ type ChangeSetReposRow struct {
 	BundleSize int32
 	Files      []byte
 	Checks     []byte
-	Diff       string
 }
 
 // The other repositories a change set changes, without their bundles.
@@ -201,7 +228,6 @@ func (q *Queries) ChangeSetRepos(ctx context.Context, changeSetID uuid.UUID) ([]
 			&i.BundleSize,
 			&i.Files,
 			&i.Checks,
-			&i.Diff,
 		); err != nil {
 			return nil, err
 		}
@@ -408,14 +434,13 @@ func (q *Queries) ExtendRunDeadline(ctx context.Context, arg ExtendRunDeadlinePa
 }
 
 const finishChangeSetCheck = `-- name: FinishChangeSetCheck :one
-UPDATE change_sets SET status = $1, diff = $2, files = $3, checks = $4, checked_at = now()
-WHERE id = $5 AND status = 'checking'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+UPDATE change_sets SET status = $1, files = $2, checks = $3, checked_at = now()
+WHERE id = $4 AND status = 'checking'
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
 `
 
 type FinishChangeSetCheckParams struct {
 	Status string
-	Diff   string
 	Files  []byte
 	Checks []byte
 	ID     uuid.UUID
@@ -424,7 +449,6 @@ type FinishChangeSetCheckParams struct {
 func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetCheckParams) (ChangeSet, error) {
 	row := q.db.QueryRow(ctx, finishChangeSetCheck,
 		arg.Status,
-		arg.Diff,
 		arg.Files,
 		arg.Checks,
 		arg.ID,
@@ -444,7 +468,6 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -459,14 +482,13 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 }
 
 const finishChangeSetRepoCheck = `-- name: FinishChangeSetRepoCheck :exec
-UPDATE change_set_repos SET files = $1, checks = $2, diff = $3
-WHERE change_set_id = $4 AND repo_id = $5
+UPDATE change_set_repos SET files = $1, checks = $2
+WHERE change_set_id = $3 AND repo_id = $4
 `
 
 type FinishChangeSetRepoCheckParams struct {
 	Files       []byte
 	Checks      []byte
-	Diff        string
 	ChangeSetID uuid.UUID
 	RepoID      uuid.UUID
 }
@@ -475,7 +497,6 @@ func (q *Queries) FinishChangeSetRepoCheck(ctx context.Context, arg FinishChange
 	_, err := q.db.Exec(ctx, finishChangeSetRepoCheck,
 		arg.Files,
 		arg.Checks,
-		arg.Diff,
 		arg.ChangeSetID,
 		arg.RepoID,
 	)
@@ -531,7 +552,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 }
 
 const getChangeSet = `-- name: GetChangeSet :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE id = $1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE id = $1
 `
 
 func (q *Queries) GetChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error) {
@@ -551,7 +572,6 @@ func (q *Queries) GetChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, er
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -786,7 +806,7 @@ func (q *Queries) GetWorkItem(ctx context.Context, id uuid.UUID) (WorkItem, erro
 const insertChangeSet = `-- name: InsertChangeSet :one
 INSERT INTO change_sets (run_id, work_item_id, status, summary, question, qa_rounds)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
 `
 
 type InsertChangeSetParams struct {
@@ -822,7 +842,6 @@ func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -1168,7 +1187,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 }
 
 const latestChangeSetForWorkItem = `-- name: LatestChangeSetForWorkItem :one
-SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE work_item_id = $1 ORDER BY created_at DESC LIMIT 1
+SELECT id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds FROM change_sets WHERE work_item_id = $1 ORDER BY created_at DESC LIMIT 1
 `
 
 func (q *Queries) LatestChangeSetForWorkItem(ctx context.Context, workItemID uuid.UUID) (ChangeSet, error) {
@@ -1188,7 +1207,6 @@ func (q *Queries) LatestChangeSetForWorkItem(ctx context.Context, workItemID uui
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -1483,7 +1501,7 @@ func (q *Queries) MarkRunSubmitted(ctx context.Context, id uuid.UUID) (int64, er
 
 const moveChangeSet = `-- name: MoveChangeSet :one
 UPDATE change_sets SET status = $1 WHERE id = $2 AND status = 'reviewing'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
 `
 
 type MoveChangeSetParams struct {
@@ -1509,7 +1527,6 @@ func (q *Queries) MoveChangeSet(ctx context.Context, arg MoveChangeSetParams) (C
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,
@@ -1922,6 +1939,43 @@ func (q *Queries) RunsToAdopt(ctx context.Context, maxRows int32) ([]uuid.UUID, 
 	return items, nil
 }
 
+const setChangeSetDiff = `-- name: SetChangeSetDiff :exec
+
+INSERT INTO change_set_diffs (change_set_id, repo_id, diff)
+SELECT cs.id, wi.repo_id, $1::text FROM change_sets cs JOIN work_items wi ON wi.id = cs.work_item_id
+WHERE cs.id = $2
+ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff
+`
+
+type SetChangeSetDiffParams struct {
+	Diff        string
+	ChangeSetID uuid.UUID
+}
+
+// A change set's diffs, kept apart from its rows: only the view of one change set reads them.
+// The diff in the ticket's own repository.
+func (q *Queries) SetChangeSetDiff(ctx context.Context, arg SetChangeSetDiffParams) error {
+	_, err := q.db.Exec(ctx, setChangeSetDiff, arg.Diff, arg.ChangeSetID)
+	return err
+}
+
+const setChangeSetRepoDiff = `-- name: SetChangeSetRepoDiff :exec
+INSERT INTO change_set_diffs (change_set_id, repo_id, diff) VALUES ($1, $2, $3)
+ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff
+`
+
+type SetChangeSetRepoDiffParams struct {
+	ChangeSetID uuid.UUID
+	RepoID      uuid.UUID
+	Diff        string
+}
+
+// The diff in another repository the change spans (D92).
+func (q *Queries) SetChangeSetRepoDiff(ctx context.Context, arg SetChangeSetRepoDiffParams) error {
+	_, err := q.db.Exec(ctx, setChangeSetRepoDiff, arg.ChangeSetID, arg.RepoID, arg.Diff)
+	return err
+}
+
 const startRun = `-- name: StartRun :one
 UPDATE runs SET status = 'running', started_at = now(), token_hash = $1,
   deadline = now() + make_interval(secs => time_limit_seconds)
@@ -2092,7 +2146,7 @@ const uploadChangeSet = `-- name: UploadChangeSet :one
 UPDATE change_sets SET status = CASE WHEN status IN ('paused', 'question') THEN status ELSE $1 END,
   branch = $2, base_sha = $3, head_sha = $4, bundle_size = $5, uploaded_at = now()
 WHERE run_id = $6 AND (status = 'pending' OR (status IN ('paused', 'question') AND uploaded_at IS NULL))
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, diff, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds
 `
 
 type UploadChangeSetParams struct {
@@ -2131,7 +2185,6 @@ func (q *Queries) UploadChangeSet(ctx context.Context, arg UploadChangeSetParams
 		&i.TestCommand,
 		&i.TestExit,
 		&i.TestOutput,
-		&i.Diff,
 		&i.Files,
 		&i.Checks,
 		&i.CreatedAt,

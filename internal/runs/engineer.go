@@ -345,11 +345,11 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 	case err != nil:
 		return out, err
 	default:
-		c := changeSetFrom(cs, false)
+		c := changeSetFrom(cs)
 		if err := s.changeSetQA(ctx, &c); err != nil {
 			return out, err
 		}
-		if c.Repos, err = s.changeSetRepos(ctx, c.ID, false); err != nil {
+		if c.Repos, err = s.changeSetRepos(ctx, c.ID); err != nil {
 			return out, err
 		}
 		out.ChangeSet = &c
@@ -442,7 +442,8 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
+// changeSetFrom is a change set without its diffs, which are kept apart (ChangeSet reads them).
+func changeSetFrom(c dbq.ChangeSet) ChangeSet {
 	out := ChangeSet{
 		ID: c.ID, RunID: c.RunID, WorkItemID: c.WorkItemID, Status: c.Status, Summary: c.Summary, Question: c.Question,
 		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
@@ -456,9 +457,6 @@ func changeSetFrom(c dbq.ChangeSet, withDiff bool) ChangeSet {
 	}
 	_ = json.Unmarshal(c.Files, &out.Files)
 	_ = json.Unmarshal(c.Checks, &out.Checks)
-	if withDiff {
-		out.Diff = c.Diff
-	}
 	return out
 }
 
@@ -467,14 +465,27 @@ func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error
 	if err != nil {
 		return ChangeSet{}, notFound(err)
 	}
-	out := changeSetFrom(c, true)
+	out := changeSetFrom(c)
 	if c.AnsweredBy != nil {
 		if out.AnsweredBy, err = s.q.UserDisplayName(ctx, *c.AnsweredBy); err != nil {
 			return out, err
 		}
 	}
-	if out.Repos, err = s.changeSetRepos(ctx, id, true); err != nil {
+	if out.Repos, err = s.changeSetRepos(ctx, id); err != nil {
 		return out, err
+	}
+	// The diffs: of each other repository the change spans, and the remaining one of the
+	// ticket's own.
+	diffs, err := s.q.ChangeSetDiffs(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range diffs {
+		if i := slices.IndexFunc(out.Repos, func(p ChangeSetRepo) bool { return p.RepoID == d.RepoID }); i >= 0 {
+			out.Repos[i].Diff = d.Diff
+		} else {
+			out.Diff = d.Diff
+		}
 	}
 	return out, s.changeSetQA(ctx, &out)
 }
@@ -487,8 +498,8 @@ func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*Change
 	if err != nil {
 		return nil, err
 	}
-	out := changeSetFrom(c, false)
-	if out.Repos, err = s.changeSetRepos(ctx, c.ID, false); err != nil {
+	out := changeSetFrom(c)
+	if out.Repos, err = s.changeSetRepos(ctx, c.ID); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -562,7 +573,7 @@ func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (Ch
 		if err != nil {
 			return err
 		}
-		out = changeSetFrom(c, false)
+		out = changeSetFrom(c)
 		return core.WriteAudit(ctx, q, run.Actor(), "change_set.submit", c.ID.String(), map[string]any{"status": status})
 	})
 	return out, err
@@ -626,7 +637,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 		if err != nil {
 			return err
 		}
-		out = changeSetFrom(c, false)
+		out = changeSetFrom(c)
 		if status == "empty" {
 			return nil
 		}
@@ -712,11 +723,16 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 	cb, _ := json.Marshal(checks)
 	var out ChangeSet
 	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Diff: diff, Files: fb, Checks: cb})
+		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Files: fb, Checks: cb})
 		if err != nil {
 			return notFound(err)
 		}
-		out = changeSetFrom(c, false)
+		if diff != "" {
+			if err := q.SetChangeSetDiff(ctx, dbq.SetChangeSetDiffParams{ChangeSetID: id, Diff: diff}); err != nil {
+				return err
+			}
+		}
+		out = changeSetFrom(c)
 		if status == "reviewing" {
 			if _, err := s.insertChangeSetQA(ctx, tx, q, c); err != nil {
 				return err
