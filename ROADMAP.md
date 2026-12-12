@@ -105,7 +105,7 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 - [ ] **Mock the three screens that carry it first** (Work, a case, the map) and agree on them before building; the other pages follow their look.
 - [ ] **Fewer boxes, and a type scale without a hole.** Work's first screen has 12 boxed surfaces and 15 pills, and its type jumps from 18 px to 40 px. One level of surface, lines and space instead of borders, pills only for states.
-- [ ] **The guild at work, live.** "At work now" is one grey line. Show each running agent with the step it is on, from its run's transcript, so the page moves while agents do.
+- [ ] **The guild at work, live.** "At work now" is one grey line. Give the running agents a band of their own: each with what it works on, in which repository and for how long. Not the command it is running, and no blinking cursor.
 - [ ] **A decision worth looking at:** the diff with syntax colours and QA's comments on its lines (the review lists them as cards that say "line 7"); on the ack the row leaves, the next decision opens and the case's stage moves on.
 - [ ] **The case as one story,** from its trigger to done (the timeline from the mockups, D82): what was found, the design, the change, the review, the ack, with the stage strip in view as the way through it.
 - [ ] **The map as a place to work from:** agents shown on the repository they're in, findings on it, and a repository opening beside the map instead of on another page.
