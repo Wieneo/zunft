@@ -289,7 +289,8 @@ const auditLockKey int64 = 0x7a756e6674617564 // "zunftaud"
 func (s *Service) auditParallel() int { return max(s.cfg.AuditParallel, 1) }
 
 // StartAudits starts Auditor runs while fewer than the parallel limit run: queued ones first
-// ("Audit now"), then repositories due for an audit. It returns how many it started.
+// ("Audit now"), then repositories due for an audit. A repository that was never summarized
+// isn't due yet: its first audit waits for the Indexer (D110). It returns how many it started.
 func (s *Service) StartAudits(ctx context.Context, l AuditLimits) (int, error) {
 	if !s.runs.RoleOn(runs.RoleAuditor) {
 		return 0, nil
@@ -345,7 +346,9 @@ func (s *Service) fillAuditSlots(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 	}
 	repos, err := q.ReposToAudit(ctx, dbq.ReposToAuditParams{
 		Refresh: dbq.Interval(l.Refresh), RetryAfter: dbq.Interval(l.Retry.After), Retries: int32(max(l.Retry.Times, 0)),
-		MaxRows: int32(slots - started),
+		// A repository's first audit waits for its first summary, where the Indexer writes any.
+		AwaitSummary: s.runs.RoleOn(runs.RoleIndexer),
+		MaxRows:      int32(slots - started),
 	})
 	if err != nil {
 		return started, err

@@ -58,8 +58,14 @@ FROM runs r WHERE r.id = a.run_id AND a.status = 'running' AND r.status NOT IN (
 -- audit and that audit is older than @refresh; not while one is queued or runs, not within
 -- @retry_after of a failed one ending, and not after more than @retries failed at the commit: then
 -- only a new commit or "Audit now" audits it again (D86). Those never audited first.
+-- With @await_summary, a repository waits for its first summary (D110): the Auditor's briefing
+-- carries it and the related repositories that follow from it. It doesn't wait where the Indexer
+-- gave up: more than @retries summaries failed at the commit.
 SELECT r.* FROM repos r
 WHERE r.archived_at IS NULL AND r.head_sha <> '' AND r.sync_error = ''
+	AND (NOT @await_summary::boolean
+		OR EXISTS (SELECT 1 FROM repo_summaries s WHERE s.repo_id = r.id AND s.status = 'done')
+		OR (SELECT count(*) FROM repo_summaries s WHERE s.repo_id = r.id AND s.status = 'failed' AND s.commit_sha = r.head_sha) > @retries::integer)
 	AND NOT EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status IN ('queued', 'running'))
 	AND NOT EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status = 'failed'
 		AND coalesce(a.finished_at, a.created_at) > now() - @retry_after::interval)

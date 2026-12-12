@@ -310,31 +310,39 @@ func (q *Queries) RepoAuditsAhead(ctx context.Context, arg RepoAuditsAheadParams
 const reposToAudit = `-- name: ReposToAudit :many
 SELECT r.id, r.name, r.remote, r.default_branch, r.created_by, r.created_at, r.synced_at, r.head_sha, r.sync_error, r.source_id, r.external_id, r.archived_at, r.archived_reason, r.analysed_sha, r.go_module, r.go_requires, r.python, r.token, r.token_hint FROM repos r
 WHERE r.archived_at IS NULL AND r.head_sha <> '' AND r.sync_error = ''
+	AND (NOT $1::boolean
+		OR EXISTS (SELECT 1 FROM repo_summaries s WHERE s.repo_id = r.id AND s.status = 'done')
+		OR (SELECT count(*) FROM repo_summaries s WHERE s.repo_id = r.id AND s.status = 'failed' AND s.commit_sha = r.head_sha) > $2::integer)
 	AND NOT EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status IN ('queued', 'running'))
 	AND NOT EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status = 'failed'
-		AND coalesce(a.finished_at, a.created_at) > now() - $1::interval)
+		AND coalesce(a.finished_at, a.created_at) > now() - $3::interval)
 	AND (SELECT count(*) FROM repo_audits a WHERE a.repo_id = r.id AND a.status = 'failed' AND a.commit_sha = r.head_sha) <= $2::integer
 	AND NOT EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status = 'done'
-		AND (a.commit_sha = r.head_sha OR a.created_at > now() - $3::interval))
+		AND (a.commit_sha = r.head_sha OR a.created_at > now() - $4::interval))
 ORDER BY EXISTS (SELECT 1 FROM repo_audits a WHERE a.repo_id = r.id AND a.status = 'done'), r.created_at
-LIMIT $4
+LIMIT $5
 `
 
 type ReposToAuditParams struct {
-	RetryAfter pgtype.Interval
-	Retries    int32
-	Refresh    pgtype.Interval
-	MaxRows    int32
+	AwaitSummary bool
+	Retries      int32
+	RetryAfter   pgtype.Interval
+	Refresh      pgtype.Interval
+	MaxRows      int32
 }
 
 // Fetched, active repositories never audited, or whose default branch moved since their newest
 // audit and that audit is older than @refresh; not while one is queued or runs, not within
 // @retry_after of a failed one ending, and not after more than @retries failed at the commit: then
 // only a new commit or "Audit now" audits it again (D86). Those never audited first.
+// With @await_summary, a repository waits for its first summary (D110): the Auditor's briefing
+// carries it and the related repositories that follow from it. It doesn't wait where the Indexer
+// gave up: more than @retries summaries failed at the commit.
 func (q *Queries) ReposToAudit(ctx context.Context, arg ReposToAuditParams) ([]Repo, error) {
 	rows, err := q.db.Query(ctx, reposToAudit,
-		arg.RetryAfter,
+		arg.AwaitSummary,
 		arg.Retries,
+		arg.RetryAfter,
 		arg.Refresh,
 		arg.MaxRows,
 	)

@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"zunft/internal/agents"
 	"zunft/internal/audit"
 	"zunft/internal/catalog"
@@ -74,6 +77,7 @@ func TestAudit(t *testing.T) {
 	if err := svc.Runs.RecordSync(ctx, repo.ID, head, nil); err != nil {
 		t.Fatal(err)
 	}
+	summarize(t, pool, repo.ID, head, "done", 1)
 	store := findings.New(pool)
 	links := relations.New(pool, catalog.New(pool), svc.Runs)
 	svc.Audit.WithNeighbours(links.Briefing)
@@ -223,5 +227,77 @@ func TestAudit(t *testing.T) {
 	// Audit now, while nothing runs: it starts at once.
 	if a, err := svc.Audit.AuditNow(ctx, lena, repo.ID); err != nil || a.Status != "running" || a.RunID == nil {
 		t.Errorf("audit now: %+v, %v", a, err)
+	}
+}
+
+// summarize records n summaries of a repository at a commit, as the Indexer's runs would have
+// left them two hours ago.
+func summarize(t *testing.T, pool *pgxpool.Pool, repo uuid.UUID, commit, status string, n int) {
+	t.Helper()
+	for range n {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO repo_summaries (repo_id, commit_sha, status, created_at, finished_at)
+			VALUES ($1, $2, $3, now() - interval '2 hours', now() - interval '2 hours')`, repo, commit, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A repository's first audit waits for its first summary (D110): the Auditor's briefing carries
+// the summary and the related repositories that follow from it. The sweep doesn't wait where no
+// summary is coming: the Indexer gave up at the commit, or doesn't run at all. "Audit now" never
+// waits.
+func TestFirstAuditWaitsForASummary(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	cfg := runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, AuditParallel: 4}
+	svc := agents.New(pool, cfg, noQueue{}, slog.Default())
+	limits := audit.AuditLimits{Refresh: 24 * time.Hour, Retry: runs.Retry{After: time.Hour, Times: 2}}
+	head := strings.Repeat("a", 40)
+	add := func(name string) runs.Repo {
+		t.Helper()
+		remote := t.TempDir()
+		git(t, remote, "init", "-q", "-b", "main")
+		r, err := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: name, Remote: remote})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Runs.RecordSync(ctx, r.ID, head, nil); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	pending := func(r runs.Repo) bool {
+		t.Helper()
+		st, err := svc.Audit.AuditState(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Pending != nil
+	}
+	waiting, failing, summarized, givenUp := add("waiting"), add("failing"), add("summarized"), add("given-up")
+	summarize(t, pool, failing.ID, head, "failed", 1) // the Indexer tries again
+	summarize(t, pool, summarized.ID, head, "done", 1)
+	summarize(t, pool, givenUp.ID, head, "failed", 3) // more than it retries
+
+	if n, err := svc.Audit.StartAudits(ctx, limits); err != nil || n != 2 {
+		t.Fatalf("the sweep starts the summarized repository and the one the Indexer gave up on: %d, %v", n, err)
+	}
+	if !pending(summarized) || !pending(givenUp) || pending(waiting) || pending(failing) {
+		t.Errorf("audits: summarized %v, given up %v, waiting %v, failing %v",
+			pending(summarized), pending(givenUp), pending(waiting), pending(failing))
+	}
+
+	// A person's "Audit now" doesn't wait for the Indexer.
+	if _, err := svc.Audit.AuditNow(ctx, lena, waiting.ID); err != nil || !pending(waiting) {
+		t.Errorf("Audit now on a repository without a summary: %v, pending %v", err, pending(waiting))
+	}
+
+	// Where the Indexer doesn't run, there is nothing to wait for.
+	cfg.Roles = []string{runs.RoleAuditor}
+	alone := agents.New(pool, cfg, noQueue{}, slog.Default())
+	if n, err := alone.Audit.StartAudits(ctx, limits); err != nil || n != 1 || !pending(failing) {
+		t.Errorf("without the Indexer the sweep audits the rest: %d, %v, pending %v", n, err, pending(failing))
 	}
 }

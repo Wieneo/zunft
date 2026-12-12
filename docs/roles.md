@@ -71,7 +71,7 @@ Built: the Engineer, QA, the Indexer, the Auditor, the Compactor and the Archite
 | | |
 |---|---|
 | **Purpose** | Find what's wrong in each repository: the findings (D81) |
-| **Trigger** | A repository whose default branch moved since its last audit, at most once a week (`ZUNFT_AUDIT_REFRESH`); or *Audit now* on the repository's page |
+| **Trigger** | A repository whose default branch moved since its last audit, at most once a week (`ZUNFT_AUDIT_REFRESH`); or *Audit now* on the repository's page. A repository's first audit waits until the Indexer has summarized it once (D110); *Audit now* doesn't wait |
 | **Briefing** | The repository at the newest commit of its default branch, its summary, its open findings, the findings engineers dismissed with their reasons, its related repositories with their purpose (D88), and what memory knows about it |
 | **Tools** | Repo (read, cloned through the git proxy), memory (read), other repositories' summaries (`get_repo_summary`, `search_repos`), the web tools, `report_finding`, `resolve_finding`, `submit_audit`; it doesn't build, test or change anything |
 | **Output** | Findings with a category, severity, explanation, fix, and the file and line as evidence; open findings it sees fixed |
