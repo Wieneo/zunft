@@ -2,7 +2,7 @@
 
 Each agent is defined by five things: **trigger, briefing, tools, output, autonomy**. Agents are configuration kept in git: system prompt, tool allowlist, briefing recipe, budgets and model. The role prompts are in [`internal/runs/roles`](../internal/runs/roles).
 
-Built: the Engineer, QA, the Indexer, the Auditor and the Compactor, and the work organizer for large reviews. Planned: the Architect and the SRE, and triggers from Jira labels and alerts.
+Built: the Engineer, QA, the Indexer, the Auditor, the Compactor and the Architect's plan mode, and the work organizer for large reviews. Planned: the SRE, the Architect's review mode, and triggers from Jira labels and alerts.
 
 ## Rules for all agents
 

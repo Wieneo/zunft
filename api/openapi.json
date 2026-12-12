@@ -5069,7 +5069,8 @@
               "engineer",
               "indexer",
               "auditor",
-              "compactor"
+              "compactor",
+              "architect"
             ],
             "type": "string"
           },
@@ -5240,7 +5241,8 @@
               "engineer",
               "indexer",
               "auditor",
-              "compactor"
+              "compactor",
+              "architect"
             ],
             "type": "string"
           },

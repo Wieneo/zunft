@@ -3196,7 +3196,7 @@ export interface components {
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */
-			role: 'qa' | 'engineer' | 'indexer' | 'auditor' | 'compactor';
+			role: 'qa' | 'engineer' | 'indexer' | 'auditor' | 'compactor' | 'architect';
 			/** Format: date-time */
 			startedAt: string | null;
 			/** @enum {string} */
@@ -3241,7 +3241,7 @@ export interface components {
 			reviewRequestId: string | null;
 			reviewRequestTitle?: string;
 			/** @enum {string} */
-			role: 'qa' | 'engineer' | 'indexer' | 'auditor' | 'compactor';
+			role: 'qa' | 'engineer' | 'indexer' | 'auditor' | 'compactor' | 'architect';
 			/** Format: date-time */
 			startedAt: string | null;
 			/** @enum {string} */

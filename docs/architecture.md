@@ -1,6 +1,6 @@
 # Architecture
 
-The concept: what Zunft is made of and how work flows through it. Parts of it are built and parts are planned; the [roadmap](../ROADMAP.md) says which, and "Built so far" notes in the docs say how far each part has come. The SRE and Architect agents, ingestion from Mimir, Loki, Alertmanager and Kubernetes, and writing to Jira are designed but not built.
+The concept: what Zunft is made of and how work flows through it. Parts of it are built and parts are planned; the [roadmap](../ROADMAP.md) says which, and "Built so far" notes in the docs say how far each part has come. The SRE agent, the Architect's review mode, ingestion from Mimir, Loki, Alertmanager and Kubernetes, and writing to Jira are designed but not built.
 
 ## Components
 

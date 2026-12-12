@@ -22,10 +22,11 @@ It's built for teams whose code must stay on internal models. Two rules hold eve
 
 - **Agents in sandboxes.** Each run is [Crush](https://github.com/charmbracelet/crush), headless, in a Docker container or a Kubernetes Job without internet. It reaches only Zunft: a read-only git proxy, a model proxy and Zunft's MCP tools.
   - **QA** reviews changes and GitHub pull requests. Large changes are split across several runs and merged into one review.
-  - **Engineer** implements tickets and produces a change set (a git bundle) that waits for an ack. It also tries to fix failing CI on its own pull requests, and works on open findings when the model is idle.
+  - **Engineer** implements tickets and produces a change set (a git bundle) that waits for an ack; one ticket may change several related repositories. It also tries to fix failing CI on its own pull requests, and works on open findings when the model is idle.
   - **Indexer** summarises every repository and reports its services and how it connects to the others.
   - **Auditor** reports what's wrong in each repository. Zunft checks the file and line of every finding before showing it.
   - **Compactor** checks findings against related repositories and proposes dismissing what another repository already handles.
+  - **Architect** plans a case before the Engineer builds it: a design with options, the evidence in the code each rests on, and the tickets it would take.
 - **Shared memory** on [Mem0](https://github.com/mem0ai/mem0): personal notes, and team entries that a second engineer confirms. Engineers' OpenCode and Crush reach it over MCP with a personal token, along with briefings, repository summaries and Jira search.
 - **A model proxy** in front of your model: one priority queue, a concurrency limit that adapts to the model's latency under a hard cap, token budgets per run, and a capacity page.
 - **Sources:** GitHub organisations and GitLab groups (read-only tokens, stored encrypted), Jira Data Center projects (polled, read-only), and a map of how the repositories relate.
@@ -33,7 +34,7 @@ It's built for teams whose code must stay on internal models. Two rules hold eve
 - **Egress checks** for agents' web tools and for consults: gitleaks, internal names, Presidio, code fingerprints and an LLM judge.
 - **Deployment:** one image, a Helm chart (with Mem0, Presidio, SearXNG and optionally CloudNativePG), GitHub Actions, and a local kind cluster.
 
-Designed but not built yet: the SRE and Architect agents, ingestion from Mimir, Loki, Alertmanager and Kubernetes, writing to Jira, and one task changing several repositories. The [roadmap](ROADMAP.md) has the details.
+Designed but not built yet: the SRE agent, the Architect's review mode, ingestion from Mimir, Loki, Alertmanager and Kubernetes, and writing to Jira. The [roadmap](ROADMAP.md) has the details.
 
 ## Try it
 
@@ -73,7 +74,7 @@ To run Zunft in a cluster, see [deployment](docs/deployment.md).
 | | |
 |---|---|
 | [Architecture](docs/architecture.md) | Components, cases and Work, the task lifecycle, capacity |
-| [Agent roles](docs/roles.md) | Engineer, QA, Indexer, Auditor, Compactor, and the planned Architect and SRE |
+| [Agent roles](docs/roles.md) | Engineer, QA, Indexer, Auditor, Compactor, Architect, and the planned SRE |
 | [Context layer](docs/context-layer.md) | What Zunft knows about the team's repositories, services and work, and how agents get it |
 | [Memory](docs/memory.md) | Kinds of memory, scopes, review, Mem0 |
 | [Work organizer](docs/work-organizer.md) | Splitting work too big for one context window |
@@ -87,7 +88,7 @@ To run Zunft in a cluster, see [deployment](docs/deployment.md).
 | [Technical architecture](docs/technical-architecture.md) | Processes, packages, the model proxy, the git proxy, data, development |
 | [Tech stack](docs/tech-stack.md) | Libraries, services and the look |
 | [Egress review](docs/egress-review.md) | The egress checks, the bypasses tried, and the residual risks |
-| [Decisions](docs/decisions.md) | Every design decision with its reason (the docs cite them as D1 to D98) |
+| [Decisions](docs/decisions.md) | Every design decision with its reason (the docs cite them by number, D1 and up) |
 | [Glossary](docs/glossary.md) | Briefing, case file, change set, outbox and the other terms |
 | [Roadmap](ROADMAP.md) | What's built, what's next, and ideas |
 

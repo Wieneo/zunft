@@ -678,7 +678,7 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 
 type Run struct {
 	ID              uuid.UUID  `json:"id"`
-	Role            string     `json:"role" enum:"qa,engineer,indexer,auditor,compactor"`
+	Role            string     `json:"role" enum:"qa,engineer,indexer,auditor,compactor,architect"`
 	Status          string     `json:"status" enum:"queued,running,succeeded,failed,cancelled,timed_out"`
 	RepoID          uuid.UUID  `json:"repoId"`
 	ReviewRequestID *uuid.UUID `json:"reviewRequestId"`
