@@ -11,6 +11,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import BackLink from '#lib/components/BackLink.svelte';
 	import CaseHead from '#lib/components/cases/CaseHead.svelte';
 	import StageRail from '#lib/components/cases/StageRail.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
@@ -32,6 +33,7 @@
 	const query = createQuery(() => caseQuery(id));
 	const c = $derived(query.data);
 
+	let log = $state<HTMLDetailsElement | null>(null);
 	let closing = $state(false);
 	let reason = $state('');
 	let busy = $state(false);
@@ -212,9 +214,7 @@
 	<div class="mx-auto max-w-[76rem]">
 		<CaseHead {c}>
 			{#snippet kicker()}
-				<a href={resolve('/(app)/work')} class="text-primary hover:underline">Work</a>
-				<span aria-hidden="true">/</span>
-				<span>Case</span>
+				<BackLink href={resolve('/(app)/work')} label="Back to Work" />
 			{/snippet}
 			{#snippet actions()}
 				{#if c.status !== 'closed' && c.kind !== 'review' && !c.design}
@@ -505,7 +505,7 @@
 				</section>
 			{/if}
 
-			<details id="happened" class="scroll-mt-40 border-t pt-4">
+			<details bind:this={log} id="happened" class="scroll-mt-40 border-t pt-4">
 				<summary class="cursor-pointer text-sm font-semibold">
 					Everything that happened
 					<span class="font-normal text-muted-foreground">
@@ -596,6 +596,13 @@
 			{/if}
 			<a
 				href="#happened"
+				onclick={(e) => {
+					e.preventDefault();
+					if (log) {
+						log.open = true;
+						log.scrollIntoView({ block: 'start', behavior: 'smooth' });
+					}
+				}}
 				class="border-t pt-3 text-[13px] font-medium text-primary hover:underline"
 			>
 				Everything that happened

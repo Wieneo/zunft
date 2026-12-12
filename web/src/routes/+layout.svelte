@@ -4,10 +4,17 @@
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { ApiError } from '#lib/api/client.js';
-	import { onNavigate } from '$app/navigation';
+	import { afterNavigate, onNavigate } from '$app/navigation';
+	import { cameFrom } from '#lib/came-from.svelte.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	// Where each page was reached from, for its way back (BackLink).
+	afterNavigate(({ from, to }) => {
+		if (from && to && from.url.pathname === to.url.pathname) return;
+		cameFrom.path = from ? from.url.pathname : null;
+	});
 
 	// Going from one page to another, the browser fades between them instead of swapping the
 	// window at once. A change of the address within a page, such as a tab or a selection, is not
