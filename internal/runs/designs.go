@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -347,6 +348,22 @@ func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (De
 	for _, r := range reads {
 		names = append(names, r.Name)
 	}
+	// What Zunft can tell itself: a path into a related repository's checkout names it, and
+	// evidence or a ticket without a repository is in the one the design is for.
+	for i := range in.Options {
+		for j := range in.Options[i].Evidence {
+			e := &in.Options[i].Evidence[j]
+			if r, rel := placeIn(e.Path); r != "" {
+				e.Repo, e.Path = cmpOr(e.Repo, r), rel
+			} else {
+				e.Path = rel
+			}
+			e.Repo = cmpOr(strings.TrimSpace(e.Repo), repo.Name)
+		}
+	}
+	for i := range in.Tickets {
+		in.Tickets[i].Repo = cmpOr(strings.TrimSpace(in.Tickets[i].Repo), repo.Name)
+	}
 	if p := in.Problems(names); len(p) > 0 {
 		return DesignVersion{}, core.Invalid("Fix these and submit again: " + strings.Join(p, "; ") + ".")
 	}
@@ -663,4 +680,191 @@ func (s *Service) DesignRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
 		out[i] = runFrom(r)
 	}
 	return out, err
+}
+
+// RawDesignInput is submit_design's input as it arrives. Small models leave out fields Zunft can
+// infer, or send lists as strings; DecodeDesignInput repairs the shape, and SubmitDesign fills in
+// the repository an option's evidence or a ticket is in.
+type RawDesignInput struct {
+	Summary     string          `json:"summary"`
+	Options     json.RawMessage `json:"options,omitempty"`
+	Recommended json.RawMessage `json:"recommended,omitempty"`
+	Risks       json.RawMessage `json:"risks,omitempty"`
+	Tickets     json.RawMessage `json:"tickets,omitempty"`
+}
+
+// DesignInputSchema is the JSON schema submit_design shows the model: the clean shape, with the
+// slips DecodeDesignInput repairs allowed.
+var DesignInputSchema = json.RawMessage(`{
+	"type": "object",
+	"required": ["summary", "options", "tickets"],
+	"properties": {
+		"summary": {"type": "string", "description": "The problem and your recommendation, in a few sentences."},
+		"options": {
+			"type": ["array", "string"],
+			"description": "1 to 3 options.",
+			"items": {
+				"type": "object",
+				"properties": {
+					"title": {"type": "string", "description": "A few words, e.g. Verify signatures in billing-api"},
+					"approach": {"type": "string", "description": "What changes where, in a few sentences"},
+					"pros": {"type": ["array", "string"], "items": {"type": "string"}},
+					"cons": {"type": ["array", "string"], "items": {"type": "string"}},
+					"evidence": {
+						"type": ["array", "string"],
+						"description": "1 to 6 places in the code the option rests on.",
+						"items": {
+							"type": "object",
+							"properties": {
+								"repo": {"type": "string", "description": "The repository, by its name; leave it out for the one you plan in"},
+								"path": {"type": "string", "description": "File path in that repository, e.g. internal/webhooks/handler.go"},
+								"line": {"type": ["integer", "string"], "description": "The line number"},
+								"quote": {"type": "string", "description": "The text on that line, copied exactly"},
+								"note": {"type": "string", "description": "What it shows, in a few words"}
+							}
+						}
+					}
+				}
+			}
+		},
+		"recommended": {"type": ["integer", "string"], "description": "The option you recommend, counted from 0"},
+		"risks": {"type": ["array", "string"], "description": "At most 6.", "items": {"type": "string"}},
+		"tickets": {
+			"type": ["array", "string"],
+			"description": "1 to 6 tickets for the recommended option, in the order to do them.",
+			"items": {
+				"type": "object",
+				"properties": {
+					"title": {"type": "string"},
+					"repo": {"type": "string", "description": "The repository the Engineer works in; leave it out for the one you plan in"},
+					"description": {"type": "string", "description": "What to change, for the Engineer"},
+					"done": {"type": ["array", "string"], "description": "1 to 6 things that are true when it's done", "items": {"type": "string"}},
+					"also": {"type": ["array", "string"], "description": "Other repositories the change likely touches", "items": {"type": "string"}}
+				}
+			}
+		}
+	}
+}`)
+
+// DecodeDesignInput turns the raw input into a DesignInput, repairing common slips. It returns an
+// error the model can act on when the input can't be understood.
+func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
+	in := DesignInput{Summary: raw.Summary}
+	var options []map[string]any
+	if b := unquote(raw.Options); len(b) > 0 && string(b) != "null" {
+		if err := json.Unmarshal(b, &options); err != nil {
+			return in, core.Invalid(`options must be a list like [{"title": "…", "approach": "…", "evidence": [{"path": "main.go", "line": 12, "quote": "…"}]}].`)
+		}
+	}
+	for _, o := range options {
+		opt := DesignOption{
+			Title:    str(o["title"], o["name"]),
+			Approach: str(o["approach"], o["description"], o["summary"]),
+			Pros:     strList(o["pros"]),
+			Cons:     strList(o["cons"]),
+		}
+		for _, e := range objList(o["evidence"]) {
+			opt.Evidence = append(opt.Evidence, DesignEvidence{
+				Repo:  str(e["repo"], e["repository"]),
+				Path:  str(e["path"], e["file"]),
+				Line:  lineOf(e["line"]),
+				Quote: str(e["quote"], e["text"], e["code"], e["snippet"]),
+				Note:  str(e["note"], e["why"]),
+			})
+		}
+		in.Options = append(in.Options, opt)
+	}
+	if b := bytes.TrimSpace(raw.Recommended); len(b) > 0 && string(b) != "null" {
+		var v any
+		if err := json.Unmarshal(b, &v); err == nil {
+			in.Recommended = lineOf(v)
+		}
+	}
+	var risks any
+	if len(raw.Risks) > 0 {
+		_ = json.Unmarshal(raw.Risks, &risks)
+	}
+	in.Risks = strList(risks)
+	var tickets []map[string]any
+	if b := unquote(raw.Tickets); len(b) > 0 && string(b) != "null" {
+		if err := json.Unmarshal(b, &tickets); err != nil {
+			return in, core.Invalid(`tickets must be a list like [{"title": "…", "description": "…", "done": ["…"]}].`)
+		}
+	}
+	for _, t := range tickets {
+		in.Tickets = append(in.Tickets, DesignTicket{
+			Title:       str(t["title"], t["name"]),
+			Repo:        str(t["repo"], t["repository"]),
+			Description: str(t["description"], t["body"], t["details"]),
+			Done:        strList(t["done"]),
+			Also:        strList(t["also"]),
+		})
+	}
+	return in, nil
+}
+
+// strList reads a list of strings from a list, a JSON list in a string, or one string.
+func strList(v any) []string {
+	switch x := v.(type) {
+	case []any:
+		var out []string
+		for _, it := range x {
+			if s := str(it); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		s := strings.TrimSpace(x)
+		if strings.HasPrefix(s, "[") {
+			var l []string
+			if json.Unmarshal([]byte(s), &l) == nil {
+				return l
+			}
+		}
+		if s != "" {
+			return []string{s}
+		}
+	}
+	return nil
+}
+
+// objList reads a list of objects from a list, a JSON list in a string, or one object.
+func objList(v any) []map[string]any {
+	switch x := v.(type) {
+	case []any:
+		var out []map[string]any
+		for _, it := range x {
+			if m, ok := it.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	case map[string]any:
+		return []map[string]any{x}
+	case string:
+		var l []map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(x)), &l) == nil {
+			return l
+		}
+	}
+	return nil
+}
+
+// placeIn reads a path the way an agent in its sandbox may write it: relative to its repository,
+// absolute, or into a related repository's checkout. It returns the repository it's in (empty
+// when the path doesn't say) and the path relative to it.
+func placeIn(path string) (repo, rel string) {
+	p := strings.TrimSpace(path)
+	for _, own := range []string{"/home/agent/work/repo/", "./"} {
+		p = strings.TrimPrefix(p, own)
+	}
+	for _, n := range []string{"/home/agent/work/neighbours/", "../neighbours/", "neighbours/"} {
+		if rest, ok := strings.CutPrefix(p, n); ok {
+			if name, file, ok := strings.Cut(rest, "/"); ok {
+				return name, file
+			}
+		}
+	}
+	return "", p
 }

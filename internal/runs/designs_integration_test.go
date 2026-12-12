@@ -74,7 +74,19 @@ func TestArchitectDesign(t *testing.T) {
 	if _, err := e.svc.SubmitDesign(ctx, run, bad); !errors.As(err, &invalid) || !strings.Contains(err.Error(), "repo must be one of demo, platform") || !strings.Contains(err.Error(), "1 to 6 tickets") {
 		t.Errorf("a bad design: %v", err)
 	}
-	v, err := e.svc.SubmitDesign(ctx, run, designInput())
+	// Evidence and a ticket without a repository are in the design's; a path into a related
+	// repository's checkout names it.
+	loose := designInput()
+	loose.Options[0].Evidence[0].Repo, loose.Options[0].Evidence[0].Path = "", "/home/agent/work/repo/internal/webhooks/handler.go"
+	loose.Options[1].Evidence[0].Repo, loose.Options[1].Evidence[0].Path = "", "../neighbours/platform/internal/webhooks/handler.go"
+	loose.Tickets[0].Repo = ""
+	v, err := e.svc.SubmitDesign(ctx, run, loose)
+	if err == nil {
+		got := [3]string{v.Options[0].Evidence[0].Repo + ":" + v.Options[0].Evidence[0].Path, v.Options[1].Evidence[0].Repo, v.Tickets[0].Repo}
+		if got != [3]string{"demo:internal/webhooks/handler.go", "platform", "demo"} {
+			t.Errorf("inferred = %v", got)
+		}
+	}
 	if err != nil || v.Version != 1 || len(v.Options) != 2 || len(v.Tickets) != 2 {
 		t.Fatalf("submit = %+v, %v", v, err)
 	}
