@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -101,7 +103,7 @@ func (k *Kubernetes) Job(s Spec, deadline time.Time) *batchv1.Job {
 	// The worker stops the run at its deadline; this is the backstop if the worker is gone.
 	active := int64(time.Until(deadline).Seconds()) + 60
 	return k.job(JobName(s), labels, nil, []corev1.EnvVar{
-		{Name: "ZUNFT_RUN_TOKEN", Value: s.Token},
+		tokenEnv("ZUNFT_RUN_TOKEN", JobName(s)),
 		{Name: "ZUNFT_RUN_URL", Value: s.URL},
 		{Name: "ZUNFT_RUN_GIT_URL", Value: s.GitURL},
 		{Name: "ZUNFT_RUN_DIR", Value: "/home/agent/work"},
@@ -117,13 +119,58 @@ func (k *Kubernetes) FetchJob(f FetchSpec) *batchv1.Job {
 		"app.kubernetes.io/name": "zunft-fetch", "app.kubernetes.io/managed-by": "zunft", "zunft.fetch": f.RequestID.String(),
 	}
 	return k.job(fetchJobName(f.RequestID), labels, []string{"zunft", "fetch"}, []corev1.EnvVar{
-		{Name: "ZUNFT_FETCH_TOKEN", Value: f.Token},
+		tokenEnv("ZUNFT_FETCH_TOKEN", fetchJobName(f.RequestID)),
 		{Name: "ZUNFT_FETCH_URL", Value: f.URL},
 		{Name: "HOME", Value: "/home/agent"},
 	}, int64(f.Timeout.Seconds())+60)
 }
 
 func fetchJobName(id uuid.UUID) string { return "zunft-fetch-" + id.String() }
+
+// tokenKey is where a sandbox's token is in its Secret.
+const tokenKey = "token"
+
+// tokenEnv takes a sandbox's token from the Secret named like its Job. The token isn't written
+// into the Job or the pod, which more people in a cluster may read than its Secrets.
+func tokenEnv(name, secret string) corev1.EnvVar {
+	return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: tokenKey,
+	}}}
+}
+
+// createJob creates a Job with the Secret that holds its token. The Secret comes first, since the
+// pod can't start without it, and then belongs to the Job: it goes when the Job goes, also when
+// the cluster removes a finished Job on its own. A Job created already, by this worker or
+// another, is fine.
+func (k *Kubernetes) createJob(ctx context.Context, j *batchv1.Job, token string) error {
+	secrets := k.Client.CoreV1().Secrets(k.Namespace)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: k.Namespace, Labels: j.Labels},
+		Type:       corev1.SecretTypeOpaque,
+		StringData: map[string]string{tokenKey: token},
+	}, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("the token's Secret: %w", err)
+	}
+	created, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, j, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	if err != nil {
+		k.deleteJob(j.Name) // the Secret, that is
+		return err
+	}
+	owner, err := json.Marshal(map[string]any{"metadata": map[string]any{"ownerReferences": []metav1.OwnerReference{{
+		APIVersion: "batch/v1", Kind: "Job", Name: created.Name, UID: created.UID,
+	}}}})
+	if err != nil {
+		return err
+	}
+	if _, err := secrets.Patch(ctx, j.Name, types.MergePatchType, owner, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("give the token's Secret to its Job: %w", err)
+	}
+	return nil
+}
 
 // job builds a locked-down Job from the runner image: command replaces its entrypoint, if set.
 func (k *Kubernetes) job(name string, labels map[string]string, command []string, env []corev1.EnvVar, active int64) *batchv1.Job {
@@ -211,16 +258,17 @@ func (k *Kubernetes) Run(ctx context.Context, s Spec) (string, error) {
 
 // Start creates the run's Job; one created already, by this worker or another, is fine.
 func (k *Kubernetes) Start(ctx context.Context, s Spec, deadline time.Time) error {
-	_, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, k.Job(s, deadline), metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := k.createJob(ctx, k.Job(s, deadline), s.Token); err != nil {
 		return fmt.Errorf("create the run's Job: %w", err)
 	}
 	return nil
 }
 
-// Stop deletes the run's Job and its pod.
+// Stop deletes the run's Job, its pod and its token.
 func (k *Kubernetes) Stop(id uuid.UUID) { k.deleteJob(jobName(id)) }
 
+// deleteJob deletes a Job with its pod, and the Secret with its token: the cluster removes that
+// with the Job, but not if the Job was never created or the Secret never became the Job's.
 func (k *Kubernetes) deleteJob(name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -228,12 +276,13 @@ func (k *Kubernetes) deleteJob(name string) {
 	_ = k.Client.BatchV1().Jobs(k.Namespace).Delete(ctx, name, metav1.DeleteOptions{
 		PropagationPolicy: &background, GracePeriodSeconds: ptr.To(int64(10)),
 	})
+	_ = k.Client.CoreV1().Secrets(k.Namespace).Delete(ctx, name, metav1.DeleteOptions{})
 }
 
 // Fetch runs a fetch sandbox as a Job, waits until it ends, and removes it.
 func (k *Kubernetes) Fetch(ctx context.Context, f FetchSpec) (string, error) {
 	j := k.FetchJob(f)
-	if _, err := k.Client.BatchV1().Jobs(k.Namespace).Create(ctx, j, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := k.createJob(ctx, j, f.Token); err != nil {
 		return "", fmt.Errorf("create the fetch's Job: %w", err)
 	}
 	defer k.deleteJob(j.Name)

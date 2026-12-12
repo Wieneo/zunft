@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,8 @@ func testKube() (*Kubernetes, *fake.Clientset) {
 	}, c
 }
 
-// The run pod is locked down: no token, no capabilities, non-root, limits, and the run's deadline.
+// The run pod is locked down: no service account token, no capabilities, non-root, limits, and
+// the run's deadline. Its own token comes from a Secret, not from the Job's text.
 func TestJobSpec(t *testing.T) {
 	k, _ := testKube()
 	k.RuntimeClass = "gvisor"
@@ -49,9 +51,39 @@ func TestJobSpec(t *testing.T) {
 	env := map[string]string{}
 	for _, e := range c.Env {
 		env[e.Name] = e.Value
+		if e.Name == "ZUNFT_RUN_TOKEN" && (e.ValueFrom == nil || e.ValueFrom.SecretKeyRef.Name != j.Name || e.ValueFrom.SecretKeyRef.Key != "token") {
+			t.Errorf("the run's token must come from the Secret named like the Job: %+v", e)
+		}
 	}
-	if env["ZUNFT_RUN_TOKEN"] != "zrt_secret" || env["ZUNFT_RUN_URL"] != s.URL || env["ZUNFT_RUN_GIT_URL"] != s.GitURL {
+	if env["ZUNFT_RUN_URL"] != s.URL || env["ZUNFT_RUN_GIT_URL"] != s.GitURL {
 		t.Errorf("env: %v", env)
+	}
+	if spec, _ := json.Marshal(j); strings.Contains(string(spec), "zrt_secret") {
+		t.Error("the run's token is written into the Job")
+	}
+}
+
+// A run's token is in a Secret that belongs to the run's Job, and is gone when the run is stopped.
+func TestRunTokenSecret(t *testing.T) {
+	k, c := testKube()
+	s := Spec{RunID: uuid.New(), Token: "zrt_secret"}
+	if err := k.Start(t.Context(), s, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	sec, err := c.CoreV1().Secrets("zunft-runs").Get(t.Context(), JobName(s), metav1.GetOptions{})
+	if err != nil || sec.StringData["token"] != "zrt_secret" {
+		t.Fatalf("the token's Secret: %+v, %v", sec, err)
+	}
+	if len(sec.OwnerReferences) != 1 || sec.OwnerReferences[0].Kind != "Job" || sec.OwnerReferences[0].Name != JobName(s) {
+		t.Errorf("the Secret must belong to the Job, to go when it goes: %+v", sec.OwnerReferences)
+	}
+	// Started again, by another worker: fine, and still one of each.
+	if err := k.Start(t.Context(), s, time.Now().Add(time.Hour)); err != nil {
+		t.Errorf("a second start: %v", err)
+	}
+	k.Stop(s.RunID)
+	if _, err := c.CoreV1().Secrets("zunft-runs").Get(t.Context(), JobName(s), metav1.GetOptions{}); err == nil {
+		t.Error("a stopped run's token stays in the cluster")
 	}
 }
 
@@ -199,12 +231,13 @@ func TestFetchJobSpec(t *testing.T) {
 	case *j.Spec.ActiveDeadlineSeconds != 30*60+60:
 		t.Errorf("active deadline %d", *j.Spec.ActiveDeadlineSeconds)
 	}
-	env := map[string]string{}
-	for _, e := range ct.Env {
-		env[e.Name] = e.Value
+	env := map[string]*corev1.EnvVar{}
+	for i, e := range ct.Env {
+		env[e.Name] = &ct.Env[i]
 	}
-	if env["ZUNFT_FETCH_TOKEN"] != "zft_secret" || env["ZUNFT_FETCH_URL"] != f.URL || env["ZUNFT_RUN_TOKEN"] != "" {
-		t.Errorf("env: %v", env)
+	if tok := env["ZUNFT_FETCH_TOKEN"]; tok == nil || tok.Value != "" || tok.ValueFrom.SecretKeyRef.Name != j.Name ||
+		env["ZUNFT_FETCH_URL"].Value != f.URL || env["ZUNFT_RUN_TOKEN"] != nil {
+		t.Errorf("env: %+v", ct.Env)
 	}
 
 	// Run: the Job ends well, its output comes back, and it's removed.
@@ -219,5 +252,8 @@ func TestFetchJobSpec(t *testing.T) {
 	<-done
 	if _, err := c.BatchV1().Jobs(k.Namespace).Get(t.Context(), j.Name, metav1.GetOptions{}); err == nil {
 		t.Error("the Job stays")
+	}
+	if _, err := c.CoreV1().Secrets(k.Namespace).Get(t.Context(), j.Name, metav1.GetOptions{}); err == nil {
+		t.Error("the fetch's token stays")
 	}
 }

@@ -32,8 +32,9 @@ By default (`runs.backend: kubernetes`), the worker starts each run as a Job in 
 |---|---|
 | Namespace | Pod Security level `restricted`. Off with `runs.createNamespace: false` if the namespace is managed elsewhere |
 | A Job per run | The runner image (`ghcr.io/wieneo/zunft-runner`), as user 10001 without capabilities, with no service account token, `runs.cpus`, `runs.memoryMB` and `runs.storageGB` as limits, and the run's time limit as the Job's deadline. Deleted when the run ends |
+| A Secret per run | The run's token, which the pod reads as an environment variable. It isn't written into the Job, which more people may read than Secrets. It belongs to the Job and goes with it |
 | ServiceAccount `zunft-run` | The run pods' account: no API access, no token |
-| Role and RoleBinding | The worker's account (`zunft-worker`, in Zunft's namespace) may create, watch and delete Jobs and read pods and their logs, only here |
+| Role and RoleBinding | The worker's account (`zunft-worker`, in Zunft's namespace) may create, watch and delete Jobs, read pods and their logs, and create, hand over and delete the runs' Secrets without being able to read any, only here |
 | NetworkPolicy | Run pods take no connections and reach only DNS and the internal port (8071) of Zunft's server and worker: no internet, nothing else in the cluster |
 
 **DNS for runs.** Run pods may resolve names only through the cluster's DNS, as `runs.dns` describes it. The default fits CoreDNS (`k8s-app: kube-dns` in `kube-system`) and NodeLocal DNSCache (`169.254.20.10`). If runs fail with `lookup zunft.<namespace>.svc: i/o timeout`, the cluster's DNS is elsewhere. Find it with `kubectl get pods -A -l k8s-app=kube-dns` and the `nameserver` in any pod's `/etc/resolv.conf`, and set `runs.dns` to match, e.g. on OpenShift:

@@ -23,4 +23,18 @@ echo "$out" | grep -qx 'internet=0' && { echo "FAIL: run pods reach the internet
 echo "$out" | grep -qx 'mem0=0' && { echo "FAIL: run pods reach Mem0"; fail=1; }
 echo "$out" | grep -qx 'zunft=0' || { echo "FAIL: run pods don't reach Zunft's internal port"; fail=1; }
 [ "$fail" = 0 ] && echo "OK: run pods reach only Zunft"
+
+# The worker's account in the runs' namespace: it starts and removes Jobs and their tokens' Secrets,
+# and can't read a Secret.
+worker="system:serviceaccount:$ns:$release-worker"
+can() { kubectl --context "$ctx" -n "$runs" auth can-i "$1" "$2" --as="$worker" >/dev/null 2>&1; }
+for rule in "create jobs" "delete jobs" "create secrets" "patch secrets" "delete secrets"; do
+	# shellcheck disable=SC2086
+	can $rule || { echo "FAIL: the worker can't $rule in $runs"; fail=1; }
+done
+for rule in "get secrets" "list secrets"; do
+	# shellcheck disable=SC2086
+	can $rule && { echo "FAIL: the worker can $rule in $runs"; fail=1; }
+done
+[ "$fail" = 0 ] && echo "OK: the worker starts runs and can't read their Secrets"
 exit "$fail"

@@ -107,7 +107,7 @@ Configuration switches each adapter on or off. When one is off, its triggers, to
 ## How a run works
 
 1. The orchestrator creates a run (role, briefing, scope) and queues a River job in the same transaction. The worker picks it up and starts it with the configured backend.
-2. When it starts, the run gets a **run token**: valid only while the run is running and before its deadline, and only on the internal ports. It is stored as a hash and handed to the sandbox, never to the job queue. Cancelling or ending the run makes it worthless at once.
+2. When it starts, the run gets a **run token**: valid only while the run is running and before its deadline, and only on the internal ports. It is stored as a hash and handed to the sandbox, never to the job queue; in a cluster through a Secret that belongs to the run's Job, not in the Job's own text. Cancelling or ending the run makes it worthless at once.
 3. `zunft run` fetches its briefing from the runner API (`/run/v1/briefing`), clones the repo through Zunft's **git proxy** (the token travels in a header, never in the clone's config), checks out the change (`zunft-base`, `zunft-head`) and writes the harness configuration outside the repo:
    - model: Zunft's model proxy as the only provider (Crush's built-in providers and catalog updates are off), authenticated with the run token,
    - MCP: Zunft's MCP for runs (`/run/mcp`), exposing only the role's tools,
