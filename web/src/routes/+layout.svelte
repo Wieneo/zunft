@@ -9,9 +9,10 @@
 
 	let { children }: LayoutProps = $props();
 
-	// Going from one page to another is one movement: the browser fades between them, and what
-	// both pages show (a case's title, its rail of stages) moves from its old place to its new
-	// one. A change of the address within a page, such as a tab or a selection, is not one.
+	// Going from one page to another is one movement: the browser fades between them, and a
+	// case's rail of stages, which both Work and the case's page show, moves from its old place
+	// to its new one. A change of the address within a page, such as a tab or a selection, is not
+	// one.
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
 		if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
