@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/agents"
+	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
@@ -31,25 +33,25 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	repo, err := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
+	repo, err := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr, err := svc.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
+	rr, err := svc.Runs.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil); err != nil {
+	if err := svc.Runs.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = svc.ReviewRequest(t.Context(), rr.ID)
-	run, token, err := svc.Start(t.Context(), rr.LatestRun.ID)
+	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	run, token, err := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 	if isErr {
 		t.Fatal("a review with common slips must be accepted")
 	}
-	rv, err := svc.ReviewForRun(t.Context(), run.ID)
+	rv, err := svc.Runs.ReviewForRun(t.Context(), run.ID)
 	if err != nil || rv == nil {
 		t.Fatalf("review: %v %v", rv, err)
 	}
@@ -88,7 +90,7 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 	}
 
 	// Every call is in the transcript, the failed one too.
-	events, _ := svc.Events(t.Context(), run.ID, 0, 100)
+	events, _ := svc.Runs.Events(t.Context(), run.ID, 0, 100)
 	var tools []string
 	for _, e := range events {
 		if e.Kind == "tool" {
@@ -105,19 +107,19 @@ func TestRoleTools(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	repo, _ := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	rr, _ := svc.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
-	wi, _ := svc.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Start: true})
-	_ = svc.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil)
-	rr, _ = svc.ReviewRequest(t.Context(), rr.ID)
-	_, qaToken, _ := svc.Start(t.Context(), rr.LatestRun.ID)
-	engRun, engToken, err := svc.Start(t.Context(), wi.LatestRun.ID)
+	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
+	rr, _ := svc.Runs.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
+	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Start: true})
+	_ = svc.Runs.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil)
+	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	_, qaToken, _ := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
+	engRun, engToken, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,14 +150,14 @@ func TestRoleTools(t *testing.T) {
 	}
 
 	// The Indexer: its own submit tool, and a summary submitted over MCP.
-	if err := svc.RecordSync(t.Context(), repo.ID, strings.Repeat("c", 40), nil); err != nil {
+	if err := svc.Runs.RecordSync(t.Context(), repo.ID, strings.Repeat("c", 40), nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.StartSummaries(t.Context(), runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 1 {
+	if n, err := svc.Runs.StartSummaries(t.Context(), runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 1 {
 		t.Fatalf("start a summary: %d, %v", n, err)
 	}
-	st, _ := svc.SummaryState(t.Context(), repo.ID)
-	_, idxToken, err := svc.Start(t.Context(), *st.Pending.RunID)
+	st, _ := svc.Runs.SummaryState(t.Context(), repo.ID)
+	_, idxToken, err := svc.Runs.Start(t.Context(), *st.Pending.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,24 +203,24 @@ func TestRoleTools(t *testing.T) {
 	if out, isErr := call(t, is, "submit_summary", args); isErr || !strings.Contains(out["note"].(string), "Summary submitted") {
 		t.Errorf("submit_summary: %v (error %v)", out, isErr)
 	}
-	if st, _ = svc.SummaryState(t.Context(), repo.ID); st.Latest == nil || st.Latest.Fields.Structure[0].Path != "stats/" ||
+	if st, _ = svc.Runs.SummaryState(t.Context(), repo.ID); st.Latest == nil || st.Latest.Fields.Structure[0].Path != "stats/" ||
 		len(st.Latest.Fields.Services) != 1 || st.Latest.Fields.Services[0].Owners[0] != "@platform-team" ||
 		len(st.Latest.Fields.Connections) != 1 || st.Latest.Fields.Connections[0].Line != 6 || len(st.Latest.Fields.Unmatched) != 2 {
 		t.Errorf("stored summary: %+v", st.Latest.Fields)
 	}
 
 	// The Compactor (D90): its tools over MCP, as a run uses them.
-	if ok, err := svc.StartCompaction(t.Context(), runs.CompactionStart{Repo: repo.ID, Findings: []uuid.UUID{uuid.New()}, Key: "k"}); err != nil || !ok {
+	if ok, err := svc.Compactor.StartCompaction(t.Context(), compactor.CompactionStart{Repo: repo.ID, Findings: []uuid.UUID{uuid.New()}, Key: "k"}); err != nil || !ok {
 		t.Fatalf("start a check: %v, %v", ok, err)
 	}
-	runList, _ := svc.ListRuns(t.Context(), 10)
+	runList, _ := svc.Runs.ListRuns(t.Context(), 10)
 	var cmpID uuid.UUID
 	for _, r := range runList {
 		if r.Role == "compactor" {
 			cmpID = r.ID
 		}
 	}
-	_, cmpToken, err := svc.Start(t.Context(), cmpID)
+	_, cmpToken, err := svc.Runs.Start(t.Context(), cmpID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +248,7 @@ func TestRoleTools(t *testing.T) {
 	if _, isErr := call(t, s, "submit_result", map[string]any{"summary": "Added Median with tests.", "description": "Submit"}); isErr {
 		t.Fatal("submit_result failed")
 	}
-	if cs, err := svc.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != "pending" {
+	if cs, err := svc.Runs.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != "pending" {
 		t.Errorf("change set = %+v, %v", cs, err)
 	}
 }
@@ -270,15 +272,15 @@ func TestRunMCPThroughGateway(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	repo, _ := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	wi, _ := svc.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true})
-	_, token, err := svc.Start(t.Context(), wi.LatestRun.ID)
+	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
+	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true})
+	_, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

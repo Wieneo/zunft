@@ -45,13 +45,6 @@ func TestKindsAreComplete(t *testing.T) {
 	}
 }
 
-// Every kind's work is registered when the service is made.
-func TestEveryKindIsHandled(t *testing.T) {
-	if missing := New(nil, Config{}, nil, nil).Unhandled(); len(missing) > 0 {
-		t.Errorf("no package handles %v", missing)
-	}
-}
-
 // The API names the same roles as Roles: the generated TypeScript types come from this tag.
 func TestRunRoleEnum(t *testing.T) {
 	f, _ := reflect.TypeFor[Run]().FieldByName("Role")

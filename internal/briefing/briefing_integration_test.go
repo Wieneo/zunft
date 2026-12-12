@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
@@ -29,16 +30,16 @@ func TestBriefing(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
-	repo, err := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: "https://example.com/billing-api.git"})
+	svc := agents.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
+	repo, err := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: "https://example.com/billing-api.git"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Retry ledger calls", Description: "Ledger calls time out under load; retry them."})
+	wi, err := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Retry ledger calls", Description: "Ledger calls time out under load; retry them."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StoreDocs(t.Context(), repo.ID, strings.Repeat("a", 40), []runs.Doc{
+	if err := svc.Runs.StoreDocs(t.Context(), repo.ID, strings.Repeat("a", 40), []runs.Doc{
 		{Path: "AGENTS.md", Content: "Run make test before committing."}, {Path: "README.md", Content: "Billing API."},
 	}); err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestBriefing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := &briefing.Builder{Runs: svc, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
+	b := &briefing.Builder{Runs: svc.Runs, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
 	text, err := b.Build(t.Context(), lena, briefing.Request{Ticket: wi.ID.String()[:8]})
 	if err != nil {
 		t.Fatal(err)
@@ -103,12 +104,12 @@ func TestBriefingJira(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
-	repo, err := svc.AddRepo(ctx, lena, runs.RepoInput{Name: "example-org/billing-api", Remote: "https://example.com/billing-api.git"})
+	svc := agents.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
+	repo, err := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "example-org/billing-api", Remote: "https://example.com/billing-api.git"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StoreDocs(ctx, repo.ID, strings.Repeat("a", 40), []runs.Doc{{Path: "AGENTS.md", Content: "Run make test before committing."}}); err != nil {
+	if err := svc.Runs.StoreDocs(ctx, repo.ID, strings.Repeat("a", 40), []runs.Doc{{Path: "AGENTS.md", Content: "Run make test before committing."}}); err != nil {
 		t.Fatal(err)
 	}
 	cat := catalog.New(pool)
@@ -129,7 +130,7 @@ func TestBriefingJira(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	b := &briefing.Builder{Runs: svc, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
+	b := &briefing.Builder{Runs: svc.Runs, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
 
 	text, err := b.Build(ctx, lena, briefing.Request{Ticket: "pay-101"})
 	if err != nil {
@@ -148,7 +149,7 @@ func TestBriefingJira(t *testing.T) {
 		t.Errorf("an unknown issue: %v", err)
 	}
 
-	wi, err := svc.CreateWorkItem(ctx, lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Readiness probe (PAY-125)", Description: "As PAY-125 asks."})
+	wi, err := svc.Runs.CreateWorkItem(ctx, lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Readiness probe (PAY-125)", Description: "As PAY-125 asks."})
 	if err != nil {
 		t.Fatal(err)
 	}

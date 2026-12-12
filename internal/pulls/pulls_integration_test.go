@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
@@ -84,7 +85,7 @@ type env struct {
 	gh     *githubtest.Server
 	q      *queue
 	svc    *pulls.Service
-	runs   *runs.Service
+	runs   agents.Set
 	outbox *outbox.Service
 	user   core.User
 	repo   runs.Repo
@@ -114,14 +115,14 @@ func setup(t *testing.T) *env {
 	}
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, q, slog.Default())
-	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/payments-api", Remote: gh.CloneURL("example-org", "payments-api")})
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, q, slog.Default())
+	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/payments-api", Remote: gh.CloneURL("example-org", "payments-api")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
+	ob := outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
 	ob.WithGitHub(app, "https://zunft.example.com")
-	return &env{gh: gh, q: q, svc: pulls.New(pool, svc, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
+	return &env{gh: gh, q: q, svc: pulls.New(pool, svc.Runs, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
 }
 
 // A person's pull request is reviewed when it's opened, or once a draft is ready; new pushes
@@ -150,7 +151,7 @@ func TestReviewPullRequest(t *testing.T) {
 		t.Fatalf("review starts after ready_for_review: %v", e.q.reviews)
 	}
 	rrID := e.q.reviews[0]
-	rr, err := e.runs.ReviewRequest(ctx, rrID)
+	rr, err := e.runs.Runs.ReviewRequest(ctx, rrID)
 	head := e.gh.Pull("example-org", "payments-api", 1).HeadSHA
 	if err != nil || rr.Title != "Format euros" || rr.Base != "main" || rr.Head != head || rr.Description != "Shows amounts in euros." {
 		t.Fatalf("review request: %+v, %v", rr, err)
@@ -176,20 +177,20 @@ func TestReviewPullRequest(t *testing.T) {
 	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
 		t.Fatalf("reopened: %v", e.q.reviews)
 	}
-	if rr, _ = e.runs.ReviewRequest(ctx, rrID); rr.Head != newHead {
+	if rr, _ = e.runs.Runs.ReviewRequest(ctx, rrID); rr.Head != newHead {
 		t.Fatalf("head after reopening: %s, want %s", rr.Head, newHead)
 	}
 
 	// QA reviews it: one comment on a changed line, one elsewhere.
-	if err := e.runs.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+	if err := e.runs.Runs.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = e.runs.ReviewRequest(ctx, rrID)
-	run, _, err := e.runs.Start(ctx, rr.LatestRun.ID)
+	rr, _ = e.runs.Runs.ReviewRequest(ctx, rrID)
+	run, _, err := e.runs.Runs.Start(ctx, rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitReview(ctx, run, runs.ReviewInput{
+	if _, err := e.runs.Runs.SubmitReview(ctx, run, runs.ReviewInput{
 		Verdict: "request_changes", Summary: "Formats euros but drops the cents.",
 		Comments: []runs.Comment{
 			{Path: "amount.go", Line: 4, Severity: "major", Body: "The cents are lost: use %d.%02d."},

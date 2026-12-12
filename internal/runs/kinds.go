@@ -273,7 +273,6 @@ func (s *Service) handleAll() {
 	s.Handle(KindSummary, Work{Change: s.summaryChange, Brief: s.briefSummary, Again: s.summarizeAgain})
 	s.Handle(KindAudit, Work{Change: s.auditChange, Brief: s.briefAudit, Again: s.auditAgain})
 	s.Handle(KindFindingCheck, Work{Brief: s.briefFindingCheck})
-	s.Handle(KindCompaction, Work{Change: s.compactionChange, Brief: s.briefCompaction})
 	s.Handle(KindDesign, Work{Brief: s.briefDesign})
 	s.Handle(KindReview, Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
 	s.Handle(KindChangeReview, Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})

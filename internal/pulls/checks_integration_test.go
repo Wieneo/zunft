@@ -28,15 +28,15 @@ func git(t *testing.T, dir string, args ...string) string {
 func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string) runs.ChangeSet {
 	t.Helper()
 	ctx := t.Context()
-	run, _, err := e.runs.Start(ctx, run.ID)
+	run, _, err := e.runs.Runs.Start(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.runs.Briefing(ctx, run)
+	b, err := e.runs.Runs.Briefing(ctx, run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "Added " + file}); err != nil {
+	if _, err := e.runs.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "Added " + file}); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -52,14 +52,14 @@ func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string
 	bundle := filepath.Join(t.TempDir(), "b.bundle")
 	git(t, work, "bundle", "create", "-q", bundle, base+".."+b.Branch)
 	raw, _ := os.ReadFile(bundle)
-	cs, err := e.runs.UploadChangeSet(ctx, run, runs.Upload{Branch: b.Branch, BaseSHA: base, HeadSHA: git(t, work, "rev-parse", b.Branch), Bundle: raw})
+	cs, err := e.runs.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: b.Branch, BaseSHA: base, HeadSHA: git(t, work, "rev-parse", b.Branch), Bundle: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.runs.FinishCheck(ctx, cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+	if cs, err = e.runs.Runs.FinishCheck(ctx, cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	return cs
@@ -111,11 +111,11 @@ func (e *env) looked(t *testing.T) (wait bool) {
 func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
-	wi, err := e.runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents"})
+	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.runs.StartEngineer(ctx, e.user, wi.ID)
+	run, err := e.runs.Runs.StartEngineer(ctx, e.user, wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	if e.looked(t) {
 		t.Fatal("all checks are done")
 	}
-	w, err := e.runs.WorkItem(ctx, wi.ID)
+	w, err := e.runs.Runs.WorkItem(ctx, wi.ID)
 	if err != nil || w.PullRequest == nil || w.PullRequest.Checks == nil {
 		t.Fatalf("the task's pull request: %+v, %v", w.PullRequest, err)
 	}
@@ -158,11 +158,11 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	}
 
 	// The follow-up run starts from the commit that failed, on the same branch, and knows why.
-	fix, err := e.runs.Run(ctx, *ck.RunID)
+	fix, err := e.runs.Runs.Run(ctx, *ck.RunID)
 	if err != nil || fix.Role != "engineer" || fix.WorkItemID == nil || *fix.WorkItemID != wi.ID {
 		t.Fatalf("follow-up run: %+v, %v", fix, err)
 	}
-	b, err := e.runs.Briefing(ctx, fix)
+	b, err := e.runs.Runs.Briefing(ctx, fix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	e.looked(t)
-	w, _ = e.runs.WorkItem(ctx, wi.ID)
+	w, _ = e.runs.Runs.WorkItem(ctx, wi.ID)
 	if ck := w.PullRequest.Checks; ck.HeadSHA != other || ck.RunID != nil || !strings.Contains(ck.Note, "Someone else pushed") {
 		t.Fatalf("after someone else's push: %+v", ck)
 	}

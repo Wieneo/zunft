@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/audit"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
@@ -57,7 +58,7 @@ func TestAudit(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	remote := t.TempDir()
 	git(t, remote, "init", "-q", "-b", "main")
 	git(t, remote, "config", "user.email", "t@example.com")
@@ -66,50 +67,50 @@ func TestAudit(t *testing.T) {
 		"ledger/client.go": "package ledger\n\nfunc Post() {\n\thttp.Post(url)\n}\n",
 		"billing/retry.go": "package billing\n\nfunc Retry() {}\n",
 	})
-	repo, err := svc.AddRepo(ctx, lena, runs.RepoInput{Name: "payments", Remote: remote})
+	repo, err := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments", Remote: remote})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecordSync(ctx, repo.ID, head, nil); err != nil {
+	if err := svc.Runs.RecordSync(ctx, repo.ID, head, nil); err != nil {
 		t.Fatal(err)
 	}
 	store := findings.New(pool)
-	links := relations.New(pool, catalog.New(pool), svc)
-	svc.WithNeighbours(links.Briefing)
-	rec := &audit.Recorder{Runs: svc, Findings: store, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	links := relations.New(pool, catalog.New(pool), svc.Runs)
+	svc.Runs.WithNeighbours(links.Briefing)
+	rec := &audit.Recorder{Runs: svc.Runs, Findings: store, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 	limits := runs.AuditLimits{Refresh: 24 * time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}
 
 	// The sweep starts an audit of the repository, one at a time.
-	if n, err := svc.StartAudits(ctx, limits); err != nil || n != 1 {
+	if n, err := svc.Runs.StartAudits(ctx, limits); err != nil || n != 1 {
 		t.Fatalf("start: %d, %v", n, err)
 	}
-	if n, _ := svc.StartAudits(ctx, limits); n != 0 {
+	if n, _ := svc.Runs.StartAudits(ctx, limits); n != 0 {
 		t.Errorf("a second audit while one runs: %d", n)
 	}
-	if a, err := svc.AuditNow(ctx, lena, repo.ID); err == nil {
+	if a, err := svc.Runs.AuditNow(ctx, lena, repo.ID); err == nil {
 		t.Errorf("an audit while one runs must be refused: %+v", a)
 	}
-	st, _ := svc.AuditState(ctx, repo.ID)
+	st, _ := svc.Runs.AuditState(ctx, repo.ID)
 	if st.Pending == nil || st.Pending.Status != "running" || st.Pending.Commit != head {
 		t.Fatalf("state: %+v", st)
 	}
-	run, _, err := svc.Start(ctx, *st.Pending.RunID)
+	run, _, err := svc.Runs.Start(ctx, *st.Pending.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := svc.Briefing(ctx, run)
+	b, err := svc.Runs.Briefing(ctx, run)
 	if err != nil || b.Role != "auditor" || !b.ReadOnly || b.Head != head || !strings.Contains(b.Prompt, "report_finding") || strings.Contains(b.Prompt, "## Open findings") ||
 		strings.Contains(b.Prompt, "## Dismissed findings") || strings.Contains(b.Prompt, "## Related repositories") {
 		t.Fatalf("briefing: %+v, %v", b, err)
 	}
 
-	if _, err := svc.ReportFinding(ctx, run, runs.AuditFinding{Category: "style", Severity: "huge", Title: "x", Path: "/etc/passwd"}); err == nil ||
+	if _, err := svc.Runs.ReportFinding(ctx, run, runs.AuditFinding{Category: "style", Severity: "huge", Title: "x", Path: "/etc/passwd"}); err == nil ||
 		!strings.Contains(err.Error(), "category") || !strings.Contains(err.Error(), "severity") || !strings.Contains(err.Error(), "path") {
 		t.Errorf("a bad finding is refused with every problem: %v", err)
 	}
 	report := func(f runs.AuditFinding) {
 		t.Helper()
-		if _, err := svc.ReportFinding(ctx, run, f); err != nil {
+		if _, err := svc.Runs.ReportFinding(ctx, run, f); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,20 +119,20 @@ func TestAudit(t *testing.T) {
 	report(runs.AuditFinding{Category: "testing", Severity: "low", Title: "Retry has no tests at all", Explanation: "Retry's behaviour isn't covered by any test in the package.", Path: "billing/retry.go", Line: 3})
 	report(runs.AuditFinding{Category: "security", Severity: "high", Title: "Secrets in the config file", Explanation: "The config holds the bank API's key in plain text.", Path: "config/prod.yaml", Line: 2})
 	report(runs.AuditFinding{Category: "testing", Severity: "low", Title: "A line that isn't there", Explanation: "This one points past the end of the file it names.", Path: "billing/retry.go", Line: 40})
-	if err := svc.SubmitAudit(ctx, run, "Read the ledger client and the billing retry."); err != nil {
+	if err := svc.Runs.SubmitAudit(ctx, run, "Read the ledger client and the billing retry."); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SubmitAudit(ctx, run, "Read the ledger client and the billing retry."); err == nil {
+	if err := svc.Runs.SubmitAudit(ctx, run, "Read the ledger client and the billing retry."); err == nil {
 		t.Error("a second submit must be refused")
 	}
-	run, _ = svc.Finish(ctx, run.ID, "succeeded", "")
+	run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	if err := rec.Record(ctx, run); err != nil {
 		t.Errorf("recording twice is a no-op: %v", err)
 	}
-	st, _ = svc.AuditState(ctx, repo.ID)
+	st, _ = svc.Runs.AuditState(ctx, repo.ID)
 	if st.Latest == nil || st.Latest.Found != 2 || st.Latest.Dropped != 2 || st.Pending != nil || st.Latest.Note == "" {
 		t.Fatalf("after the audit: %+v", st)
 	}
@@ -174,16 +175,16 @@ func TestAudit(t *testing.T) {
 
 	// The branch moves: billing/retry.go is gone, and the Auditor sees the ledger timeout fixed.
 	head2 := commit(t, remote, map[string]string{"ledger/client.go": "package ledger\n\nfunc Post() {\n\tclient.Post(url)\n}\n"}, "billing/retry.go")
-	if err := svc.RecordSync(ctx, repo.ID, head2, nil); err != nil {
+	if err := svc.Runs.RecordSync(ctx, repo.ID, head2, nil); err != nil {
 		t.Fatal(err)
 	}
 	limits.Refresh = 0
-	if n, err := svc.StartAudits(ctx, limits); err != nil || n != 1 {
+	if n, err := svc.Runs.StartAudits(ctx, limits); err != nil || n != 1 {
 		t.Fatalf("second audit: %d, %v", n, err)
 	}
-	st, _ = svc.AuditState(ctx, repo.ID)
-	run2, _, _ := svc.Start(ctx, *st.Pending.RunID)
-	b, _ = svc.Briefing(ctx, run2)
+	st, _ = svc.Runs.AuditState(ctx, repo.ID)
+	run2, _, _ := svc.Runs.Start(ctx, *st.Pending.RunID)
+	b, _ = svc.Runs.Briefing(ctx, run2)
 	if !strings.Contains(b.Prompt, "## Open findings") || !strings.Contains(b.Prompt, ledger.ID.String()[:8]) || !strings.Contains(b.Prompt, "(ledger/client.go:4)") {
 		t.Errorf("the second briefing lists the open findings:\n%s", b.Prompt)
 	}
@@ -198,14 +199,14 @@ func TestAudit(t *testing.T) {
 	if _, err := store.Decide(ctx, lena, retry.ID, "new", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ResolveFinding(ctx, run2, "deadbeef", "Not a finding of this repository."); err == nil {
+	if _, err := svc.Runs.ResolveFinding(ctx, run2, "deadbeef", "Not a finding of this repository."); err == nil {
 		t.Error("an unknown finding can't be resolved")
 	}
-	if _, err := svc.ResolveFinding(ctx, run2, ledger.ID.String()[:8], "The client has a timeout now."); err != nil {
+	if _, err := svc.Runs.ResolveFinding(ctx, run2, ledger.ID.String()[:8], "The client has a timeout now."); err != nil {
 		t.Fatal(err)
 	}
-	_ = svc.SubmitAudit(ctx, run2, "Checked the ledger client again.")
-	run2, _ = svc.Finish(ctx, run2.ID, "succeeded", "")
+	_ = svc.Runs.SubmitAudit(ctx, run2, "Checked the ledger client again.")
+	run2, _ = svc.Runs.Finish(ctx, run2.ID, "succeeded", "")
 	if err := rec.Record(ctx, run2); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,7 @@ func TestAudit(t *testing.T) {
 	}
 
 	// Audit now, while nothing runs: it starts at once.
-	if a, err := svc.AuditNow(ctx, lena, repo.ID); err != nil || a.Status != "running" || a.RunID == nil {
+	if a, err := svc.Runs.AuditNow(ctx, lena, repo.ID); err != nil || a.Status != "running" || a.RunID == nil {
 		t.Errorf("audit now: %+v, %v", a, err)
 	}
 }

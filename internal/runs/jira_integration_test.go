@@ -22,15 +22,15 @@ func TestBriefingJiraIssues(t *testing.T) {
 	_, _ = rand.Read(k)
 	box, _ := secretbox.New(base64.StdEncoding.EncodeToString(k))
 	js := jira.New(e.pool, jira.Config{Box: box, AllowHTTP: true}, slog.Default())
-	e.svc.WithJira(js)
+	e.svc.Runs.WithJira(js)
 
 	// No project connected: the briefing says nothing of Jira.
 	rr := e.request(t)
-	run, _, err := e.svc.Start(ctx, rr.LatestRun.ID)
+	run, _, err := e.svc.Runs.Start(ctx, rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := e.svc.Briefing(ctx, run); strings.Contains(b.Prompt, "search_jira") || strings.Contains(b.Prompt, "Jira issues") {
+	if b, _ := e.svc.Runs.Briefing(ctx, run); strings.Contains(b.Prompt, "search_jira") || strings.Contains(b.Prompt, "Jira issues") {
 		t.Errorf("without Jira:\n%s", b.Prompt)
 	}
 
@@ -43,14 +43,14 @@ func TestBriefingJiraIssues(t *testing.T) {
 	if _, err := js.Sync(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := e.svc.Briefing(ctx, run); !strings.Contains(b.Prompt, "mcp__zunft__search_jira") || strings.Contains(b.Prompt, "## Jira issues it mentions") {
+	if b, _ := e.svc.Runs.Briefing(ctx, run); !strings.Contains(b.Prompt, "mcp__zunft__search_jira") || strings.Contains(b.Prompt, "## Jira issues it mentions") {
 		t.Errorf("connected, nothing mentioned:\n%s", b.Prompt)
 	}
 	// The change mentions two issues in its description, one Zunft doesn't have.
 	if _, err := e.pool.Exec(ctx, "UPDATE review_requests SET description = 'Fixes PAY-101, see PAY-117 and OPS-9.' WHERE id = $1", rr.ID); err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.svc.Briefing(ctx, run)
+	b, err := e.svc.Runs.Briefing(ctx, run)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -67,7 +68,7 @@ type env struct {
 	pool *pgxpool.Pool
 	core *core.Core
 	mem  *memory.Service
-	svc  *runs.Service
+	svc  agents.Set
 	kube *kube
 	user core.User
 	repo runs.Repo
@@ -81,12 +82,12 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := runs.New(pool, runs.Config{Backend: "kubernetes", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "kubernetes", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: dir})
+	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func (e *env) worker(t *testing.T) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- worker.Run(ctx, e.pool, worker.Deps{Core: e.core, Memory: e.mem, Runs: e.svc, Backend: e.kube, RunWorkers: 2, Version: "test", Log: slog.Default()})
+		done <- worker.Run(ctx, e.pool, worker.Deps{Core: e.core, Memory: e.mem, Set: e.svc, Backend: e.kube, RunWorkers: 2, Version: "test", Log: slog.Default()})
 	}()
 	return func() {
 		cancel()
@@ -112,7 +113,7 @@ func (e *env) worker(t *testing.T) (stop func()) {
 
 func (e *env) ticket(t *testing.T) uuid.UUID {
 	t.Helper()
-	wi, err := e.svc.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.svc.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 func (e *env) status(t *testing.T, id uuid.UUID) runs.Run {
 	t.Helper()
-	r, err := e.svc.Run(t.Context(), id)
+	r, err := e.svc.Runs.Run(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,23 +191,23 @@ func TestWorkerHandsRunsOver(t *testing.T) {
 func TestWorkerAdoptsOrphanedRuns(t *testing.T) {
 	e := setup(t)
 	id := e.ticket(t)
-	if _, _, err := e.svc.Start(t.Context(), id); err != nil {
+	if _, _, err := e.svc.Runs.Start(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := e.svc.ClaimSupervision(t.Context(), id, "dead-worker", time.Minute); err != nil || !ok {
+	if ok, err := e.svc.Runs.ClaimSupervision(t.Context(), id, "dead-worker", time.Minute); err != nil || !ok {
 		t.Fatalf("claim: %v, %v", ok, err)
 	}
-	if ok, _ := e.svc.ClaimSupervision(t.Context(), id, "other-worker", time.Minute); ok {
+	if ok, _ := e.svc.Runs.ClaimSupervision(t.Context(), id, "other-worker", time.Minute); ok {
 		t.Error("a lease held by another worker can't be claimed")
 	}
-	if ids, _ := e.svc.RunsToAdopt(t.Context(), 10); len(ids) != 0 {
+	if ids, _ := e.svc.Runs.RunsToAdopt(t.Context(), 10); len(ids) != 0 {
 		t.Errorf("a held lease isn't adopted: %v", ids)
 	}
 	// The worker died: its lease lapses.
 	if _, err := e.pool.Exec(t.Context(), `UPDATE runs SET supervised_until = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if ids, _ := e.svc.RunsToAdopt(t.Context(), 10); len(ids) != 1 || ids[0] != id {
+	if ids, _ := e.svc.Runs.RunsToAdopt(t.Context(), 10); len(ids) != 1 || ids[0] != id {
 		t.Errorf("a lapsed lease is adopted: %v", ids)
 	}
 

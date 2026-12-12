@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
@@ -51,7 +52,7 @@ func git(t *testing.T, dir string, args ...string) string {
 
 type env struct {
 	pool   *pgxpool.Pool
-	svc    *runs.Service
+	svc    agents.Set
 	outbox *outbox.Service
 	queue  *queue
 	user   core.User
@@ -64,7 +65,7 @@ func setup(t *testing.T) *env {
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	q := &queue{}
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true}, q, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true}, q, slog.Default())
 	remote := t.TempDir()
 	git(t, remote, "init", "-q", "-b", "main")
 	if err := os.WriteFile(filepath.Join(remote, "stats.go"), []byte("package stats\n"), 0o644); err != nil {
@@ -72,25 +73,25 @@ func setup(t *testing.T) *env {
 	}
 	git(t, remote, "add", "-A")
 	git(t, remote, "commit", "-q", "-m", "first")
-	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "qa-demo", Remote: remote})
+	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "qa-demo", Remote: remote})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median"})
+	wi, err := svc.Runs.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{pool: pool, svc: svc, outbox: outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute)}, slog.Default()), queue: q, user: u, remote: remote, wi: wi}
+	return &env{pool: pool, svc: svc, outbox: outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute)}, slog.Default()), queue: q, user: u, remote: remote, wi: wi}
 }
 
 // changeSet runs the Engineer once: a commit on the ticket's branch, uploaded and checked.
 func (e *env) changeSet(t *testing.T, file string) runs.ChangeSet {
-	run, err := e.svc.StartEngineer(t.Context(), e.user, e.wi.ID)
+	run, err := e.svc.Runs.StartEngineer(t.Context(), e.user, e.wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, _ = e.svc.Start(t.Context(), run.ID)
-	if _, err := e.svc.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added " + file}); err != nil {
+	run, _, _ = e.svc.Runs.Start(t.Context(), run.ID)
+	if _, err := e.svc.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added " + file}); err != nil {
 		t.Fatal(err)
 	}
 	branch := runs.BranchName(e.wi.ID, e.wi.Title)
@@ -105,17 +106,17 @@ func (e *env) changeSet(t *testing.T, file string) runs.ChangeSet {
 	bundle := filepath.Join(t.TempDir(), "b.bundle")
 	git(t, work, "bundle", "create", "-q", bundle, "main.."+branch)
 	b, _ := os.ReadFile(bundle)
-	cs, err := e.svc.UploadChangeSet(t.Context(), run, runs.Upload{
+	cs, err := e.svc.Runs.UploadChangeSet(t.Context(), run, runs.Upload{
 		Branch: branch, BaseSHA: git(t, work, "rev-parse", "main"), HeadSHA: git(t, work, "rev-parse", branch), Bundle: b,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err = e.svc.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, "")
+	cs, err = e.svc.Runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, "")
 	if err != nil || cs.Status != "ready" {
 		t.Fatalf("check: %+v, %v", cs, err)
 	}
-	if _, err := e.svc.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.svc.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	return cs
@@ -133,20 +134,20 @@ func TestAckFixAcknowledgesFinding(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	cands, err := e.svc.FixCandidates(ctx, 10)
+	cands, err := e.svc.Runs.FixCandidates(ctx, 10)
 	if err != nil || len(cands) != 1 {
 		t.Fatalf("candidates: %+v, %v", cands, err)
 	}
-	if ok, err := e.svc.StartFix(ctx, cands[0], 1); !ok || err != nil {
+	if ok, err := e.svc.Runs.StartFix(ctx, cands[0], 1); !ok || err != nil {
 		t.Fatalf("start: %v, %v", ok, err)
 	}
-	items, _ := e.svc.ListWorkItems(ctx, 1)
+	items, _ := e.svc.Runs.ListWorkItems(ctx, 1)
 	wi := items[0]
 	if !wi.Automatic || wi.FindingID == nil || *wi.FindingID != cands[0].Finding || wi.LatestRun == nil {
 		t.Fatalf("the fix's ticket: %+v", wi)
 	}
 	// Its first run ends; the next one's change is ready.
-	if _, err := e.svc.Finish(ctx, wi.LatestRun.ID, "failed", "The model went away."); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, wi.LatestRun.ID, "failed", "The model went away."); err != nil {
 		t.Fatal(err)
 	}
 	e.wi = wi

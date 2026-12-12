@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
+	"zunft/internal/agents"
 	"zunft/internal/auth"
 	"zunft/internal/cases"
 	"zunft/internal/catalog"
@@ -70,6 +71,7 @@ type server struct {
 	catalog   *catalog.Catalog
 	links     *relations.Service
 	compactor *compactor.Service
+	planner   *compactor.Planner
 	findings  *findings.Store
 	consults  *consult.Service
 	sources   *sources.Service
@@ -85,15 +87,16 @@ type Services struct {
 	Core     *core.Core
 	Memory   *memory.Service
 	Capacity *llm.Reports
-	Runs     *runs.Service
-	Names    *egress.Store
-	Outbox   *outbox.Service
-	Catalog  *catalog.Catalog
+	// The runs core and each agent's service.
+	agents.Set
+	Names   *egress.Store
+	Outbox  *outbox.Service
+	Catalog *catalog.Catalog
 	// Relations: how repositories hang together (D87).
 	Relations *relations.Service
-	// Compactor: checks of open findings against related repositories (D90).
-	Compactor *compactor.Service
-	Findings  *findings.Store
+	// Planner starts the Compactor's checks of open findings against related repositories (D90).
+	Planner  *compactor.Planner
+	Findings *findings.Store
 	// Consults: nil when the egress checks aren't set up (web tools off).
 	Consults *consult.Service
 	// Sources: git servers whose repositories Zunft reads (D77).
@@ -135,7 +138,7 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)

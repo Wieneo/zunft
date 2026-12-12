@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"zunft/internal/agents"
 	"zunft/internal/api"
 	"zunft/internal/auth"
 	"zunft/internal/cases"
@@ -48,17 +49,17 @@ func newServer(t *testing.T) *server {
 	}
 	insecure := false
 	sm := auth.NewSessionManager(pool, config.Config{SessionTTL: time.Hour, SessionIdle: time.Hour, CookieSecure: &insecure})
-	runSvc := runs.New(pool, runs.Config{
+	runSvc := agents.New(pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
 	}, runstest.NoQueue{}, slog.Default())
-	ob := outbox.New(pool, runSvc, runstest.NoQueue{}, nil, slog.Default())
+	ob := outbox.New(pool, runSvc.Runs, runstest.NoQueue{}, nil, slog.Default())
 	store := findings.New(pool)
 	r := chi.NewRouter()
 	r.Use(sm.LoadAndSave, auth.Middleware(sm, c, slog.Default()))
 	r.Post("/test/login", func(_ http.ResponseWriter, r *http.Request) { _ = auth.Login(r.Context(), sm, u.ID) })
 	api.Register(humachi.New(r, api.Config("test")), api.Services{
-		Core: c, Memory: memory.New(pool, memorytest.New(), time.Hour, slog.Default()), Runs: runSvc, Outbox: ob, Findings: store,
-		Cases: cases.New(pool, runSvc, ob, store, slog.Default()), Sessions: sm, Version: "test",
+		Core: c, Memory: memory.New(pool, memorytest.New(), time.Hour, slog.Default()), Set: runSvc, Outbox: ob, Findings: store,
+		Cases: cases.New(pool, runSvc.Runs, ob, store, slog.Default()), Sessions: sm, Version: "test",
 	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

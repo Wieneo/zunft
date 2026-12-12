@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/agents"
+	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/gitproxy"
 	"zunft/internal/runs"
@@ -54,28 +56,28 @@ func TestGitProxy(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Minute, AllowLocalRepos: true}, noQueue{}, slog.Default())
-	demo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: repoWithCommit(t, "demo.txt")})
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Minute, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	demo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: repoWithCommit(t, "demo.txt")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "secret", Remote: repoWithCommit(t, "secret.txt")}); err != nil {
+	if _, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "secret", Remote: repoWithCommit(t, "secret.txt")}); err != nil {
 		t.Fatal(err)
 	}
-	rr, err := svc.CreateReviewRequest(t.Context(), u, runs.ReviewRequestInput{RepoID: demo.ID, Title: "x", Base: "main", Head: "main"})
+	rr, err := svc.Runs.CreateReviewRequest(t.Context(), u, runs.ReviewRequestInput{RepoID: demo.ID, Title: "x", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StartReview(t.Context(), rr.ID, u.ID, time.Time{}, nil); err != nil {
+	if err := svc.Runs.StartReview(t.Context(), rr.ID, u.ID, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rr, _ = svc.ReviewRequest(t.Context(), rr.ID)
-	run, token, err := svc.Start(t.Context(), rr.LatestRun.ID)
+	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
+	run, token, err := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	srv := httptest.NewServer(gitproxy.New(svc, nil, slog.Default()))
+	srv := httptest.NewServer(gitproxy.New(svc.Runs, nil, slog.Default()))
 	defer srv.Close()
 	header := "http.extraHeader=Authorization: Bearer " + token
 	work := t.TempDir()
@@ -104,7 +106,7 @@ func TestGitProxy(t *testing.T) {
 	}
 
 	// Once the run has ended, its token is worthless.
-	if _, err := svc.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := git(t, work, "-c", header, "clone", "-q", srv.URL+"/git/demo.git", "late"); err == nil {
@@ -119,9 +121,9 @@ func TestGitProxyCompactor(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	repo := func(name string) runs.Repo {
-		r, err := svc.AddRepo(ctx, u, runs.RepoInput{Name: name, Remote: repoWithCommit(t, name+".txt")})
+		r, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: name, Remote: repoWithCommit(t, name+".txt")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,19 +131,19 @@ func TestGitProxyCompactor(t *testing.T) {
 	}
 	demo, deploy := repo("demo"), repo("deploy")
 	repo("secret")
-	ok, err := svc.StartCompaction(ctx, runs.CompactionStart{
+	ok, err := svc.Compactor.StartCompaction(ctx, compactor.CompactionStart{
 		Repo: demo.ID, Findings: []uuid.UUID{uuid.New()}, Key: "k",
 		Reads: []runs.ReadRepo{{ID: deploy.ID, Name: deploy.Name, Relation: "deploys this repository"}},
 	})
 	if err != nil || !ok {
 		t.Fatalf("start: %v, %v", ok, err)
 	}
-	all, _ := svc.ListRuns(ctx, 5)
-	run, token, err := svc.Start(ctx, all[0].ID)
+	all, _ := svc.Runs.ListRuns(ctx, 5)
+	run, token, err := svc.Runs.Start(ctx, all[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(gitproxy.New(svc, nil, slog.Default()))
+	srv := httptest.NewServer(gitproxy.New(svc.Runs, nil, slog.Default()))
 	defer srv.Close()
 	header := "http.extraHeader=Authorization: Bearer " + token
 	work := t.TempDir()

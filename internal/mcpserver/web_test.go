@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/codeprint"
 	"zunft/internal/core"
 	"zunft/internal/egress"
@@ -30,15 +31,15 @@ func TestWebTools(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	repo, _ := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: dir})
-	wi, _ := svc.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add timeouts", Start: true})
-	run, token, err := svc.Start(t.Context(), wi.LatestRun.ID)
+	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: dir})
+	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add timeouts", Start: true})
+	run, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/agents"
+	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/memory"
 	"zunft/internal/runs"
@@ -24,18 +26,19 @@ const runInstructions = `Zunft is the team's AI hub, and you are one of its agen
 - Finish by calling your submit tool exactly once.`
 
 type runServer struct {
-	runs   *runs.Service
-	memory *memory.Service
-	web    *WebTools
-	src    *Sources
-	log    *slog.Logger
+	runs      *runs.Service
+	compactor *compactor.Service
+	memory    *memory.Service
+	web       *WebTools
+	src       *Sources
+	log       *slog.Logger
 }
 
 // RunHandler serves MCP to agent runs, on the internal port. Every request needs the run's
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
-func RunHandler(svc *runs.Service, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: svc, memory: mem, web: webTools, src: src, log: log}
+func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
+	s := &runServer{runs: ag.Runs, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)

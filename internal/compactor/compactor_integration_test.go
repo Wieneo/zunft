@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/catalog"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
@@ -60,15 +61,15 @@ func TestCompactor(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, CompactorParallel: 1}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, CompactorParallel: 1}, noQueue{}, slog.Default())
 	add := func(name string, files map[string]string) (runs.Repo, string, string) {
 		t.Helper()
 		dir, head := gitRepo(t, files)
-		r, err := svc.AddRepo(ctx, lena, runs.RepoInput{Name: name, Remote: dir})
+		r, err := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: name, Remote: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.RecordSync(ctx, r.ID, head, nil); err != nil {
+		if err := svc.Runs.RecordSync(ctx, r.ID, head, nil); err != nil {
 			t.Fatal(err)
 		}
 		return r, dir, head
@@ -77,7 +78,7 @@ func TestCompactor(t *testing.T) {
 	deploy, _, _ := add("payments/payments-deploy", map[string]string{"billing/values.yaml": "image: billing-api\nresources:\n  limits:\n    memory: 256Mi\n"})
 	other, _, _ := add("web/checkout-web", map[string]string{"README.md": "checkout\n"})
 
-	links := relations.New(pool, catalog.New(pool), svc)
+	links := relations.New(pool, catalog.New(pool), svc.Runs)
 	if err := links.Add(ctx, lena, relations.LinkInput{From: deploy.ID, To: billing.ID, Kind: "deploys"}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +103,8 @@ func TestCompactor(t *testing.T) {
 	}
 	limits, probe := byTitle["The container has no resource limits"], byTitle["The container has no readiness probe"]
 
-	cmp := &compactor.Service{Runs: svc, Relations: links, Findings: store, Retry: runs.Retry{After: time.Hour, Times: 3}, Log: slog.Default()}
-	rec := &compactor.Recorder{Runs: svc, Findings: store, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	cmp := &compactor.Planner{Compactor: svc.Compactor, Relations: links, Findings: store, Retry: runs.Retry{After: time.Hour, Times: 3}, Log: slog.Default()}
+	rec := &compactor.Recorder{Compactor: svc.Compactor, Runs: svc.Runs, Findings: store, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 
 	// The sweep checks billing-api's two operations findings, not the testing one, and may read
 	// what deploys it; payments-deploy has no findings, checkout-web no neighbours.
@@ -113,7 +114,7 @@ func TestCompactor(t *testing.T) {
 	if n, _ := cmp.Sweep(ctx); n != 0 {
 		t.Errorf("a second check while one runs: %d", n)
 	}
-	all, _ := svc.ListRuns(ctx, 10)
+	all, _ := svc.Runs.ListRuns(ctx, 10)
 	var run runs.Run
 	for _, r := range all {
 		if r.Role == "compactor" {
@@ -123,22 +124,22 @@ func TestCompactor(t *testing.T) {
 	if run.RepoID != billing.ID {
 		t.Fatalf("Compactor run: %+v", run)
 	}
-	comp, err := svc.CompactionOfRun(ctx, run.ID)
+	comp, err := svc.Compactor.CompactionOfRun(ctx, run.ID)
 	if err != nil || len(comp.Findings) != 2 {
 		t.Fatalf("compaction: %+v, %v", comp, err)
 	}
-	if ok, _ := svc.MayFetch(ctx, run, deploy.ID); !ok {
+	if ok, _ := svc.Runs.MayFetch(ctx, run, deploy.ID); !ok {
 		t.Error("the Compactor run may fetch what deploys its repository")
 	}
-	if ok, _ := svc.MayFetch(ctx, run, other.ID); ok {
+	if ok, _ := svc.Runs.MayFetch(ctx, run, other.ID); ok {
 		t.Error("the Compactor run may not fetch an unrelated repository")
 	}
 
-	run, _, err = svc.Start(ctx, run.ID)
+	run, _, err = svc.Runs.Start(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := svc.Briefing(ctx, run)
+	b, err := svc.Runs.Briefing(ctx, run)
 	if err != nil || b.Role != "compactor" || !b.ReadOnly ||
 		!strings.Contains(b.Prompt, limits.ID.String()[:8]) || strings.Contains(b.Prompt, "The handler has no tests") ||
 		!strings.Contains(b.Prompt, "- payments/payments-deploy: deploys this repository") ||
@@ -147,28 +148,28 @@ func TestCompactor(t *testing.T) {
 	}
 
 	// Judgements: checked as they come, the evidence when the run ended.
-	if _, err := svc.JudgeFinding(ctx, run, runs.Judged{Verdict: "elsewhere", Reason: "Limits are set where it's deployed.", Repo: "web/checkout-web", Path: "x", Line: 1}, limits.ID.String()[:8]); err == nil ||
+	if _, err := svc.Compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: "elsewhere", Reason: "Limits are set where it's deployed.", Repo: "web/checkout-web", Path: "x", Line: 1}, limits.ID.String()[:8]); err == nil ||
 		!strings.Contains(err.Error(), "repo") {
 		t.Errorf("an unrelated repository must be refused: %v", err)
 	}
-	if _, err := svc.JudgeFinding(ctx, run, runs.Judged{Verdict: "maybe", Reason: "x"}, "deadbeef"); err == nil ||
+	if _, err := svc.Compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: "maybe", Reason: "x"}, "deadbeef"); err == nil ||
 		!strings.Contains(err.Error(), "finding") || !strings.Contains(err.Error(), "verdict") || !strings.Contains(err.Error(), "reason") {
 		t.Errorf("every problem at once: %v", err)
 	}
-	if _, err := svc.JudgeFinding(ctx, run, runs.Judged{Verdict: "elsewhere", Reason: "payments-deploy sets requests and limits for billing-api.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 3}, limits.ID.String()[:8]); err != nil {
+	if _, err := svc.Compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: "elsewhere", Reason: "payments-deploy sets requests and limits for billing-api.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 3}, limits.ID.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.JudgeFinding(ctx, run, runs.Judged{Verdict: "elsewhere", Reason: "The chart adds a readiness probe.", Repo: "payments/payments-deploy", Path: "billing/probes.yaml", Line: 4}, probe.ID.String()[:8]); err != nil {
+	if _, err := svc.Compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: "elsewhere", Reason: "The chart adds a readiness probe.", Repo: "payments/payments-deploy", Path: "billing/probes.yaml", Line: 4}, probe.ID.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SubmitCompaction(ctx, run, "Read payments-deploy's values for billing-api."); err != nil {
+	if err := svc.Compactor.SubmitCompaction(ctx, run, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	run, _ = svc.Finish(ctx, run.ID, "succeeded", "")
+	run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if comp, _ = svc.CompactionOfRun(ctx, run.ID); comp.Status != "done" {
+	if comp, _ = svc.Compactor.CompactionOfRun(ctx, run.ID); comp.Status != "done" {
 		t.Errorf("the check: %+v", comp)
 	}
 	limits, _ = store.Get(ctx, limits.ID)
@@ -199,20 +200,20 @@ func TestCompactor(t *testing.T) {
 	head := strings.TrimSpace(gitIn(t, deploy.Remote, "commit", "-q", "--allow-empty", "-m", "bump"))
 	_ = head
 	newHead := strings.TrimSpace(gitIn(t, deploy.Remote, "rev-parse", "HEAD"))
-	if err := svc.RecordSync(ctx, deploy.ID, newHead, nil); err != nil {
+	if err := svc.Runs.RecordSync(ctx, deploy.ID, newHead, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := cmp.Sweep(ctx); err != nil || n != 1 {
 		t.Fatalf("after the neighbour moved: %d, %v", n, err)
 	}
-	all, _ = svc.ListRuns(ctx, 10)
+	all, _ = svc.Runs.ListRuns(ctx, 10)
 	var again runs.Run
 	for _, r := range all {
 		if r.Role == "compactor" && r.ID != run.ID {
 			again = r
 		}
 	}
-	comp, _ = svc.CompactionOfRun(ctx, again.ID)
+	comp, _ = svc.Compactor.CompactionOfRun(ctx, again.ID)
 	if len(comp.Findings) != 1 || comp.Findings[0] != probe.ID {
 		t.Errorf("the second check: %+v", comp.Findings)
 	}
@@ -222,17 +223,17 @@ func TestCompactor(t *testing.T) {
 	}
 
 	// The second check finds the probe handled in the chart's values; the engineer keeps it (D94).
-	again, _, err = svc.Start(ctx, again.ID)
+	again, _, err = svc.Runs.Start(ctx, again.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.JudgeFinding(ctx, again, runs.Judged{Verdict: "elsewhere", Reason: "The chart's values cover billing-api's container.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 4}, probe.ID.String()[:8]); err != nil {
+	if _, err := svc.Compactor.JudgeFinding(ctx, again, compactor.Judged{Verdict: "elsewhere", Reason: "The chart's values cover billing-api's container.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 4}, probe.ID.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SubmitCompaction(ctx, again, "Read payments-deploy's values for billing-api."); err != nil {
+	if err := svc.Compactor.SubmitCompaction(ctx, again, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	again, _ = svc.Finish(ctx, again.ID, "succeeded", "")
+	again, _ = svc.Runs.Finish(ctx, again.ID, "succeeded", "")
 	if err := rec.Record(ctx, again); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +253,7 @@ func TestCompactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitIn(t, deploy.Remote, "commit", "-q", "-am", "comment")
-	if err := svc.RecordSync(ctx, deploy.ID, strings.TrimSpace(gitIn(t, deploy.Remote, "rev-parse", "HEAD")), nil); err != nil {
+	if err := svc.Runs.RecordSync(ctx, deploy.ID, strings.TrimSpace(gitIn(t, deploy.Remote, "rev-parse", "HEAD")), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.Report(ctx, []string{"auditor:operations"}, &billing.ID, []findings.Result{
@@ -272,16 +273,16 @@ func TestCompactor(t *testing.T) {
 		t.Fatalf("after the Auditor: %d, %v", n, err)
 	}
 	third := latestCompactorRun(t, svc)
-	comp, _ = svc.CompactionOfRun(ctx, third.ID)
+	comp, _ = svc.Compactor.CompactionOfRun(ctx, third.ID)
 	if len(comp.Findings) != 2 || slices.Contains(comp.Findings, probe.ID) {
 		t.Fatalf("the third check: %v (probe %s)", comp.Findings, probe.ID)
 	}
 
 	// While it runs, an engineer dismisses one finding, and the other gets two judgements that
 	// wait (as when a run is recorded twice): neither is recorded again.
-	third, _, _ = svc.Start(ctx, third.ID)
+	third, _, _ = svc.Runs.Start(ctx, third.ID)
 	for _, f := range []findings.Finding{root, liveness} {
-		if _, err := svc.JudgeFinding(ctx, third, runs.Judged{Verdict: "holds", Reason: "Nothing related sets it."}, f.ID.String()[:8]); err != nil {
+		if _, err := svc.Compactor.JudgeFinding(ctx, third, compactor.Judged{Verdict: "holds", Reason: "Nothing related sets it."}, f.ID.String()[:8]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,10 +294,10 @@ func TestCompactor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.SubmitCompaction(ctx, third, "Read payments-deploy's values for billing-api."); err != nil {
+	if err := svc.Compactor.SubmitCompaction(ctx, third, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	third, _ = svc.Finish(ctx, third.ID, "succeeded", "")
+	third, _ = svc.Runs.Finish(ctx, third.ID, "succeeded", "")
 	if err := rec.Record(ctx, third); err != nil {
 		t.Fatal(err)
 	}
@@ -324,21 +325,21 @@ func TestCompactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	fourth := latestCompactorRun(t, svc)
-	if comp, _ = svc.CompactionOfRun(ctx, fourth.ID); len(comp.Findings) != 1 || comp.Findings[0] != probe.ID {
+	if comp, _ = svc.Compactor.CompactionOfRun(ctx, fourth.ID); len(comp.Findings) != 1 || comp.Findings[0] != probe.ID {
 		t.Fatalf("Check findings: %v", comp.Findings)
 	}
-	fourth, _, _ = svc.Start(ctx, fourth.ID)
-	if b, err := svc.Briefing(ctx, fourth); err != nil ||
+	fourth, _, _ = svc.Runs.Start(ctx, fourth.ID)
+	if b, err := svc.Runs.Briefing(ctx, fourth); err != nil ||
 		!strings.Contains(b.Prompt, "An engineer said it still holds, against payments/payments-deploy billing/values.yaml:4") {
 		t.Fatalf("briefing (%v):\n%s", err, b.Prompt)
 	}
-	if _, err := svc.JudgeFinding(ctx, fourth, runs.Judged{Verdict: "elsewhere", Reason: "The chart's values cover billing-api's container.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 5}, probe.ID.String()[:8]); err != nil {
+	if _, err := svc.Compactor.JudgeFinding(ctx, fourth, compactor.Judged{Verdict: "elsewhere", Reason: "The chart's values cover billing-api's container.", Repo: "payments/payments-deploy", Path: "billing/values.yaml", Line: 5}, probe.ID.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SubmitCompaction(ctx, fourth, "Read payments-deploy's values for billing-api."); err != nil {
+	if err := svc.Compactor.SubmitCompaction(ctx, fourth, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	fourth, _ = svc.Finish(ctx, fourth.ID, "succeeded", "")
+	fourth, _ = svc.Runs.Finish(ctx, fourth.ID, "succeeded", "")
 	rec.Cache = repocache.New(t.TempDir(), nil, time.Minute) // fetches payments-deploy's new commit
 	if err := rec.Record(ctx, fourth); err != nil {
 		t.Fatal(err)
@@ -352,9 +353,9 @@ func TestCompactor(t *testing.T) {
 }
 
 // latestCompactorRun is the newest Compactor run.
-func latestCompactorRun(t *testing.T, svc *runs.Service) runs.Run {
+func latestCompactorRun(t *testing.T, svc agents.Set) runs.Run {
 	t.Helper()
-	all, _ := svc.ListRuns(t.Context(), 20)
+	all, _ := svc.Runs.ListRuns(t.Context(), 20)
 	for _, r := range all {
 		if r.Role == "compactor" {
 			return r

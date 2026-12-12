@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/agents"
 	"zunft/internal/cases"
 	"zunft/internal/core"
 	"zunft/internal/findings"
@@ -23,7 +24,7 @@ type queue struct{ runstest.NoQueue }
 type env struct {
 	pool     *pgxpool.Pool
 	findings *findings.Store
-	runs     *runs.Service
+	runs     agents.Set
 	cases    *cases.Service
 	user     core.User
 	repo     runs.Repo
@@ -38,25 +39,25 @@ func setup(t *testing.T) env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := runs.New(pool, runs.Config{
+	svc := agents.New(pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
 		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true, ArchitectTimeout: time.Hour,
 	}, queue{}, slog.Default())
-	svc.WithDependencies(queue{})
+	svc.Runs.WithDependencies(queue{})
 	repo := func(name string) runs.Repo {
 		dir := t.TempDir()
 		if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
-		r, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: name, Remote: dir})
+		r, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: name, Remote: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
-	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
+	ob := outbox.New(pool, svc.Runs, queue{}, nil, slog.Default())
 	store := findings.New(pool)
-	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc.Runs, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -84,7 +85,7 @@ func stage(c cases.Case, name string) cases.CaseStage {
 // waits for people (the Engineer's question) and where its tickets stand.
 func TestCaseOfTickets(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Start: true})
+	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,22 +98,22 @@ func TestCaseOfTickets(t *testing.T) {
 	}
 
 	// A second ticket in another repository joins the case.
-	if _, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.other.ID, Title: "Add the webhook secret", Case: &c.ID}); err != nil {
+	if _, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.other.ID, Title: "Add the webhook secret", Case: &c.ID}); err != nil {
 		t.Fatal(err)
 	}
 	// The first ticket's run asks a question.
-	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	run, _, err := e.runs.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c = e.only(t); c.State != "active" || c.Summary != "The Engineer is at work" {
 		t.Errorf("running: %s, %q", c.State, c.Summary)
 	}
-	cs, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Half there.", Question: "Skip the body rewrite, or log a copy?"})
+	cs, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Half there.", Question: "Skip the body rewrite, or log a copy?"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
@@ -127,7 +128,7 @@ func TestCaseOfTickets(t *testing.T) {
 	}
 
 	// The answer continues the task in a new run: nothing waits for a person any more.
-	if _, err := e.runs.AnswerQuestion(t.Context(), e.user, cs.ID, "Log a copy."); err != nil {
+	if _, err := e.runs.Runs.AnswerQuestion(t.Context(), e.user, cs.ID, "Log a copy."); err != nil {
 		t.Fatal(err)
 	}
 	if c = e.only(t); len(c.Gates) != 0 || c.State != "pending" {
@@ -152,21 +153,21 @@ func TestCaseOfTickets(t *testing.T) {
 // A case is done once everything in it shipped or was decided; a closed case stays closed.
 func TestSettleAndClose(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	run, _, err := e.runs.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
+	if _, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.only(t); c.State != "done" || c.Column != "done" || c.Status != "open" || c.Summary != "No change needed" {
@@ -179,7 +180,7 @@ func TestSettleAndClose(t *testing.T) {
 		t.Fatalf("settled: %+v", c)
 	}
 	// Running the Engineer again opens it again.
-	if _, err := e.runs.StartEngineer(t.Context(), e.user, wi.ID); err != nil {
+	if _, err := e.runs.Runs.StartEngineer(t.Context(), e.user, wi.ID); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.only(t); c.Status != "open" || c.State != "pending" {
@@ -195,7 +196,7 @@ func TestSettleAndClose(t *testing.T) {
 	if c := e.only(t); c.Status != "closed" {
 		t.Errorf("settling reopened a closed case: %+v", c)
 	}
-	if _, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
+	if _, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
 		t.Error("a ticket joined a closed case")
 	}
 }
@@ -204,21 +205,21 @@ func TestSettleAndClose(t *testing.T) {
 // done, however its tickets look.
 func TestSettleLeavesOldCases(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	run, _, err := e.runs.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
+	if _, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.cases.Settle(t.Context()); err != nil {
@@ -256,7 +257,7 @@ func TestSettleLeavesOldCases(t *testing.T) {
 // A review of a pull request is a case of its own.
 func TestReviewCase(t *testing.T) {
 	e := setup(t)
-	rr, err := e.runs.CreateReviewRequest(t.Context(), e.user, runs.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
+	rr, err := e.runs.Runs.CreateReviewRequest(t.Context(), e.user, runs.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,48 +274,48 @@ func TestReviewCase(t *testing.T) {
 // verdict is in.
 func TestTicketInReview(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, err := e.runs.Start(t.Context(), wi.LatestRun.ID)
+	run, _, err := e.runs.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := e.runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added Median."})
+	cs, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added Median."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.UploadChangeSet(t.Context(), run, runs.Upload{
+	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{
 		Branch: runs.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
+	if cs, err = e.runs.Runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
 		t.Fatalf("checked = %+v, %v", cs, err)
 	}
 	c := e.only(t)
 	if c.Column != "review" || c.State != "pending" || c.Summary != "QA waits for a model slot" || stage(c, "implement").State != "done" || stage(c, "review").State != "pending" {
 		t.Errorf("in review: column %s, state %s, summary %q, stages %+v", c.Column, c.State, c.Summary, c.Stages)
 	}
-	full, err := e.runs.ChangeSet(t.Context(), cs.ID)
+	full, err := e.runs.Runs.ChangeSet(t.Context(), cs.ID)
 	if err != nil || full.QA == nil {
 		t.Fatalf("QA = %+v, %v", full.QA, err)
 	}
-	qa, _, err := e.runs.Start(t.Context(), full.QA.RunID)
+	qa, _, err := e.runs.Runs.Start(t.Context(), full.QA.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c = e.only(t); c.State != "active" || c.Summary != "QA reviews the change" {
 		t.Errorf("QA at work: %s, %q", c.State, c.Summary)
 	}
-	if _, err := e.runs.SubmitReview(t.Context(), qa, runs.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
+	if _, err := e.runs.Runs.SubmitReview(t.Context(), qa, runs.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), qa.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), qa.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	d, err := e.cases.Detail(t.Context(), c.ID)
@@ -336,7 +337,7 @@ func TestTicketInReview(t *testing.T) {
 // approval, and the approved design's tickets carry it on (D103).
 func TestDesignCase(t *testing.T) {
 	e := setup(t)
-	d, err := e.runs.CreateDesign(t.Context(), e.user, runs.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
+	d, err := e.runs.Runs.CreateDesign(t.Context(), e.user, runs.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,11 +345,11 @@ func TestDesignCase(t *testing.T) {
 	if c.Design == nil || c.Column != "design" || c.State != "pending" || c.Stages[0].Name != "design" || c.Stages[0].Role != "architect" || stage(c, "implement").State != "pending" {
 		t.Fatalf("drafting: column %s, state %s, stages %+v", c.Column, c.State, c.Stages)
 	}
-	run, _, err := e.runs.Start(t.Context(), d.LatestRun.ID)
+	run, _, err := e.runs.Runs.Start(t.Context(), d.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitDesign(t.Context(), run, runs.DesignInput{
+	if _, err := e.runs.Runs.SubmitDesign(t.Context(), run, runs.DesignInput{
 		Summary: "Verify where they arrive.", Recommended: 0,
 		Options: []runs.DesignOption{{Title: "In the handler", Approach: "Check first.", Evidence: []runs.DesignEvidence{{Repo: "billing-api", Path: "h.go", Line: 1, Quote: "func Receive("}}}},
 		Tickets: []runs.DesignTicket{
@@ -358,21 +359,21 @@ func TestDesignCase(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	tc, err := e.runs.DesignRunEnded(t.Context(), run)
+	tc, err := e.runs.Runs.DesignRunEnded(t.Context(), run)
 	if err != nil || tc == nil {
 		t.Fatal(err)
 	}
-	if err := e.runs.ProposeDesign(t.Context(), tc.Version.ID, tc.Version.Options); err != nil {
+	if err := e.runs.Runs.ProposeDesign(t.Context(), tc.Version.ID, tc.Version.Options); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
 	if len(c.Gates) != 1 || c.Gates[0].Kind != "design" || c.Gates[0].ID != d.ID || c.State != "you" || stage(c, "design").State != "you" {
 		t.Fatalf("proposed: gates %+v, state %s", c.Gates, c.State)
 	}
-	if _, err := e.runs.ApproveDesign(t.Context(), e.user, d.ID, 0); err != nil {
+	if _, err := e.runs.Runs.ApproveDesign(t.Context(), e.user, d.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
@@ -413,18 +414,18 @@ func TestFindingCaseVerified(t *testing.T) {
 		t.Fatalf("findings = %v, %v", open, err)
 	}
 	f := open[0]
-	wi, err := e.runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &f.ID, Start: true})
+	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &f.ID, Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, _ := e.runs.Start(ctx, wi.LatestRun.ID)
-	if _, err := e.runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "It's verified already."}); err != nil {
+	run, _, _ := e.runs.Runs.Start(ctx, wi.LatestRun.ID)
+	if _, err := e.runs.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "It's verified already."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.UploadChangeSet(ctx, run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	c := e.only(t)
@@ -441,16 +442,16 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if checks, _ := e.runs.FindingChecks(ctx, c.ID); len(checks) != 1 {
+	if checks, _ := e.runs.Runs.FindingChecks(ctx, c.ID); len(checks) != 1 {
 		t.Fatalf("settling again started another check: %d", len(checks))
 	}
 
 	// The check: its briefing, and its answer that the finding still holds.
-	check, _, err := e.runs.Start(ctx, c.Check.Run.ID)
+	check, _, err := e.runs.Runs.Start(ctx, c.Check.Run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.runs.Briefing(ctx, check)
+	b, err := e.runs.Runs.Briefing(ctx, check)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,13 +463,13 @@ func TestFindingCaseVerified(t *testing.T) {
 	if !b.ReadOnly || !strings.Contains(b.Reminder, "submit_check") {
 		t.Errorf("briefing: read-only %v, reminder %q", b.ReadOnly, b.Reminder)
 	}
-	if _, err := e.runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
+	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked."}); err == nil {
 		t.Error("holding without a place must be refused")
 	}
-	if _, err := e.runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
+	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check, runs.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
@@ -489,14 +490,14 @@ func TestFindingCaseVerified(t *testing.T) {
 	if _, err := e.cases.Recheck(ctx, e.user, c.ID); err == nil {
 		t.Error("a second check while one runs must be refused")
 	}
-	check2, _, err := e.runs.Start(ctx, c.Check.Run.ID)
+	check2, _, err := e.runs.Runs.Start(ctx, c.Check.Run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.SubmitFindingCheck(ctx, check2, runs.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
+	if _, err := e.runs.Runs.SubmitFindingCheck(ctx, check2, runs.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Finish(ctx, check2.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, check2.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := e.findings.Get(ctx, f.ID); got.Status != "resolved" || !strings.Contains(got.Reason, "verifies the HMAC") {
@@ -537,23 +538,23 @@ func TestFindingCheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	open, _ := e.findings.OpenInRepo(ctx, e.repo.ID)
-	wi, err := e.runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Fix the risk", Finding: &open[0].ID})
+	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Fix the risk", Finding: &open[0].ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chk, err := e.runs.StartFindingCheck(ctx, nil, wi.CaseID, open[0].ID)
+	chk, err := e.runs.Runs.StartFindingCheck(ctx, nil, wi.CaseID, open[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, _ := e.runs.Start(ctx, chk.Run.ID)
-	run, err = e.runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result.")
+	run, _, _ := e.runs.Runs.Start(ctx, chk.Run.ID)
+	run, err = e.runs.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result.")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.runs.FindingCheckRunEnded(ctx, run); err != nil {
+	if err := e.runs.Runs.FindingCheckRunEnded(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := e.runs.LatestFindingCheck(ctx, wi.CaseID)
+	got, _ := e.runs.Runs.LatestFindingCheck(ctx, wi.CaseID)
 	if got.Status != "failed" || !strings.Contains(got.Reason, "without submitting") {
 		t.Errorf("check = %+v", got)
 	}

@@ -6,13 +6,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"zunft/internal/compactor"
 	"zunft/internal/findings"
-	"zunft/internal/runs"
 )
 
 // CompactionState is a repository's newest check of its findings against related repositories.
 type CompactionState struct {
-	Latest *runs.Compaction `json:"latest"`
+	Latest *compactor.Compaction `json:"latest"`
 }
 
 func registerCompactor(a huma.API, s *server) {
@@ -57,12 +57,12 @@ func registerCompactor(a huma.API, s *server) {
 		Summary:     "Check a repository's findings against related repositories now",
 		Description: "Queues a Compactor run of every open finding a related repository could handle; it starts when a slot is free.",
 		Tags:        tags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.Compaction], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[compactor.Compaction], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return out(s.compactor.CheckNow(ctx, u, in.ID))
+		return out(s.planner.CheckNow(ctx, u, in.ID))
 	})
 	register(a, huma.Operation{
 		OperationID: "get-compaction", Method: http.MethodGet, Path: "/api/repos/{id}/compaction",
@@ -71,7 +71,7 @@ func registerCompactor(a huma.API, s *server) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		latest, err := s.runs.LatestCompaction(ctx, in.ID)
+		latest, err := s.compactor.LatestCompaction(ctx, in.ID)
 		return out(CompactionState{Latest: latest}, err)
 	})
 }

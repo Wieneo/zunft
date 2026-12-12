@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"zunft/internal/agents"
 	"zunft/internal/cases"
 	"zunft/internal/changeset"
 	"zunft/internal/compactor"
@@ -38,8 +39,8 @@ type Deps struct {
 	Core   *core.Core
 	Memory *memory.Service
 	LLM    *llm.Store // nil: no model-call records to prune
-	// Agent runs; nil: this worker doesn't run agents.
-	Runs    *runs.Service
+	// The runs core and each agent's service; without Runs, this worker doesn't run agents.
+	agents.Set
 	Backend sandbox.Backend
 	// Outbox proposes checked change sets and carries out acked items.
 	Outbox *outbox.Service
@@ -72,9 +73,9 @@ type Deps struct {
 	ApplyCatalog func(ctx context.Context, run runs.Run) error
 	// ApplyDesign checks an Architect run's design when the run ended (D103).
 	ApplyDesign func(ctx context.Context, run runs.Run) error
-	// Compactor starts checks of open findings against related repositories (D90);
+	// Planner starts the Compactor's checks of open findings against related repositories (D90);
 	// ApplyCompaction records one when its run ends. Nil: no Compactor.
-	Compactor       *compactor.Service
+	Planner         *compactor.Planner
 	ApplyCompaction func(ctx context.Context, run runs.Run) error
 	// Fixer starts automatic fixes of open findings when the model has room (D95). Nil: none.
 	Fixer *fixer.Service
@@ -210,7 +211,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &summarySweepWorker{runs: d.Runs, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{runs: d.Runs, limits: d.Audits, log: d.Log})
 		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
-		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Compactor, log: d.Log})
+		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
 		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
 		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})

@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/compactor"
 	"zunft/internal/runs"
 )
 
@@ -41,7 +42,7 @@ func (s *runServer) judgeFinding(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	j, err := s.runs.JudgeFinding(ctx, run, runs.Judged{Verdict: in.Verdict, Reason: in.Reason, Repo: in.Repo, Path: in.Path, Line: in.Line}, in.Finding)
+	j, err := s.compactor.JudgeFinding(ctx, run, compactor.Judged{Verdict: in.Verdict, Reason: in.Reason, Repo: in.Repo, Path: in.Path, Line: in.Line}, in.Finding)
 	if err == nil {
 		out.Note = fmt.Sprintf("Judgement of %s recorded: %s.", j.Finding.String()[:8], j.Verdict)
 		if j.Verdict == "elsewhere" {
@@ -58,7 +59,7 @@ func (s *runServer) submitCompaction(ctx context.Context, req *mcp.CallToolReque
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	err = s.runs.SubmitCompaction(ctx, run, in.Note)
+	err = s.compactor.SubmitCompaction(ctx, run, in.Note)
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted the check already; your task is done")
 	}

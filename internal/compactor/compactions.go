@@ -1,4 +1,4 @@
-package runs
+package compactor
 
 import (
 	"context"
@@ -11,14 +11,31 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // The Compactor (D90): runs that check a repository's open findings against the repositories
 // related to it, which they may read whole through the git proxy, and judge each finding: it
 // holds, it's handled in a related repository, or they couldn't tell.
+
+// Service holds the Compactor's checks and what its runs submit.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	runs *runs.Service
+	cfg  runs.Config
+}
+
+// New makes the service and registers the Compactor's kind of run.
+func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config()}
+	rs.Handle(runs.KindCompaction, runs.Work{Change: s.compactionChange, Brief: s.briefCompaction})
+	return s
+}
 
 // Compaction is one check of a repository's findings.
 type Compaction struct {
@@ -49,7 +66,7 @@ type Judged struct {
 // MaxCompactionFindings is the most findings one Compactor run checks.
 const MaxCompactionFindings = 15
 
-var compactorActor = core.Actor{Kind: "system", ID: RoleCompactor, Name: "Compactor"}
+var compactorActor = core.Actor{Kind: "system", ID: runs.RoleCompactor, Name: "Compactor"}
 
 // compactorLockKey identifies the advisory lock that serialises starting Compactor runs.
 const compactorLockKey int64 = 0x7a756e6674636d70 // "zunftcmp"
@@ -71,14 +88,14 @@ type CompactionStart struct {
 	Repo     uuid.UUID
 	Queued   *uuid.UUID // a check queued by hand, to start now
 	Findings []uuid.UUID
-	Reads    []ReadRepo
+	Reads    []runs.ReadRepo
 	Key      string
 }
 
 // StartCompaction starts a Compactor run if fewer than the parallel limit run. It reports
 // whether it started one.
 func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool, error) {
-	if !s.RoleOn(RoleCompactor) {
+	if !s.runs.RoleOn(runs.RoleCompactor) {
 		return false, nil
 	}
 	if len(in.Findings) == 0 || len(in.Findings) > MaxCompactionFindings {
@@ -102,7 +119,7 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 				return err
 			}
 		}
-		run, err := s.Queue(ctx, tx, q, NewRun{Kind: KindCompaction, Repo: r.ID})
+		run, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindCompaction, Repo: r.ID})
 		if err != nil {
 			return err
 		}
@@ -126,7 +143,7 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 			names = append(names, rr.Name)
 		}
 		if err := core.WriteAudit(ctx, q, compactorActor, "run.start", run.ID.String(), map[string]any{
-			"role": RoleCompactor, "repo": r.Name, "commit": r.HeadSha, "findings": len(in.Findings), "mayRead": names,
+			"role": runs.RoleCompactor, "repo": r.Name, "commit": r.HeadSha, "findings": len(in.Findings), "mayRead": names,
 		}); err != nil {
 			return err
 		}
@@ -139,8 +156,8 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 // QueueCompaction queues a check of a repository's findings by hand ("Check now"); the
 // Compactor's sweep starts it first, when a slot is free.
 func (s *Service) QueueCompaction(ctx context.Context, by core.User, repoID uuid.UUID) (Compaction, error) {
-	if !s.RoleOn(RoleCompactor) {
-		return Compaction{}, s.OffErr(RoleCompactor)
+	if !s.runs.RoleOn(runs.RoleCompactor) {
+		return Compaction{}, s.runs.OffErr(runs.RoleCompactor)
 	}
 	var out Compaction
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -223,8 +240,8 @@ func (s *Service) FailOrphanedCompactions(ctx context.Context) (int, error) {
 
 // JudgeFinding records a Compactor run's judgement of one of its findings: by its ID, or the
 // first 8 characters of it. A later judgement of the same finding replaces an earlier one.
-func (s *Service) JudgeFinding(ctx context.Context, run Run, j Judged, ref string) (Judged, error) {
-	if run.Role != RoleCompactor {
+func (s *Service) JudgeFinding(ctx context.Context, run runs.Run, j Judged, ref string) (Judged, error) {
+	if run.Role != runs.RoleCompactor {
 		return Judged{}, core.Forbidden("Only Compactor runs judge findings.")
 	}
 	c, err := s.q.CompactionForRun(ctx, &run.ID)
@@ -252,7 +269,7 @@ func (s *Service) JudgeFinding(ctx context.Context, run Run, j Judged, ref strin
 	case "holds", "unsure":
 		j.Repo, j.Path, j.Line = "", "", 0
 	case "elsewhere":
-		reads, err := s.RunReads(ctx, run.ID)
+		reads, err := s.runs.RunReads(ctx, run.ID)
 		if err != nil {
 			return Judged{}, err
 		}
@@ -288,8 +305,8 @@ func (s *Service) JudgeFinding(ctx context.Context, run Run, j Judged, ref strin
 }
 
 // SubmitCompaction ends a Compactor run: what it checked. A run submits once.
-func (s *Service) SubmitCompaction(ctx context.Context, run Run, note string) error {
-	if run.Role != RoleCompactor {
+func (s *Service) SubmitCompaction(ctx context.Context, run runs.Run, note string) error {
+	if run.Role != runs.RoleCompactor {
 		return core.Forbidden("Only Compactor runs submit checks.")
 	}
 	note = strings.TrimSpace(note)
@@ -303,21 +320,21 @@ func (s *Service) SubmitCompaction(ctx context.Context, run Run, note string) er
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		return q.SetCompactionNote(ctx, dbq.SetCompactionNoteParams{RunID: &run.ID, Note: note})
 	})
 }
 
 // compactionChange is the commit whose findings a Compactor run checks.
-func (s *Service) compactionChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+func (s *Service) compactionChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	c, err := s.q.CompactionForRun(ctx, &run.ID)
 	return c.CommitSha, c.CommitSha, err
 }
 
 // briefCompaction fills a Compactor run's briefing: the findings to check, and the related
 // repositories with how to fetch each.
-func (s *Service) briefCompaction(ctx context.Context, run Run, repo Repo, b *Draft) error {
+func (s *Service) briefCompaction(ctx context.Context, run runs.Run, repo runs.Repo, b *runs.Draft) error {
 	b.Title = "Findings of " + repo.Name + " against related repositories"
 	b.Vars["Commit"], b.Vars["DefaultBranch"] = b.Base, repo.DefaultBranch
 	c, err := s.CompactionOfRun(ctx, run.ID)
@@ -366,6 +383,6 @@ func (s *Service) briefCompaction(ctx context.Context, run Run, repo Repo, b *Dr
 	}
 	b.Vars["Findings"] = strings.TrimRight(list.String(), "\n")
 
-	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
 }

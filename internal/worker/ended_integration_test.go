@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"zunft/internal/agents"
 	"zunft/internal/architect"
 	"zunft/internal/core"
 	"zunft/internal/memory"
@@ -34,22 +35,22 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := runs.New(pool, runs.Config{
+	svc := agents.New(pool, runs.Config{
 		Backend: "kubernetes", Harness: "crush", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true,
 	}, worker.RunQueue{Client: insert}, slog.Default())
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	repo, err := svc.AddRepo(ctx, u, runs.RepoInput{Name: "demo", Remote: dir})
+	repo, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "demo", Remote: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := svc.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
+	d, err := svc.Runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
 	if err != nil || d.Status != "drafting" || d.LatestRun == nil {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
-	if _, err := svc.Cancel(ctx, u, d.LatestRun.ID); err != nil {
+	if _, err := svc.Runs.Cancel(ctx, u, d.LatestRun.ID); err != nil {
 		t.Fatal(err)
 	}
 	var queued int
@@ -62,8 +63,8 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	wctx, stop := context.WithCancel(ctx)
 	go func() {
 		done <- worker.Run(wctx, pool, worker.Deps{
-			Core: e.core, Memory: e.mem, Runs: svc, Backend: e.kube, RunWorkers: 1, Version: "test", Log: slog.Default(),
-			ApplyDesign: (&architect.Recorder{Runs: svc, Log: slog.Default()}).Record,
+			Core: e.core, Memory: e.mem, Set: svc, Backend: e.kube, RunWorkers: 1, Version: "test", Log: slog.Default(),
+			ApplyDesign: (&architect.Recorder{Runs: svc.Runs, Log: slog.Default()}).Record,
 		})
 	}()
 	defer func() {
@@ -73,7 +74,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 		}
 	}()
 	waitFor(t, "the design to fail", func() bool {
-		got, err := svc.Design(ctx, d.ID)
+		got, err := svc.Runs.Design(ctx, d.ID)
 		return err == nil && got.Status == "failed"
 	})
 }

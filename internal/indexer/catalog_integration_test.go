@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/indexer"
@@ -54,37 +55,37 @@ func TestCatalogFromSummaries(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, SummaryParallel: 2}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, SummaryParallel: 2}, noQueue{}, slog.Default())
 	cat := catalog.New(pool)
-	links := relations.New(pool, cat, svc)
-	rec := &indexer.CatalogRecorder{Runs: svc, Catalog: cat, Links: links, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	links := relations.New(pool, cat, svc.Runs)
+	rec := &indexer.CatalogRecorder{Runs: svc.Runs, Catalog: cat, Links: links, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 
 	code, codeHead := gitRepo(t, map[string]string{"Dockerfile": "FROM scratch\n", ".gitlab-ci.yml": "build: docker push registry.example.com/payments/billing-api\n"})
 	deploy, deployHead := gitRepo(t, map[string]string{
 		"deploy/billing.yaml":   "kind: Deployment\n",
 		"clusters/sources.yaml": "kind: GitRepository\nspec:\n  url: https://git.example.com/payments/billing-api.git\n  url: https://git.example.com/platform/fleet.git\n",
 	})
-	codeRepo, _ := svc.AddRepo(ctx, lena, runs.RepoInput{Name: "billing-api", Remote: code})
-	deployRepo, _ := svc.AddRepo(ctx, lena, runs.RepoInput{Name: "payments-deploy", Remote: deploy})
-	_ = svc.RecordSync(ctx, codeRepo.ID, codeHead, nil)
-	_ = svc.RecordSync(ctx, deployRepo.ID, deployHead, nil)
-	if n, err := svc.StartSummaries(ctx, runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 2 {
+	codeRepo, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "billing-api", Remote: code})
+	deployRepo, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments-deploy", Remote: deploy})
+	_ = svc.Runs.RecordSync(ctx, codeRepo.ID, codeHead, nil)
+	_ = svc.Runs.RecordSync(ctx, deployRepo.ID, deployHead, nil)
+	if n, err := svc.Runs.StartSummaries(ctx, runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 2 {
 		t.Fatalf("start: %d, %v", n, err)
 	}
 	summarise := func(repo runs.Repo, services []runs.SummaryService, conns ...runs.SummaryConnection) {
 		t.Helper()
-		st, _ := svc.SummaryState(ctx, repo.ID)
-		run, _, err := svc.Start(ctx, *st.Pending.RunID)
+		st, _ := svc.Runs.SummaryState(ctx, repo.ID)
+		run, _, err := svc.Runs.Start(ctx, *st.Pending.RunID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.SubmitSummary(ctx, run, runs.SummaryFields{Purpose: "Bills customers for payments every month.", Kind: "service", Services: services, Connections: conns, Unmatched: []runs.SummaryReference{
+		if _, err := svc.Runs.SubmitSummary(ctx, run, runs.SummaryFields{Purpose: "Bills customers for payments every month.", Kind: "service", Services: services, Connections: conns, Unmatched: []runs.SummaryReference{
 			{Reference: "git.example.com/platform/fleet", Kind: "deploys", Path: "clusters/sources.yaml", Line: 1},
 			{Reference: "https://git.example.com/platform/gone.git", Kind: "deploys", Path: "clusters/sources.yaml", Line: 40},
 		}}); err != nil {
 			t.Fatal(err)
 		}
-		run, _ = svc.Finish(ctx, run.ID, "succeeded", "")
+		run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
 		if err := rec.Record(ctx, run); err != nil {
 			t.Fatal(err)
 		}

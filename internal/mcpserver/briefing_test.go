@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
@@ -24,12 +25,12 @@ func TestBriefingOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := runs.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
-	repo, err := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: "https://example.com/billing-api.git"})
+	svc := agents.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
+	repo, err := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: "https://example.com/billing-api.git"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StoreDocs(t.Context(), repo.ID, "abc", []runs.Doc{{Path: "AGENTS.md", Content: "Money is int64 cents."}}); err != nil {
+	if err := svc.Runs.StoreDocs(t.Context(), repo.ID, "abc", []runs.Doc{{Path: "AGENTS.md", Content: "Money is int64 cents."}}); err != nil {
 		t.Fatal(err)
 	}
 	cat := catalog.New(pool)
@@ -37,7 +38,7 @@ func TestBriefingOverMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	b := &briefing.Builder{Runs: svc, Catalog: cat, Findings: findings.New(pool), Memory: mem}
+	b := &briefing.Builder{Runs: svc.Runs, Catalog: cat, Findings: findings.New(pool), Memory: mem}
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: cat, Briefings: b}, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 	_, secret, err := c.CreateToken(t.Context(), lena, "Crush on my laptop", 24*time.Hour)

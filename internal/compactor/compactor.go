@@ -29,8 +29,11 @@ import (
 // lives in the code itself.
 var Categories = []string{"security", "reliability", "operations", "configuration"}
 
-type Service struct {
-	Runs      *runs.Service
+// Planner decides what the Compactor checks: which of a repository's open findings a related
+// repository could handle, and which repositories a run reads for them. It needs the map of
+// repositories and the findings, which build on runs.
+type Planner struct {
+	Compactor *Service
 	Relations *relations.Service
 	Findings  *findings.Store
 	// Retry is when a failed check of the same neighbourhood is tried again (D86).
@@ -61,7 +64,7 @@ func Key(ns []relations.Neighbour) string {
 // categories ("Check now"); otherwise only those not judged in this neighbourhood and never kept
 // by an engineer (D94). A finding whose "handled elsewhere" waits for an engineer is left out
 // either way.
-func (c *Service) planFor(ctx context.Context, repo uuid.UUID, ns []relations.Neighbour, all bool) (plan, error) {
+func (c *Planner) planFor(ctx context.Context, repo uuid.UUID, ns []relations.Neighbour, all bool) (plan, error) {
 	if len(ns) == 0 {
 		return plan{}, nil
 	}
@@ -95,7 +98,7 @@ func (c *Service) planFor(ctx context.Context, repo uuid.UUID, ns []relations.Ne
 	slices.SortStableFunc(due, func(a, b findings.Finding) int {
 		return cmp.Or(rank[a.Severity]-rank[b.Severity], a.FirstSeen.Compare(b.FirstSeen))
 	})
-	for _, f := range due[:min(len(due), runs.MaxCompactionFindings)] {
+	for _, f := range due[:min(len(due), MaxCompactionFindings)] {
 		p.findings = append(p.findings, f.ID)
 	}
 	for _, n := range ns {
@@ -110,8 +113,8 @@ func (c *Service) planFor(ctx context.Context, repo uuid.UUID, ns []relations.Ne
 
 // Sweep starts checks while slots are free: the ones queued by hand first, then repositories with
 // findings not judged in their current neighbourhood. It returns how many it started.
-func (c *Service) Sweep(ctx context.Context) (int, error) {
-	if n, err := c.Runs.FailOrphanedCompactions(ctx); err != nil {
+func (c *Planner) Sweep(ctx context.Context) (int, error) {
+	if n, err := c.Compactor.FailOrphanedCompactions(ctx); err != nil {
 		return 0, err
 	} else if n > 0 {
 		c.Log.Info("compactor: checks ended without being recorded", "count", n)
@@ -121,7 +124,7 @@ func (c *Service) Sweep(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	started := 0
-	queued, err := c.Runs.QueuedCompactions(ctx)
+	queued, err := c.Compactor.QueuedCompactions(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -135,13 +138,13 @@ func (c *Service) Sweep(ctx context.Context) (int, error) {
 			if len(hoods[q.RepoID]) == 0 {
 				reason = "Nothing to check: the repository has no related repositories on the map."
 			}
-			if err := c.Runs.CompleteCompaction(ctx, q.ID, true, reason); err != nil {
+			if err := c.Compactor.CompleteCompaction(ctx, q.ID, true, reason); err != nil {
 				return started, err
 			}
 			continue
 		}
 		id := q.ID
-		ok, err := c.Runs.StartCompaction(ctx, runs.CompactionStart{Repo: q.RepoID, Queued: &id, Findings: p.findings, Reads: p.reads, Key: p.key})
+		ok, err := c.Compactor.StartCompaction(ctx, CompactionStart{Repo: q.RepoID, Queued: &id, Findings: p.findings, Reads: p.reads, Key: p.key})
 		if err != nil || !ok {
 			return started, err
 		}
@@ -153,7 +156,7 @@ func (c *Service) Sweep(ctx context.Context) (int, error) {
 	}
 	slices.SortFunc(repos, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	for _, repo := range repos {
-		if active, err := c.Runs.ActiveCompaction(ctx, repo); err != nil || active {
+		if active, err := c.Compactor.ActiveCompaction(ctx, repo); err != nil || active {
 			if err != nil {
 				return started, err
 			}
@@ -167,14 +170,14 @@ func (c *Service) Sweep(ctx context.Context) (int, error) {
 			continue
 		}
 		// After a failure in this neighbourhood: again after Retry.After, at most Retry.Times.
-		failures, last, err := c.Runs.CompactionFailures(ctx, repo, p.key)
+		failures, last, err := c.Compactor.CompactionFailures(ctx, repo, p.key)
 		if err != nil {
 			return started, err
 		}
 		if failures > 0 && (failures > c.Retry.Times || time.Since(last) < c.Retry.After) {
 			continue
 		}
-		ok, err := c.Runs.StartCompaction(ctx, runs.CompactionStart{Repo: repo, Findings: p.findings, Reads: p.reads, Key: p.key})
+		ok, err := c.Compactor.StartCompaction(ctx, CompactionStart{Repo: repo, Findings: p.findings, Reads: p.reads, Key: p.key})
 		if err != nil || !ok {
 			return started, err
 		}
@@ -185,15 +188,15 @@ func (c *Service) Sweep(ctx context.Context) (int, error) {
 
 // CheckNow queues a check of a repository's findings by hand and starts it if a slot is free.
 // Every open finding of the categories is checked, judged before or not.
-func (c *Service) CheckNow(ctx context.Context, by core.User, repo uuid.UUID) (runs.Compaction, error) {
-	q, err := c.Runs.QueueCompaction(ctx, by, repo)
+func (c *Planner) CheckNow(ctx context.Context, by core.User, repo uuid.UUID) (Compaction, error) {
+	q, err := c.Compactor.QueueCompaction(ctx, by, repo)
 	if err != nil {
 		return q, err
 	}
 	if _, err := c.Sweep(ctx); err != nil {
 		return q, err
 	}
-	latest, err := c.Runs.LatestCompaction(ctx, repo)
+	latest, err := c.Compactor.LatestCompaction(ctx, repo)
 	if err != nil || latest == nil {
 		return q, err
 	}
@@ -205,15 +208,16 @@ func (c *Service) CheckNow(ctx context.Context, by core.User, repo uuid.UUID) (r
 // that changed while the run worked, and a "handled elsewhere" that cites what an engineer
 // rejected (D94).
 type Recorder struct {
-	Runs     *runs.Service
-	Findings *findings.Store
-	Cache    *repocache.Cache
-	Log      *slog.Logger
+	Compactor *Service
+	Runs      *runs.Service
+	Findings  *findings.Store
+	Cache     *repocache.Cache
+	Log       *slog.Logger
 }
 
 // Record records the check of a Compactor run that ended; one recorded already is left alone.
 func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
-	c, err := rec.Runs.CompactionOfRun(ctx, run.ID)
+	c, err := rec.Compactor.CompactionOfRun(ctx, run.ID)
 	if err != nil || c.Status != "running" {
 		return err // recorded already
 	}
@@ -226,7 +230,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 		byName[r.Name] = r
 	}
 	// The last judgement of each finding counts.
-	last := map[uuid.UUID]runs.Judged{}
+	last := map[uuid.UUID]Judged{}
 	for _, j := range c.Reported {
 		if slices.Contains(c.Findings, j.Finding) {
 			last[j.Finding] = j
@@ -307,7 +311,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 	}
 	rec.Log.Info("compactor: recorded", "run", run.ID, "judged", len(last), "elsewhere", elsewhere, "unchecked evidence", dropped,
 		"changed meanwhile", changed, "rejected before", rejected)
-	return rec.Runs.CompleteCompaction(ctx, c.ID, done, reason)
+	return rec.Compactor.CompleteCompaction(ctx, c.ID, done, reason)
 }
 
 // changedSince reports whether a finding changed after a check of it was planned: it isn't open

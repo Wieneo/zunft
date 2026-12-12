@@ -37,6 +37,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"golang.org/x/sync/errgroup"
 
+	"zunft/internal/agents"
 	"zunft/internal/api"
 	"zunft/internal/architect"
 	"zunft/internal/audit"
@@ -153,7 +154,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	runSvc := runs.New(pool, runs.Config{
+	ag := agents.New(pool, runs.Config{
 		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck, ArchitectTimeout: cfg.RunArchitectTimeout,
 		EngineerTimeout: cfg.RunEngineerTimeout, MaxChangeSetBytes: cfg.ChangeSetMaxMB << 20,
 		GitAuthorName: cfg.GitAuthorName, GitAuthorEmail: cfg.GitAuthorEmail,
@@ -166,6 +167,7 @@ func run(args []string) error {
 		CompactorTokenBudget: cfg.CompactorTokenBudget, CompactorTimeout: cfg.CompactorTimeout, CompactorParallel: cfg.CompactorParallel,
 		Roles: cfg.RunRoles,
 	}, worker.RunQueue{Client: queue}, log)
+	runSvc := ag.Runs
 	if cfg.RunBackend != "none" {
 		runSvc.WithDependencies(worker.RunQueue{Client: queue}) // D99
 	}
@@ -201,7 +203,7 @@ func run(args []string) error {
 	runSvc.WithReads(links.Reads)
 	runSvc.WithKnown(links.Known)
 	findingStore := findings.New(pool)
-	compactorSvc := &compactor.Service{Runs: runSvc, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
+	planner := &compactor.Planner{Compactor: ag.Compactor, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
 	outboxSvc := outbox.New(pool, runSvc, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
 	casesSvc := cases.New(pool, runSvc, outboxSvc, findingStore, log)
 	if app != nil {
@@ -238,7 +240,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		internal["/run/mcp"] = mcpserver.RunHandler(runSvc, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Jira: jiraSvc}, version, log)
+		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Jira: jiraSvc}, version, log)
 	}
 	if cmd == "dev" && cfg.FakeJira {
 		// A Jira Data Center with a made-up project, to try Jira without one (jiratest).
@@ -264,7 +266,7 @@ func run(args []string) error {
 	g.Go(func() error { return serveOps(ctx, cfg.OpsAddr, reg, log) })
 	if cmd == "serve" || cmd == "dev" {
 		svc := api.Services{
-			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Runs: runSvc, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Compactor: compactorSvc, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Version: version,
+			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Version: version,
 			RepoSync:      worker.RunQueue{Client: queue}.EnqueueRepoSync,
 			GitHubWebhook: &pulls.Receiver{Pool: pool, Secret: cfg.GitHubWebhookSecret, Queue: worker.RunQueue{Client: queue}, Log: log},
 		}
@@ -284,7 +286,7 @@ func run(args []string) error {
 		retry := runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}
 		g.Go(func() error {
 			return worker.Run(ctx, pool, worker.Deps{
-				Core: c, Memory: mem, LLM: store, Runs: runSvc, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
+				Core: c, Memory: mem, LLM: store, Set: ag, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
 				Cache: cache, RepoSyncInterval: cfg.RepoSyncInterval,
 				AfterSync: afterSync(runSvc, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
@@ -294,8 +296,8 @@ func run(args []string) error {
 				ApplyAudit:      (&audit.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				ApplyCatalog:    (&indexer.CatalogRecorder{Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
 				ApplyDesign:     (&architect.Recorder{Runs: runSvc, Cache: cache, Log: log}).Record,
-				Compactor:       compactorSvc,
-				ApplyCompaction: (&compactor.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
+				Planner:         planner,
+				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
 				Pulls:           pulls.New(pool, runSvc, log),
 				Fixer: &fixer.Service{
 					Runs: runSvc, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,

@@ -25,7 +25,7 @@ func (CompactorSweepArgs) InsertOpts() river.InsertOpts {
 
 type compactorSweepWorker struct {
 	river.WorkerDefaults[CompactorSweepArgs]
-	compactor *compactor.Service
+	compactor *compactor.Planner
 	log       *slog.Logger
 }
 

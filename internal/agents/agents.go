@@ -1,0 +1,29 @@
+// Package agents puts Zunft's agents together: the runs core and the package of each agent,
+// made in the order they build on each other. The server, the worker and the tests all get them
+// from here, so each kind of run has its package wherever runs are used.
+package agents
+
+import (
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"zunft/internal/compactor"
+	"zunft/internal/runs"
+)
+
+// Set is the runs core and the service of each agent. Its zero value has none: a server that only
+// writes the API's description, a worker without agent runs.
+type Set struct {
+	Runs      *runs.Service
+	Compactor *compactor.Service
+}
+
+// New makes the runs core and every agent's service on it.
+func New(pool *pgxpool.Pool, cfg runs.Config, queue runs.Enqueuer, log *slog.Logger) Set {
+	rs := runs.New(pool, cfg, queue, log)
+	return Set{
+		Runs:      rs,
+		Compactor: compactor.New(pool, rs),
+	}
+}

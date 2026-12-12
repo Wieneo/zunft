@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/architect"
 	"zunft/internal/core"
 	"zunft/internal/repocache"
@@ -48,16 +49,16 @@ func TestEvidenceChecked(t *testing.T) {
 	git(t, remote, "add", "-A")
 	git(t, remote, "commit", "-q", "-m", "first")
 
-	svc := runs.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, queue{}, slog.Default())
-	repo, err := svc.AddRepo(ctx, u, runs.RepoInput{Name: "billing-api", Remote: remote})
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, queue{}, slog.Default())
+	repo, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "billing-api", Remote: remote})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := svc.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
+	d, err := svc.Runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, err := svc.Start(ctx, d.LatestRun.ID)
+	run, _, err := svc.Runs.Start(ctx, d.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,22 +67,22 @@ func TestEvidenceChecked(t *testing.T) {
 		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 5, Quote: "hmac.Equal(sig, expected)"},   // not there
 		{Repo: "billing-api", Path: "internal/webhooks/missing.go", Line: 1, Quote: "package webhooks // missing"}, // no such file
 	}
-	if _, err := svc.SubmitDesign(ctx, run, runs.DesignInput{
+	if _, err := svc.Runs.SubmitDesign(ctx, run, runs.DesignInput{
 		Summary: "Verify where they arrive.", Recommended: 0,
 		Options: []runs.DesignOption{{Title: "In the handler", Approach: "Check the signature first.", Evidence: ev}},
 		Tickets: []runs.DesignTicket{{Title: "Verify signatures", Repo: "billing-api", Description: "Check it.", Done: []string{"401 for unsigned"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	run, _ = svc.Run(ctx, run.ID)
-	rec := &architect.Recorder{Runs: svc, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	run, _ = svc.Runs.Run(ctx, run.ID)
+	rec := &architect.Recorder{Runs: svc.Runs, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	d, err = svc.Design(ctx, d.ID)
+	d, err = svc.Runs.Design(ctx, d.ID)
 	if err != nil || d.Status != "proposed" || !d.Versions[0].Checked {
 		t.Fatalf("design = %+v, %v", d, err)
 	}

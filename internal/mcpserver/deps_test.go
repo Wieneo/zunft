@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
@@ -22,16 +23,16 @@ import (
 
 // checkQueue plays the runner and the worker: once a request's check is queued, the worker finds
 // the files unchanged and records it.
-type checkQueue struct{ svc **runs.Service }
+type checkQueue struct{ svc *agents.Set }
 
 func (q checkQueue) EnqueueDependencyCheck(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 	go func() {
 		time.Sleep(50 * time.Millisecond) // after the transaction
 		ctx := context.Background()
-		d, _ := (*q.svc).DependencyRequest(ctx, id)
-		files, _ := (*q.svc).DependencyFiles(ctx, id)
+		d, _ := q.svc.Runs.DependencyRequest(ctx, id)
+		files, _ := q.svc.Runs.DependencyFiles(ctx, id)
 		content, cache := runs.DependencyKeys(d.RepoID, d.Command, files, "runner:1")
-		_, _ = (*q.svc).RecordDependencyCheck(ctx, id, runs.DependencyCheck{
+		_, _ = q.svc.Runs.RecordDependencyCheck(ctx, id, runs.DependencyCheck{
 			Changes: []runs.FileChange{{Path: "go.mod", Change: "unchanged"}}, ContentKey: content, CacheKey: cache,
 		})
 	}()
@@ -46,16 +47,16 @@ func TestRequestDependenciesOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
-	svc.WithDependencies(checkQueue{&svc})
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc.Runs.WithDependencies(checkQueue{&svc})
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	repo, _ := svc.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	wi, _ := svc.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Render the chart", Start: true})
-	run, token, err := svc.Start(t.Context(), wi.LatestRun.ID)
+	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
+	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Render the chart", Start: true})
+	run, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,10 +71,10 @@ func TestRequestDependenciesOverMCP(t *testing.T) {
 	// The runner sends the files while the tool waits.
 	go func() {
 		for i := 0; i < 100; i++ {
-			work, _ := svc.DependencyWork(context.Background(), run)
+			work, _ := svc.Runs.DependencyWork(context.Background(), run)
 			for _, w := range work {
 				if w.Status == "files" {
-					_, _ = svc.UploadDependencyFiles(context.Background(), run, w.ID, []runs.DependencyFile{{Path: "go.mod", Content: "module demo\n"}}, nil)
+					_, _ = svc.Runs.UploadDependencyFiles(context.Background(), run, w.ID, []runs.DependencyFile{{Path: "go.mod", Content: "module demo\n"}}, nil)
 					return
 				}
 			}

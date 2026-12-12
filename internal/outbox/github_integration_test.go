@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
@@ -38,17 +39,17 @@ func setupGitHub(t *testing.T) (*env, *githubtest.Server) {
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	q := &queue{}
-	svc := runs.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true}, q, slog.Default())
+	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true}, q, slog.Default())
 	remote := gh.CloneURL("example-org", "stats")
-	repo, err := svc.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/stats", Remote: remote})
+	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/stats", Remote: remote})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Description: "Median of a slice, for the report."})
+	wi, err := svc.Runs.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Description: "Median of a slice, for the report."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
+	ob := outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
 	ob.WithGitHub(app, "https://zunft.example.com")
 	return &env{pool: pool, svc: svc, outbox: ob, queue: q, user: u, remote: remote, wi: wi}, gh
 }
@@ -91,7 +92,7 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 	if write != 1 {
 		t.Errorf("tokens that can write: %d, want 1 (the outbox's)", write)
 	}
-	wi, err := e.svc.WorkItem(ctx, e.wi.ID)
+	wi, err := e.svc.Runs.WorkItem(ctx, e.wi.ID)
 	if err != nil || wi.PullRequest == nil || wi.PullRequest.Number != 1 || wi.PullRequest.State != "open" || !wi.PullRequest.Draft || wi.PullRequest.HeadSHA != cs.HeadSHA {
 		t.Fatalf("the ticket's pull request: %+v, %v", wi.PullRequest, err)
 	}
