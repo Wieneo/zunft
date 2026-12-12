@@ -375,8 +375,6 @@ func afterSync(runSvc *runs.Service, links *relations.Service, prints *codeprint
 	}
 }
 
-// repoCache is the worker's clone of each repository, in ZUNFT_REPO_CACHE or the user's cache
-// directory. Work that needs a current clone fetches when the last fetch is over a minute old.
 // githubApp is the GitHub App, nil without one. For zunft dev with ZUNFT_FAKE_GITHUB, it's the
 // App of a fake GitHub, which is returned too, to be served on the internal port.
 func githubApp(cfg config.Config, cmd string) (*githubapp.App, *githubtest.Server, error) {
@@ -411,6 +409,8 @@ func githubApp(cfg config.Config, cmd string) (*githubapp.App, *githubtest.Serve
 	return app, nil, err
 }
 
+// repoCache is the worker's clone of each repository, in ZUNFT_REPO_CACHE or the user's cache
+// directory. Work that needs a current clone fetches when the last fetch is over a minute old.
 func repoCache(cfg config.Config, auth gitauth.Lookup) (*repocache.Cache, error) {
 	dir := cfg.RepoCache
 	if dir == "" {
@@ -423,7 +423,6 @@ func repoCache(cfg config.Config, auth gitauth.Lookup) (*repocache.Cache, error)
 	return repocache.New(dir, auth, time.Minute), nil
 }
 
-// webTools builds the agents' web tools (D66), or none without Presidio.
 // egressChecker holds the automatic checks for everything that leaves the company: agents' web
 // tools and consults. Without Presidio its personal-data check refuses everything.
 func egressChecker(cfg config.Config, names *egress.Store, prints *codeprint.Store, proxy *llm.Proxy) *egress.Checker {
@@ -437,6 +436,7 @@ func egressChecker(cfg config.Config, names *egress.Store, prints *codeprint.Sto
 	return c
 }
 
+// webTools builds the agents' web tools (D66), or none without Presidio.
 func webTools(cfg config.Config, checker *egress.Checker, log *slog.Logger) (*mcpserver.WebTools, error) {
 	if cfg.PresidioURL == "" {
 		log.Warn("agents' web tools are off: set ZUNFT_PRESIDIO_URL; every outbound query passes the personal-data check")

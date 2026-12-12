@@ -212,6 +212,8 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Compactor, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
+		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
+		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
 		periodic = append(periodic,
 			river.NewPeriodicJob(
 				river.PeriodicInterval(runAdoptEvery),
@@ -254,12 +256,6 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 				func() (river.JobArgs, *river.InsertOpts) { return FixSweepArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
-		)
-	}
-	if d.Runs != nil {
-		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
-		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
-		periodic = append(periodic,
 			river.NewPeriodicJob(
 				river.PeriodicInterval(time.Minute),
 				func() (river.JobArgs, *river.InsertOpts) { return QASweepArgs{}, nil },

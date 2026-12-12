@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
@@ -304,7 +305,7 @@ func (s *Service) AddRepo(ctx context.Context, by core.User, in RepoInput) (Repo
 		q := s.q.WithTx(tx)
 		r, err := q.InsertRepo(ctx, dbq.InsertRepoParams{Name: in.Name, Remote: in.Remote, DefaultBranch: in.DefaultBranch, CreatedBy: &by.ID})
 		if err != nil {
-			if strings.Contains(err.Error(), "repos_name_key") {
+			if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.ConstraintName == "repos_name_key" {
 				return core.Invalid("A repository with this name exists.")
 			}
 			return err
