@@ -18,7 +18,8 @@
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import { api, unwrap, type CaseGate, type CaseStage } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
-	import { compress, gateLabels, stateLabels, type CaseLine } from '#lib/cases.js';
+	import StateIcon from '#lib/components/cases/StateIcon.svelte';
+	import { compress, gateLabels, stageStanding, type CaseLine } from '#lib/cases.js';
 	import { agentOf } from '#lib/agents.js';
 	import { openNewTask } from '#lib/new-task.svelte.js';
 	import { formatDateTime, formatDuration, formatTime, timeAgo } from '#lib/format.js';
@@ -141,7 +142,8 @@
 	const noteTone: Record<string, string> = {
 		you: 'font-semibold text-warning',
 		failed: 'font-semibold text-destructive',
-		active: 'font-semibold text-primary'
+		active: 'font-semibold text-primary',
+		done: 'text-success'
 	};
 	const sevTone = {
 		high: 'text-destructive',
@@ -269,7 +271,7 @@
 	</div>
 
 	<div class="sticky top-[calc(var(--bar)+1px)] z-20 bleed-x mt-5 border-b bg-background">
-		<div class="mx-auto max-w-[76rem]"><StageRail stages={c.stages} anchors /></div>
+		<div class="mx-auto max-w-[76rem]"><StageRail {c} anchors /></div>
 	</div>
 
 	<div class="mx-auto flex max-w-[76rem] flex-wrap items-start gap-x-14 gap-y-8 pt-8">
@@ -292,9 +294,12 @@
 								>
 									{s.label}
 								</h2>
-								<span class="text-xs leading-5 text-muted-foreground">
+								<span class="flex items-center gap-1.5 text-xs leading-5 text-muted-foreground">
 									{who(s.role)} ·
-									<span class={noteTone[s.state]}>{s.note || stateLabels[s.state]}</span>
+									<span class={cn('flex items-center gap-1', noteTone[s.state])}>
+										<StateIcon state={s.state} />
+										<span class="capitalize-first">{stageStanding(c, s)}</span>
+									</span>
 								</span>
 							</div>
 
@@ -554,11 +559,7 @@
 			<dl class="grid grid-cols-[5.75rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px] leading-5">
 				<dt class="text-muted-foreground">Status</dt>
 				<dd class="first-letter:uppercase">
-					{c.status === 'closed'
-						? 'Closed'
-						: c.status === 'done'
-							? 'Done'
-							: (stateLabels[c.state] ?? c.state)}
+					{c.status === 'closed' ? 'Closed' : c.state === 'done' ? 'Done' : c.summary}
 				</dd>
 				<dt class="text-muted-foreground">Opened</dt>
 				<dd>{formatDateTime(c.createdAt)}{c.createdBy ? `, by ${c.createdBy}` : ', by Zunft'}</dd>

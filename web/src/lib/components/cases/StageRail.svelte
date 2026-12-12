@@ -1,16 +1,19 @@
 <script lang="ts">
-	import type { CaseStage } from '#lib/api/client.js';
-	import { stageColor, stateLabels } from '#lib/cases.js';
+	import type { Case, CaseStage } from '#lib/api/client.js';
+	import StateIcon from '#lib/components/cases/StateIcon.svelte';
+	import { stageColor, stageStanding } from '#lib/cases.js';
 	import { cn } from '#lib/utils.js';
 
-	// A case's stages as one rail: a coloured rule over each stage, its name, and where it stands.
+	// A case's stages as one rail: a coloured rule over each stage, its name, and where it stands,
+	// with a sign for done, at work, waiting for someone, waiting for CI, failed or not yet.
 	// The same rail tops a case's page and the case in Work, so the two read as one thing. With
 	// `anchors`, each stage links to its part of the page.
 	let {
-		stages,
+		c,
 		anchors = false,
 		class: className = ''
-	}: { stages: CaseStage[]; anchors?: boolean; class?: string } = $props();
+	}: { c: Case; anchors?: boolean; class?: string } = $props();
+	const stages = $derived(c.stages);
 
 	// A stage scrolls to its part of the page; it adds nothing to the browser's history, so Back
 	// still leaves the page.
@@ -30,7 +33,7 @@
 					? 'var(--border)'
 					: stageColor(s.role);
 	const summary = $derived(
-		'Stages: ' + stages.map((s) => `${s.label} ${s.note || stateLabels[s.state]}`).join(', ')
+		'Stages: ' + stages.map((s) => `${s.label}: ${stageStanding(c, s)}`).join(', ')
 	);
 </script>
 
@@ -47,15 +50,20 @@
 	</span>
 	<span
 		class={cn(
-			'truncate',
+			'flex min-w-0 items-center gap-1',
 			s.state === 'you'
 				? 'font-semibold text-warning'
 				: s.state === 'failed'
 					? 'text-destructive'
-					: 'text-muted-foreground'
+					: s.state === 'active'
+						? 'font-medium text-primary'
+						: s.state === 'done'
+							? 'text-success'
+							: 'text-muted-foreground'
 		)}
 	>
-		{s.note || stateLabels[s.state]}
+		<StateIcon state={s.state} />
+		<span class="truncate capitalize-first">{stageStanding(c, s)}</span>
 	</span>
 {/snippet}
 

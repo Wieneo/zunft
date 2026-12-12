@@ -36,7 +36,6 @@
 		gateFacts,
 		gateLabels,
 		stageColor,
-		stateLabels,
 		type GateFacts
 	} from '#lib/cases.js';
 	import { draftedBy } from '#lib/consults.js';
@@ -313,9 +312,7 @@
 	const standing = (c: Case) =>
 		c.gates.length
 			? gateLabels[c.gates[0].kind] + (c.gates.length > 1 ? ` and ${c.gates.length - 1} more` : '')
-			: c.state === 'failed'
-				? c.summary
-				: (stateLabels[c.state] ?? c.summary);
+			: c.summary;
 	const stateDot: Record<string, string> = {
 		you: 'bg-attention',
 		active: 'bg-primary live-dot text-primary',
@@ -632,7 +629,7 @@
 											</a>
 										{/snippet}
 									</CaseHead>
-									<StageRail stages={current.c.stages} />
+									<StageRail c={current.c} />
 								</div>
 								<div class="flex flex-1 flex-col">
 									<GateDetail
@@ -768,7 +765,7 @@
 											</a>
 										{/snippet}
 									</CaseHead>
-									<StageRail stages={stuckCase.stages} />
+									<StageRail c={stuckCase} />
 								</div>
 								<StuckDetail c={stuckCase} />
 							</div>

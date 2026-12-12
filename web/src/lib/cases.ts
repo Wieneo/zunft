@@ -1,4 +1,4 @@
-import type { Case, CaseEvent, CaseGate } from '#lib/api/client.js';
+import type { Case, CaseEvent, CaseGate, CaseStage } from '#lib/api/client.js';
 
 // Cases (D101): a piece of work from its trigger to done. The server works out each case's stages,
 // state and what it waits for; these helpers only say it in words and colours.
@@ -6,13 +6,34 @@ import type { Case, CaseEvent, CaseGate } from '#lib/api/client.js';
 /** A stage's or ticket's state in words. */
 export const stateLabels: Record<string, string> = {
 	done: 'done',
-	active: 'agents at work',
+	active: 'in progress',
 	you: 'waits for you',
 	ci: 'waits for CI or a merge',
 	failed: 'failed',
 	pending: 'not yet',
 	closed: 'closed'
 };
+
+/**
+ * Where a stage stands, in words. The server's note if it gave one; else what the ticket, review
+ * or design that puts the stage in this state says of itself ("Pushing", "QA reviews the
+ * change"): a stage of GitHub's has no agent at work, so the state's own words would mislead.
+ */
+export function stageStanding(
+	c: Pick<Case, 'tickets' | 'reviews' | 'design' | 'check'>,
+	s: CaseStage
+): string {
+	if (s.note) return s.note;
+	if (s.state !== 'done' && s.state !== 'pending') {
+		const item = [...(c.tickets ?? []), ...(c.reviews ?? [])].find(
+			(x) => x.stage === s.name && x.state === s.state
+		);
+		if (item?.status) return item.status;
+		if (s.name === 'design' && c.design?.note) return c.design.note;
+		if (s.name === 'verify' && c.check?.status === 'checking') return 'The Auditor checks it again';
+	}
+	return stateLabels[s.state] ?? s.state;
+}
 
 /** The colour an agent's stage is drawn in; GitHub's stages in ink. */
 export function stageColor(role: string): string {

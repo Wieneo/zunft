@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Case, CaseEvent, CaseGate } from '#lib/api/client.js';
-import { blocksAgent, byUrgency, caseOrigin, compress, gateFacts, stageColor } from '#lib/cases.js';
+import type { Case, CaseEvent, CaseGate, CaseStage } from '#lib/api/client.js';
+import {
+	blocksAgent,
+	byUrgency,
+	caseOrigin,
+	compress,
+	gateFacts,
+	stageColor,
+	stageStanding
+} from '#lib/cases.js';
 
 const make = (c: object) =>
 	({ gates: [], updatedAt: '2026-01-01T00:00:00Z', ...c }) as unknown as Case;
@@ -141,5 +149,33 @@ describe('compress', () => {
 		]);
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toMatchObject({ text: 'failed', times: 3, at: '2026-01-01T12:00:00Z' });
+	});
+});
+
+describe('stageStanding', () => {
+	const stage = (s: object) => ({ note: '', role: 'github', ...s }) as unknown as CaseStage;
+
+	it('says what the ticket in that stage does, not that agents are at work', () => {
+		const c = make({
+			reviews: [],
+			tickets: [{ stage: 'ship', state: 'active', status: 'Pushing' }]
+		});
+		expect(stageStanding(c, stage({ name: 'ship', state: 'active' }))).toBe('Pushing');
+	});
+
+	it('prefers the note the server gave', () => {
+		const c = make({
+			reviews: [],
+			tickets: [{ stage: 'ship', state: 'active', status: 'Pushing' }]
+		});
+		expect(stageStanding(c, stage({ name: 'ship', state: 'active', note: '1 of 2 done' }))).toBe(
+			'1 of 2 done'
+		);
+	});
+
+	it('falls back to the words of the state', () => {
+		const c = make({ reviews: [], tickets: [] });
+		expect(stageStanding(c, stage({ name: 'ship', state: 'active' }))).toBe('in progress');
+		expect(stageStanding(c, stage({ name: 'verify', state: 'pending' }))).toBe('not yet');
 	});
 });
