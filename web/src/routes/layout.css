@@ -151,6 +151,12 @@
 		font-family: var(--font-display);
 		letter-spacing: -0.02em;
 	}
+	/* What can be pressed says so under the pointer, buttons as much as links. */
+	button:not(:disabled),
+	[role='button']:not(:disabled),
+	summary {
+		cursor: pointer;
+	}
 }
 
 /* Out to the window's edges from inside the page's gutters: a rule or a band across the whole

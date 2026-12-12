@@ -289,11 +289,15 @@
 	};
 
 	const th =
-		'border-b px-2 pt-1 pb-1.5 text-left text-[11px] leading-[14px] font-semibold tracking-[0.06em] text-muted-foreground uppercase first:pl-(--gx) last:pr-5 last:text-right';
+		'border-b px-2 pt-2.5 pb-1.5 text-left text-[11px] leading-[14px] font-semibold tracking-[0.06em] text-muted-foreground uppercase first:pl-(--gx) last:pr-5 last:text-right';
 	const td =
 		'border-b border-border/60 px-2 py-2 align-middle transition-colors first:pl-(--gx) last:pr-5 last:text-right group-hover:bg-muted group-data-[sel=true]:bg-secondary';
 	const groupTitle =
-		'flex gap-2 px-(--gx) pt-4 pb-2 text-xs leading-4 font-semibold text-muted-foreground';
+		'sticky top-0 z-10 flex items-center gap-2.5 border-b bg-muted px-(--gx) py-2 text-[15px] leading-6 font-bold';
+	const groupCount =
+		'rounded-full bg-background px-2 font-sans text-xs leading-5 font-semibold tracking-normal tabular-nums';
+	const groupNote =
+		'ml-auto truncate pr-1 pl-4 font-sans text-xs leading-5 font-normal tracking-normal text-muted-foreground';
 </script>
 
 <svelte:head><title>Work · Zunft</title></svelte:head>
@@ -319,8 +323,10 @@
 	<h1 class="sr-only">Work</h1>
 	<LiveBand />
 
-	<div class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-6 border-b px-(--gx)">
-		<div role="tablist" aria-label="Show" class="flex flex-wrap gap-x-[22px]">
+	<div
+		class="flex min-h-13 shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-(--gx) py-2"
+	>
+		<div role="tablist" aria-label="Show" class="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
 			{#each tabs as t (t.id)}
 				<button
 					type="button"
@@ -328,10 +334,10 @@
 					aria-selected={tab === t.id}
 					onclick={() => to({ tab: t.id })}
 					class={cn(
-						'-mb-px flex h-12 items-center gap-1.5 border-b-2 text-sm transition-colors',
+						'flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors',
 						tab === t.id
-							? 'border-foreground font-semibold'
-							: 'border-transparent font-medium text-muted-foreground hover:text-foreground'
+							? 'bg-background font-semibold shadow-[0_1px_2px_rgb(22_19_58/0.12)]'
+							: 'font-medium text-foreground/70 hover:bg-background/70 hover:text-foreground'
 					)}
 				>
 					{t.label}
@@ -400,7 +406,9 @@
 				>
 					{#if blocking.length}
 						<h2 class={groupTitle}>
-							An agent waits on you <span class="text-foreground">{blocking.length}</span>
+							An agent waits on you
+							<span class={groupCount}>{blocking.length}</span>
+							<span class={groupNote}>A run is paused until someone decides</span>
 						</h2>
 						<div class="overflow-x-auto">
 							<table
@@ -453,7 +461,9 @@
 
 					{#if ready.length}
 						<h2 class={groupTitle}>
-							Ready to push or post <span class="text-foreground">{ready.length}</span>
+							Ready to push or post
+							<span class={groupCount}>{ready.length}</span>
+							<span class={groupNote}>Finished work that leaves Zunft with your ack</span>
 						</h2>
 						<div class="overflow-x-auto">
 							<table
@@ -534,7 +544,8 @@
 					{#if looseConsults.length}
 						<h2 class={groupTitle}>
 							Questions for an external model
-							<span class="text-foreground">{looseConsults.length}</span>
+							<span class={groupCount}>{looseConsults.length}</span>
+							<span class={groupNote}>From agents on engineers' laptops</span>
 						</h2>
 						<ul class="text-[13px] leading-[18px]">
 							{#each looseConsults as q (q.id)}
@@ -697,9 +708,11 @@
 					class="min-h-0 min-w-0 overflow-y-auto pb-6 lg:border-r"
 				>
 					<h2 class={groupTitle}>
-						No case covers these yet <span class="text-foreground">{triage.length}</span>
+						No case covers these yet
+						<span class={groupCount}>{triage.length}</span>
+						<span class={groupNote}>Open a case, or dismiss with a reason</span>
 					</h2>
-					<ul class="border-t border-border/60 text-[13px] leading-[18px]">
+					<ul class="text-[13px] leading-[18px]">
 						{#each triage as f (f.id)}
 							<li>
 								<button
