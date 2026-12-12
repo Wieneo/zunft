@@ -173,6 +173,11 @@ func (s *Sourcegraph) Search(ctx context.Context, query string, limit int) ([]Co
 			}
 		}
 	}
+	// The stream ended without "done". When the search's time ran out, the read can end without
+	// an error of its own: that is still the timeout.
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	return out, sc.Err()
 }
 
