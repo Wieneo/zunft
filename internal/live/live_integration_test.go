@@ -73,6 +73,34 @@ func TestChangesReachTheBrowser(t *testing.T) {
 		t.Errorf("event: %s", data)
 	}
 
+	// A run is announced when its status changes, not with each model call's tokens.
+	var runID string
+	if err := pool.QueryRow(ctx, `INSERT INTO runs (role, status, repo_id, token_budget, backend, harness, deadline)
+		SELECT 'qa', 'running', id, 1000, 'process', 'crush', now() + interval '1 hour' FROM repos RETURNING id`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); !strings.Contains(data, `"runs"`) {
+		t.Errorf("a new run: %s", data)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE runs SET tokens_used = tokens_used + 10, deadline = deadline + interval '1 minute' WHERE id = $1`, runID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO blocklist_terms (term) VALUES ('Project Heron')`); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); strings.Contains(data, `"runs"`) || !strings.Contains(data, `"blocklist_terms"`) {
+		t.Errorf("a model call's tokens were announced: %s", data)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, runID); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); !strings.Contains(data, `"runs"`) {
+		t.Errorf("a run that ended: %s", data)
+	}
+
 	// The server shuts down: the stream ends.
 	hub.Close()
 	for range lines {
