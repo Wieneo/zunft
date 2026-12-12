@@ -259,14 +259,12 @@ func (s *Service) compute(ctx context.Context) (world, error) {
 	if err != nil {
 		return w, err
 	}
-	sums, err := s.runs.SummaryOverview(ctx)
+	facts, err := s.runs.RepoFacts(ctx)
 	if err != nil {
 		return w, err
 	}
-	for id, b := range sums {
-		if b.Fields != nil {
-			w.purpose[id] = b.Fields.Purpose
-		}
+	for id, f := range facts {
+		w.purpose[id] = f.Purpose
 	}
 
 	acc := map[key]*Link{}
@@ -444,11 +442,8 @@ func (s *Service) compute(ctx context.Context) (world, error) {
 			}
 		}
 	}
-	for id, b := range sums {
-		if b.Fields == nil {
-			continue
-		}
-		for _, u := range b.Fields.Uses {
+	for id, f := range facts {
+		for _, u := range f.Uses {
 			for _, m := range dnsName.FindAllStringSubmatch(strings.ToLower(u), -1) {
 				for _, svc := range byWorkload[m[2]+"/"+m[1]] {
 					for c := range code(svc) {

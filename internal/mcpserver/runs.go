@@ -15,6 +15,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/indexer"
 	"zunft/internal/memory"
 	"zunft/internal/runs"
 )
@@ -27,6 +28,7 @@ const runInstructions = `Zunft is the team's AI hub, and you are one of its agen
 
 type runServer struct {
 	runs      *runs.Service
+	indexer   *indexer.Service
 	compactor *compactor.Service
 	memory    *memory.Service
 	web       *WebTools
@@ -38,7 +40,7 @@ type runServer struct {
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
 func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: ag.Runs, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
+	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, compactor: ag.Compactor, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)
@@ -122,7 +124,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_summary",
 				Description: "Submit your summary of the repository. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
-				InputSchema: runs.SummaryInputSchema,
+				InputSchema: indexer.SummaryInputSchema,
 			}, s.submitSummary)
 		},
 		runs.KindAudit: s.addAuditTools,
@@ -277,15 +279,15 @@ type submitOut struct {
 	Note string `json:"note"`
 }
 
-func (s *runServer) submitSummary(ctx context.Context, req *mcp.CallToolRequest, raw runs.RawSummaryInput) (*mcp.CallToolResult, submitOut, error) {
+func (s *runServer) submitSummary(ctx context.Context, req *mcp.CallToolRequest, raw indexer.RawSummaryInput) (*mcp.CallToolResult, submitOut, error) {
 	run, err := s.runOf(ctx, req)
 	if err != nil {
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	f, err := runs.DecodeSummary(raw)
+	f, err := indexer.DecodeSummary(raw)
 	if err == nil {
-		_, err = s.runs.SubmitSummary(ctx, run, f)
+		_, err = s.indexer.SubmitSummary(ctx, run, f)
 	}
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted the summary already; your task is done")

@@ -15,6 +15,7 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/findings"
+	"zunft/internal/indexer"
 	"zunft/internal/jira"
 	"zunft/internal/memory"
 	"zunft/internal/runs"
@@ -26,6 +27,7 @@ const Budget = 24000
 
 type Builder struct {
 	Runs     *runs.Service
+	Indexer  *indexer.Service
 	Catalog  *catalog.Catalog
 	Findings *findings.Store
 	Memory   *memory.Service
@@ -148,7 +150,7 @@ func (b *Builder) Build(ctx context.Context, viewer core.User, req Request) (str
 	}
 
 	if repo != nil {
-		sum, err := b.Runs.LatestSummary(ctx, repo.ID)
+		sum, err := b.Indexer.LatestSummary(ctx, repo.ID)
 		if err != nil {
 			return "", err
 		}

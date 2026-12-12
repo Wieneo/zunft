@@ -55,7 +55,7 @@ func (s *server) catalogRepos(ctx context.Context) ([]CatalogRepo, error) {
 	if err != nil {
 		return nil, err
 	}
-	sums, err := s.runs.SummaryOverview(ctx)
+	sums, err := s.indexer.SummaryOverview(ctx)
 	if err != nil {
 		return nil, err
 	}

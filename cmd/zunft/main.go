@@ -201,7 +201,7 @@ func run(args []string) error {
 	links := relations.New(pool, cat, runSvc)
 	runSvc.WithNeighbours(links.Briefing)
 	runSvc.WithReads(links.Reads)
-	runSvc.WithKnown(links.Known)
+	ag.Indexer.WithKnown(links.Known)
 	findingStore := findings.New(pool)
 	planner := &compactor.Planner{Compactor: ag.Compactor, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
 	outboxSvc := outbox.New(pool, runSvc, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
@@ -240,7 +240,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Jira: jiraSvc}, version, log)
+		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Summaries: ag.Indexer, Jira: jiraSvc}, version, log)
 	}
 	if cmd == "dev" && cfg.FakeJira {
 		// A Jira Data Center with a made-up project, to try Jira without one (jiratest).
@@ -291,10 +291,10 @@ func run(args []string) error {
 				AfterSync: afterSync(runSvc, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
 				Retry:           retry,
-				Summaries:       runs.SummaryLimits{Refresh: cfg.SummaryRefresh, Retry: retry},
+				Summaries:       indexer.SummaryLimits{Refresh: cfg.SummaryRefresh, Retry: retry},
 				Audits:          runs.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
 				ApplyAudit:      (&audit.Recorder{Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
-				ApplyCatalog:    (&indexer.CatalogRecorder{Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
+				ApplyCatalog:    (&indexer.CatalogRecorder{Summaries: ag.Indexer, Runs: runSvc, Catalog: cat, Links: links, Cache: cache, Log: log}).Record,
 				ApplyDesign:     (&architect.Recorder{Runs: runSvc, Cache: cache, Log: log}).Record,
 				Planner:         planner,
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
@@ -664,11 +664,11 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 		_, _ = w.Write([]byte("ok"))
 	})
 	// MCP authenticates with personal tokens, not the session cookie.
-	briefings := &briefing.Builder{Runs: svc.Runs, Catalog: svc.Catalog, Findings: svc.Findings, Memory: mem, Jira: svc.Jira, BaseURL: cfg.BaseURL}
+	briefings := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: svc.Catalog, Findings: svc.Findings, Memory: mem, Jira: svc.Jira, BaseURL: cfg.BaseURL}
 	if svc.GitHubWebhook != nil {
 		r.Handle("/webhooks/github", svc.GitHubWebhook)
 	}
-	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: briefings, Consults: svc.Consults, Repos: svc.Runs, Jira: svc.Jira}, version, log))
+	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira}, version, log))
 	// Live updates: the browsers learn which tables changed (live.Hub, from Postgres notifications).
 	hub := live.New(cfg.DatabaseURL, log)
 	go hub.Run(ctx)

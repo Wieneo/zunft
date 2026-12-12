@@ -58,7 +58,7 @@ func TestCatalogFromSummaries(t *testing.T) {
 	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, SummaryParallel: 2}, noQueue{}, slog.Default())
 	cat := catalog.New(pool)
 	links := relations.New(pool, cat, svc.Runs)
-	rec := &indexer.CatalogRecorder{Runs: svc.Runs, Catalog: cat, Links: links, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
+	rec := &indexer.CatalogRecorder{Summaries: svc.Indexer, Runs: svc.Runs, Catalog: cat, Links: links, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}
 
 	code, codeHead := gitRepo(t, map[string]string{"Dockerfile": "FROM scratch\n", ".gitlab-ci.yml": "build: docker push registry.example.com/payments/billing-api\n"})
 	deploy, deployHead := gitRepo(t, map[string]string{
@@ -69,17 +69,17 @@ func TestCatalogFromSummaries(t *testing.T) {
 	deployRepo, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments-deploy", Remote: deploy})
 	_ = svc.Runs.RecordSync(ctx, codeRepo.ID, codeHead, nil)
 	_ = svc.Runs.RecordSync(ctx, deployRepo.ID, deployHead, nil)
-	if n, err := svc.Runs.StartSummaries(ctx, runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 2 {
+	if n, err := svc.Indexer.StartSummaries(ctx, indexer.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 2 {
 		t.Fatalf("start: %d, %v", n, err)
 	}
-	summarise := func(repo runs.Repo, services []runs.SummaryService, conns ...runs.SummaryConnection) {
+	summarise := func(repo runs.Repo, services []indexer.SummaryService, conns ...indexer.SummaryConnection) {
 		t.Helper()
-		st, _ := svc.Runs.SummaryState(ctx, repo.ID)
+		st, _ := svc.Indexer.SummaryState(ctx, repo.ID)
 		run, _, err := svc.Runs.Start(ctx, *st.Pending.RunID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Runs.SubmitSummary(ctx, run, runs.SummaryFields{Purpose: "Bills customers for payments every month.", Kind: "service", Services: services, Connections: conns, Unmatched: []runs.SummaryReference{
+		if _, err := svc.Indexer.SubmitSummary(ctx, run, indexer.SummaryFields{Purpose: "Bills customers for payments every month.", Kind: "service", Services: services, Connections: conns, Unmatched: []indexer.SummaryReference{
 			{Reference: "git.example.com/platform/fleet", Kind: "deploys", Path: "clusters/sources.yaml", Line: 1},
 			{Reference: "https://git.example.com/platform/gone.git", Kind: "deploys", Path: "clusters/sources.yaml", Line: 40},
 		}}); err != nil {
@@ -90,23 +90,23 @@ func TestCatalogFromSummaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	summarise(codeRepo, []runs.SummaryService{{
-		Name: "billing-api", Images: runs.TextList{"registry.example.com/payments/billing-api"}, Owners: runs.TextList{"@payments"},
-		Evidence: runs.TextList{"Dockerfile"},
+	summarise(codeRepo, []indexer.SummaryService{{
+		Name: "billing-api", Images: indexer.TextList{"registry.example.com/payments/billing-api"}, Owners: indexer.TextList{"@payments"},
+		Evidence: indexer.TextList{"Dockerfile"},
 	}})
-	summarise(deployRepo, []runs.SummaryService{
+	summarise(deployRepo, []indexer.SummaryService{
 		{
-			Name: "Billing API", Workloads: runs.TextList{"payments/Deployment/billing", "Deployment/billing-worker"},
-			Images: runs.TextList{"registry.example.com/payments/billing-api:1.4.2"}, DependsOn: runs.TextList{"ledger-api"},
-			Evidence: runs.TextList{"deploy/missing.yaml", "deploy/billing.yaml"},
+			Name: "Billing API", Workloads: indexer.TextList{"payments/Deployment/billing", "Deployment/billing-worker"},
+			Images: indexer.TextList{"registry.example.com/payments/billing-api:1.4.2"}, DependsOn: indexer.TextList{"ledger-api"},
+			Evidence: indexer.TextList{"deploy/missing.yaml", "deploy/billing.yaml"},
 		},
-		{Name: "ghost", Workloads: runs.TextList{"payments/Deployment/ghost"}, Evidence: runs.TextList{"deploy/ghost.yaml"}},
+		{Name: "ghost", Workloads: indexer.TextList{"payments/Deployment/ghost"}, Evidence: indexer.TextList{"deploy/ghost.yaml"}},
 	},
 		// Cited a line off: found by its quote on line 3.
-		runs.SummaryConnection{To: "billing-api", Kind: "deploys", Path: "clusters/sources.yaml", Line: 9, Quote: "url: https://git.example.com/payments/billing-api.git", Note: "A Flux source for billing-api."},
+		indexer.SummaryConnection{To: "billing-api", Kind: "deploys", Path: "clusters/sources.yaml", Line: 9, Quote: "url: https://git.example.com/payments/billing-api.git", Note: "A Flux source for billing-api."},
 		// The quote isn't in the file, or the file isn't there: left out.
-		runs.SummaryConnection{To: "billing-api", Kind: "calls", Path: "deploy/billing.yaml", Line: 1, Quote: "http://billing-api.payments.svc"},
-		runs.SummaryConnection{To: "billing-api", Kind: "library", Path: "deploy/nowhere.yaml", Line: 1, Quote: "billing-api-client"},
+		indexer.SummaryConnection{To: "billing-api", Kind: "calls", Path: "deploy/billing.yaml", Line: 1, Quote: "http://billing-api.payments.svc"},
+		indexer.SummaryConnection{To: "billing-api", Kind: "library", Path: "deploy/nowhere.yaml", Line: 1, Quote: "billing-api-client"},
 	)
 
 	// The connections found by their quote are links, on the line where the quote is, with the

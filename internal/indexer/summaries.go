@@ -1,4 +1,4 @@
-package runs
+package indexer
 
 import (
 	"cmp"
@@ -11,11 +11,39 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/modeljson"
+	"zunft/internal/runs"
 )
+
+// Service holds the repositories' summaries (D77): the sweep that starts the Indexer's runs, and
+// what they submit.
+type Service struct {
+	pool *pgxpool.Pool
+	q    *dbq.Queries
+	runs *runs.Service
+	cfg  runs.Config
+	// known lists the repositories and services the Indexer can name as connections (D93).
+	known func(ctx context.Context, repo uuid.UUID) (string, error)
+}
+
+// New makes the service, registers the Indexer's kind of run, and gives briefings what the
+// summaries say.
+func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config()}
+	rs.Handle(runs.KindSummary, runs.Work{Change: s.summaryChange, Brief: s.briefSummary, Again: s.summarizeAgain})
+	rs.WithSummaries(s)
+	return s
+}
+
+// WithKnown gives the Indexer's briefing the repositories and services it can name as
+// connections (D93), as the relations package lists them.
+func (s *Service) WithKnown(f func(ctx context.Context, repo uuid.UUID) (string, error)) {
+	s.known = f
+}
 
 // SummaryFields is a repository's summary, as an Indexer run submits it (submit_summary): what
 // engineers and agents who haven't seen the repository need to start working in it.
@@ -550,10 +578,10 @@ func (s *Service) LatestSummary(ctx context.Context, repoID uuid.UUID) (*RepoSum
 // for summaries started by hand as well.
 type SummaryLimits struct {
 	Refresh time.Duration
-	Retry   Retry
+	Retry   runs.Retry
 }
 
-var indexerActor = core.Actor{Kind: "system", ID: RoleIndexer, Name: "Indexer"}
+var indexerActor = core.Actor{Kind: "system", ID: runs.RoleIndexer, Name: "Indexer"}
 
 // summaryLockKey identifies the advisory lock that serialises starting summaries.
 const summaryLockKey int64 = 0x7a756e6674737573 // "zunftsus"
@@ -563,7 +591,7 @@ func (s *Service) summaryParallel() int { return max(s.cfg.SummaryParallel, 1) }
 // StartSummaries starts Indexer runs while fewer than the parallel limit run: queued ones first
 // ("Summarise now"), then repositories without a current summary. It returns how many it started.
 func (s *Service) StartSummaries(ctx context.Context, l SummaryLimits) (int, error) {
-	if !s.RoleOn(RoleIndexer) {
+	if !s.runs.RoleOn(runs.RoleIndexer) {
 		return 0, nil
 	}
 	started := 0
@@ -648,8 +676,8 @@ func (s *Service) fillSummarySlots(ctx context.Context, tx pgx.Tx, q *dbq.Querie
 // once if fewer than the parallel limit run, else when the next one ends, ahead of the sweep's.
 // The run reads the branch as the worker last fetched it when the run starts.
 func (s *Service) SummarizeNow(ctx context.Context, by core.User, repoID uuid.UUID) (RepoSummary, error) {
-	if !s.RoleOn(RoleIndexer) {
-		return RepoSummary{}, s.OffErr(RoleIndexer)
+	if !s.runs.RoleOn(runs.RoleIndexer) {
+		return RepoSummary{}, s.runs.OffErr(runs.RoleIndexer)
 	}
 	var out RepoSummary
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -699,12 +727,12 @@ func (s *Service) SummarizeNow(ctx context.Context, by core.User, repoID uuid.UU
 }
 
 // startIndexer creates and enqueues an Indexer run of the repository's default branch.
-func (s *Service) startIndexer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (Run, error) {
-	run, err := s.Queue(ctx, tx, q, NewRun{Kind: KindSummary, Repo: r.ID, By: by})
+func (s *Service) startIndexer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (runs.Run, error) {
+	run, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindSummary, Repo: r.ID, By: by})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	detail := map[string]any{"role": RoleIndexer, "repo": r.Name, "commit": r.HeadSha}
+	detail := map[string]any{"role": runs.RoleIndexer, "repo": r.Name, "commit": r.HeadSha}
 	if by != nil {
 		detail["requestedBy"] = by.String()
 	}
@@ -712,14 +740,14 @@ func (s *Service) startIndexer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r
 }
 
 // summaryChange is the commit an Indexer run summarises.
-func (s *Service) summaryChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+func (s *Service) summaryChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	sum, err := s.q.SummaryForRun(ctx, &run.ID)
 	return sum.CommitSha, sum.CommitSha, err
 }
 
 // briefSummary fills an Indexer run's briefing: the commit, and the repositories and services it
 // can name as connections (D93).
-func (s *Service) briefSummary(ctx context.Context, _ Run, repo Repo, b *Draft) (err error) {
+func (s *Service) briefSummary(ctx context.Context, _ runs.Run, repo runs.Repo, b *runs.Draft) (err error) {
 	b.Title = "Summary of " + repo.Name
 	b.Vars["Commit"], b.Vars["DefaultBranch"] = b.Base, repo.DefaultBranch
 	b.Vars["Summary"] = "" // it writes the new one
@@ -730,20 +758,20 @@ func (s *Service) briefSummary(ctx context.Context, _ Run, repo Repo, b *Draft) 
 }
 
 // summarizeAgain summarises the run's repository again.
-func (s *Service) summarizeAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+func (s *Service) summarizeAgain(ctx context.Context, by core.User, run runs.Run) (runs.RetryResult, error) {
 	sum, err := s.SummarizeNow(ctx, by, run.RepoID)
-	return RetryResult{RunID: sum.RunID, Note: "The summary is queued; it starts when a slot is free."}, err
+	return runs.RetryResult{RunID: sum.RunID, Note: "The summary is queued; it starts when a slot is free."}, err
 }
 
 // SubmitSummary stores what an Indexer run submits. A run submits once.
-func (s *Service) SubmitSummary(ctx context.Context, run Run, f SummaryFields) (RepoSummary, error) {
-	if run.Role != RoleIndexer {
+func (s *Service) SubmitSummary(ctx context.Context, run runs.Run, f SummaryFields) (RepoSummary, error) {
+	if run.Role != runs.RoleIndexer {
 		return RepoSummary{}, core.Forbidden("Only Indexer runs submit summaries.")
 	}
 	if err := f.Check(); err != nil {
 		return RepoSummary{}, err
 	}
-	repo, err := s.Repo(ctx, run.RepoID)
+	repo, err := s.runs.Repo(ctx, run.RepoID)
 	if err != nil {
 		return RepoSummary{}, err
 	}
@@ -756,7 +784,7 @@ func (s *Service) SubmitSummary(ctx context.Context, run Run, f SummaryFields) (
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		sum, err := q.CompleteSummary(ctx, dbq.CompleteSummaryParams{RunID: &run.ID, Summary: raw, Text: f.Text(repo.Name)})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -781,8 +809,8 @@ func (s *Service) SummaryOfRun(ctx context.Context, runID uuid.UUID) (RepoSummar
 }
 
 // FinishSummary marks the summary of an Indexer run that ended without one as failed.
-func (s *Service) FinishSummary(ctx context.Context, run Run) error {
-	if run.Role != RoleIndexer {
+func (s *Service) FinishSummary(ctx context.Context, run runs.Run) error {
+	if run.Role != runs.RoleIndexer {
 		return nil
 	}
 	return s.q.FailSummary(ctx, dbq.FailSummaryParams{RunID: &run.ID, Error: run.Error})
@@ -879,13 +907,14 @@ func (s *Service) SummaryOverview(ctx context.Context) (map[uuid.UUID]SummaryBri
 	return out, nil
 }
 
-// Purposes says what each summarized repository is for, by repository.
-func (s *Service) Purposes(ctx context.Context) (map[uuid.UUID]string, error) {
+// Facts is what the newest finished summary of each repository says about it that other packages
+// build on, by repository.
+func (s *Service) Facts(ctx context.Context) (map[uuid.UUID]runs.RepoFacts, error) {
 	sums, err := s.SummaryOverview(ctx)
-	out := make(map[uuid.UUID]string, len(sums))
+	out := make(map[uuid.UUID]runs.RepoFacts, len(sums))
 	for id, b := range sums {
 		if b.Fields != nil {
-			out[id] = b.Fields.Purpose
+			out[id] = runs.RepoFacts{Purpose: b.Fields.Purpose, Uses: b.Fields.Uses}
 		}
 	}
 	return out, err

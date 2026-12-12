@@ -23,6 +23,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/fixer"
 	"zunft/internal/gitauth"
+	"zunft/internal/indexer"
 	"zunft/internal/jira"
 	"zunft/internal/llm"
 	"zunft/internal/memory"
@@ -65,7 +66,7 @@ type Deps struct {
 	// Retry is when failed reviews and Engineer runs are started again (D86).
 	Retry runs.Retry
 	// Summaries bounds the Indexer runs that summarise repositories (D77).
-	Summaries runs.SummaryLimits
+	Summaries indexer.SummaryLimits
 	// Audits bounds the Auditor runs (D81); ApplyAudit records an audit when its run ends.
 	Audits     runs.AuditLimits
 	ApplyAudit ApplyAudit
@@ -194,7 +195,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		rw := &runWorker{runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
 		river.AddWorker(workers, rw)
 		river.AddWorker(workers, &runEndedWorker{
-			runs: d.Runs, outbox: d.Outbox, log: d.Log,
+			runs: d.Runs, indexer: d.Indexer, outbox: d.Outbox, log: d.Log,
 			applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign,
 		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
@@ -208,7 +209,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, expire)
 		river.AddWorker(workers, &reviewStartWorker{runs: d.Runs, cache: d.Cache, log: d.Log})
 		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, log: d.Log})
-		river.AddWorker(workers, &summarySweepWorker{runs: d.Runs, limits: d.Summaries, log: d.Log})
+		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{runs: d.Runs, limits: d.Audits, log: d.Log})
 		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})

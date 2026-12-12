@@ -17,11 +17,12 @@ import (
 )
 
 type CatalogRecorder struct {
-	Runs    *runs.Service
-	Catalog *catalog.Catalog
-	Links   *relations.Service
-	Cache   *repocache.Cache
-	Log     *slog.Logger
+	Summaries *Service
+	Runs      *runs.Service
+	Catalog   *catalog.Catalog
+	Links     *relations.Service
+	Cache     *repocache.Cache
+	Log       *slog.Logger
 }
 
 // The most of a file read to check a connection's line.
@@ -31,7 +32,7 @@ const maxConnectionFile = 4 << 20
 // evidence files exists at the commit; its facts are used at once (origin agent). A run without
 // a finished summary changes nothing.
 func (rec *CatalogRecorder) Record(ctx context.Context, run runs.Run) error {
-	sum, err := rec.Runs.SummaryOfRun(ctx, run.ID)
+	sum, err := rec.Summaries.SummaryOfRun(ctx, run.ID)
 	if err != nil || sum.Status != "done" || sum.Fields == nil {
 		return nil
 	}
@@ -127,7 +128,7 @@ func (rec *CatalogRecorder) Record(ctx context.Context, run runs.Run) error {
 // line as it reads there. One whose quote isn't in the file is left out. Summaries from before
 // quotes are checked by the line alone. The services just applied are known by then, so a
 // connection to one of them is placed.
-func (rec *CatalogRecorder) connections(ctx context.Context, repo runs.Repo, sum runs.RepoSummary, dir string) error {
+func (rec *CatalogRecorder) connections(ctx context.Context, repo runs.Repo, sum RepoSummary, dir string) error {
 	files := map[string][]string{}
 	find := func(path string, line int, q string) (int, string, bool) {
 		lines, ok := files[path]

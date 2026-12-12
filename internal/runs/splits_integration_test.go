@@ -29,21 +29,21 @@ var casePlan = organizer.Plan{
 // startCase creates a review request and starts it with casePlan, two parts at a time.
 func startCase(t *testing.T, e *env) (agents.Set, runs.ReviewRequest) {
 	t.Helper()
-	svc := agents.New(e.pool, runs.Config{
+	svc := agents.New(e.Pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: 15 * time.Minute,
 		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2,
-	}, e.queue, slog.Default())
-	rr, err := svc.Runs.CreateReviewRequest(t.Context(), e.user, runs.ReviewRequestInput{RepoID: e.repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
+	}, e.Queue, slog.Default())
+	rr, err := svc.Runs.CreateReviewRequest(t.Context(), e.User, runs.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := e.queue.starts[len(e.queue.starts)-1]
+	start := e.Queue.Starts[len(e.Queue.Starts)-1]
 	plan := casePlan
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.user.ID, start.since, &plan); err != nil {
+	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
 		t.Fatal(err)
 	}
 	// A retried start job does nothing.
-	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.user.ID, start.since, &plan); err != nil {
+	if err := svc.Runs.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
 		t.Fatal(err)
 	}
 	rr, err = svc.Runs.ReviewRequest(t.Context(), rr.ID)
@@ -163,7 +163,7 @@ func TestReviewInParts(t *testing.T) {
 	if got.Split.Status != "done" || got.Review == nil || got.Review.SplitID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
 		t.Fatalf("done: case %s, review %+v", got.Split.Status, got.Review)
 	}
-	if _, err := svc.Runs.ReviewAgain(ctx, e.user, rr.ID); err != nil {
+	if _, err := svc.Runs.ReviewAgain(ctx, e.User, rr.ID); err != nil {
 		t.Errorf("once the case ended, the change can be reviewed again: %v", err)
 	}
 }
@@ -195,11 +195,11 @@ func TestReviewInPartsMerge(t *testing.T) {
 	}
 
 	// Cancelling an ended case is refused; a running one stops with its runs.
-	if err := svc.Runs.CancelSplit(t.Context(), e.user, got.Split.ID); err == nil {
+	if err := svc.Runs.CancelSplit(t.Context(), e.User, got.Split.ID); err == nil {
 		t.Error("an ended case can't be cancelled")
 	}
 	_, rr2 := startCase(t, e)
-	if err := svc.Runs.CancelSplit(t.Context(), e.user, rr2.Split.ID); err != nil {
+	if err := svc.Runs.CancelSplit(t.Context(), e.User, rr2.Split.ID); err != nil {
 		t.Fatal(err)
 	}
 	c = current(t, svc, rr2)
@@ -211,7 +211,7 @@ func TestReviewInPartsMerge(t *testing.T) {
 			t.Errorf("task %s's run is %s", task.Title, task.RunStatus)
 		}
 	}
-	if _, err := svc.Runs.ReviewAgain(t.Context(), e.user, rr2.ID); err != nil {
+	if _, err := svc.Runs.ReviewAgain(t.Context(), e.User, rr2.ID); err != nil {
 		t.Errorf("after cancelling, the change can be reviewed again: %v", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/core"
+	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
 
@@ -16,8 +17,8 @@ type searchReposIn struct {
 }
 
 type searchReposOut struct {
-	Repos []runs.SearchHit `json:"repos"`
-	Note  string           `json:"note,omitempty"`
+	Repos []indexer.SearchHit `json:"repos"`
+	Note  string              `json:"note,omitempty"`
 }
 
 type repoSummaryIn struct {
@@ -34,14 +35,14 @@ type repoSummaryOut struct {
 // addRepoTools offers the repositories' summaries (D77) to runs and laptop tools: finding the
 // repository that does something, and reading what a repository is before working in it.
 func addRepoTools(srv *mcp.Server, src *Sources, record func(ctx context.Context, req *mcp.CallToolRequest, tool string, in, out any, err error) error) {
-	if src == nil || src.Repos == nil {
+	if src == nil || src.Repos == nil || src.Summaries == nil {
 		return
 	}
 	addTool(srv, &mcp.Tool{
 		Name:        "search_repos",
 		Description: "Find the team's repositories by what they do: searches the summaries Zunft keeps of every repository, and the names of those not summarised yet. Returns each match's name, kind and purpose; a repository without a summary has neither.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in searchReposIn) (*mcp.CallToolResult, searchReposOut, error) {
-		hits, err := src.Repos.SearchRepos(ctx, in.Query, 8)
+		hits, err := src.Summaries.SearchRepos(ctx, in.Query, 8)
 		out := searchReposOut{Repos: hits}
 		if err == nil && len(hits) == 0 {
 			out.Note = "No repository matches. Try other words."
@@ -55,7 +56,7 @@ func addRepoTools(srv *mcp.Server, src *Sources, record func(ctx context.Context
 		Name:        "get_repo_summary",
 		Description: "Read Zunft's summary of a repository: what it's for, how to build and test it, its structure, what it offers and uses, where it's deployed, its conventions. Use it instead of cloning a repository you only need to understand.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in repoSummaryIn) (*mcp.CallToolResult, repoSummaryOut, error) {
-		out, err := repoSummary(ctx, src.Repos, in.Repo)
+		out, err := repoSummary(ctx, src.Repos, src.Summaries, in.Repo)
 		if rerr := record(ctx, req, "get_repo_summary", in, out, err); rerr != nil {
 			return nil, repoSummaryOut{}, rerr
 		}
@@ -63,7 +64,7 @@ func addRepoTools(srv *mcp.Server, src *Sources, record func(ctx context.Context
 	})
 }
 
-func repoSummary(ctx context.Context, svc *runs.Service, name string) (repoSummaryOut, error) {
+func repoSummary(ctx context.Context, svc *runs.Service, sums *indexer.Service, name string) (repoSummaryOut, error) {
 	name = strings.TrimSpace(name)
 	repo, err := svc.RepoByName(ctx, name)
 	if errors.Is(err, core.ErrNotFound) {
@@ -72,7 +73,7 @@ func repoSummary(ctx context.Context, svc *runs.Service, name string) (repoSumma
 	if err != nil {
 		return repoSummaryOut{}, err
 	}
-	sum, err := svc.LatestSummary(ctx, repo.ID)
+	sum, err := sums.LatestSummary(ctx, repo.ID)
 	if err != nil {
 		return repoSummaryOut{}, err
 	}

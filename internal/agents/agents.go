@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/compactor"
+	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
 
@@ -16,6 +17,7 @@ import (
 // writes the API's description, a worker without agent runs.
 type Set struct {
 	Runs      *runs.Service
+	Indexer   *indexer.Service
 	Compactor *compactor.Service
 }
 
@@ -24,6 +26,7 @@ func New(pool *pgxpool.Pool, cfg runs.Config, queue runs.Enqueuer, log *slog.Log
 	rs := runs.New(pool, cfg, queue, log)
 	return Set{
 		Runs:      rs,
+		Indexer:   indexer.New(pool, rs),
 		Compactor: compactor.New(pool, rs),
 	}
 }

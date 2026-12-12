@@ -65,7 +65,7 @@ func TestBriefing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := &briefing.Builder{Runs: svc.Runs, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
+	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
 	text, err := b.Build(t.Context(), lena, briefing.Request{Ticket: wi.ID.String()[:8]})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestBriefingJira(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	b := &briefing.Builder{Runs: svc.Runs, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
+	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
 
 	text, err := b.Build(ctx, lena, briefing.Request{Ticket: "pay-101"})
 	if err != nil {

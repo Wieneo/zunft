@@ -7,7 +7,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
-	"zunft/internal/runs"
+	"zunft/internal/indexer"
 )
 
 // SummarySweepArgs starts Indexer runs for repositories without a current summary (D77), and
@@ -26,18 +26,18 @@ func (SummarySweepArgs) InsertOpts() river.InsertOpts {
 
 type summarySweepWorker struct {
 	river.WorkerDefaults[SummarySweepArgs]
-	runs   *runs.Service
-	limits runs.SummaryLimits
-	log    *slog.Logger
+	indexer *indexer.Service
+	limits  indexer.SummaryLimits
+	log     *slog.Logger
 }
 
 func (w *summarySweepWorker) Work(ctx context.Context, _ *river.Job[SummarySweepArgs]) error {
-	if n, err := w.runs.FailOrphanedSummaries(ctx); err != nil {
+	if n, err := w.indexer.FailOrphanedSummaries(ctx); err != nil {
 		return err
 	} else if n > 0 {
 		w.log.Info("summaries: ended without a run", "count", n)
 	}
-	n, err := w.runs.StartSummaries(ctx, w.limits)
+	n, err := w.indexer.StartSummaries(ctx, w.limits)
 	if n > 0 {
 		w.log.Info("summaries: started", "count", n)
 	}

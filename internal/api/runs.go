@@ -447,7 +447,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		}
 	}
 	if r.Kind() == runs.KindSummary {
-		if sum, err := s.runs.SummaryOfRun(ctx, r.ID); err == nil {
+		if sum, err := s.indexer.SummaryOfRun(ctx, r.ID); err == nil {
 			it.Task = "Summary at commit " + sum.Commit[:min(8, len(sum.Commit))]
 		}
 	}

@@ -87,16 +87,14 @@ func (s *Service) ReadsText(ctx context.Context, runID uuid.UUID) (string, error
 	if err != nil || len(reads) == 0 {
 		return "", err
 	}
-	purposes := map[uuid.UUID]string{}
-	if s.summaries != nil {
-		if purposes, err = s.summaries.Purposes(ctx); err != nil {
-			return "", err
-		}
+	facts, err := s.RepoFacts(ctx)
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	for _, r := range reads {
 		fmt.Fprintf(&b, "- %s: %s", r.Name, r.Relation)
-		if p := strings.Join(strings.Fields(purposes[r.ID]), " "); p != "" {
+		if p := strings.Join(strings.Fields(facts[r.ID].Purpose), " "); p != "" {
 			if rr := []rune(p); len(rr) > 200 {
 				p = string(rr[:200]) + "…"
 			}

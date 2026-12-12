@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"zunft/internal/indexer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -39,9 +40,10 @@ type followUp func(ctx context.Context, run runs.Run) error
 
 type runEndedWorker struct {
 	river.WorkerDefaults[RunEndedArgs]
-	runs   *runs.Service
-	outbox *outbox.Service // nil: nothing is proposed
-	log    *slog.Logger
+	runs    *runs.Service
+	indexer *indexer.Service
+	outbox  *outbox.Service // nil: nothing is proposed
+	log     *slog.Logger
 	// What the repo cache is needed for comes in from outside (cmd/zunft builds them): checking
 	// an audit's findings (D81), a summary's services, a Compactor's judgements (D90) and a
 	// design's evidence (D103) against the code. Nil: that step is left out.
@@ -75,7 +77,7 @@ func (w *runEndedWorker) followUps() map[runs.Kind][]followUp {
 	return map[runs.Kind][]followUp{
 		// The summary failed if the run left none; its services go into the catalog; the next
 		// summary starts now rather than at the next sweep.
-		runs.KindSummary: {w.runs.FinishSummary, optional(w.applyCatalog), next(SummarySweepArgs{})},
+		runs.KindSummary: {w.indexer.FinishSummary, optional(w.applyCatalog), next(SummarySweepArgs{})},
 		// Zunft checks what the Auditor reported and stores the findings that hold.
 		runs.KindAudit: {optional(w.applyAudit), next(AuditSweepArgs{})},
 		// The check failed if the run didn't say whether the finding holds (D104).

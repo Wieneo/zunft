@@ -18,6 +18,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/indexer"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -153,10 +154,10 @@ func TestRoleTools(t *testing.T) {
 	if err := svc.Runs.RecordSync(t.Context(), repo.ID, strings.Repeat("c", 40), nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.Runs.StartSummaries(t.Context(), runs.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 1 {
+	if n, err := svc.Indexer.StartSummaries(t.Context(), indexer.SummaryLimits{Refresh: time.Hour, Retry: runs.Retry{After: time.Hour, Times: 3}}); err != nil || n != 1 {
 		t.Fatalf("start a summary: %d, %v", n, err)
 	}
-	st, _ := svc.Runs.SummaryState(t.Context(), repo.ID)
+	st, _ := svc.Indexer.SummaryState(t.Context(), repo.ID)
 	_, idxToken, err := svc.Runs.Start(t.Context(), *st.Pending.RunID)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +204,7 @@ func TestRoleTools(t *testing.T) {
 	if out, isErr := call(t, is, "submit_summary", args); isErr || !strings.Contains(out["note"].(string), "Summary submitted") {
 		t.Errorf("submit_summary: %v (error %v)", out, isErr)
 	}
-	if st, _ = svc.Runs.SummaryState(t.Context(), repo.ID); st.Latest == nil || st.Latest.Fields.Structure[0].Path != "stats/" ||
+	if st, _ = svc.Indexer.SummaryState(t.Context(), repo.ID); st.Latest == nil || st.Latest.Fields.Structure[0].Path != "stats/" ||
 		len(st.Latest.Fields.Services) != 1 || st.Latest.Fields.Services[0].Owners[0] != "@platform-team" ||
 		len(st.Latest.Fields.Connections) != 1 || st.Latest.Fields.Connections[0].Line != 6 || len(st.Latest.Fields.Unmatched) != 2 {
 		t.Errorf("stored summary: %+v", st.Latest.Fields)

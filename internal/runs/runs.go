@@ -103,8 +103,6 @@ type Service struct {
 	neighbours func(ctx context.Context, repo uuid.UUID, role string) (string, error)
 	// reads: the repositories a run may read besides its own (D91); nil: none.
 	reads func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)
-	// known lists the repositories and services the Indexer can name as connections (D93).
-	known func(ctx context.Context, repo uuid.UUID) (string, error)
 	// summaries: what the Indexer wrote about repositories, for briefings; nil: nothing.
 	summaries Summaries
 	// replays: the dependency requests a run repeats before its agent starts (D99); nil: none.
@@ -123,24 +121,33 @@ func (s *Service) WithNeighbours(f func(ctx context.Context, repo uuid.UUID, rol
 	s.neighbours = f
 }
 
-// WithKnown gives the Indexer's briefing the repositories and services it can name as
-// connections (D93), as the relations package lists them.
-func (s *Service) WithKnown(f func(ctx context.Context, repo uuid.UUID) (string, error)) {
-	s.known = f
-}
-
 // Summaries is what the Indexer wrote about repositories, as briefings use it. The Indexer's
 // package builds on this one, so it comes in from outside.
 type Summaries interface {
 	// BriefingText is a repository's newest summary as text for a briefing; "" without one.
 	BriefingText(ctx context.Context, repo uuid.UUID) string
-	// Purposes says what each summarized repository is for, by repository.
-	Purposes(ctx context.Context) (map[uuid.UUID]string, error)
+	// Facts is what the newest finished summary of each repository says, by repository.
+	Facts(ctx context.Context) (map[uuid.UUID]RepoFacts, error)
+}
+
+// RepoFacts is what the Indexer wrote about a repository that other packages build on: what it
+// is for, and what it uses.
+type RepoFacts struct {
+	Purpose string
+	Uses    []string
 }
 
 // WithSummaries lets briefings say what the Indexer wrote about a run's repository and about
 // those it may read.
 func (s *Service) WithSummaries(sum Summaries) { s.summaries = sum }
+
+// RepoFacts is what the Indexer wrote about each repository it has summarized, by repository.
+func (s *Service) RepoFacts(ctx context.Context) (map[uuid.UUID]RepoFacts, error) {
+	if s.summaries == nil {
+		return map[uuid.UUID]RepoFacts{}, nil
+	}
+	return s.summaries.Facts(ctx)
+}
 
 // WithReplays lets a run's briefing name the dependency requests its runner repeats before the
 // agent starts (D99).
@@ -182,7 +189,6 @@ func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Serv
 		cfg.CompactorTimeout = 45 * time.Minute
 	}
 	s := &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
-	s.summaries = s
 	s.replays = s.dependencyReplays
 	s.handleAll()
 	return s

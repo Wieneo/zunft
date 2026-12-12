@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
 
@@ -19,9 +20,9 @@ import (
 // at once: the agent goes on without, and an Engineer task continues in a new run afterwards.
 
 type requestDepsIn struct {
-	Command string        `json:"command"`
-	Files   runs.TextList `json:"files"`
-	Reason  string        `json:"reason,omitempty"`
+	Command string           `json:"command"`
+	Files   indexer.TextList `json:"files"`
+	Reason  string           `json:"reason,omitempty"`
 }
 
 var requestDependenciesSchema = json.RawMessage(`{
