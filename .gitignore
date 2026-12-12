@@ -4,6 +4,7 @@ internal/webui/dist/*
 .DS_Store
 /zunft
 .claude/settings.local.json
+.claude/worktrees/
 AGENTS.md
 web/node_modules/
 web/build/
