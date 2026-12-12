@@ -128,7 +128,10 @@
 			Nothing moves in this case until someone starts the run again, adds a ticket or closes the
 			case.
 		{/snippet}
-		<Button variant="outline" href={caseHref}>Open the case</Button>
+		{#if !tickets.length && !reviews.length}
+			<!-- Nothing to start again from here: the case's page has the rest. -->
+			<Button variant="outline" href={caseHref}>Open the case</Button>
+		{/if}
 		{#each tickets as t (t.id)}
 			{#if pushFailed(t)}
 				<Button disabled={busy} onclick={() => pushAgain(t.outbox)}>Push again</Button>

@@ -6,11 +6,10 @@
 	import { toast } from 'svelte-sonner';
 	import Plus from '@lucide/svelte/icons/plus';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
-	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import StageMark from '#lib/components/cases/StageMark.svelte';
 	import BackLink from '#lib/components/BackLink.svelte';
 	import CaseHead from '#lib/components/cases/CaseHead.svelte';
 	import StageRail from '#lib/components/cases/StageRail.svelte';
@@ -173,22 +172,18 @@
 		>
 			<span class="size-2 rounded-full bg-attention"></span>
 		</span>
-	{:else if agents.includes(s.role)}
+	{:else}
 		<span
 			class={cn(
 				'shrink-0 rounded-lg',
 				s.state === 'failed' && 'ring-2 ring-destructive ring-offset-2 ring-offset-background',
-				s.state === 'active' && ['live-dot', agentOf(s.role).text]
+				s.state === 'active' &&
+					(agents.includes(s.role)
+						? ['live-dot', agentOf(s.role).text]
+						: 'live-dot text-foreground')
 			)}
 		>
-			<AgentBadge role={s.role} size="sm" />
-		</span>
-	{:else}
-		<span
-			class="grid size-7 shrink-0 place-items-center rounded-lg bg-foreground text-background"
-			aria-hidden="true"
-		>
-			<GitBranch class="size-4" />
+			<StageMark role={s.role} />
 		</span>
 	{/if}
 {/snippet}

@@ -17,6 +17,7 @@
 	import StageStrip from '#lib/components/cases/StageStrip.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
 	import StuckDetail from '#lib/components/cases/StuckDetail.svelte';
+	import StageMark from '#lib/components/cases/StageMark.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
@@ -700,9 +701,7 @@
 										onclick={() => selectStuck(c)}
 									>
 										<td class={td}>
-											{#if where && where.role !== 'github'}
-												<AgentBadge role={where.role} size="sm" />
-											{/if}
+											<StageMark role={where?.role ?? 'github'} />
 										</td>
 										<th scope="row" class={cn(td, 'text-left font-normal')}>
 											<button
@@ -743,9 +742,7 @@
 								<div class="flex flex-col gap-4 px-(--pad) pt-6 pb-4">
 									<CaseHead c={stuckCase} as="h2">
 										{#snippet kicker()}
-											{#if where && where.role !== 'github'}
-												<AgentBadge role={where.role} size="sm" />
-											{/if}
+											<StageMark role={where?.role ?? 'github'} />
 											<span
 												class="text-xs font-semibold tracking-[0.06em] text-destructive uppercase"
 											>
