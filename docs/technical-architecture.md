@@ -300,6 +300,7 @@ PostgreSQL holds everything except Mem0's internals.
 ## Security mechanics
 
 - **Tokens:** sessions for the UI (OIDC plus scs), personal tokens for MCP on laptops, run tokens for sandboxes. All of them are scoped and expire.
+- **The API:** every operation but logout needs a session. One middleware refuses a call without one, before its input is read, so a handler can't forget to; a test walks every operation without a session. Domain errors become HTTP problems in one place too (`register` in `internal/api`): a person's mistake is a 422 with its message, never an unexplained 500.
 - **Network policies:**
   - `zunft-runs` may reach only the Zunft server's internal port (model proxy, MCP for runs, runner API), the worker's internal port (git proxy, dependencies) and DNS. Run tokens work nowhere else. Fetch sandboxes (pods labelled `app.kubernetes.io/name=zunft-fetch`, D99) may also reach the internet, but not the cluster's own networks or the cloud's metadata address (`runs.fetch.egressExcept`).
   - `zunft-system` may reach only LiteLLM, Jira, GitHub.com, Mimir, Loki, the Kubernetes API, Mem0 and Presidio. Runs' dependencies come from fetch sandboxes in the runs' namespace, not from the worker (D99).
@@ -345,7 +346,7 @@ PostgreSQL holds everything except Mem0's internals.
 - **Git:** any local repository (`ZUNFT_ALLOW_LOCAL_REPOS`, set in `deploy/dev.env`), or any remote, including GitHub with a token.
 - **Runs:** the Docker backend starts the same runner image as production. The process backend runs the harness directly, for fast iteration.
 - **Never point a dev setup at an external model provider.** Dev data can include internal code.
-- **Tests:** Go unit tests with fakes (an in-memory memory engine instead of Mem0); integration tests with testcontainers (Postgres with pgvector); an opt-in test against a running Mem0; svelte-check and unit tests (vitest) for the UI.
+- **Tests:** Go unit tests with fakes (an in-memory memory engine instead of Mem0); integration tests with testcontainers (Postgres with pgvector); an opt-in test against a running Mem0; the API over real sessions and the login against a fake identity provider; svelte-check and unit tests (vitest) for the UI.
 
 ## Repository layout
 

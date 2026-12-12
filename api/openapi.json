@@ -6549,11 +6549,6 @@
             "description": "Error"
           }
         },
-        "security": [
-          {
-            "session": []
-          }
-        ],
         "summary": "End the session",
         "tags": [
           "Account"

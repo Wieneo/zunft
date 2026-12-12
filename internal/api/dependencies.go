@@ -21,7 +21,7 @@ type DecideDependenciesBody struct {
 // from the base commit.
 func registerDependencies(a huma.API, s *server) {
 	tags := []string{"Dependencies"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-dependency-requests", Method: http.MethodGet, Path: "/api/dependency-requests",
 		Summary: "Dependency requests that wait for a decision, oldest first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.DependencyRequest], error) {
@@ -30,7 +30,7 @@ func registerDependencies(a huma.API, s *server) {
 		}
 		return out(s.runs.WaitingDependencyRequests(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "approve-dependency-request", Method: http.MethodPost, Path: "/api/dependency-requests/{id}/approve",
 		Summary: "Approve a dependency request: the command runs with internet, with these files, and is approved for the repository",
 		Tags:    tags, Security: sessionOnly,
@@ -41,7 +41,7 @@ func registerDependencies(a huma.API, s *server) {
 		}
 		return out(s.runs.DecideDependencies(ctx, u, in.ID, true, in.Body.Reason))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "reject-dependency-request", Method: http.MethodPost, Path: "/api/dependency-requests/{id}/reject",
 		Summary: "Reject a dependency request; the agent goes on without it", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *DecideDependenciesBody) (*Out[runs.DependencyRequest], error) {

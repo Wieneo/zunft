@@ -39,7 +39,7 @@ type ServiceUpdate struct {
 
 func registerCatalog(a huma.API, s *server) {
 	tags := []string{"Catalog"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-services", Method: http.MethodGet, Path: "/api/services",
 		Summary: "The service catalog, with every fact and where it came from", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]catalog.Service], error) {
@@ -48,7 +48,7 @@ func registerCatalog(a huma.API, s *server) {
 		}
 		return out(s.catalog.List(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "update-service", Method: http.MethodPatch, Path: "/api/services/{name}",
 		Summary: "Set a service's team, tier and description", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ServiceUpdate) (*Out[catalog.Service], error) {
@@ -58,7 +58,7 @@ func registerCatalog(a huma.API, s *server) {
 		}
 		return out(s.catalog.Update(ctx, u, in.Name, in.Body.Team, in.Body.Tier, in.Body.Description))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-unconfirmed-facts", Method: http.MethodGet, Path: "/api/service-facts/unconfirmed",
 		Summary: "Guesses discovery made, waiting for an engineer", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]catalog.Fact], error) {
@@ -67,7 +67,7 @@ func registerCatalog(a huma.API, s *server) {
 		}
 		return out(s.catalog.Unconfirmed(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "add-service-fact", Method: http.MethodPost, Path: "/api/service-facts",
 		Summary: "Add a fact about a service by hand", Description: "Discovery never overwrites it.",
 		Tags: tags, Security: sessionOnly,
@@ -78,7 +78,7 @@ func registerCatalog(a huma.API, s *server) {
 		}
 		return out(s.catalog.AddFact(ctx, u, in.Body.Service, in.Body.Kind, in.Body.Value))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "decide-service-fact", Method: http.MethodPost, Path: "/api/service-facts/{id}/decide",
 		Summary: "Confirm or reject a guess", Description: "A rejected guess isn't proposed again.",
 		Tags: tags, Security: sessionOnly,
@@ -89,7 +89,7 @@ func registerCatalog(a huma.API, s *server) {
 		}
 		return out(s.catalog.Decide(ctx, u, in.ID, in.Body.Confirm))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "delete-service-fact", Method: http.MethodDelete, Path: "/api/service-facts/{id}",
 		Summary: "Remove a fact entered by hand", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
@@ -97,6 +97,6 @@ func registerCatalog(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, apiError(s.catalog.RemoveFact(ctx, u, in.ID))
+		return nil, s.catalog.RemoveFact(ctx, u, in.ID)
 	})
 }

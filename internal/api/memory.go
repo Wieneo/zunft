@@ -69,7 +69,7 @@ type ApprovalsSummary struct {
 func registerMemory(a huma.API, s *server) {
 	tags := []string{"Memory"}
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-memory", Method: http.MethodGet, Path: "/api/memory",
 		Summary: "List or search memory", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *MemoryListInput) (*Out[[]memory.Entry], error) {
@@ -83,7 +83,7 @@ func registerMemory(a huma.API, s *server) {
 		return out(s.memory.List(ctx, u, memory.View(in.View), in.Limit))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "propose-memory", Method: http.MethodPost, Path: "/api/memory",
 		Summary: "Add an entry", Description: "Personal memories are available immediately; shared memories require confirmation.",
 		Tags: tags, Security: sessionOnly, DefaultStatus: http.StatusCreated,
@@ -98,7 +98,7 @@ func registerMemory(a huma.API, s *server) {
 		}))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "confirm-memory", Method: http.MethodPost, Path: "/api/memory/{id}/confirm",
 		Summary: "Confirm a shared entry", Description: "Makes it available to agents, or renews the confirmation of a confirmed one.",
 		Tags: tags, Security: sessionOnly,
@@ -110,7 +110,7 @@ func registerMemory(a huma.API, s *server) {
 		return out(s.memory.Confirm(ctx, u, in.ID))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "reject-memory", Method: http.MethodPost, Path: "/api/memory/{id}/reject",
 		Summary: "Reject a proposed shared entry", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *RejectInput) (*Out[memory.Entry], error) {
@@ -121,7 +121,7 @@ func registerMemory(a huma.API, s *server) {
 		return out(s.memory.Reject(ctx, u, in.ID, in.Body.Note))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "edit-memory", Method: http.MethodPatch, Path: "/api/memory/{id}",
 		Summary: "Edit an entry", Description: "An edited confirmed shared memory requires confirmation again.",
 		Tags: tags, Security: sessionOnly,
@@ -135,7 +135,7 @@ func registerMemory(a huma.API, s *server) {
 		}))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "share-memory", Method: http.MethodPost, Path: "/api/memory/{id}/share",
 		Summary: "Propose a personal entry for a shared scope", Tags: tags, Security: sessionOnly,
 		DefaultStatus: http.StatusCreated,
@@ -147,7 +147,7 @@ func registerMemory(a huma.API, s *server) {
 		return out(s.memory.Share(ctx, u, in.ID, memory.Scope(in.Body.Scope), in.Body.ScopeRef))
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "delete-memory", Method: http.MethodDelete, Path: "/api/memory/{id}",
 		Summary: "Delete a personal entry", Tags: tags, Security: sessionOnly, DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
@@ -155,10 +155,10 @@ func registerMemory(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, apiError(s.memory.Delete(ctx, u, in.ID))
+		return nil, s.memory.Delete(ctx, u, in.ID)
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "approvals-summary", Method: http.MethodGet, Path: "/api/approvals/summary",
 		Summary: "How many items wait for an ack", Tags: []string{"Approvals"}, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[ApprovalsSummary], error) {

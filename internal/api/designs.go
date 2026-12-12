@@ -38,7 +38,7 @@ type ReviseDesignBody struct {
 // tickets start, or sends back with what to change.
 func registerDesigns(a huma.API, s *server) {
 	tags := []string{"Designs"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "create-design", Method: http.MethodPost, Path: "/api/designs",
 		Summary: "Ask the Architect for a design", Description: "Opens a case, or joins one, and starts the Architect.",
 		Tags: tags, Security: sessionOnly,
@@ -50,7 +50,7 @@ func registerDesigns(a huma.API, s *server) {
 		b := in.Body
 		return out(s.runs.CreateDesign(ctx, u, runs.DesignCreate{RepoID: b.RepoID, Title: b.Title, Description: b.Description, Finding: b.FindingID, Case: b.CaseID}))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-design", Method: http.MethodGet, Path: "/api/designs/{id}",
 		Summary: "A design with its versions, newest first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.Design], error) {
@@ -59,7 +59,7 @@ func registerDesigns(a huma.API, s *server) {
 		}
 		return out(s.runs.Design(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "approve-design", Method: http.MethodPost, Path: "/api/designs/{id}/approve",
 		Summary: "Approve an option of the design", Description: "Its tickets join the case, and the Engineer starts on each.",
 		Tags: tags, Security: sessionOnly,
@@ -70,7 +70,7 @@ func registerDesigns(a huma.API, s *server) {
 		}
 		return out(s.runs.ApproveDesign(ctx, u, in.ID, in.Body.Option))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "revise-design", Method: http.MethodPost, Path: "/api/designs/{id}/revise",
 		Summary: "Ask the Architect to revise the design", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ReviseDesignBody) (*Out[runs.Design], error) {

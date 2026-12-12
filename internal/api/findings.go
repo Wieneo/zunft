@@ -24,7 +24,7 @@ type DecideFindingBody struct {
 
 func registerFindings(a huma.API, s *server) {
 	tags := []string{"Findings"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-findings", Method: http.MethodGet, Path: "/api/findings",
 		Summary: "What the sweeps flagged, most severe first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *FindingsInput) (*Out[[]findings.Finding], error) {
@@ -33,7 +33,7 @@ func registerFindings(a huma.API, s *server) {
 		}
 		return out(s.findings.List(ctx, in.Status, in.Limit))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-finding", Method: http.MethodGet, Path: "/api/findings/{id}",
 		Summary: "One finding", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[findings.Finding], error) {
@@ -42,7 +42,7 @@ func registerFindings(a huma.API, s *server) {
 		}
 		return out(s.findings.Get(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "finding-stats", Method: http.MethodGet, Path: "/api/findings/stats",
 		Summary: "How each detector's findings fared", Description: "A detector whose findings mostly get dismissed needs fixing or removing.",
 		Tags: tags, Security: sessionOnly,
@@ -52,7 +52,7 @@ func registerFindings(a huma.API, s *server) {
 		}
 		return out(s.findings.Stats(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "decide-finding", Method: http.MethodPost, Path: "/api/findings/{id}/status",
 		Summary: "Acknowledge, resolve, dismiss (with a reason) or reopen a finding", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *DecideFindingBody) (*Out[findings.Finding], error) {

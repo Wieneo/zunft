@@ -35,7 +35,7 @@ type ReviewEditBody struct {
 
 func registerOutbox(a huma.API, s *server) {
 	tags := []string{"Outbox"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-outbox", Method: http.MethodGet, Path: "/api/outbox",
 		Summary: "Writes outside Zunft, newest first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *OutboxListInput) (*Out[[]outbox.Item], error) {
@@ -44,7 +44,7 @@ func registerOutbox(a huma.API, s *server) {
 		}
 		return out(s.outbox.List(ctx, in.Status, in.Limit))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-outbox-item", Method: http.MethodGet, Path: "/api/outbox/{id}",
 		Summary: "One outbox item", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[outbox.Item], error) {
@@ -52,9 +52,9 @@ func registerOutbox(a huma.API, s *server) {
 			return nil, err
 		}
 		it, err := s.outbox.Get(ctx, in.ID)
-		return out(it, apiError(err))
+		return out(it, err)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "ack-outbox-item", Method: http.MethodPost, Path: "/api/outbox/{id}/ack",
 		Summary: "Ack an item", Description: "Zunft then carries it out as the bot. A failed item can be acked again.",
 		Tags: tags, Security: sessionOnly,
@@ -65,7 +65,7 @@ func registerOutbox(a huma.API, s *server) {
 		}
 		return out(s.outbox.Ack(ctx, u, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-outbox-review", Method: http.MethodGet, Path: "/api/outbox/{id}/review",
 		Summary: "The review an item posts on a pull request", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.Review], error) {
@@ -73,9 +73,9 @@ func registerOutbox(a huma.API, s *server) {
 			return nil, err
 		}
 		rv, err := s.outbox.Review(ctx, in.ID)
-		return out(rv, apiError(err))
+		return out(rv, err)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "edit-outbox-review", Method: http.MethodPut, Path: "/api/outbox/{id}/review",
 		Summary: "Change QA's review before it's posted", Description: "Only while the item waits for an ack (D31).",
 		Tags: tags, Security: sessionOnly,
@@ -87,9 +87,9 @@ func registerOutbox(a huma.API, s *server) {
 		rv, err := s.outbox.EditReview(ctx, u, in.ID, runs.ReviewInput{
 			Verdict: in.Body.Verdict, Summary: in.Body.Summary, Comments: in.Body.Comments, MissingTests: in.Body.MissingTests,
 		})
-		return out(rv, apiError(err))
+		return out(rv, err)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "reject-outbox-item", Method: http.MethodPost, Path: "/api/outbox/{id}/reject",
 		Summary: "Reject an item, with a reason", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *RejectBody) (*Out[outbox.Item], error) {

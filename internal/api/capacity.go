@@ -11,7 +11,7 @@ import (
 )
 
 func registerCapacity(a huma.API, s *server) {
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-capacity", Method: http.MethodGet, Path: "/api/capacity",
 		Summary:     "How much of the model Zunft uses",
 		Description: "The model proxy's limit on calls at once, its settings, and the calls of the last 24 hours.",

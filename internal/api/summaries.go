@@ -15,7 +15,7 @@ type RepoSearchInput struct {
 
 func registerSummaries(a huma.API, s *server) {
 	tags := []string{"Repositories"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "repo-summary", Method: http.MethodGet, Path: "/api/repos/{id}/summary",
 		Summary: "A repository's summary: the newest finished one, and one being written or failed since",
 		Tags:    tags, Security: sessionOnly,
@@ -25,7 +25,7 @@ func registerSummaries(a huma.API, s *server) {
 		}
 		return out(s.runs.SummaryState(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "summarize-repo", Method: http.MethodPost, Path: "/api/repos/{id}/summarize",
 		Summary: "Summarise a repository now", Description: "Queues a summary first in line: an Indexer run starts at once if fewer than ZUNFT_SUMMARY_PARALLEL run, else when one ends, and reads the default branch as the worker last fetched it.",
 		Tags: tags, Security: sessionOnly,
@@ -36,7 +36,7 @@ func registerSummaries(a huma.API, s *server) {
 		}
 		return out(s.runs.SummarizeNow(ctx, u, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "search-repos", Method: http.MethodGet, Path: "/api/repos/search",
 		Summary: "Find repositories by what their summaries say", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *RepoSearchInput) (*Out[[]runs.SearchHit], error) {

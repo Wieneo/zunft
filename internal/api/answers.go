@@ -20,7 +20,7 @@ type AnswerBody struct {
 // a question; answering it starts a run that continues the task from that run's commits.
 func registerAnswers(a huma.API, s *server) {
 	tags := []string{"Change sets"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-engineer-questions", Method: http.MethodGet, Path: "/api/engineer-questions",
 		Summary: "The Engineer's questions nobody answered yet, oldest first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.EngineerQuestion], error) {
@@ -29,7 +29,7 @@ func registerAnswers(a huma.API, s *server) {
 		}
 		return out(s.runs.OpenQuestions(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "answer-change-set", Method: http.MethodPost, Path: "/api/change-sets/{id}/answer",
 		Summary: "Answer the question a change set asks, and continue the task in a new run", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *AnswerBody) (*Out[runs.Run], error) {

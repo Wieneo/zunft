@@ -11,7 +11,7 @@ import (
 
 func registerAudits(a huma.API, s *server) {
 	tags := []string{"Repositories"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "repo-audit", Method: http.MethodGet, Path: "/api/repos/{id}/audit",
 		Summary: "A repository's audits: the newest finished one, and one queued, running or failed since",
 		Tags:    tags, Security: sessionOnly,
@@ -21,7 +21,7 @@ func registerAudits(a huma.API, s *server) {
 		}
 		return out(s.runs.AuditState(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "audit-repo", Method: http.MethodPost, Path: "/api/repos/{id}/audit",
 		Summary:     "Audit a repository now",
 		Description: "Queues an audit first in line (D81): an Auditor run starts at once if fewer than ZUNFT_AUDIT_PARALLEL run, else when one ends, and reads the default branch as the worker last fetched it.",

@@ -38,7 +38,7 @@ type CatalogService struct {
 }
 
 func registerCatalogOverview(a huma.API, s *server) {
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "catalog-repos", Method: http.MethodGet, Path: "/api/catalog/repos",
 		Summary: "The catalog's repositories with their summaries, services and findings",
 		Tags:    []string{"Catalog"}, Security: sessionOnly,

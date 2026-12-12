@@ -88,7 +88,7 @@ type EventsInput struct {
 
 func registerRuns(a huma.API, s *server) {
 	repoTags := []string{"Repositories"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-repos", Method: http.MethodGet, Path: "/api/repos",
 		Summary: "Repositories agents can work on", Tags: repoTags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.Repo], error) {
@@ -97,7 +97,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.ListRepos(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "add-repo", Method: http.MethodPost, Path: "/api/repos",
 		Summary: "Add a repository", Tags: repoTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *RepoBody) (*Out[runs.Repo], error) {
@@ -118,7 +118,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(repo, nil)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "update-repo", Method: http.MethodPatch, Path: "/api/repos/{id}",
 		Summary: "Change a repository's default branch and test command", Tags: repoTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *RepoUpdate) (*Out[runs.Repo], error) {
@@ -138,7 +138,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(repo, nil)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "sync-repo", Method: http.MethodPost, Path: "/api/repos/{id}/sync",
 		Summary: "Fetch a repository into the repo cache now", Tags: repoTags, Security: sessionOnly,
 		DefaultStatus: http.StatusAccepted,
@@ -151,7 +151,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return nil, s.repoSync(ctx, in.ID)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "delete-repo", Method: http.MethodDelete, Path: "/api/repos/{id}",
 		Summary: "Remove a repository", Description: "Only repositories without review requests, tickets or runs.",
 		Tags: repoTags, Security: sessionOnly,
@@ -160,11 +160,11 @@ func registerRuns(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, apiError(s.runs.DeleteRepo(ctx, u, in.ID))
+		return nil, s.runs.DeleteRepo(ctx, u, in.ID)
 	})
 
 	rrTags := []string{"Review requests"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-review-requests", Method: http.MethodGet, Path: "/api/review-requests",
 		Summary: "Review requests, newest first", Tags: rrTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ListInput) (*Out[[]runs.ReviewRequest], error) {
@@ -173,7 +173,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.ListReviewRequests(ctx, in.Limit))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "create-review-request", Method: http.MethodPost, Path: "/api/review-requests",
 		Summary: "Request a review", Description: "Stores the request and starts a QA run for it.",
 		Tags: rrTags, Security: sessionOnly,
@@ -187,7 +187,7 @@ func registerRuns(a huma.API, s *server) {
 			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Head: b.Head,
 		}))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-review-request", Method: http.MethodGet, Path: "/api/review-requests/{id}",
 		Summary: "A review request with its latest run and review", Tags: rrTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.ReviewRequest], error) {
@@ -196,7 +196,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.ReviewRequest(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "review-again", Method: http.MethodPost, Path: "/api/review-requests/{id}/review",
 		Summary: "Review the change again", Description: "The worker plans the review: one QA run, or parts for a large change.",
 		Tags: rrTags, Security: sessionOnly,
@@ -207,7 +207,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.ReviewAgain(ctx, u, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "cancel-review-split", Method: http.MethodPost, Path: "/api/review-splits/{id}/cancel",
 		Summary: "Stop a review in parts and its runs", Tags: rrTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
@@ -219,7 +219,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 
 	wiTags := []string{"Tickets"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-work-items", Method: http.MethodGet, Path: "/api/work-items",
 		Summary: "Tickets, newest first", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ListInput) (*Out[[]WorkItemOut], error) {
@@ -240,7 +240,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return &Out[[]WorkItemOut]{Body: items}, nil
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "create-work-item", Method: http.MethodPost, Path: "/api/work-items",
 		Summary: "Create a ticket", Description: "Optionally starts the Engineer on it.",
 		Tags: wiTags, Security: sessionOnly,
@@ -254,7 +254,7 @@ func registerRuns(a huma.API, s *server) {
 			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID, Case: b.CaseID,
 		}))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-work-item", Method: http.MethodGet, Path: "/api/work-items/{id}",
 		Summary: "A ticket with its latest run and change set", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[WorkItemOut], error) {
@@ -263,11 +263,11 @@ func registerRuns(a huma.API, s *server) {
 		}
 		w, err := s.runs.WorkItem(ctx, in.ID)
 		if err != nil {
-			return nil, apiError(err)
+			return nil, err
 		}
 		return out(s.workItemOut(ctx, w))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "start-engineer", Method: http.MethodPost, Path: "/api/work-items/{id}/run",
 		Summary: "Start an Engineer run on a ticket", Tags: wiTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.Run], error) {
@@ -279,7 +279,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 
 	csTags := []string{"Change sets"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}",
 		Summary: "A change set with its checks and diff", Tags: csTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.ChangeSet], error) {
@@ -288,7 +288,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.ChangeSet(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "download-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}/bundle",
 		Summary: "A change set's git bundle", Description: "Fetch it into a clone: git fetch <file> <branch>:<branch>.",
 		Tags: csTags, Security: sessionOnly,
@@ -299,7 +299,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		b, err := s.runs.Bundle(ctx, in.ID)
 		if err != nil {
-			return nil, apiError(err)
+			return nil, err
 		}
 		return &Bundle{
 			ContentType:        "application/octet-stream",
@@ -309,7 +309,7 @@ func registerRuns(a huma.API, s *server) {
 	})
 
 	runTags := []string{"Runs"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-runs", Method: http.MethodGet, Path: "/api/runs",
 		Summary: "Agent runs, newest first", Tags: runTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *ListInput) (*Out[[]RunItem], error) {
@@ -330,7 +330,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return &Out[[]RunItem]{Body: items}, nil
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-run", Method: http.MethodGet, Path: "/api/runs/{id}",
 		Summary: "A run with its result", Tags: runTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[RunItem], error) {
@@ -339,11 +339,11 @@ func registerRuns(a huma.API, s *server) {
 		}
 		r, err := s.runs.Run(ctx, in.ID)
 		if err != nil {
-			return nil, apiError(err)
+			return nil, err
 		}
 		return out(s.runItem(ctx, r, true))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-run-events", Method: http.MethodGet, Path: "/api/runs/{id}/events",
 		Summary: "A run's transcript", Description: "Model input and output, tool calls and notes, oldest first.",
 		Tags: runTags, Security: sessionOnly,
@@ -353,7 +353,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.Events(ctx, in.ID, in.After, in.Limit))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "cancel-run", Method: http.MethodPost, Path: "/api/runs/{id}/cancel",
 		Summary: "Cancel a run", Tags: runTags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[runs.Run], error) {
@@ -363,7 +363,7 @@ func registerRuns(a huma.API, s *server) {
 		}
 		return out(s.runs.Cancel(ctx, u, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "retry-run", Method: http.MethodPost, Path: "/api/runs/{id}/retry",
 		Summary: "Start an ended run's work again",
 		Description: "The repository's summary or audit, the review of the change, or the ticket's Engineer run: " +
@@ -377,7 +377,7 @@ func registerRuns(a huma.API, s *server) {
 		// The Compactor's checks start from its package: they need the map (D90).
 		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Kind() == runs.KindCompaction && r.Status != "queued" && r.Status != "running" {
 			if _, err := s.compactor.CheckNow(ctx, u, r.RepoID); err != nil {
-				return nil, apiError(err)
+				return nil, err
 			}
 			return out(runs.RetryResult{Note: "The check is queued; it starts when a slot is free."}, nil)
 		}

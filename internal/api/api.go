@@ -41,7 +41,24 @@ func Config(version string) huma.Config {
 	return c
 }
 
+// sessionOnly marks an operation as needing a logged-in user: requireSession refuses it without
+// one. Every operation but logout carries it; a test checks that.
 var sessionOnly = []map[string][]string{{"session": {}}}
+
+// requireSession refuses an operation that needs a session when nobody is logged in, before its
+// input is read. It's the one place that enforces it: a handler that forgot to ask for the user
+// is still closed. Handlers call requireUser to get the user they act for.
+func requireSession(a huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		if op := ctx.Operation(); op != nil && len(op.Security) > 0 {
+			if _, ok := core.UserFrom(ctx.Context()); !ok {
+				_ = huma.WriteErr(a, ctx, http.StatusUnauthorized, "Please log in.")
+				return
+			}
+		}
+		next(ctx)
+	}
+}
 
 type server struct {
 	core      *core.Core
@@ -117,6 +134,7 @@ type AuditInput struct {
 
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
+	a.UseMiddleware(requireSession(a))
 	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, compactor: svc.Compactor, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
 	registerMemory(a, s)
 	registerTokens(a, s)
@@ -139,7 +157,7 @@ func Register(a huma.API, svc Services) {
 	registerRelations(a, s)
 	registerCompactor(a, s)
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-me", Method: http.MethodGet, Path: "/api/me",
 		Summary: "The logged-in user", Tags: []string{"Account"}, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[core.User], error) {
@@ -150,9 +168,10 @@ func Register(a huma.API, svc Services) {
 		return &Out[core.User]{Body: u}, nil
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
+		// No session needed: ending one that expired meanwhile is fine too.
 		OperationID: "logout", Method: http.MethodPost, Path: "/api/auth/logout",
-		Summary: "End the session", Tags: []string{"Account"}, Security: sessionOnly,
+		Summary: "End the session", Tags: []string{"Account"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
 		if u, ok := core.UserFrom(ctx); ok {
@@ -163,7 +182,7 @@ func Register(a huma.API, svc Services) {
 		return nil, auth.Logout(ctx, s.sm)
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-status", Method: http.MethodGet, Path: "/api/status",
 		Summary: "Server version, and whether the worker and the memory engine are running", Tags: []string{"System"}, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[Status], error) {
@@ -177,7 +196,7 @@ func Register(a huma.API, svc Services) {
 		return &Out[Status]{Body: Status{Version: s.version, Worker: w, MemoryEngine: s.memory.EngineReachable(ctx)}}, nil
 	})
 
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-audit", Method: http.MethodGet, Path: "/api/audit",
 		Summary: "The audit log, newest first", Tags: []string{"Audit"}, Security: sessionOnly,
 	}, func(ctx context.Context, in *AuditInput) (*Out[core.AuditPage], error) {

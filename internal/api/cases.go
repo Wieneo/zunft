@@ -20,7 +20,7 @@ type CloseCaseBody struct {
 // shows them: what waits for people, the pipeline by stage, and what ended lately.
 func registerCases(a huma.API, s *server) {
 	tags := []string{"Cases"}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-cases", Method: http.MethodGet, Path: "/api/cases",
 		Summary: "Open cases and those that ended in the last week, newest first", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]cases.Case], error) {
@@ -29,7 +29,7 @@ func registerCases(a huma.API, s *server) {
 		}
 		return out(s.cases.List(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-case", Method: http.MethodGet, Path: "/api/cases/{id}",
 		Summary: "A case with its tickets, reviews, decisions and timeline", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[cases.CaseDetail], error) {
@@ -38,7 +38,7 @@ func registerCases(a huma.API, s *server) {
 		}
 		return out(s.cases.Detail(ctx, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "recheck-case", Method: http.MethodPost, Path: "/api/cases/{id}/recheck",
 		Summary: "Ask the Auditor to check the case's finding again", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*Out[cases.Case], error) {
@@ -48,7 +48,7 @@ func registerCases(a huma.API, s *server) {
 		}
 		return out(s.cases.Recheck(ctx, u, in.ID))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "close-case", Method: http.MethodPost, Path: "/api/cases/{id}/close",
 		Summary: "Close a case nobody should work on any more", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *CloseCaseBody) (*Out[cases.Case], error) {

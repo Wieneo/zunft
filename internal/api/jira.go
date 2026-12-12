@@ -49,7 +49,7 @@ func registerJira(a huma.API, s *server) {
 		_, err := requireUser(ctx)
 		return err
 	}
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "list-jira-projects", Method: http.MethodGet, Path: "/api/jira/projects",
 		Summary: "Jira projects Zunft reads issues from", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, _ *struct{}) (*Out[[]jira.Project], error) {
@@ -58,7 +58,7 @@ func registerJira(a huma.API, s *server) {
 		}
 		return out(s.jira.List(ctx))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "add-jira-project", Method: http.MethodPost, Path: "/api/jira/projects",
 		Summary:     "Connect a Jira project",
 		Description: "Zunft checks that the token can read the project and search its issues, then the worker polls it every 5 minutes.",
@@ -70,7 +70,7 @@ func registerJira(a huma.API, s *server) {
 		u, _ := requireUser(ctx)
 		return out(s.jira.Add(ctx, u, jira.Input{URL: in.Body.URL, Key: in.Body.Key, Token: in.Body.Token, LearnFrom: in.Body.LearnFrom}))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "update-jira-project", Method: http.MethodPatch, Path: "/api/jira/projects/{id}",
 		Summary: "Replace a Jira project's token, or change which finished issues are read for knowledge", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *UpdateJiraProjectBody) (*Out[jira.Project], error) {
@@ -80,7 +80,7 @@ func registerJira(a huma.API, s *server) {
 		u, _ := requireUser(ctx)
 		return out(s.jira.Update(ctx, u, in.ID, in.Body.Token, in.Body.SetLearnFrom, in.Body.LearnFrom))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "remove-jira-project", Method: http.MethodDelete, Path: "/api/jira/projects/{id}",
 		Summary: "Disconnect a Jira project", Description: "Zunft forgets its token and its issues; memory entries learned from them stay.",
 		Tags: tags, Security: sessionOnly,
@@ -91,7 +91,7 @@ func registerJira(a huma.API, s *server) {
 		u, _ := requireUser(ctx)
 		return nil, s.jira.Remove(ctx, u, in.ID)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "sync-jira-project", Method: http.MethodPost, Path: "/api/jira/projects/{id}/sync",
 		Summary: "Poll a Jira project now", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *IDPath) (*struct{}, error) {
@@ -100,7 +100,7 @@ func registerJira(a huma.API, s *server) {
 		}
 		return nil, s.jira.SyncNow(ctx, in.ID)
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "search-jira-issues", Method: http.MethodGet, Path: "/api/jira/issues",
 		Summary: "Find Jira issues by their words or key", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *JiraSearchInput) (*Out[[]jira.Hit], error) {
@@ -113,7 +113,7 @@ func registerJira(a huma.API, s *server) {
 		}
 		return out(s.jira.Search(ctx, in.Query, project, in.Limit))
 	})
-	huma.Register(a, huma.Operation{
+	register(a, huma.Operation{
 		OperationID: "get-jira-issue", Method: http.MethodGet, Path: "/api/jira/issues/{key}",
 		Summary: "A Jira issue as Zunft keeps it", Tags: tags, Security: sessionOnly,
 	}, func(ctx context.Context, in *JiraKeyPath) (*Out[jira.Issue], error) {
