@@ -14,10 +14,11 @@ import (
 	"zunft/internal/db/dbq"
 	"zunft/internal/relations"
 	"zunft/internal/runs"
+	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
 )
 
-type queue struct{ runs.Enqueuer }
+type queue struct{ runstest.NoQueue }
 
 // Links from the catalog, the Go modules and the summaries, and what engineers decide about them.
 func TestRelations(t *testing.T) {

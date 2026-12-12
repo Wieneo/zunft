@@ -192,7 +192,7 @@ func registerMemory(a huma.API, s *server) {
 			if deps, err = s.runs.CountWaitingDependencyRequests(ctx); err != nil {
 				return nil, err
 			}
-			if qs, err = s.runs.CountOpenQuestions(ctx); err != nil {
+			if qs, err = s.engineer.CountOpenQuestions(ctx); err != nil {
 				return nil, err
 			}
 		}

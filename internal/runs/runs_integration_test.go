@@ -15,6 +15,7 @@ import (
 	"zunft/internal/agents/agentstest"
 	"zunft/internal/audit"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 	"zunft/internal/testdb"
 )
@@ -300,7 +301,7 @@ func TestRunsReadNeighbours(t *testing.T) {
 	}
 	rr := e.Request(t)
 	check(*rr.LatestRun, "search their checkouts for where they use it", "check in their checkouts how they use it before you judge it")
-	wi, err := e.Runs.CreateWorkItem(ctx, e.User, runs.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.Engineer.CreateWorkItem(ctx, e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestRunRoles(t *testing.T) {
 	if _, err := svc.Audit.AuditNow(ctx, u, repo.ID); err == nil || !strings.Contains(err.Error(), "Auditor runs are off") {
 		t.Errorf("Audit now: %v", err)
 	}
-	if _, err := svc.Runs.CreateWorkItem(ctx, u, runs.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true}); err == nil || !strings.Contains(err.Error(), "Engineer runs are off") {
+	if _, err := svc.Engineer.CreateWorkItem(ctx, u, engineer.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true}); err == nil || !strings.Contains(err.Error(), "Engineer runs are off") {
 		t.Errorf("an Engineer run: %v", err)
 	}
 	if _, err := svc.Compactor.QueueCompaction(ctx, u, repo.ID); err != nil {

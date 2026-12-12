@@ -204,7 +204,7 @@ func run(args []string) error {
 	ag.Indexer.WithKnown(links.Known)
 	findingStore := findings.New(pool)
 	planner := &compactor.Planner{Compactor: ag.Compactor, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
-	outboxSvc := outbox.New(pool, runSvc, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
+	outboxSvc := outbox.New(pool, ag, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
 	casesSvc := cases.New(pool, ag, outboxSvc, findingStore, log)
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL)
@@ -233,7 +233,7 @@ func run(args []string) error {
 		}
 		g.Go(func() error { gate.Run(ctx); return nil })
 		internal["/llm/"] = http.StripPrefix("/llm", p)
-		internal["/run/v1/"] = runSvc.RunnerAPI(runSvc.ChangeRoutes, runSvc.DependencyRoutes)
+		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, runSvc.DependencyRoutes)
 		checker := egressChecker(cfg, names, prints, p)
 		consults = consult.New(pool, checker, cfg.ConsultDailyLimit)
 		tools, err := webTools(cfg, checker, log)
@@ -298,9 +298,9 @@ func run(args []string) error {
 				ApplyDesign:     (&architect.Recorder{Designs: ag.Architect, Runs: runSvc, Cache: cache, Log: log}).Record,
 				Planner:         planner,
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
-				Pulls:           pulls.New(pool, runSvc, log),
+				Pulls:           pulls.New(pool, ag, log),
 				Fixer: &fixer.Service{
-					Runs: runSvc, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
+					Engineer: ag.Engineer, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
 					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn(runs.RoleCompactor), Log: log,
 				},
 				Version: version, Log: log,
@@ -664,7 +664,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 		_, _ = w.Write([]byte("ok"))
 	})
 	// MCP authenticates with personal tokens, not the session cookie.
-	briefings := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: svc.Catalog, Findings: svc.Findings, Memory: mem, Jira: svc.Jira, BaseURL: cfg.BaseURL}
+	briefings := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: svc.Catalog, Findings: svc.Findings, Memory: mem, Jira: svc.Jira, BaseURL: cfg.BaseURL}
 	if svc.GitHubWebhook != nil {
 		r.Handle("/webhooks/github", svc.GitHubWebhook)
 	}

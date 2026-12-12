@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"zunft/internal/changeset"
+	"zunft/internal/engineer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 	"zunft/internal/sandbox"
@@ -55,11 +56,12 @@ func (q RunQueue) EnqueueOutbox(ctx context.Context, tx pgx.Tx, id uuid.UUID) er
 
 type runWorker struct {
 	river.WorkerDefaults[RunArgs]
-	runs    *runs.Service
-	backend sandbox.Backend
-	url     string // the server's internal address, as the run reaches it
-	gitURL  string // the worker's internal address, as the run reaches it
-	log     *slog.Logger
+	runs     *runs.Service
+	engineer *engineer.Service
+	backend  sandbox.Backend
+	url      string // the server's internal address, as the run reaches it
+	gitURL   string // the worker's internal address, as the run reaches it
+	log      *slog.Logger
 	// id names this worker process as the one watching a run (its lease); stopping closes when
 	// the process stops, so it hands its runs over instead of abandoning them.
 	id       string
@@ -251,7 +253,7 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		_, err = w.runs.Finish(bg, id, "timed_out", "The run took longer than its time limit, with the time it waited for the model added.")
 	case run.SubmittedAt != nil && run.Kind() == runs.KindTicket:
 		// The agent submitted; the runner then had to upload the change.
-		missing, merr := w.runs.MarkChangeSetMissing(bg, id)
+		missing, merr := w.engineer.MarkChangeSetMissing(bg, id)
 		if merr != nil {
 			return merr
 		}
@@ -384,10 +386,11 @@ func (ChangeSetCheckArgs) InsertOpts() river.InsertOpts { return river.InsertOpt
 
 type changeSetCheckWorker struct {
 	river.WorkerDefaults[ChangeSetCheckArgs]
-	runs    *runs.Service
-	outbox  *outbox.Service
-	checker *changeset.Checker
-	log     *slog.Logger
+	runs     *runs.Service
+	engineer *engineer.Service
+	outbox   *outbox.Service
+	checker  *changeset.Checker
+	log      *slog.Logger
 }
 
 func (w *changeSetCheckWorker) Timeout(*river.Job[ChangeSetCheckArgs]) time.Duration {
@@ -396,7 +399,7 @@ func (w *changeSetCheckWorker) Timeout(*river.Job[ChangeSetCheckArgs]) time.Dura
 
 func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSetCheckArgs]) error {
 	id := job.Args.ChangeSetID
-	tc, err := w.runs.ChangeSetToCheck(ctx, id)
+	tc, err := w.engineer.ChangeSetToCheck(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -417,7 +420,7 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 				return err // try again
 			}
 			w.log.Error("change set check", "changeSet", id, "err", err)
-			res.Checks = append(res.Checks, runs.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
+			res.Checks = append(res.Checks, engineer.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
 		}
 	}
 	// The parts in other repositories (D92): each checked against its own repository; the
@@ -431,9 +434,9 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 				return err
 			}
 			w.log.Error("change set check", "changeSet", id, "repo", p.Repo.Name, "err", err)
-			pr.Checks = append(pr.Checks, runs.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
+			pr.Checks = append(pr.Checks, engineer.Check{Name: "Checks ran", OK: false, Detail: "The checks couldn't run: " + err.Error()})
 		}
-		if err := w.runs.RecordRepoCheck(ctx, id, p.Repo.ID, pr.Checks, pr.Files, pr.Diff); err != nil {
+		if err := w.engineer.RecordRepoCheck(ctx, id, p.Repo.ID, pr.Checks, pr.Files, pr.Diff); err != nil {
 			return err
 		}
 		for _, c := range pr.Checks {
@@ -441,7 +444,7 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 			res.Checks = append(res.Checks, c)
 		}
 	}
-	cs, err := w.runs.FinishCheck(ctx, id, res.Checks, res.Files, res.Diff)
+	cs, err := w.engineer.FinishCheck(ctx, id, res.Checks, res.Files, res.Diff)
 	if err != nil || cs.Status != "ready" {
 		return err
 	}

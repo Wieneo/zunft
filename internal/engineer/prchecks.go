@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"context"
@@ -6,62 +6,40 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // CI on Zunft's own pull requests (step 5b): what the checks said at a commit, and the
 // Engineer's follow-up fix when they failed on the commit Zunft pushed.
 
-// Checks is what CI said about a pull request at a commit.
-type Checks struct {
-	ID       uuid.UUID      `json:"id"`
-	HeadSHA  string         `json:"headSha"`
-	Status   string         `json:"status" enum:"passed,failed"`
-	Failures []CheckFailure `json:"failures"`
-	// RunID is the Engineer's follow-up fix, if one started; Note says why none did.
-	RunID     *uuid.UUID `json:"runId"`
-	Note      string     `json:"note"`
-	CreatedAt time.Time  `json:"createdAt"`
-}
-
-// CheckFailure is a failed check: its name, how it ended, where to see it, and the end of its log
-// (or the check's own summary, for checks that aren't GitHub Actions).
-type CheckFailure struct {
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
-	URL        string `json:"url"`
-	Summary    string `json:"summary"`
-	Log        string `json:"log"`
-}
-
-func checksFrom(c dbq.PullRequestCheck) Checks {
-	out := Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, Failures: []CheckFailure{}}
+func checksFrom(c dbq.PullRequestCheck) runs.Checks {
+	out := runs.Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, Failures: []runs.CheckFailure{}}
 	_ = json.Unmarshal(c.Failures, &out.Failures)
 	return out
 }
 
 // RecordChecks stores what CI said about a pull request at a commit, once per commit; the second
 // call returns the first record and false.
-func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []CheckFailure, note string) (Checks, bool, error) {
+func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, note string) (runs.Checks, bool, error) {
 	status := "passed"
 	if len(failures) > 0 {
 		status = "failed"
 	}
 	if failures == nil {
-		failures = []CheckFailure{}
+		failures = []runs.CheckFailure{}
 	}
 	raw, _ := json.Marshal(failures)
 	c, err := s.q.InsertPullRequestCheck(ctx, dbq.InsertPullRequestCheckParams{
 		PullRequestID: pullID, HeadSha: sha, Status: status, Failures: raw, Note: note,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Checks{}, false, nil
+		return runs.Checks{}, false, nil
 	}
 	return checksFrom(c), err == nil, err
 }
@@ -69,11 +47,11 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 // StartChecksFix starts the Engineer on the ticket of a pull request whose checks failed, on top
 // of the commit that failed. One run per failed commit; none while another Engineer run of the
 // ticket is queued or running.
-func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run, string, error) {
-	if !s.RoleOn(RoleEngineer) {
+func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*runs.Run, string, error) {
+	if !s.runs.RoleOn(runs.RoleEngineer) {
 		return nil, "The Engineer is switched off.", nil
 	}
-	var out *Run
+	var out *runs.Run
 	note := ""
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.LockPullRequestCheck(ctx, checksID)
@@ -115,7 +93,7 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run,
 }
 
 // checksBriefing is the briefing's part about failed checks, for a follow-up fix's run.
-func checksBriefing(c Checks, pr dbq.PullRequest) string {
+func checksBriefing(c runs.Checks, pr dbq.PullRequest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Pull request #%d, at %s:\n", pr.Number, short(c.HeadSHA))
 	for _, f := range c.Failures {
@@ -138,7 +116,7 @@ func short(sha string) string {
 }
 
 // pullChecks is the pull request's latest checks, for the ticket's page.
-func (s *Service) pullChecks(ctx context.Context, pullID uuid.UUID) (*Checks, error) {
+func (s *Service) pullChecks(ctx context.Context, pullID uuid.UUID) (*runs.Checks, error) {
 	c, err := s.q.LatestPullRequestCheck(ctx, pullID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

@@ -85,7 +85,6 @@ type Enqueuer interface {
 	// what waited for it). Whatever ends a run queues it in the transaction that ends the run,
 	// so it happens for every run, also when the process ending it dies right after.
 	EnqueueRunEnded(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
-	EnqueueChangeSetCheck(ctx context.Context, tx pgx.Tx, changeSetID uuid.UUID) error
 	EnqueueReviewStart(ctx context.Context, tx pgx.Tx, reviewRequestID, userID uuid.UUID, since time.Time) error
 }
 
@@ -107,6 +106,8 @@ type Service struct {
 	replays func(ctx context.Context, run Run) ([]DependencyReplay, error)
 	// deps starts the worker's part of dependency requests (D99); nil: runs can't ask for any.
 	deps DependencyQueue
+	// settled continues what waited for a run's dependency requests.
+	settled func(ctx context.Context, runID uuid.UUID) error
 }
 
 // WithJira lets briefings carry the Jira issues a task mentions.

@@ -390,7 +390,7 @@ func (s *Service) submitPartReview(ctx context.Context, run Run, in ReviewInput)
 		if err != nil {
 			return err
 		}
-		out = reviewFrom(rv)
+		out = ReviewFrom(rv)
 		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments), "case": t.SplitID.String()})
 	})
 	return out, err

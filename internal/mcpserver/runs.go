@@ -17,6 +17,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/memory"
 	"zunft/internal/runs"
@@ -34,6 +35,7 @@ type runServer struct {
 	audit     *audit.Service
 	compactor *compactor.Service
 	architect *architect.Service
+	engineer  *engineer.Service
 	memory    *memory.Service
 	web       *WebTools
 	src       *Sources
@@ -44,7 +46,7 @@ type runServer struct {
 // token; the tools act for the run, never for a person. Each kind of run sees its own tools to
 // report and submit with.
 func RunHandler(ag agents.Set, mem *memory.Service, webTools *WebTools, src *Sources, version string, log *slog.Logger) http.Handler {
-	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, architect: ag.Architect, memory: mem, web: webTools, src: src, log: log}
+	s := &runServer{runs: ag.Runs, indexer: ag.Indexer, audit: ag.Audit, compactor: ag.Compactor, architect: ag.Architect, engineer: ag.Engineer, memory: mem, web: webTools, src: src, log: log}
 	servers := map[runs.Kind]*mcp.Server{}
 	for _, kind := range runs.Kinds() {
 		servers[kind] = s.server(version, kind)
@@ -360,13 +362,13 @@ func (s *runServer) submitDesign(ctx context.Context, req *mcp.CallToolRequest, 
 	return nil, out, userError(err)
 }
 
-func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, in runs.ResultInput) (*mcp.CallToolResult, submitOut, error) {
+func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, in engineer.ResultInput) (*mcp.CallToolResult, submitOut, error) {
 	run, err := s.runOf(ctx, req)
 	if err != nil {
 		return nil, submitOut{}, err
 	}
 	var out submitOut
-	cs, err := s.runs.SubmitResult(ctx, run, in)
+	cs, err := s.engineer.SubmitResult(ctx, run, in)
 	if errors.Is(err, runs.ErrAlreadySubmitted) {
 		err = errors.New("you submitted your result already; your task is done")
 	}

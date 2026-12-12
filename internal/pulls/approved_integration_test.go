@@ -4,18 +4,18 @@ import (
 	"strings"
 	"testing"
 
+	"zunft/internal/engineer"
 	"zunft/internal/outbox"
-	"zunft/internal/runs"
 )
 
 // openPull has Zunft open a pull request for a new ticket, as after an engineer's ack.
-func (e *env) openPull(t *testing.T, title string) (runs.WorkItem, runs.ChangeSet) {
+func (e *env) openPull(t *testing.T, title string) (engineer.WorkItem, engineer.ChangeSet) {
 	t.Helper()
-	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: title})
+	wi, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: title})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.runs.Runs.StartEngineer(t.Context(), e.user, wi.ID)
+	run, err := e.runs.Engineer.StartEngineer(t.Context(), e.user, wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,14 +27,14 @@ func (e *env) openPull(t *testing.T, title string) (runs.WorkItem, runs.ChangeSe
 
 // failAndFix fails CI at a commit and plays the Engineer's follow-up fix; it returns the fix's
 // outbox item, which may have been acked already.
-func (e *env) failAndFix(t *testing.T, wi runs.WorkItem, sha, file string) (runs.ChangeSet, outbox.Item) {
+func (e *env) failAndFix(t *testing.T, wi engineer.WorkItem, sha, file string) (engineer.ChangeSet, outbox.Item) {
 	t.Helper()
 	if err := e.gh.FinishChecks("example-org", "payments-api", sha, map[string]string{"test": "--- FAIL: " + file}); err != nil {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
 	e.looked(t)
-	w, err := e.runs.Runs.WorkItem(t.Context(), wi.ID)
+	w, err := e.runs.Engineer.WorkItem(t.Context(), wi.ID)
 	if err != nil || w.PullRequest.Checks == nil || w.PullRequest.Checks.HeadSHA != sha || w.PullRequest.Checks.RunID == nil {
 		t.Fatalf("no fix started at %s: %+v, %v", sha, w.PullRequest.Checks, err)
 	}
@@ -60,7 +60,7 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if w, _ := e.runs.Runs.WorkItem(ctx, wi.ID); w.PullRequest.ApprovedBy != "lena" {
+	if w, _ := e.runs.Engineer.WorkItem(ctx, wi.ID); w.PullRequest.ApprovedBy != "lena" {
 		t.Fatalf("approval: %+v", w.PullRequest)
 	}
 
@@ -87,7 +87,7 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 		e.q.handled(t, e.svc)
 		head = fix.HeadSHA
 	}
-	if w, _ := e.runs.Runs.WorkItem(ctx, wi.ID); w.PullRequest.AutoPushes != 3 {
+	if w, _ := e.runs.Engineer.WorkItem(ctx, wi.ID); w.PullRequest.AutoPushes != 3 {
 		t.Fatalf("auto pushes: %d", w.PullRequest.AutoPushes)
 	}
 	// The fourth waits for an engineer.

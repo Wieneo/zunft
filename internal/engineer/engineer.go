@@ -1,10 +1,15 @@
-package runs
+// Package engineer is the Engineer's work: tickets and the runs on them, the change sets those
+// runs upload and what the checks say about them, their parts in other repositories (D92),
+// questions and answers (D100), fixes of findings (D95) and of failed CI checks, and QA's review
+// of a change before the ack (D102).
+package engineer
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,18 +17,45 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // Tickets (work items): what the Engineer implements
+
+// Queue starts the worker's checks of an uploaded change set, in the transaction that stores it.
+type Queue interface {
+	EnqueueChangeSetCheck(ctx context.Context, tx pgx.Tx, changeSetID uuid.UUID) error
+}
+
+type Service struct {
+	pool  *pgxpool.Pool
+	q     *dbq.Queries
+	runs  *runs.Service
+	cfg   runs.Config
+	queue Queue
+	log   *slog.Logger
+}
+
+// New makes the service and registers the kinds of run on tickets and change sets: the
+// Engineer's, and QA's review of a change. It continues a paused ticket when the decisions on
+// its run's dependency requests are in.
+func New(pool *pgxpool.Pool, rs *runs.Service, queue Queue, log *slog.Logger) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config(), queue: queue, log: log}
+	rs.Handle(runs.KindTicket, runs.Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads})
+	rs.Handle(runs.KindChangeReview, runs.Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})
+	rs.WhenSettled(s.ContinueAfterDependencies)
+	return s
+}
 
 type WorkItem struct {
 	ID uuid.UUID `json:"id"`
 	// CaseID is the case the ticket belongs to (D101).
 	CaseID      uuid.UUID  `json:"caseId"`
-	Repo        Repo       `json:"repo"`
+	Repo        runs.Repo  `json:"repo"`
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	Base        string     `json:"base" doc:"Branch the change starts from"`
@@ -31,42 +63,13 @@ type WorkItem struct {
 	FindingID   *uuid.UUID `json:"findingId,omitempty" doc:"The finding it's made from, if any"`
 	Automatic   bool       `json:"automatic" doc:"Zunft made it from a finding on its own, when the model had room (D95)"`
 	// The latest run and its change set, if any.
-	LatestRun *Run       `json:"latestRun"`
+	LatestRun *runs.Run  `json:"latestRun"`
 	ChangeSet *ChangeSet `json:"changeSet"`
 	// The pull request the outbox opened for it on GitHub, if any (step 5b).
-	PullRequest *PullRequest `json:"pullRequest"`
+	PullRequest *runs.PullRequest `json:"pullRequest"`
 	// PullRequests are all of the ticket's pull requests: its own repository's and those in the
 	// other repositories its change spans (D92).
-	PullRequests []PullRequest `json:"pullRequests"`
-}
-
-// PullRequest is a pull request on GitHub that Zunft knows.
-type PullRequest struct {
-	ID         uuid.UUID `json:"id"`
-	Number     int       `json:"number"`
-	URL        string    `json:"url"`
-	Title      string    `json:"title"`
-	HeadBranch string    `json:"headBranch"`
-	BaseBranch string    `json:"baseBranch"`
-	HeadSHA    string    `json:"headSha"`
-	State      string    `json:"state" enum:"open,closed,merged"`
-	Draft      bool      `json:"draft"`
-	Author     string    `json:"author" doc:"The GitHub user who opened it"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	// ApprovedBy is the GitHub login of a person whose approval stands, as the webhooks tell;
-	// AutoPushes how many fixes Zunft pushed without an ack because of one (D98).
-	ApprovedBy string `json:"approvedBy"`
-	AutoPushes int    `json:"autoPushes"`
-	// Checks is what CI said last, for Zunft's own pull requests.
-	Checks *Checks `json:"checks"`
-}
-
-func PullRequestFrom(p dbq.PullRequest) PullRequest {
-	return PullRequest{
-		ID: p.ID, Number: int(p.Number), URL: p.Url, Title: p.Title, HeadBranch: p.HeadBranch, BaseBranch: p.BaseBranch,
-		HeadSHA: p.HeadSha, State: p.State, Draft: p.Draft, Author: p.Author, UpdatedAt: p.UpdatedAt,
-		ApprovedBy: p.ApprovedBy, AutoPushes: int(p.AutoPushes),
-	}
+	PullRequests []runs.PullRequest `json:"pullRequests"`
 }
 
 type WorkItemInput struct {
@@ -84,7 +87,7 @@ type WorkItemInput struct {
 
 func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemInput) (WorkItem, error) {
 	in.Title, in.Description, in.Base = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), strings.TrimSpace(in.Base)
-	repo, err := s.Repo(ctx, in.RepoID)
+	repo, err := s.runs.Repo(ctx, in.RepoID)
 	if err != nil {
 		return WorkItem{}, err
 	}
@@ -96,7 +99,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 		return WorkItem{}, core.Invalid("Title must be 1 to 200 characters.")
 	case len(in.Description) > 20000:
 		return WorkItem{}, core.Invalid("Description must be at most 20,000 characters.")
-	case !ValidRef(in.Base):
+	case !runs.ValidRef(in.Base):
 		return WorkItem{}, core.Invalid("Base must be a branch, tag or commit.")
 	}
 	var id uuid.UUID
@@ -138,7 +141,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 }
 
 // WorkItemRuns lists a ticket's runs, newest first.
-func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]runs.Run, error) {
 	rows, err := s.q.RunsForWorkItem(ctx, &id)
 	if err != nil {
 		return nil, err
@@ -150,21 +153,11 @@ func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]Run, error)
 	}
 	rows = append(rows, qa...)
 	slices.SortFunc(rows, func(a, b dbq.Run) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	out := make([]Run, len(rows))
+	out := make([]runs.Run, len(rows))
 	for i, r := range rows {
-		out[i] = RunFrom(r)
+		out[i] = runs.RunFrom(r)
 	}
 	return out, nil
-}
-
-// ReviewRequestRuns lists all of a review request's runs, its split's parts included, newest first.
-func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
-	rows, err := s.q.AllRunsForReviewRequest(ctx, &id)
-	out := make([]Run, len(rows))
-	for i, r := range rows {
-		out[i] = RunFrom(r)
-	}
-	return out, err
 }
 
 // caseFor is the case a new ticket belongs to: the open case it joins, or a new one with the
@@ -195,18 +188,18 @@ func (s *Service) CaseFor(ctx context.Context, q *dbq.Queries, by core.User, in 
 }
 
 // StartEngineer starts an Engineer run on a ticket; one at a time per ticket.
-func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID) (Run, error) {
-	var out Run
+func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID) (runs.Run, error) {
+	var out runs.Run
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		wi, err := q.GetWorkItem(ctx, id)
 		if err != nil {
 			return core.NotFound(err)
 		}
-		runs, err := q.RunsForWorkItem(ctx, &wi.ID)
+		prior, err := q.RunsForWorkItem(ctx, &wi.ID)
 		if err != nil {
 			return err
 		}
-		if len(runs) > 0 && (runs[0].Status == "queued" || runs[0].Status == "running") {
+		if len(prior) > 0 && (prior[0].Status == "queued" || prior[0].Status == "running") {
 			return core.Invalid("The Engineer is working on this ticket already.")
 		}
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
@@ -221,21 +214,21 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 // startEngineer queues an Engineer run on a ticket for a person, or for nobody (by nil) when
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
-func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
-	if !s.RoleOn(RoleEngineer) {
-		return Run{}, s.OffErr(RoleEngineer)
+func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (runs.Run, error) {
+	if !s.runs.RoleOn(runs.RoleEngineer) {
+		return runs.Run{}, s.runs.OffErr(runs.RoleEngineer)
 	}
-	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID})
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleEngineer, "workItem": wi.ID.String()})
+	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": runs.RoleEngineer, "workItem": wi.ID.String()})
 }
 
 // ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
 // of failed checks, the commit that failed (step 5b); for a run that continues a paused task,
 // where the paused change started (D99).
-func (s *Service) ticketChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
 		return c.HeadSha, c.HeadSha, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -250,7 +243,7 @@ func (s *Service) ticketChange(ctx context.Context, run Run, _ Repo) (string, st
 
 // briefTicket fills an Engineer run's briefing: the ticket, the branch to commit on, and what a
 // follow-up run builds on.
-func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *Draft) error {
+func (s *Service) briefTicket(ctx context.Context, run runs.Run, _ runs.Repo, b *runs.Draft) error {
 	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
 	if err != nil {
 		return err
@@ -288,14 +281,14 @@ func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *Draft) er
 	}
 	b.Vars["ChangedRepos"] = strings.Join(changed, ", ")
 	// The repositories related to this one, which the Engineer may read (D91).
-	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
 }
 
 // engineerAgain starts the Engineer on the run's ticket again.
-func (s *Service) engineerAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
+func (s *Service) engineerAgain(ctx context.Context, by core.User, run runs.Run) (runs.RetryResult, error) {
 	r, err := s.StartEngineer(ctx, by, *run.WorkItemID)
-	return RetryResult{RunID: &r.ID}, err
+	return runs.RetryResult{RunID: &r.ID}, err
 }
 
 func (s *Service) WorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {
@@ -323,7 +316,7 @@ func (s *Service) ListWorkItems(ctx context.Context, limit int) ([]WorkItem, err
 }
 
 func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, error) {
-	repo, err := s.Repo(ctx, wi.RepoID)
+	repo, err := s.runs.Repo(ctx, wi.RepoID)
 	if err != nil {
 		return WorkItem{}, err
 	}
@@ -331,12 +324,12 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		ID: wi.ID, CaseID: wi.CaseID, Repo: repo, Title: wi.Title, Description: wi.Description, Base: wi.Base, CreatedAt: wi.CreatedAt,
 		FindingID: wi.FindingID, Automatic: wi.FindingID != nil && wi.CreatedBy == nil,
 	}
-	runs, err := s.q.RunsForWorkItem(ctx, &wi.ID)
+	prior, err := s.q.RunsForWorkItem(ctx, &wi.ID)
 	if err != nil {
 		return out, err
 	}
-	if len(runs) > 0 {
-		r := RunFrom(runs[0])
+	if len(prior) > 0 {
+		r := runs.RunFrom(prior[0])
 		out.LatestRun = &r
 	}
 	cs, err := s.q.LatestChangeSetForWorkItem(ctx, wi.ID)
@@ -358,9 +351,9 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 	if err != nil {
 		return out, err
 	}
-	out.PullRequests = []PullRequest{}
+	out.PullRequests = []runs.PullRequest{}
 	for _, p := range prs {
-		pp := PullRequestFrom(p)
+		pp := runs.PullRequestFrom(p)
 		if pp.Checks, err = s.pullChecks(ctx, p.ID); err != nil {
 			return out, err
 		}
@@ -372,7 +365,7 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 	case err != nil:
 		return out, err
 	default:
-		p := PullRequestFrom(pr)
+		p := runs.PullRequestFrom(pr)
 		if p.Checks, err = s.pullChecks(ctx, pr.ID); err != nil {
 			return out, err
 		}
@@ -533,8 +526,8 @@ func (in ResultInput) Check() error {
 
 // SubmitResult records what an Engineer run did. With a change, the runner then commits,
 // bundles and uploads it; with a question, there's nothing to upload.
-func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (ChangeSet, error) {
-	if run.Role != RoleEngineer || run.WorkItemID == nil {
+func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput) (ChangeSet, error) {
+	if run.Role != runs.RoleEngineer || run.WorkItemID == nil {
 		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
 	}
 	if err := in.Check(); err != nil {
@@ -551,12 +544,12 @@ func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (Ch
 			return err
 		}
 		if n == 0 {
-			return ErrAlreadySubmitted
+			return runs.ErrAlreadySubmitted
 		}
 		// Dependencies the run asked for wait for a person: the change waits too, and a new run
 		// continues it once they decided (D99).
 		if status == "pending" {
-			if paused, err := s.pausesForDependencies(ctx, q, run); err != nil {
+			if paused, err := s.runs.PausesForDependencies(ctx, q, run); err != nil {
 				return err
 			} else if paused {
 				status = "paused"
@@ -595,7 +588,7 @@ var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // ErrNothingToUpload: the run has no change set waiting for an upload.
 var ErrNothingToUpload = errors.New("no change set waits for an upload")
 
-func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (ChangeSet, error) {
+func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) (ChangeSet, error) {
 	if s.cfg.MaxChangeSetBytes > 0 && int64(len(up.Bundle)) > s.cfg.MaxChangeSetBytes {
 		return ChangeSet{}, core.Invalid(fmt.Sprintf("The bundle is %d bytes; at most %d are allowed.", len(up.Bundle), s.cfg.MaxChangeSetBytes))
 	}
@@ -665,7 +658,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 // ToCheck is what the worker needs to check a change set.
 type ToCheck struct {
 	ChangeSet ChangeSet
-	Repo      Repo
+	Repo      runs.Repo
 	// Bundle is empty when the run changed only other repositories (D92).
 	Bundle []byte
 	Repos  []RepoToCheck
@@ -680,7 +673,7 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 	if err != nil {
 		return ToCheck{}, err
 	}
-	repo, err := s.Repo(ctx, wi.RepoID)
+	repo, err := s.runs.Repo(ctx, wi.RepoID)
 	if err != nil {
 		return ToCheck{}, err
 	}
@@ -691,7 +684,7 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 		}
 	}
 	for _, p := range c.Repos {
-		r, err := s.Repo(ctx, p.RepoID)
+		r, err := s.runs.Repo(ctx, p.RepoID)
 		if err != nil {
 			return out, err
 		}
@@ -741,7 +734,7 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 		return core.WriteAudit(ctx, q, core.SystemActor(), "change_set.check", id.String(), map[string]any{"status": status})
 	})
 	if err == nil {
-		s.Note(ctx, out.RunID, checkNote(out.Status, checks))
+		s.runs.Note(ctx, out.RunID, checkNote(out.Status, checks))
 	}
 	return out, err
 }
@@ -768,16 +761,9 @@ func (s *Service) MarkChangeSetMissing(ctx context.Context, runID uuid.UUID) (bo
 	return n > 0, err
 }
 
-func tailString(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return "…" + s[len(s)-n:]
-}
-
 // continuedBase is the commit a run that continues a paused task starts from: the paused change's
 // base, if the paused run uploaded commits.
-func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, error) {
+func (s *Service) continuedBase(ctx context.Context, run runs.Run) (string, bool, error) {
 	if run.ContinuesRunID == nil {
 		return "", false, nil
 	}
@@ -793,8 +779,8 @@ func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, err
 
 // RetryTickets starts the Engineer again on the tickets whose newest run failed, as r allows
 // (D86). It returns how many it started.
-func (s *Service) RetryTickets(ctx context.Context, r Retry) (int, error) {
-	if !s.RoleOn(RoleEngineer) || r.Times <= 0 {
+func (s *Service) RetryTickets(ctx context.Context, r runs.Retry) (int, error) {
+	if !s.runs.RoleOn(runs.RoleEngineer) || r.Times <= 0 {
 		return 0, nil
 	}
 	started := 0
@@ -812,11 +798,11 @@ func (s *Service) RetryTickets(ctx context.Context, r Retry) (int, error) {
 			if by == nil {
 				by = it.TicketBy
 			}
-			run, err := s.QueueEngineer(ctx, tx, q, by, RetryActor, wi)
+			run, err := s.QueueEngineer(ctx, tx, q, by, runs.RetryActor, wi)
 			if err != nil {
 				return err
 			}
-			if err := core.WriteAudit(ctx, q, RetryActor, "run.retry", run.ID.String(),
+			if err := core.WriteAudit(ctx, q, runs.RetryActor, "run.retry", run.ID.String(),
 				map[string]any{"workItem": wi.ID.String(), "retry": it.Failures, "of": r.Times}); err != nil {
 				return err
 			}
@@ -825,4 +811,48 @@ func (s *Service) RetryTickets(ctx context.Context, r Retry) (int, error) {
 		return nil
 	})
 	return started, err
+}
+
+// ContinueAfterDependencies starts the run that continues a paused Engineer task, once the run
+// that paused it has ended and every decision on its dependencies is in, and their fetches are
+// done. It does so once; it's called whenever one of those happens.
+func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID) error {
+	run, err := s.runs.Run(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status == "queued" || run.Status == "running" || run.Role != runs.RoleEngineer || run.WorkItemID == nil {
+		return nil
+	}
+	if n, err := s.q.UnsettledDependencyRequestsForRun(ctx, runID); err != nil || n > 0 {
+		return err
+	}
+	var next runs.Run
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		wi, err := q.GetWorkItem(ctx, *run.WorkItemID)
+		if err != nil {
+			return err
+		}
+		others, err := q.RunsForWorkItem(ctx, &wi.ID)
+		if err != nil {
+			return err
+		}
+		if len(others) > 0 && (others[0].Status == "queued" || others[0].Status == "running") {
+			return nil // someone started it again meanwhile; the change stays paused
+		}
+		if _, err := q.ContinueChangeSet(ctx, runID); errors.Is(err, pgx.ErrNoRows) {
+			return nil // nothing paused, or continued already
+		} else if err != nil {
+			return err
+		}
+		if next, err = s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi); err != nil {
+			return err
+		}
+		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &runID})
+	})
+	if err != nil || next.ID == uuid.Nil {
+		return err
+	}
+	s.runs.Note(ctx, runID, "Every decision on the dependencies is in: run "+next.ID.String()[:8]+" continues the task.")
+	return nil
 }

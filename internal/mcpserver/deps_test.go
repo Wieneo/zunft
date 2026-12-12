@@ -14,6 +14,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -55,7 +56,7 @@ func TestRequestDependenciesOverMCP(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Render the chart", Start: true})
+	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Render the chart", Start: true})
 	run, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)

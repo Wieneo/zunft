@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -31,15 +32,15 @@ func TestPushAcrossRepos(t *testing.T) {
 		return []runs.ReadRepo{{ID: platform.ID, Name: "platform", Relation: "deploys it"}}, nil
 	})
 
-	run, err := e.svc.Runs.StartEngineer(ctx, e.user, e.wi.ID)
+	run, err := e.svc.Engineer.StartEngineer(ctx, e.user, e.wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run, _, _ = e.svc.Runs.Start(ctx, run.ID)
-	if _, err := e.svc.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "Renamed the secret in both."}); err != nil {
+	if _, err := e.svc.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Renamed the secret in both."}); err != nil {
 		t.Fatal(err)
 	}
-	branch := runs.BranchName(e.wi.ID, e.wi.Title)
+	branch := engineer.BranchName(e.wi.ID, e.wi.Title)
 	change := func(remote, file, content string) (base, head string, bundle []byte) {
 		work := filepath.Join(t.TempDir(), "work")
 		git(t, "", "clone", "-q", remote, work)
@@ -56,23 +57,23 @@ func TestPushAcrossRepos(t *testing.T) {
 	}
 	base, head, bundle := change(e.remote, "stats.go", "package stats // new\n")
 	obase, ohead, obundle := change(other, "values.yaml", "secret: new\n")
-	cs, err := e.svc.Runs.UploadChangeSet(ctx, run, runs.Upload{
+	cs, err := e.svc.Engineer.UploadChangeSet(ctx, run, engineer.Upload{
 		Branch: branch, BaseSHA: base, HeadSHA: head, Bundle: bundle,
-		Repos: []runs.RepoUpload{{Repo: "platform", Branch: branch, BaseSHA: obase, HeadSHA: ohead, Bundle: obundle}},
+		Repos: []engineer.RepoUpload{{Repo: "platform", Branch: branch, BaseSHA: obase, HeadSHA: ohead, Bundle: obundle}},
 	})
 	if err != nil || cs.Status != "checking" {
 		t.Fatalf("upload = %+v, %v", cs, err)
 	}
-	if err := e.svc.Runs.RecordRepoCheck(ctx, cs.ID, platform.ID, []runs.Check{{Name: "No secrets", OK: true}}, []runs.File{{Path: "values.yaml", Added: 1, Deleted: 1}}, "diff\n"); err != nil {
+	if err := e.svc.Engineer.RecordRepoCheck(ctx, cs.ID, platform.ID, []engineer.Check{{Name: "No secrets", OK: true}}, []engineer.File{{Path: "values.yaml", Added: 1, Deleted: 1}}, "diff\n"); err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.svc.Runs.FinishCheck(ctx, cs.ID, []runs.Check{{Name: "No secrets", OK: true}, {Name: "platform: No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "ready" {
+	if cs, err = e.svc.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}, {Name: "platform: No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "ready" {
 		t.Fatalf("check = %+v, %v", cs, err)
 	}
 	if _, err := e.svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	full, err := e.svc.Runs.ChangeSet(ctx, cs.ID)
+	full, err := e.svc.Engineer.ChangeSet(ctx, cs.ID)
 	if err != nil || len(full.Repos) != 1 || full.Repos[0].Repo != "platform" || full.Repos[0].Diff != "diff\n" || len(full.Repos[0].Files) != 1 {
 		t.Fatalf("parts = %+v, %v", full.Repos, err)
 	}

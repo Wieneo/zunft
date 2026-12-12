@@ -17,6 +17,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
@@ -113,7 +114,7 @@ func (e *env) worker(t *testing.T) (stop func()) {
 
 func (e *env) ticket(t *testing.T) uuid.UUID {
 	t.Helper()
-	wi, err := e.svc.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.svc.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/architect"
+	"zunft/internal/engineer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -26,7 +27,7 @@ const (
 )
 
 // ticketGates are the decisions a ticket waits for.
-func ticketGates(wi runs.WorkItem, p pending) []CaseGate {
+func ticketGates(wi engineer.WorkItem, p pending) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
 	for _, it := range p.pushes[wi.ID] {
@@ -79,7 +80,7 @@ func hasKind(gates []CaseGate, kinds ...string) bool {
 }
 
 // deriveTicket says at which stage a ticket is, its state there, and its status in a few words.
-func deriveTicket(wi runs.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
+func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
 	run, cs, pr := wi.LatestRun, wi.ChangeSet, wi.PullRequest
 	prOpen := pr != nil && pr.State == "open"
 	switch {
@@ -157,7 +158,7 @@ func deriveTicket(wi runs.WorkItem, ob *outbox.Item, gates []CaseGate) (stage, s
 
 // shipTicket is where a ticket's pushed change stands on GitHub: with pull requests in several
 // repositories (D92), where the first one that isn't done stands.
-func shipTicket(wi runs.WorkItem) (string, string, string) {
+func shipTicket(wi engineer.WorkItem) (string, string, string) {
 	if len(wi.PullRequests) <= 1 {
 		if wi.PullRequest != nil {
 			return shipState(wi.PullRequest)
@@ -185,7 +186,7 @@ func shipTicket(wi runs.WorkItem) (string, string, string) {
 }
 
 // pushRepos names the repositories a ticket's change goes to.
-func pushRepos(wi runs.WorkItem) string {
+func pushRepos(wi engineer.WorkItem) string {
 	names := []string{wi.Repo.Name}
 	if cs := wi.ChangeSet; cs != nil {
 		if cs.BundleSize == 0 && len(cs.Repos) > 0 {

@@ -16,6 +16,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/engineer"
 	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
@@ -37,11 +38,13 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	runs *runs.Service
+	// engineer makes the tickets of an approved design and starts the Engineer on them.
+	engineer *engineer.Service
 }
 
 // New makes the service and registers the Architect's kind of run.
-func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs}
+func New(pool *pgxpool.Pool, rs *runs.Service, eng *engineer.Service) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, engineer: eng}
 	rs.Handle(runs.KindDesign, runs.Work{Brief: s.briefDesign})
 	return s
 }
@@ -146,7 +149,7 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 	}
 	var id uuid.UUID
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		caseID, err := s.runs.CaseFor(ctx, q, by, runs.WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
+		caseID, err := s.engineer.CaseFor(ctx, q, by, engineer.WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
 		if err != nil {
 			return err
 		}
@@ -530,7 +533,7 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 			if err := core.WriteAudit(ctx, q, core.UserActor(by), "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
 				return err
 			}
-			if _, err := s.runs.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
+			if _, err := s.engineer.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
 				return err
 			}
 		}

@@ -21,6 +21,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -32,6 +33,7 @@ type Service struct {
 	runs      *runs.Service
 	audit     *audit.Service
 	architect *architect.Service
+	engineer  *engineer.Service
 	outbox    *outbox.Service
 	findings  *findings.Store
 	log       *slog.Logger
@@ -39,7 +41,7 @@ type Service struct {
 
 // New makes the service on the agents whose work cases are made of.
 func New(pool *pgxpool.Pool, ag agents.Set, o *outbox.Service, f *findings.Store, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, outbox: o, findings: f, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, audit: ag.Audit, architect: ag.Architect, engineer: ag.Engineer, outbox: o, findings: f, log: log}
 }
 
 // Case is a case as people see it.
@@ -89,7 +91,7 @@ type CaseStage struct {
 
 // CaseTicket is a ticket of the case, with where it stands.
 type CaseTicket struct {
-	runs.WorkItem
+	engineer.WorkItem
 	Outbox *outbox.Item `json:"outbox"`
 	Stage  string       `json:"stage" enum:"implement,review,ship,done"`
 	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
@@ -134,14 +136,14 @@ type pending struct {
 	posts     map[uuid.UUID][]outbox.Item // by review request
 	deps      map[uuid.UUID][]runs.DependencyRequest
 	depsByRev map[uuid.UUID][]runs.DependencyRequest
-	questions map[uuid.UUID]runs.EngineerQuestion // by ticket
+	questions map[uuid.UUID]engineer.EngineerQuestion // by ticket
 }
 
 func (s *Service) pending(ctx context.Context) (pending, error) {
 	p := pending{
 		pushes: map[uuid.UUID][]outbox.Item{}, posts: map[uuid.UUID][]outbox.Item{},
 		deps: map[uuid.UUID][]runs.DependencyRequest{}, depsByRev: map[uuid.UUID][]runs.DependencyRequest{},
-		questions: map[uuid.UUID]runs.EngineerQuestion{},
+		questions: map[uuid.UUID]engineer.EngineerQuestion{},
 	}
 	items, err := s.outbox.List(ctx, "pending", 200)
 	if err != nil {
@@ -168,7 +170,7 @@ func (s *Service) pending(ctx context.Context) (pending, error) {
 			p.depsByRev[*r.ReviewRequestID] = append(p.depsByRev[*r.ReviewRequestID], d)
 		}
 	}
-	qs, err := s.runs.OpenQuestions(ctx)
+	qs, err := s.engineer.OpenQuestions(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -259,7 +261,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		return c, err
 	}
 	for _, w := range wis {
-		wi, err := s.runs.WorkItem(ctx, w.ID)
+		wi, err := s.engineer.WorkItem(ctx, w.ID)
 		if err != nil {
 			return c, err
 		}
@@ -317,7 +319,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 }
 
 // worked moves lastWork to the ticket's latest run, push or pull request merged or closed.
-func (c *Case) worked(wi runs.WorkItem, ob *outbox.Item) {
+func (c *Case) worked(wi engineer.WorkItem, ob *outbox.Item) {
 	later := func(t *time.Time) {
 		if t != nil && t.After(c.lastWork) {
 			c.lastWork = *t

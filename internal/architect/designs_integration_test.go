@@ -154,7 +154,7 @@ func TestArchitectDesign(t *testing.T) {
 	if _, err := e.Architect.ApproveDesign(ctx, e.User, d.ID, 0); err == nil {
 		t.Error("a design is approved once")
 	}
-	items, err := e.Runs.ListWorkItems(ctx, 10)
+	items, err := e.Engineer.ListWorkItems(ctx, 10)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("tickets = %d, %v", len(items), err)
 	}

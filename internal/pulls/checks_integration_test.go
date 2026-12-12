@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -25,7 +26,7 @@ func git(t *testing.T, dir string, args ...string) string {
 
 // engineer plays an Engineer run of a ticket: it commits a file on the ticket's branch, from
 // where its briefing starts, and uploads the change, which Zunft checks.
-func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string) runs.ChangeSet {
+func (e *env) engineer(t *testing.T, run runs.Run, wi engineer.WorkItem, file string) engineer.ChangeSet {
 	t.Helper()
 	ctx := t.Context()
 	run, _, err := e.runs.Runs.Start(ctx, run.ID)
@@ -36,7 +37,7 @@ func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "Added " + file}); err != nil {
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Added " + file}); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -52,11 +53,11 @@ func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string
 	bundle := filepath.Join(t.TempDir(), "b.bundle")
 	git(t, work, "bundle", "create", "-q", bundle, base+".."+b.Branch)
 	raw, _ := os.ReadFile(bundle)
-	cs, err := e.runs.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: b.Branch, BaseSHA: base, HeadSHA: git(t, work, "rev-parse", b.Branch), Bundle: raw})
+	cs, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: b.Branch, BaseSHA: base, HeadSHA: git(t, work, "rev-parse", b.Branch), Bundle: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.runs.Runs.FinishCheck(ctx, cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+	if cs, err = e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
@@ -66,7 +67,7 @@ func (e *env) engineer(t *testing.T, run runs.Run, wi runs.WorkItem, file string
 }
 
 // push proposes, acks and carries out a change set's push.
-func (e *env) push(t *testing.T, cs runs.ChangeSet) string {
+func (e *env) push(t *testing.T, cs engineer.ChangeSet) string {
 	t.Helper()
 	ctx := t.Context()
 	it, err := e.outbox.ProposeChangeSet(ctx, cs)
@@ -111,11 +112,11 @@ func (e *env) looked(t *testing.T) (wait bool) {
 func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
-	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents"})
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.runs.Runs.StartEngineer(ctx, e.user, wi.ID)
+	run, err := e.runs.Engineer.StartEngineer(ctx, e.user, wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	if e.looked(t) {
 		t.Fatal("all checks are done")
 	}
-	w, err := e.runs.Runs.WorkItem(ctx, wi.ID)
+	w, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
 	if err != nil || w.PullRequest == nil || w.PullRequest.Checks == nil {
 		t.Fatalf("the task's pull request: %+v, %v", w.PullRequest, err)
 	}
@@ -198,7 +199,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	e.looked(t)
-	w, _ = e.runs.Runs.WorkItem(ctx, wi.ID)
+	w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID)
 	if ck := w.PullRequest.Checks; ck.HeadSHA != other || ck.RunID != nil || !strings.Contains(ck.Note, "Someone else pushed") {
 		t.Fatalf("after someone else's push: %+v", ck)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -119,14 +120,14 @@ func TestDependenciesApprovedLater(t *testing.T) {
 	}
 
 	// The agent goes on and submits; its change pauses.
-	cs, err := e.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Renders the chart; the tests need helm.sh."})
+	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Renders the chart; the tests need helm.sh."})
 	if err != nil || cs.Status != "paused" {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
 	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Runs.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
+	if err := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(e.runsOf(t, *run.WorkItemID)); n != 1 {
@@ -149,10 +150,10 @@ func TestDependenciesApprovedLater(t *testing.T) {
 	if len(all) != 2 || all[0].ContinuesRunID == nil || *all[0].ContinuesRunID != run.ID || all[0].Status != "queued" {
 		t.Fatalf("runs after the fetch = %+v", all)
 	}
-	if again := e.Runs.ContinueAfterDependencies(t.Context(), run.ID); again != nil || len(e.runsOf(t, *run.WorkItemID)) != 2 {
+	if again := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); again != nil || len(e.runsOf(t, *run.WorkItemID)) != 2 {
 		t.Error("continued twice")
 	}
-	if cs, _ := e.Runs.ChangeSetForRun(t.Context(), run.ID); cs == nil || cs.Status != "continued" {
+	if cs, _ := e.Engineer.ChangeSetForRun(t.Context(), run.ID); cs == nil || cs.Status != "continued" {
 		t.Errorf("the paused change: %+v", cs)
 	}
 
@@ -214,13 +215,13 @@ func TestDependenciesRejected(t *testing.T) {
 	if d, err := e.Runs.DecideDependencies(t.Context(), e.User, d.ID, false, "Use the standard library."); err != nil || d.Status != "rejected" {
 		t.Fatalf("reject = %+v, %v", d, err)
 	}
-	if cs, err := e.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Half done."}); err != nil || cs.Status != "paused" {
+	if cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Half done."}); err != nil || cs.Status != "paused" {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
 	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Runs.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
+	if err := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
 		t.Fatal(err)
 	}
 	all := e.runsOf(t, *run.WorkItemID)

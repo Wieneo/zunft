@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/engineer"
 	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -22,10 +24,11 @@ import (
 
 // Service handles the events the receiver stored, in the worker.
 type Service struct {
-	pool *pgxpool.Pool
-	q    *dbq.Queries
-	runs *runs.Service
-	log  *slog.Logger
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	runs     *runs.Service
+	engineer *engineer.Service
+	log      *slog.Logger
 	// app reads checks and logs; checks looks at them soon; outbox pushes fixes a person's
 	// approval covers. All nil without the App.
 	app    *githubapp.App
@@ -33,8 +36,8 @@ type Service struct {
 	outbox *outbox.Service
 }
 
-func New(pool *pgxpool.Pool, runSvc *runs.Service, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: runSvc, log: log}
+func New(pool *pgxpool.Pool, ag agents.Set, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, engineer: ag.Engineer, log: log}
 }
 
 // WithGitHub has the service read checks with the App, looking at them through queue, and tell

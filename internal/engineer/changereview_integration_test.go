@@ -1,4 +1,4 @@
-package runs_test
+package engineer_test
 
 import (
 	"strings"
@@ -6,18 +6,19 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
 // change submits, uploads and checks an Engineer run's change; it returns the change set, in
 // review by QA.
-func (e *env) change(t *testing.T, run runs.Run, summary string) runs.ChangeSet {
+func (e *env) change(t *testing.T, run runs.Run, summary string) engineer.ChangeSet {
 	t.Helper()
-	cs, err := e.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: summary})
+	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: summary})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.UploadChangeSet(t.Context(), run, runs.Upload{
+	if _, err := e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{
 		Branch: e.branchOf(t, run), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
 	}); err != nil {
 		t.Fatal(err)
@@ -25,18 +26,18 @@ func (e *env) change(t *testing.T, run runs.Run, summary string) runs.ChangeSet 
 	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	cs, err = e.Runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true, Detail: "gitleaks found nothing."}}, []runs.File{{Path: "stats/median.go", Added: 12}}, "diff\n")
+	cs, err = e.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true, Detail: "gitleaks found nothing."}}, []engineer.File{{Path: "stats/median.go", Added: 12}}, "diff\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.Runs.ChangeSet(t.Context(), cs.ID); err != nil {
+	if cs, err = e.Engineer.ChangeSet(t.Context(), cs.ID); err != nil {
 		t.Fatal(err)
 	}
 	return cs
 }
 
 // review runs QA on a change set in review and submits its verdict, or none.
-func (e *env) review(t *testing.T, cs runs.ChangeSet, verdict string) runs.Briefing {
+func (e *env) review(t *testing.T, cs engineer.ChangeSet, verdict string) runs.Briefing {
 	t.Helper()
 	if cs.Status != "reviewing" || cs.QA == nil || cs.QA.RunStatus != "queued" {
 		t.Fatalf("change set = %s, QA %+v: want it in review, QA queued", cs.Status, cs.QA)
@@ -67,7 +68,7 @@ func (e *env) review(t *testing.T, cs runs.ChangeSet, verdict string) runs.Brief
 
 func (e *env) latestRun(t *testing.T, workItem uuid.UUID) runs.Run {
 	t.Helper()
-	wi, err := e.Runs.WorkItem(t.Context(), workItem)
+	wi, err := e.Engineer.WorkItem(t.Context(), workItem)
 	if err != nil || wi.LatestRun == nil {
 		t.Fatalf("ticket = %+v, %v", wi, err)
 	}
@@ -93,11 +94,11 @@ func TestQABeforeAck(t *testing.T) {
 	if strings.Contains(b.Prompt, "Your review of the last version") {
 		t.Error("the first round has no earlier review")
 	}
-	ready, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs.ID)
+	ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID)
 	if err != nil || ready != nil {
 		t.Fatalf("after QA asked for changes: %+v, %v; want the Engineer to revise it", ready, err)
 	}
-	if got, _ := e.Runs.ChangeSet(t.Context(), cs.ID); got.Status != "revised" || got.QA.Review == nil || got.QA.Review.Verdict != "request_changes" {
+	if got, _ := e.Engineer.ChangeSet(t.Context(), cs.ID); got.Status != "revised" || got.QA.Review == nil || got.QA.Review.Verdict != "request_changes" {
 		t.Errorf("change set = %s, QA %+v", got.Status, got.QA)
 	}
 
@@ -130,7 +131,7 @@ func TestQABeforeAck(t *testing.T) {
 	if !strings.Contains(b.Prompt, "Your review of the last version") || !strings.Contains(b.Prompt, "Sort a copy, not the input.") {
 		t.Error("QA's second round must see its first review")
 	}
-	if ready, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs2.ID); err != nil || ready != nil {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs2.ID); err != nil || ready != nil {
 		t.Fatalf("round 2: %+v, %v", ready, err)
 	}
 
@@ -144,17 +145,17 @@ func TestQABeforeAck(t *testing.T) {
 		t.Errorf("rounds = %d, want 2", cs3.QARounds)
 	}
 	e.review(t, cs3, "request_changes")
-	ready, err = e.Runs.MoveReviewedChangeSet(t.Context(), cs3.ID)
+	ready, err = e.Engineer.MoveReviewedChangeSet(t.Context(), cs3.ID)
 	if err != nil || ready == nil || ready.Status != "ready" || ready.ID != cs3.ID {
 		t.Fatalf("after %d rounds: %+v, %v; want it ready for the ack", 2, ready, err)
 	}
-	if again, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs3.ID); err != nil || again != nil {
+	if again, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs3.ID); err != nil || again != nil {
 		t.Errorf("moving it twice: %+v, %v", again, err)
 	}
 	if r := e.latestRun(t, cs.WorkItemID); r.ID != rev2.ID {
 		t.Errorf("a fourth Engineer run started: %+v", r)
 	}
-	runsOf, err := e.Runs.WorkItemRuns(t.Context(), cs.WorkItemID)
+	runsOf, err := e.Engineer.WorkItemRuns(t.Context(), cs.WorkItemID)
 	if err != nil || len(runsOf) != 6 {
 		t.Errorf("the ticket's runs, QA's included: %d, %v; want 3 Engineer and 3 QA runs", len(runsOf), err)
 	}
@@ -166,28 +167,28 @@ func TestQAApprovesOrFails(t *testing.T) {
 	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.QABeforeAck = true })
 	cs := e.change(t, e.EngineerRun(t, "Add Median"), "Added Median with tests.")
 	e.review(t, cs, "approve")
-	if ready, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
 		t.Fatalf("approved: %+v, %v", ready, err)
 	}
 
 	cs = e.change(t, e.EngineerRun(t, "Add Mode"), "Added Mode.")
 	first := cs.QA.RunID
 	e.review(t, cs, "")
-	if ready, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready != nil {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready != nil {
 		t.Fatalf("after a failed QA run: %+v, %v; want QA to try again", ready, err)
 	}
-	cs, _ = e.Runs.ChangeSet(t.Context(), cs.ID)
+	cs, _ = e.Engineer.ChangeSet(t.Context(), cs.ID)
 	if cs.QA == nil || cs.QA.RunID == first {
 		t.Fatalf("QA = %+v: want a second run", cs.QA)
 	}
-	if ids, err := e.Runs.ReviewedChangeSets(t.Context()); err != nil || len(ids) != 0 {
+	if ids, err := e.Engineer.ReviewedChangeSets(t.Context()); err != nil || len(ids) != 0 {
 		t.Errorf("reviewed while QA runs: %v, %v", ids, err)
 	}
 	e.review(t, cs, "")
-	if ids, err := e.Runs.ReviewedChangeSets(t.Context()); err != nil || len(ids) != 1 || ids[0] != cs.ID {
+	if ids, err := e.Engineer.ReviewedChangeSets(t.Context()); err != nil || len(ids) != 1 || ids[0] != cs.ID {
 		t.Errorf("reviewed = %v, %v", ids, err)
 	}
-	if ready, err := e.Runs.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
 		t.Fatalf("after two failed QA runs: %+v, %v; want it ready without a review", ready, err)
 	}
 }

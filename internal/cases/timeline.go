@@ -65,7 +65,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 		}
 	}
 	for _, t := range c.Tickets {
-		rs, err := s.runs.WorkItemRuns(ctx, t.ID)
+		rs, err := s.engineer.WorkItemRuns(ctx, t.ID)
 		if err != nil {
 			return d, err
 		}
@@ -85,7 +85,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			}
 			if cs.AnsweredAt != nil {
 				who := "An engineer"
-				if full, err := s.runs.ChangeSet(ctx, cs.ID); err == nil && full.AnsweredBy != "" {
+				if full, err := s.engineer.ChangeSet(ctx, cs.ID); err == nil && full.AnsweredBy != "" {
 					who = full.AnsweredBy
 				}
 				add(CaseEvent{At: *cs.AnsweredAt, Role: "person", Who: who, Text: "answered: " + clip(cs.Answer, 200), Detail: t.Repo.Name})

@@ -9,12 +9,12 @@ import (
 	"slices"
 
 	"zunft/internal/compactor"
+	"zunft/internal/engineer"
 	"zunft/internal/relations"
-	"zunft/internal/runs"
 )
 
 type Service struct {
-	Runs      *runs.Service
+	Engineer  *engineer.Service
 	Relations *relations.Service
 	// Idle reports whether the model has room right now: nothing waits, and a slot is free.
 	Idle func(ctx context.Context) (bool, error)
@@ -35,7 +35,7 @@ func (s *Service) Sweep(ctx context.Context) (bool, error) {
 	if idle, err := s.Idle(ctx); err != nil || !idle {
 		return false, err
 	}
-	candidates, err := s.Runs.FixCandidates(ctx, 50)
+	candidates, err := s.Engineer.FixCandidates(ctx, 50)
 	if err != nil || len(candidates) == 0 {
 		return false, err
 	}
@@ -47,7 +47,7 @@ func (s *Service) Sweep(ctx context.Context) (bool, error) {
 		if s.CompactorOn && c.Judgement == "" && slices.Contains(compactor.Categories, c.Category) && len(hoods[c.Repo]) > 0 {
 			continue // the Compactor checks it first: a related repository may handle it
 		}
-		started, err := s.Runs.StartFix(ctx, c, s.Parallel)
+		started, err := s.Engineer.StartFix(ctx, c, s.Parallel)
 		if started {
 			s.Log.Info("fixer: started", "finding", c.Finding, "severity", c.Severity, "category", c.Category)
 		}

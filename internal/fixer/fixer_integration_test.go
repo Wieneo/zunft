@@ -13,6 +13,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/fixer"
 	"zunft/internal/relations"
@@ -88,12 +89,12 @@ func TestFixer(t *testing.T) {
 		}
 	}
 	taken := byTitle["A person made a task of this"].ID
-	if _, err := svc.Runs.CreateWorkItem(ctx, lena, runs.WorkItemInput{RepoID: ledger.ID, Title: "Handle it", Finding: &taken}); err != nil {
+	if _, err := svc.Engineer.CreateWorkItem(ctx, lena, engineer.WorkItemInput{RepoID: ledger.ID, Title: "Handle it", Finding: &taken}); err != nil {
 		t.Fatal(err)
 	}
 
 	idle := false
-	fx := &fixer.Service{Runs: svc.Runs, Relations: links, Parallel: 1, CompactorOn: true, Log: slog.Default(),
+	fx := &fixer.Service{Engineer: svc.Engineer, Relations: links, Parallel: 1, CompactorOn: true, Log: slog.Default(),
 		Idle: func(context.Context) (bool, error) { return idle, nil }}
 
 	// A busy model: nothing starts.
@@ -105,7 +106,7 @@ func TestFixer(t *testing.T) {
 	if ok, err := fx.Sweep(ctx); !ok || err != nil {
 		t.Fatalf("with room: %v, %v", ok, err)
 	}
-	items, _ := svc.Runs.ListWorkItems(ctx, 10)
+	items, _ := svc.Engineer.ListWorkItems(ctx, 10)
 	wi := items[0]
 	if !wi.Automatic || wi.FindingID == nil || *wi.FindingID != byTitle["Totals overflow int32"].ID || wi.Title != "Totals overflow int32" ||
 		!strings.Contains(wi.Description, "How to fix it: Check the length first.") || !strings.Contains(wi.Description, "- stats/median.go:12: the slice is indexed") ||
@@ -128,7 +129,7 @@ func TestFixer(t *testing.T) {
 	if ok, err := fx.Sweep(ctx); !ok || err != nil {
 		t.Fatalf("after the first: %v, %v", ok, err)
 	}
-	items, _ = svc.Runs.ListWorkItems(ctx, 10)
+	items, _ = svc.Engineer.ListWorkItems(ctx, 10)
 	if items[0].FindingID == nil || *items[0].FindingID != byTitle["Median panics on an empty slice"].ID {
 		t.Errorf("the second fix: %+v", items[0])
 	}
@@ -136,10 +137,10 @@ func TestFixer(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	if n, err := svc.Runs.RetryTickets(ctx, runs.Retry{After: time.Nanosecond, Times: 3}); err != nil || n != 1 {
+	if n, err := svc.Engineer.RetryTickets(ctx, runs.Retry{After: time.Nanosecond, Times: 3}); err != nil || n != 1 {
 		t.Fatalf("retry: %d, %v", n, err)
 	}
-	if again, _ := svc.Runs.WorkItem(ctx, wi.ID); again.LatestRun == nil || again.LatestRun.Status != "queued" || again.LatestRun.ID == wi.LatestRun.ID {
+	if again, _ := svc.Engineer.WorkItem(ctx, wi.ID); again.LatestRun == nil || again.LatestRun.Status != "queued" || again.LatestRun.ID == wi.LatestRun.ID {
 		t.Errorf("the retried fix: %+v", again.LatestRun)
 	}
 	if _, err := svc.Runs.Finish(ctx, mustLatest(t, svc, wi.ID), "succeeded", ""); err != nil {
@@ -155,7 +156,7 @@ func TestFixer(t *testing.T) {
 	if ok, err := fx.Sweep(ctx); !ok || err != nil {
 		t.Fatalf("without the Compactor: %v, %v", ok, err)
 	}
-	items, _ = svc.Runs.ListWorkItems(ctx, 10)
+	items, _ = svc.Engineer.ListWorkItems(ctx, 10)
 	if items[0].FindingID == nil || *items[0].FindingID != byTitle["The container has no resource limits"].ID {
 		t.Errorf("billing-api's fix: %+v", items[0])
 	}
@@ -163,7 +164,7 @@ func TestFixer(t *testing.T) {
 
 func mustLatest(t *testing.T, svc agents.Set, wi uuid.UUID) uuid.UUID {
 	t.Helper()
-	w, err := svc.Runs.WorkItem(t.Context(), wi)
+	w, err := svc.Engineer.WorkItem(t.Context(), wi)
 	if err != nil || w.LatestRun == nil {
 		t.Fatalf("work item %s: %+v, %v", wi, w, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"zunft/internal/audit"
+	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -41,11 +42,12 @@ type followUp func(ctx context.Context, run runs.Run) error
 
 type runEndedWorker struct {
 	river.WorkerDefaults[RunEndedArgs]
-	runs    *runs.Service
-	indexer *indexer.Service
-	audit   *audit.Service
-	outbox  *outbox.Service // nil: nothing is proposed
-	log     *slog.Logger
+	runs     *runs.Service
+	engineer *engineer.Service
+	indexer  *indexer.Service
+	audit    *audit.Service
+	outbox   *outbox.Service // nil: nothing is proposed
+	log      *slog.Logger
 	// What the repo cache is needed for comes in from outside (cmd/zunft builds them): checking
 	// an audit's findings (D81), a summary's services, a Compactor's judgements (D90) and a
 	// design's evidence (D103) against the code. Nil: that step is left out.
@@ -97,7 +99,7 @@ func (w *runEndedWorker) followUps() map[runs.Kind][]followUp {
 		// A change that waited for decisions on dependencies that are all in by now continues in a
 		// new run (D99); and the next automatic fix may start (D95).
 		runs.KindTicket: {func(ctx context.Context, run runs.Run) error {
-			return w.runs.ContinueAfterDependencies(ctx, run.ID)
+			return w.engineer.ContinueAfterDependencies(ctx, run.ID)
 		}, next(FixSweepArgs{})},
 	}
 }
@@ -147,5 +149,5 @@ func (w *runEndedWorker) moveReviewed(ctx context.Context, run runs.Run) error {
 	if run.ChangeSetID == nil {
 		return nil
 	}
-	return moveReviewed(ctx, w.runs, w.outbox, *run.ChangeSetID)
+	return moveReviewed(ctx, w.engineer, w.outbox, *run.ChangeSetID)
 }

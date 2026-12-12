@@ -271,6 +271,4 @@ func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun
 // handleAll registers the work of the kinds this package still does itself.
 func (s *Service) handleAll() {
 	s.Handle(KindReview, Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
-	s.Handle(KindChangeReview, Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})
-	s.Handle(KindTicket, Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads})
 }

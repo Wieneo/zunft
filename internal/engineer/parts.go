@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // Several repositories (D92): an Engineer run may change the repositories related to its ticket's
@@ -43,7 +44,7 @@ type RepoUpload struct {
 
 // RepoToCheck is a part with its repository and bundle, for the worker's checks and the push.
 type RepoToCheck struct {
-	Repo   Repo
+	Repo   runs.Repo
 	Part   ChangeSetRepo
 	Bundle []byte
 }
@@ -82,14 +83,14 @@ func (s *Service) RecordRepoCheck(ctx context.Context, id, repo uuid.UUID, check
 }
 
 // partsOf is what a run starting from a change set needs about its parts.
-func (s *Service) partsOf(ctx context.Context, id uuid.UUID) ([]RepoPart, error) {
+func (s *Service) partsOf(ctx context.Context, id uuid.UUID) ([]runs.RepoPart, error) {
 	rs, err := s.changeSetRepos(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var out []RepoPart
+	var out []runs.RepoPart
 	for _, r := range rs {
-		out = append(out, RepoPart{Repo: r.Repo, Branch: r.Branch, Base: r.BaseSHA, Head: r.HeadSHA})
+		out = append(out, runs.RepoPart{Repo: r.Repo, Branch: r.Branch, Base: r.BaseSHA, Head: r.HeadSHA})
 	}
 	return out, nil
 }
@@ -111,11 +112,11 @@ func (s *Service) partBundle(ctx context.Context, id uuid.UUID, repo string) (Ch
 
 // checkRepoUploads checks the other repositories' changes a run uploads: each a repository the
 // run may read (its neighbours on the map), once, on the run's branch, with both commits.
-func (s *Service) checkRepoUploads(ctx context.Context, run Run, wi dbq.WorkItem, ups []RepoUpload) (map[string]uuid.UUID, error) {
+func (s *Service) checkRepoUploads(ctx context.Context, run runs.Run, wi dbq.WorkItem, ups []RepoUpload) (map[string]uuid.UUID, error) {
 	if len(ups) == 0 {
 		return nil, nil
 	}
-	reads, err := s.RunReads(ctx, run.ID)
+	reads, err := s.runs.RunReads(ctx, run.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func (s *Service) checkRepoUploads(ctx context.Context, run Run, wi dbq.WorkItem
 }
 
 // reposText names the change's other repositories for QA's briefing.
-func reposText(parts []RepoPart) string {
+func reposText(parts []runs.RepoPart) string {
 	var b strings.Builder
 	for _, p := range parts {
 		fmt.Fprintf(&b, "- %s, checked out in `../neighbours/%s` with the change on HEAD: `git -C ../neighbours/%s diff zunft-base...HEAD`\n", p.Repo, p.Repo, p.Repo)
@@ -155,7 +156,7 @@ func reposText(parts []RepoPart) string {
 
 // partsFor is the parts a run starts from: those of the change it continues, or of the change QA
 // reviews.
-func (s *Service) partsFor(ctx context.Context, run Run) ([]RepoPart, error) {
+func (s *Service) partsFor(ctx context.Context, run runs.Run) ([]runs.RepoPart, error) {
 	switch {
 	case run.ChangeSetID != nil:
 		return s.partsOf(ctx, *run.ChangeSetID)

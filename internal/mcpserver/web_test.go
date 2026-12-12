@@ -15,6 +15,7 @@ import (
 	"zunft/internal/codeprint"
 	"zunft/internal/core"
 	"zunft/internal/egress"
+	"zunft/internal/engineer"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -38,7 +39,7 @@ func TestWebTools(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: dir})
-	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add timeouts", Start: true})
+	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Add timeouts", Start: true})
 	run, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)

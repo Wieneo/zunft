@@ -18,6 +18,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
@@ -116,7 +117,7 @@ func TestRoleTools(t *testing.T) {
 	}
 	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
 	rr, _ := svc.Runs.CreateReviewRequest(t.Context(), lena, runs.ReviewRequestInput{RepoID: repo.ID, Title: "x", Base: "main", Head: "main"})
-	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Start: true})
+	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Start: true})
 	_ = svc.Runs.StartReview(t.Context(), rr.ID, lena.ID, time.Time{}, nil)
 	rr, _ = svc.Runs.ReviewRequest(t.Context(), rr.ID)
 	_, qaToken, _ := svc.Runs.Start(t.Context(), rr.LatestRun.ID)
@@ -249,7 +250,7 @@ func TestRoleTools(t *testing.T) {
 	if _, isErr := call(t, s, "submit_result", map[string]any{"summary": "Added Median with tests.", "description": "Submit"}); isErr {
 		t.Fatal("submit_result failed")
 	}
-	if cs, err := svc.Runs.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != "pending" {
+	if cs, err := svc.Engineer.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != "pending" {
 		t.Errorf("change set = %+v, %v", cs, err)
 	}
 }
@@ -280,7 +281,7 @@ func TestRunMCPThroughGateway(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
-	wi, _ := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true})
+	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true})
 	_, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -54,6 +54,19 @@ type DependencyQueue interface {
 // WithDependencies lets runs ask for dependencies; without it, they can't.
 func (s *Service) WithDependencies(q DependencyQueue) { s.deps = q }
 
+// WhenSettled sets what continues the work that waited for a run's dependency requests, once
+// every decision on them is in and their fetches are done. It's called whenever one of those
+// happens, so it must be safe to call again.
+func (s *Service) WhenSettled(f func(ctx context.Context, runID uuid.UUID) error) { s.settled = f }
+
+// settle continues what waited for a run's dependency requests.
+func (s *Service) settle(ctx context.Context, runID uuid.UUID) error {
+	if s.settled == nil {
+		return nil
+	}
+	return s.settled(ctx, runID)
+}
+
 // DependencyInput is what an agent asks for.
 type DependencyInput struct {
 	Command string
@@ -459,7 +472,7 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 		note += " " + reason
 	}
 	s.Note(ctx, out.RunID, note)
-	return out, s.ContinueAfterDependencies(ctx, out.RunID)
+	return out, s.settle(ctx, out.RunID)
 }
 
 // WaitingDependencyRequests lists the requests that wait for a person, oldest first.
@@ -548,7 +561,7 @@ type FetchResult struct {
 func (s *Service) FinishDependencyFetch(ctx context.Context, id uuid.UUID, r FetchResult) (DependencyRequest, error) {
 	exit := int32(r.ExitCode)
 	d, err := s.q.FinishDependencyFetch(ctx, dbq.FinishDependencyFetchParams{
-		ID: id, Holder: r.Holder, HolderUrl: r.HolderURL, ResultBytes: r.Bytes, ExitCode: &exit, Output: tailString(r.Output, 16000),
+		ID: id, Holder: r.Holder, HolderUrl: r.HolderURL, ResultBytes: r.Bytes, ExitCode: &exit, Output: TailString(r.Output, 16000),
 	})
 	if err != nil {
 		return DependencyRequest{}, core.NotFound(err)
@@ -556,7 +569,7 @@ func (s *Service) FinishDependencyFetch(ctx context.Context, id uuid.UUID, r Fet
 	out := dependencyRequestFrom(d)
 	s.Note(ctx, out.RunID, fmt.Sprintf("Fetched: `%s` ended with exit code %d and wrote %s.", out.Command, r.ExitCode, sizeText(r.Bytes)))
 	if !out.Automatic {
-		return out, s.ContinueAfterDependencies(ctx, out.RunID)
+		return out, s.settle(ctx, out.RunID)
 	}
 	return out, nil
 }
@@ -573,7 +586,7 @@ func sizeText(n int64) string {
 
 // FailDependencies ends a request that couldn't be carried out.
 func (s *Service) FailDependencies(ctx context.Context, id uuid.UUID, reason string) (DependencyRequest, error) {
-	d, err := s.q.FailDependencyRequest(ctx, dbq.FailDependencyRequestParams{ID: id, Error: tailString(reason, 4000)})
+	d, err := s.q.FailDependencyRequest(ctx, dbq.FailDependencyRequestParams{ID: id, Error: TailString(reason, 4000)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.DependencyRequest(ctx, id) // ended already
 	}
@@ -583,7 +596,7 @@ func (s *Service) FailDependencies(ctx context.Context, id uuid.UUID, reason str
 	out := dependencyRequestFrom(d)
 	s.Note(ctx, out.RunID, "The dependencies failed: "+reason)
 	if out.DecidedBy != nil {
-		return out, s.ContinueAfterDependencies(ctx, out.RunID)
+		return out, s.settle(ctx, out.RunID)
 	}
 	return out, nil
 }
@@ -609,7 +622,7 @@ func (s *Service) DeliveredDependencies(ctx context.Context, run Run, id uuid.UU
 	if problem = strings.TrimSpace(problem); problem != "" {
 		status = "failed"
 	}
-	d, err := s.q.DeliverDependencyRequest(ctx, dbq.DeliverDependencyRequestParams{ID: id, RunID: run.ID, Status: status, Error: tailString(problem, 4000)})
+	d, err := s.q.DeliverDependencyRequest(ctx, dbq.DeliverDependencyRequestParams{ID: id, RunID: run.ID, Status: status, Error: TailString(problem, 4000)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, oerr := s.ownRequest(ctx, run, id); oerr != nil {
 			return DependencyRequest{}, oerr
@@ -692,53 +705,9 @@ func (s *Service) dependencyReplays(ctx context.Context, run Run) ([]DependencyR
 
 // pausesForDependencies reports whether an Engineer run's change waits for a person's decision
 // on its dependencies.
-func (s *Service) pausesForDependencies(ctx context.Context, q *dbq.Queries, run Run) (bool, error) {
+func (s *Service) PausesForDependencies(ctx context.Context, q *dbq.Queries, run Run) (bool, error) {
 	n, err := q.PersonDependencyRequestsForRun(ctx, run.ID)
 	return n > 0, err
-}
-
-// ContinueAfterDependencies starts the run that continues a paused Engineer task, once the run
-// that paused it has ended and every decision on its dependencies is in, and their fetches are
-// done. It does so once; it's called whenever one of those happens.
-func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID) error {
-	run, err := s.Run(ctx, runID)
-	if err != nil {
-		return err
-	}
-	if run.Status == "queued" || run.Status == "running" || run.Role != RoleEngineer || run.WorkItemID == nil {
-		return nil
-	}
-	if n, err := s.q.UnsettledDependencyRequestsForRun(ctx, runID); err != nil || n > 0 {
-		return err
-	}
-	var next Run
-	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		wi, err := q.GetWorkItem(ctx, *run.WorkItemID)
-		if err != nil {
-			return err
-		}
-		others, err := q.RunsForWorkItem(ctx, &wi.ID)
-		if err != nil {
-			return err
-		}
-		if len(others) > 0 && (others[0].Status == "queued" || others[0].Status == "running") {
-			return nil // someone started it again meanwhile; the change stays paused
-		}
-		if _, err := q.ContinueChangeSet(ctx, runID); errors.Is(err, pgx.ErrNoRows) {
-			return nil // nothing paused, or continued already
-		} else if err != nil {
-			return err
-		}
-		if next, err = s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi); err != nil {
-			return err
-		}
-		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &runID})
-	})
-	if err != nil || next.ID == uuid.Nil {
-		return err
-	}
-	s.Note(ctx, runID, "Every decision on the dependencies is in: run "+next.ID.String()[:8]+" continues the task.")
-	return nil
 }
 
 // SweepDependencies cancels requests whose run ended before it sent their files, and fails
@@ -753,9 +722,17 @@ func (s *Service) SweepDependencies(ctx context.Context, fetchTimeout time.Durat
 		return err
 	}
 	for _, id := range runIDs {
-		if err := s.ContinueAfterDependencies(ctx, id); err != nil {
+		if err := s.settle(ctx, id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// tailString is the end of s, at most n bytes of it.
+func TailString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
 }

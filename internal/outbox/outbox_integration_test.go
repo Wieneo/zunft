@@ -18,6 +18,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/repocache"
@@ -57,7 +58,7 @@ type env struct {
 	queue  *queue
 	user   core.User
 	remote string
-	wi     runs.WorkItem
+	wi     engineer.WorkItem
 }
 
 func setup(t *testing.T) *env {
@@ -77,24 +78,24 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.Runs.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median"})
+	wi, err := svc.Engineer.CreateWorkItem(t.Context(), u, engineer.WorkItemInput{RepoID: repo.ID, Title: "Add Median"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{pool: pool, svc: svc, outbox: outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute)}, slog.Default()), queue: q, user: u, remote: remote, wi: wi}
+	return &env{pool: pool, svc: svc, outbox: outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute)}, slog.Default()), queue: q, user: u, remote: remote, wi: wi}
 }
 
 // changeSet runs the Engineer once: a commit on the ticket's branch, uploaded and checked.
-func (e *env) changeSet(t *testing.T, file string) runs.ChangeSet {
-	run, err := e.svc.Runs.StartEngineer(t.Context(), e.user, e.wi.ID)
+func (e *env) changeSet(t *testing.T, file string) engineer.ChangeSet {
+	run, err := e.svc.Engineer.StartEngineer(t.Context(), e.user, e.wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run, _, _ = e.svc.Runs.Start(t.Context(), run.ID)
-	if _, err := e.svc.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added " + file}); err != nil {
+	if _, err := e.svc.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added " + file}); err != nil {
 		t.Fatal(err)
 	}
-	branch := runs.BranchName(e.wi.ID, e.wi.Title)
+	branch := engineer.BranchName(e.wi.ID, e.wi.Title)
 	work := filepath.Join(t.TempDir(), "work")
 	git(t, "", "clone", "-q", e.remote, work)
 	git(t, work, "checkout", "-q", "-b", branch)
@@ -106,13 +107,13 @@ func (e *env) changeSet(t *testing.T, file string) runs.ChangeSet {
 	bundle := filepath.Join(t.TempDir(), "b.bundle")
 	git(t, work, "bundle", "create", "-q", bundle, "main.."+branch)
 	b, _ := os.ReadFile(bundle)
-	cs, err := e.svc.Runs.UploadChangeSet(t.Context(), run, runs.Upload{
+	cs, err := e.svc.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{
 		Branch: branch, BaseSHA: git(t, work, "rev-parse", "main"), HeadSHA: git(t, work, "rev-parse", branch), Bundle: b,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err = e.svc.Runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, "")
+	cs, err = e.svc.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, "")
 	if err != nil || cs.Status != "ready" {
 		t.Fatalf("check: %+v, %v", cs, err)
 	}
@@ -134,14 +135,14 @@ func TestAckFixAcknowledgesFinding(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	cands, err := e.svc.Runs.FixCandidates(ctx, 10)
+	cands, err := e.svc.Engineer.FixCandidates(ctx, 10)
 	if err != nil || len(cands) != 1 {
 		t.Fatalf("candidates: %+v, %v", cands, err)
 	}
-	if ok, err := e.svc.Runs.StartFix(ctx, cands[0], 1); !ok || err != nil {
+	if ok, err := e.svc.Engineer.StartFix(ctx, cands[0], 1); !ok || err != nil {
 		t.Fatalf("start: %v, %v", ok, err)
 	}
-	items, _ := e.svc.Runs.ListWorkItems(ctx, 1)
+	items, _ := e.svc.Engineer.ListWorkItems(ctx, 1)
 	wi := items[0]
 	if !wi.Automatic || wi.FindingID == nil || *wi.FindingID != cands[0].Finding || wi.LatestRun == nil {
 		t.Fatalf("the fix's ticket: %+v", wi)
@@ -262,7 +263,7 @@ func TestRetryAndSupersede(t *testing.T) {
 }
 
 func TestRefusesOtherBranches(t *testing.T) {
-	_, err := (&outbox.GitPusher{}).Push(t.Context(), runs.Repo{Remote: t.TempDir()}, runs.ChangeSet{Branch: "main"}, nil, "")
+	_, err := (&outbox.GitPusher{}).Push(t.Context(), runs.Repo{Remote: t.TempDir()}, engineer.ChangeSet{Branch: "main"}, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "only zunft/ branches") {
 		t.Errorf("Push to main: %v", err)
 	}

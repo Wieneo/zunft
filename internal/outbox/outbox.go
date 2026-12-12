@@ -18,8 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/engineer"
 	"zunft/internal/githubapp"
 	"zunft/internal/runs"
 )
@@ -71,16 +73,17 @@ type Enqueuer interface {
 // Pusher pushes a change set's branch to its repository. With a lease, only if the branch is
 // still at that commit there: a follow-up fix never pushes over someone else's commits.
 type Pusher interface {
-	Push(ctx context.Context, repo runs.Repo, cs runs.ChangeSet, bundle []byte, lease string) (string, error)
+	Push(ctx context.Context, repo runs.Repo, cs engineer.ChangeSet, bundle []byte, lease string) (string, error)
 }
 
 type Service struct {
-	pool  *pgxpool.Pool
-	q     *dbq.Queries
-	runs  *runs.Service
-	queue Enqueuer
-	push  Pusher
-	log   *slog.Logger
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	runs     *runs.Service
+	engineer *engineer.Service
+	queue    Enqueuer
+	push     Pusher
+	log      *slog.Logger
 	// github is the App, for repositories on GitHub; baseURL links back to Zunft (step 5b).
 	github  *githubapp.App
 	baseURL string
@@ -92,8 +95,8 @@ func (s *Service) WithGitHub(app *githubapp.App, baseURL string) {
 	s.github, s.baseURL = app, strings.TrimRight(baseURL, "/")
 }
 
-func New(pool *pgxpool.Pool, runSvc *runs.Service, queue Enqueuer, push Pusher, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), runs: runSvc, queue: queue, push: push, log: log}
+func New(pool *pgxpool.Pool, ag agents.Set, queue Enqueuer, push Pusher, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, engineer: ag.Engineer, queue: queue, push: push, log: log}
 }
 
 func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
@@ -140,7 +143,7 @@ var ErrNotLatest = errors.New("the ticket has a newer change set")
 
 // ProposeChangeSet proposes pushing a checked change set, the latest of its ticket. It
 // supersedes older pending proposals for the same ticket; proposing twice returns the first.
-func (s *Service) ProposeChangeSet(ctx context.Context, cs runs.ChangeSet) (Item, error) {
+func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
 	if cs.Status != "ready" {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
 	}
@@ -151,7 +154,7 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs runs.ChangeSet) (Item
 	if latest.ID != cs.ID {
 		return Item{}, ErrNotLatest
 	}
-	tc, err := s.runs.ChangeSetToCheck(ctx, cs.ID)
+	tc, err := s.engineer.ChangeSetToCheck(ctx, cs.ID)
 	if err != nil {
 		return Item{}, err
 	}
@@ -199,7 +202,7 @@ const MaxAutoPushes = 3
 // autoAck acks a follow-up fix for failing checks itself when a person's approval of the pull
 // request stands on GitHub, the branch is still at the commit that failed, and fewer than
 // MaxAutoPushes fixes went that way. Otherwise the fix waits for an ack.
-func (s *Service) autoAck(ctx context.Context, it Item, cs runs.ChangeSet) (*Item, error) {
+func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
 	if s.github == nil {
 		return nil, nil
 	}
@@ -278,7 +281,7 @@ func (s *Service) Approved(ctx context.Context, pullID uuid.UUID) (*Item, error)
 	if it.ChecksFix == nil || it.ChecksFix.PullID != pr.ID || o.ChangeSetID == nil {
 		return nil, nil
 	}
-	cs, err := s.runs.ChangeSet(ctx, *o.ChangeSetID)
+	cs, err := s.engineer.ChangeSet(ctx, *o.ChangeSetID)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +436,7 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 		if o.ChangeSetID == nil {
 			return "", errors.New("the item has no change set")
 		}
-		tc, err := s.runs.ChangeSetToCheck(ctx, *o.ChangeSetID)
+		tc, err := s.engineer.ChangeSetToCheck(ctx, *o.ChangeSetID)
 		if err != nil {
 			return "", err
 		}
@@ -450,14 +453,14 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 		}
 		// The ticket's repository, then each other one the change spans (D92): one ack, all of
 		// them; a retry pushes the same commits again.
-		all := []runs.ToCheck{}
+		all := []engineer.ToCheck{}
 		if len(tc.Bundle) > 0 {
-			all = append(all, runs.ToCheck{ChangeSet: tc.ChangeSet, Repo: tc.Repo, Bundle: tc.Bundle})
+			all = append(all, engineer.ToCheck{ChangeSet: tc.ChangeSet, Repo: tc.Repo, Bundle: tc.Bundle})
 		}
 		for _, p := range tc.Repos {
 			part := tc.ChangeSet
 			part.Branch, part.BaseSHA, part.HeadSHA = p.Part.Branch, p.Part.BaseSHA, p.Part.HeadSHA
-			all = append(all, runs.ToCheck{ChangeSet: part, Repo: p.Repo, Bundle: p.Bundle})
+			all = append(all, engineer.ToCheck{ChangeSet: part, Repo: p.Repo, Bundle: p.Bundle})
 		}
 		var names []string
 		for _, one := range all {
@@ -493,7 +496,7 @@ var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // pullFor opens or updates the pull request for a pushed change in a repository the GitHub App
 // covers; nothing for others. before and after name the change's other repositories (D92).
-func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck, before, after []string) (string, error) {
+func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, before, after []string) (string, error) {
 	if s.github == nil {
 		return "", nil
 	}
@@ -510,9 +513,9 @@ func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck
 
 // openPull opens a draft pull request for a pushed change set, naming the engineer who acked it
 // (D34), or tells the open one what changed.
-func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc runs.ToCheck, r githubapp.Repo, others []string) (string, error) {
+func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, r githubapp.Repo, others []string) (string, error) {
 	it := s.itemFrom(ctx, o)
-	wi, err := s.runs.WorkItem(ctx, tc.ChangeSet.WorkItemID)
+	wi, err := s.engineer.WorkItem(ctx, tc.ChangeSet.WorkItemID)
 	if err != nil {
 		return "", err
 	}
@@ -566,7 +569,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc runs.ToChec
 
 // pullBody describes Zunft's change for the people on GitHub: the task, what the Engineer did,
 // its tests, and who approved pushing it.
-func (s *Service) pullBody(wi runs.WorkItem, cs runs.ChangeSet, by string, others []string) string {
+func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by string, others []string) string {
 	var b strings.Builder
 	if d := strings.TrimSpace(wi.Description); d != "" {
 		b.WriteString(clip(d, 6000) + "\n\n")
@@ -613,7 +616,7 @@ func clip(s string, n int) string {
 
 // pushTargets names the repositories a change set's push goes to: its ticket's, and the others
 // it spans (D92).
-func pushTargets(tc runs.ToCheck) string {
+func pushTargets(tc engineer.ToCheck) string {
 	var names []string
 	if len(tc.Bundle) > 0 {
 		names = append(names, tc.Repo.Name)

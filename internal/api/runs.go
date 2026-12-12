@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
+	"zunft/internal/engineer"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -66,21 +67,21 @@ type ListInput struct {
 // task it works for: the Engineer's own, and for QA on a change before the ack the change's.
 type RunItem struct {
 	runs.Run
-	Repo               string          `json:"repo"`
-	CaseID             *uuid.UUID      `json:"caseId" format:"uuid" doc:"The case the run works for: its task's, its review's, its design's or its finding check's. None for a run about a repository alone: an audit, a summary, a compaction."`
-	ReviewRequestTitle string          `json:"reviewRequestTitle,omitempty"`
-	WorkItemTitle      string          `json:"workItemTitle,omitempty"`
-	DesignTitle        string          `json:"designTitle,omitempty" doc:"For an Architect run: what it designs"`
-	FindingTitle       string          `json:"findingTitle,omitempty" doc:"For an Auditor run that checks one finding again: the finding"`
-	Task               string          `json:"task,omitempty" doc:"For a run of a review in parts: which part, or the synthesis"`
-	Review             *runs.Review    `json:"review" doc:"The run's result, for QA runs that submitted"`
-	Reads              []runs.ReadRepo `json:"reads,omitempty" doc:"The other repositories the run may read (D90, D91)"`
-	ChangeSet          *runs.ChangeSet `json:"changeSet" doc:"The run's result, for Engineer runs that submitted"`
+	Repo               string              `json:"repo"`
+	CaseID             *uuid.UUID          `json:"caseId" format:"uuid" doc:"The case the run works for: its task's, its review's, its design's or its finding check's. None for a run about a repository alone: an audit, a summary, a compaction."`
+	ReviewRequestTitle string              `json:"reviewRequestTitle,omitempty"`
+	WorkItemTitle      string              `json:"workItemTitle,omitempty"`
+	DesignTitle        string              `json:"designTitle,omitempty" doc:"For an Architect run: what it designs"`
+	FindingTitle       string              `json:"findingTitle,omitempty" doc:"For an Auditor run that checks one finding again: the finding"`
+	Task               string              `json:"task,omitempty" doc:"For a run of a review in parts: which part, or the synthesis"`
+	Review             *runs.Review        `json:"review" doc:"The run's result, for QA runs that submitted"`
+	Reads              []runs.ReadRepo     `json:"reads,omitempty" doc:"The other repositories the run may read (D90, D91)"`
+	ChangeSet          *engineer.ChangeSet `json:"changeSet" doc:"The run's result, for Engineer runs that submitted"`
 }
 
 // WorkItemOut is a ticket with the outbox item of its change set, if one was proposed.
 type WorkItemOut struct {
-	runs.WorkItem
+	engineer.WorkItem
 	Outbox *outbox.Item `json:"outbox"`
 }
 
@@ -230,7 +231,7 @@ func registerRuns(a huma.API, s *server) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		list, err := s.runs.ListWorkItems(ctx, in.Limit)
+		list, err := s.engineer.ListWorkItems(ctx, in.Limit)
 		if err != nil {
 			return nil, err
 		}
@@ -248,13 +249,13 @@ func registerRuns(a huma.API, s *server) {
 		OperationID: "create-work-item", Method: http.MethodPost, Path: "/api/work-items",
 		Summary: "Create a ticket", Description: "Optionally starts the Engineer on it.",
 		Tags: wiTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *WorkItemBody) (*Out[runs.WorkItem], error) {
+	}, func(ctx context.Context, in *WorkItemBody) (*Out[engineer.WorkItem], error) {
 		u, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
 		}
 		b := in.Body
-		return out(s.runs.CreateWorkItem(ctx, u, runs.WorkItemInput{
+		return out(s.engineer.CreateWorkItem(ctx, u, engineer.WorkItemInput{
 			RepoID: b.RepoID, Title: b.Title, Description: b.Description, Base: b.Base, Start: b.Start, Finding: b.FindingID, Case: b.CaseID,
 		}))
 	})
@@ -265,7 +266,7 @@ func registerRuns(a huma.API, s *server) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		w, err := s.runs.WorkItem(ctx, in.ID)
+		w, err := s.engineer.WorkItem(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -279,18 +280,18 @@ func registerRuns(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.StartEngineer(ctx, u, in.ID))
+		return out(s.engineer.StartEngineer(ctx, u, in.ID))
 	})
 
 	csTags := []string{"Change sets"}
 	register(a, huma.Operation{
 		OperationID: "get-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}",
 		Summary: "A change set with its checks and diff", Tags: csTags, Security: sessionOnly,
-	}, func(ctx context.Context, in *IDPath) (*Out[runs.ChangeSet], error) {
+	}, func(ctx context.Context, in *IDPath) (*Out[engineer.ChangeSet], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.ChangeSet(ctx, in.ID))
+		return out(s.engineer.ChangeSet(ctx, in.ID))
 	})
 	register(a, huma.Operation{
 		OperationID: "download-change-set", Method: http.MethodGet, Path: "/api/change-sets/{id}/bundle",
@@ -301,7 +302,7 @@ func registerRuns(a huma.API, s *server) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		b, err := s.runs.Bundle(ctx, in.ID)
+		b, err := s.engineer.Bundle(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -390,7 +391,7 @@ func registerRuns(a huma.API, s *server) {
 }
 
 // workItemOut adds the outbox item of the ticket's change set.
-func (s *server) workItemOut(ctx context.Context, w runs.WorkItem) (WorkItemOut, error) {
+func (s *server) workItemOut(ctx context.Context, w engineer.WorkItem) (WorkItemOut, error) {
 	it := WorkItemOut{WorkItem: w}
 	if w.ChangeSet == nil || s.outbox == nil {
 		return it, nil
@@ -454,14 +455,14 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 	ticket := r.WorkItemID
 	if r.ChangeSetID != nil {
 		// QA on a change set before the ack (D102): the change set's ticket.
-		cs, err := s.runs.ChangeSet(ctx, *r.ChangeSetID)
+		cs, err := s.engineer.ChangeSet(ctx, *r.ChangeSetID)
 		if err != nil {
 			return it, err
 		}
 		ticket, it.Task = &cs.WorkItemID, "The change before the ack"
 	}
 	if ticket != nil {
-		wi, err := s.runs.WorkItem(ctx, *ticket)
+		wi, err := s.engineer.WorkItem(ctx, *ticket)
 		if err != nil {
 			return it, err
 		}
@@ -471,7 +472,7 @@ func (s *server) runItem(ctx context.Context, r runs.Run, withReview bool) (RunI
 		if it.Review, err = s.runs.ReviewForRun(ctx, r.ID); err != nil {
 			return it, err
 		}
-		it.ChangeSet, err = s.runs.ChangeSetForRun(ctx, r.ID)
+		it.ChangeSet, err = s.engineer.ChangeSetForRun(ctx, r.ID)
 	}
 	return it, err
 }

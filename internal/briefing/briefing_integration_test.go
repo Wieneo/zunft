@@ -13,6 +13,7 @@ import (
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/jira"
 	"zunft/internal/jira/jiratest"
@@ -35,7 +36,7 @@ func TestBriefing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.Runs.CreateWorkItem(t.Context(), lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Retry ledger calls", Description: "Ledger calls time out under load; retry them."})
+	wi, err := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Retry ledger calls", Description: "Ledger calls time out under load; retry them."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestBriefing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
+	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: cat, Findings: store, Memory: mem, BaseURL: "https://zunft.example.com"}
 	text, err := b.Build(t.Context(), lena, briefing.Request{Ticket: wi.ID.String()[:8]})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestBriefingJira(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
-	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
+	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
 
 	text, err := b.Build(ctx, lena, briefing.Request{Ticket: "pay-101"})
 	if err != nil {
@@ -149,7 +150,7 @@ func TestBriefingJira(t *testing.T) {
 		t.Errorf("an unknown issue: %v", err)
 	}
 
-	wi, err := svc.Runs.CreateWorkItem(ctx, lena, runs.WorkItemInput{RepoID: repo.ID, Title: "Readiness probe (PAY-125)", Description: "As PAY-125 asks."})
+	wi, err := svc.Engineer.CreateWorkItem(ctx, lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "Readiness probe (PAY-125)", Description: "As PAY-125 asks."})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,9 +120,9 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ob := outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
+	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
 	ob.WithGitHub(app, "https://zunft.example.com")
-	return &env{gh: gh, q: q, svc: pulls.New(pool, svc.Runs, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
+	return &env{gh: gh, q: q, svc: pulls.New(pool, svc, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
 }
 
 // A person's pull request is reviewed when it's opened, or once a draft is ready; new pushes

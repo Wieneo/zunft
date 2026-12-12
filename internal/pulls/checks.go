@@ -116,11 +116,11 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) (wai
 			note = "Someone else pushed to the branch after Zunft, so the Engineer leaves the failure to them."
 		}
 	}
-	c, created, err := s.runs.RecordChecks(ctx, pr.ID, sha, failures, note)
+	c, created, err := s.engineer.RecordChecks(ctx, pr.ID, sha, failures, note)
 	if err != nil || !created || c.Status == "passed" || note != "" {
 		return false, err
 	}
-	run, why, err := s.runs.StartChecksFix(ctx, c.ID)
+	run, why, err := s.engineer.StartChecksFix(ctx, c.ID)
 	if err != nil {
 		return false, err
 	}

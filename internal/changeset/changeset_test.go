@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"zunft/internal/changeset"
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -53,7 +54,7 @@ func newFixture(t *testing.T) fixture {
 }
 
 // commit adds files on the run's branch and returns the bundle and its change set.
-func (f fixture) commit(t *testing.T, files map[string]string) (runs.ChangeSet, []byte) {
+func (f fixture) commit(t *testing.T, files map[string]string) (engineer.ChangeSet, []byte) {
 	for name, content := range files {
 		write(t, f.work, name, content)
 	}
@@ -62,24 +63,24 @@ func (f fixture) commit(t *testing.T, files map[string]string) (runs.ChangeSet, 
 	return f.bundle(t, f.base+".."+branch)
 }
 
-func (f fixture) bundle(t *testing.T, revs ...string) (runs.ChangeSet, []byte) {
+func (f fixture) bundle(t *testing.T, revs ...string) (engineer.ChangeSet, []byte) {
 	file := filepath.Join(t.TempDir(), "change.bundle")
 	git(t, f.work, append([]string{"bundle", "create", "-q", file}, revs...)...)
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runs.ChangeSet{Branch: branch, BaseSHA: f.base, HeadSHA: git(t, f.work, "rev-parse", branch)}, b
+	return engineer.ChangeSet{Branch: branch, BaseSHA: f.base, HeadSHA: git(t, f.work, "rev-parse", branch)}, b
 }
 
-func check(t *testing.T, f fixture, cs runs.ChangeSet, bundle []byte) (changeset.Result, map[string]runs.Check) {
+func check(t *testing.T, f fixture, cs engineer.ChangeSet, bundle []byte) (changeset.Result, map[string]engineer.Check) {
 	t.Helper()
 	c := &changeset.Checker{}
 	res, err := c.Check(t.Context(), runs.Repo{Remote: f.remote, DefaultBranch: "main"}, cs, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]runs.Check{}
+	byName := map[string]engineer.Check{}
 	for _, ch := range res.Checks {
 		byName[ch.Name] = ch
 	}

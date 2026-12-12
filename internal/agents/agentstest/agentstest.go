@@ -17,6 +17,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
 	"zunft/internal/testdb"
@@ -157,7 +158,7 @@ func (e *Env) Request(t *testing.T) runs.ReviewRequest {
 // EngineerRun starts an Engineer run on a new ticket.
 func (e *Env) EngineerRun(t *testing.T, title string) runs.Run {
 	t.Helper()
-	wi, err := e.Runs.CreateWorkItem(t.Context(), e.User, runs.WorkItemInput{RepoID: e.Repo.ID, Title: title, Start: true})
+	wi, err := e.Engineer.CreateWorkItem(t.Context(), e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: title, Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}

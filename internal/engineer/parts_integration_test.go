@@ -1,4 +1,4 @@
-package runs_test
+package engineer_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"zunft/internal/agents/agentstest"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -36,47 +37,47 @@ func TestChangeAcrossRepos(t *testing.T) {
 	if !strings.Contains(b.Prompt, "git -C ../neighbours/<name>") || len(b.Parts) != 0 {
 		t.Errorf("the Engineer must learn it may change related repositories; parts %v", b.Parts)
 	}
-	if _, err := e.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "Renamed it in the chart."}); err != nil {
+	if _, err := e.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Renamed it in the chart."}); err != nil {
 		t.Fatal(err)
 	}
 	a, h := strings.Repeat("a", 40), strings.Repeat("c", 40)
 	var invalid *core.ValidationError
-	for _, bad := range []runs.RepoUpload{
+	for _, bad := range []engineer.RepoUpload{
 		{Repo: "elsewhere", Branch: b.Branch, BaseSHA: a, HeadSHA: h, Bundle: []byte("x")},
 		{Repo: "platform", Branch: "zunft/other", BaseSHA: a, HeadSHA: h, Bundle: []byte("x")},
 		{Repo: "platform", Branch: b.Branch, BaseSHA: a, HeadSHA: h},
 	} {
-		if _, err := e.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: b.Branch, Repos: []runs.RepoUpload{bad}}); !errors.As(err, &invalid) {
+		if _, err := e.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: b.Branch, Repos: []engineer.RepoUpload{bad}}); !errors.As(err, &invalid) {
 			t.Errorf("upload %+v: %v, want a validation error", bad, err)
 		}
 	}
 	// Only the related repository changed: the change set still has something to check.
-	cs, err := e.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: b.Branch, Repos: []runs.RepoUpload{{Repo: "platform", Branch: b.Branch, BaseSHA: a, HeadSHA: h, Bundle: []byte("bundle")}}})
+	cs, err := e.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: b.Branch, Repos: []engineer.RepoUpload{{Repo: "platform", Branch: b.Branch, BaseSHA: a, HeadSHA: h, Bundle: []byte("bundle")}}})
 	if err != nil || cs.Status != "checking" || len(e.Queue.Checks) != 1 {
 		t.Fatalf("upload = %+v, %v", cs, err)
 	}
-	tc, err := e.Runs.ChangeSetToCheck(ctx, cs.ID)
+	tc, err := e.Engineer.ChangeSetToCheck(ctx, cs.ID)
 	if err != nil || len(tc.Bundle) != 0 || len(tc.Repos) != 1 || tc.Repos[0].Repo.ID != platform.ID || string(tc.Repos[0].Bundle) != "bundle" {
 		t.Fatalf("to check = %+v, %v", tc, err)
 	}
 	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.Runs.FinishCheck(ctx, cs.ID, []runs.Check{{Name: "platform: No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
+	if cs, err = e.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "platform: No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
 		t.Fatalf("check = %+v, %v", cs, err)
 	}
-	wi, err := e.Runs.WorkItem(ctx, cs.WorkItemID)
+	wi, err := e.Engineer.WorkItem(ctx, cs.WorkItemID)
 	if err != nil || wi.ChangeSet == nil || len(wi.ChangeSet.Repos) != 1 || wi.ChangeSet.Repos[0].Repo != "platform" {
 		t.Fatalf("the ticket's change set = %+v, %v", wi.ChangeSet, err)
 	}
 
 	// QA reviews it with the related repository's change put on its checkout.
-	full, _ := e.Runs.ChangeSet(ctx, cs.ID)
+	full, _ := e.Engineer.ChangeSet(ctx, cs.ID)
 	qb := e.review(t, full, "request_changes")
 	if qb.Continue || len(qb.Parts) != 1 || qb.Parts[0].Repo != "platform" || qb.Parts[0].Head != h || !strings.Contains(qb.Prompt, "git -C ../neighbours/platform diff zunft-base...HEAD") {
 		t.Errorf("QA's briefing: continue %v, parts %+v", qb.Continue, qb.Parts)
 	}
-	if _, err := e.Runs.MoveReviewedChangeSet(ctx, cs.ID); err != nil {
+	if _, err := e.Engineer.MoveReviewedChangeSet(ctx, cs.ID); err != nil {
 		t.Fatal(err)
 	}
 	// The next round starts from those commits.

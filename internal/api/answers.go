@@ -6,6 +6,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -23,11 +24,11 @@ func registerAnswers(a huma.API, s *server) {
 	register(a, huma.Operation{
 		OperationID: "list-engineer-questions", Method: http.MethodGet, Path: "/api/engineer-questions",
 		Summary: "The Engineer's questions nobody answered yet, oldest first", Tags: tags, Security: sessionOnly,
-	}, func(ctx context.Context, _ *struct{}) (*Out[[]runs.EngineerQuestion], error) {
+	}, func(ctx context.Context, _ *struct{}) (*Out[[]engineer.EngineerQuestion], error) {
 		if _, err := requireUser(ctx); err != nil {
 			return nil, err
 		}
-		return out(s.runs.OpenQuestions(ctx))
+		return out(s.engineer.OpenQuestions(ctx))
 	})
 	register(a, huma.Operation{
 		OperationID: "answer-change-set", Method: http.MethodPost, Path: "/api/change-sets/{id}/answer",
@@ -37,6 +38,6 @@ func registerAnswers(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return out(s.runs.AnswerQuestion(ctx, u, in.ID, in.Body.Answer))
+		return out(s.engineer.AnswerQuestion(ctx, u, in.ID, in.Body.Answer))
 	})
 }

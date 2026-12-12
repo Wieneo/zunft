@@ -14,6 +14,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/cases"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -57,7 +58,7 @@ func setup(t *testing.T) env {
 		}
 		return r
 	}
-	ob := outbox.New(pool, svc.Runs, queue{}, nil, slog.Default())
+	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
 	store := findings.New(pool)
 	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
@@ -87,7 +88,7 @@ func stage(c cases.Case, name string) cases.CaseStage {
 // waits for people (the Engineer's question) and where its tickets stand.
 func TestCaseOfTickets(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Start: true})
+	wi, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestCaseOfTickets(t *testing.T) {
 	}
 
 	// A second ticket in another repository joins the case.
-	if _, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.other.ID, Title: "Add the webhook secret", Case: &c.ID}); err != nil {
+	if _, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.other.ID, Title: "Add the webhook secret", Case: &c.ID}); err != nil {
 		t.Fatal(err)
 	}
 	// The first ticket's run asks a question.
@@ -111,7 +112,7 @@ func TestCaseOfTickets(t *testing.T) {
 	if c = e.only(t); c.State != "active" || c.Summary != "The Engineer is at work" {
 		t.Errorf("running: %s, %q", c.State, c.Summary)
 	}
-	cs, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Half there.", Question: "Skip the body rewrite, or log a copy?"})
+	cs, err := e.runs.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Half there.", Question: "Skip the body rewrite, or log a copy?"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestCaseOfTickets(t *testing.T) {
 	}
 
 	// The answer continues the task in a new run: nothing waits for a person any more.
-	if _, err := e.runs.Runs.AnswerQuestion(t.Context(), e.user, cs.ID, "Log a copy."); err != nil {
+	if _, err := e.runs.Engineer.AnswerQuestion(t.Context(), e.user, cs.ID, "Log a copy."); err != nil {
 		t.Fatal(err)
 	}
 	if c = e.only(t); len(c.Gates) != 0 || c.State != "pending" {
@@ -155,7 +156,7 @@ func TestCaseOfTickets(t *testing.T) {
 // A case is done once everything in it shipped or was decided; a closed case stays closed.
 func TestSettleAndClose(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	wi, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,10 +164,10 @@ func TestSettleAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
+	if _, err := e.runs.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Already done."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
@@ -182,7 +183,7 @@ func TestSettleAndClose(t *testing.T) {
 		t.Fatalf("settled: %+v", c)
 	}
 	// Running the Engineer again opens it again.
-	if _, err := e.runs.Runs.StartEngineer(t.Context(), e.user, wi.ID); err != nil {
+	if _, err := e.runs.Engineer.StartEngineer(t.Context(), e.user, wi.ID); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.only(t); c.Status != "open" || c.State != "pending" {
@@ -198,7 +199,7 @@ func TestSettleAndClose(t *testing.T) {
 	if c := e.only(t); c.Status != "closed" {
 		t.Errorf("settling reopened a closed case: %+v", c)
 	}
-	if _, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
+	if _, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
 		t.Error("a ticket joined a closed case")
 	}
 }
@@ -207,7 +208,7 @@ func TestSettleAndClose(t *testing.T) {
 // done, however its tickets look.
 func TestSettleLeavesOldCases(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	wi, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,10 +216,10 @@ func TestSettleLeavesOldCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Already done."}); err != nil {
+	if _, err := e.runs.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Already done."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
@@ -276,7 +277,7 @@ func TestReviewCase(t *testing.T) {
 // verdict is in.
 func TestTicketInReview(t *testing.T) {
 	e := setup(t)
-	wi, err := e.runs.Runs.CreateWorkItem(t.Context(), e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,26 +285,26 @@ func TestTicketInReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := e.runs.Runs.SubmitResult(t.Context(), run, runs.ResultInput{Summary: "Added Median."})
+	cs, err := e.runs.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added Median."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.UploadChangeSet(t.Context(), run, runs.Upload{
-		Branch: runs.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
+	if _, err := e.runs.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{
+		Branch: engineer.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.runs.Runs.FinishCheck(t.Context(), cs.ID, []runs.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
+	if cs, err = e.runs.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
 		t.Fatalf("checked = %+v, %v", cs, err)
 	}
 	c := e.only(t)
 	if c.Column != "review" || c.State != "pending" || c.Summary != "QA waits for a model slot" || stage(c, "implement").State != "done" || stage(c, "review").State != "pending" {
 		t.Errorf("in review: column %s, state %s, summary %q, stages %+v", c.Column, c.State, c.Summary, c.Stages)
 	}
-	full, err := e.runs.Runs.ChangeSet(t.Context(), cs.ID)
+	full, err := e.runs.Engineer.ChangeSet(t.Context(), cs.ID)
 	if err != nil || full.QA == nil {
 		t.Fatalf("QA = %+v, %v", full.QA, err)
 	}
@@ -416,15 +417,15 @@ func TestFindingCaseVerified(t *testing.T) {
 		t.Fatalf("findings = %v, %v", open, err)
 	}
 	f := open[0]
-	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &f.ID, Start: true})
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Finding: &f.ID, Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	run, _, _ := e.runs.Runs.Start(ctx, wi.LatestRun.ID)
-	if _, err := e.runs.Runs.SubmitResult(ctx, run, runs.ResultInput{Summary: "It's verified already."}); err != nil {
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "It's verified already."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.UploadChangeSet(ctx, run, runs.Upload{Branch: "x"}); err != nil {
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
@@ -540,7 +541,7 @@ func TestFindingCheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	open, _ := e.findings.OpenInRepo(ctx, e.repo.ID)
-	wi, err := e.runs.Runs.CreateWorkItem(ctx, e.user, runs.WorkItemInput{RepoID: e.repo.ID, Title: "Fix the risk", Finding: &open[0].ID})
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Fix the risk", Finding: &open[0].ID})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ import (
 	"zunft/internal/cases"
 	"zunft/internal/config"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -52,7 +53,7 @@ func newServer(t *testing.T) *server {
 	runSvc := agents.New(pool, runs.Config{
 		Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
 	}, runstest.NoQueue{}, slog.Default())
-	ob := outbox.New(pool, runSvc.Runs, runstest.NoQueue{}, nil, slog.Default())
+	ob := outbox.New(pool, runSvc, runstest.NoQueue{}, nil, slog.Default())
 	store := findings.New(pool)
 	r := chi.NewRouter()
 	r.Use(sm.LoadAndSave, auth.Middleware(sm, c, slog.Default()))
@@ -150,7 +151,7 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 		t.Errorf("the same name again: %d %+v", code, p)
 	}
 
-	var wi runs.WorkItem
+	var wi engineer.WorkItem
 	if code := s.call(t, http.MethodPost, "/api/work-items", map[string]any{"repoId": repo.ID, "title": "Verify webhook signatures"}, &wi); code != http.StatusOK || wi.Title != "Verify webhook signatures" || wi.CaseID == uuid.Nil {
 		t.Fatalf("create a ticket: %d %+v", code, wi)
 	}

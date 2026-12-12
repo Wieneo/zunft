@@ -7,6 +7,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"zunft/internal/engineer"
 	"zunft/internal/runs"
 )
 
@@ -25,9 +26,10 @@ func (RetrySweepArgs) InsertOpts() river.InsertOpts {
 
 type retrySweepWorker struct {
 	river.WorkerDefaults[RetrySweepArgs]
-	runs  *runs.Service
-	retry runs.Retry
-	log   *slog.Logger
+	runs     *runs.Service
+	engineer *engineer.Service
+	retry    runs.Retry
+	log      *slog.Logger
 }
 
 func (w *retrySweepWorker) Work(ctx context.Context, _ *river.Job[RetrySweepArgs]) error {
@@ -35,7 +37,7 @@ func (w *retrySweepWorker) Work(ctx context.Context, _ *river.Job[RetrySweepArgs
 	if err != nil {
 		return err
 	}
-	tickets, err := w.runs.RetryTickets(ctx, w.retry)
+	tickets, err := w.engineer.RetryTickets(ctx, w.retry)
 	if n := reviews + tickets; n > 0 {
 		w.log.Info("failed runs started again", "count", n)
 	}

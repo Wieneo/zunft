@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // Automatic fixes (D95): when the model has room, the Engineer works on an open finding nobody
@@ -79,7 +80,7 @@ func (s *Service) FixCandidates(ctx context.Context, limit int) ([]FixCandidate,
 // the Engineer is off, parallel fixes run already, or the finding has a ticket by now, and
 // reports whether it started one.
 func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (bool, error) {
-	if !s.RoleOn(RoleEngineer) || parallel <= 0 {
+	if !s.runs.RoleOn(runs.RoleEngineer) || parallel <= 0 {
 		return false, nil
 	}
 	started := false

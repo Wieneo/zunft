@@ -159,16 +159,14 @@ func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Re
 		if err != nil {
 			return err
 		}
-		out = reviewFrom(rv)
+		out = ReviewFrom(rv)
 		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)})
 	})
 	return out, err
 }
 
-// ReviewFrom is a stored review as the API shows it.
-func ReviewFrom(r dbq.Review) Review { return reviewFrom(r) }
-
-func reviewFrom(r dbq.Review) Review {
+// ReviewFrom is a stored review as people see it.
+func ReviewFrom(r dbq.Review) Review {
 	out := Review{
 		ID: r.ID, RunID: r.RunID, ReviewRequestID: r.ReviewRequestID, ChangeSetID: r.ChangeSetID, SplitID: r.SplitID, Uncovered: r.Uncovered,
 		Verdict: r.Verdict, Summary: r.Summary, CreatedAt: r.CreatedAt, EditedAt: r.EditedAt,
@@ -191,7 +189,7 @@ func (s *Service) ReviewForRun(ctx context.Context, runID uuid.UUID) (*Review, e
 	if err != nil {
 		return nil, err
 	}
-	v := reviewFrom(r)
+	v := ReviewFrom(r)
 	return &v, nil
 }
 

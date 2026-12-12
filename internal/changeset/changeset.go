@@ -15,6 +15,7 @@ import (
 
 	"github.com/zricethezav/gitleaks/v8/detect"
 
+	"zunft/internal/engineer"
 	"zunft/internal/gitauth"
 	"zunft/internal/gitx"
 	"zunft/internal/repocache"
@@ -38,17 +39,17 @@ type Checker struct {
 
 // Result is what the checks found.
 type Result struct {
-	Checks []runs.Check
-	Files  []runs.File
+	Checks []engineer.Check
+	Files  []engineer.File
 	Diff   string
 }
 
 // Check runs every check on a change set; a failed check is a result, not an error. An error
 // means the checks couldn't run, e.g. the remote wasn't reachable.
-func (c *Checker) Check(ctx context.Context, r runs.Repo, cs runs.ChangeSet, bundle []byte) (Result, error) {
+func (c *Checker) Check(ctx context.Context, r runs.Repo, cs engineer.ChangeSet, bundle []byte) (Result, error) {
 	var res Result
 	add := func(name string, ok bool, detail string) {
-		res.Checks = append(res.Checks, runs.Check{Name: name, OK: ok, Detail: detail})
+		res.Checks = append(res.Checks, engineer.Check{Name: name, OK: ok, Detail: detail})
 	}
 
 	dir, err := os.MkdirTemp("", "zunft-changeset-")
@@ -180,8 +181,8 @@ func (c *Checker) secrets(diff string) ([]string, error) {
 	return slices.Compact(found), nil
 }
 
-func parseNumstat(s string) []runs.File {
-	files := []runs.File{}
+func parseNumstat(s string) []engineer.File {
+	files := []engineer.File{}
 	for line := range strings.SplitSeq(strings.TrimSpace(s), "\n") {
 		f := strings.SplitN(line, "\t", 3)
 		if len(f) != 3 {
@@ -189,7 +190,7 @@ func parseNumstat(s string) []runs.File {
 		}
 		added, _ := strconv.Atoi(f[0]) // "-" for binary files
 		deleted, _ := strconv.Atoi(f[1])
-		files = append(files, runs.File{Path: f[2], Added: added, Deleted: deleted})
+		files = append(files, engineer.File{Path: f[2], Added: added, Deleted: deleted})
 	}
 	return files
 }

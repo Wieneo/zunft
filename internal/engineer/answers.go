@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"cmp"
@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // The Engineer's questions (D100). An Engineer run that can't go on without a decision ends with a
@@ -57,12 +58,12 @@ const maxAnswer = 4000
 
 // AnswerQuestion records an engineer's answer to the question a change set asks, and starts the
 // run that continues the ticket with it.
-func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uuid.UUID, answer string) (Run, error) {
+func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uuid.UUID, answer string) (runs.Run, error) {
 	answer = strings.TrimSpace(answer)
 	if answer == "" || len(answer) > maxAnswer {
-		return Run{}, core.Invalid(fmt.Sprintf("The answer must be 1 to %d characters.", maxAnswer))
+		return runs.Run{}, core.Invalid(fmt.Sprintf("The answer must be 1 to %d characters.", maxAnswer))
 	}
-	var next Run
+	var next runs.Run
 	var asked uuid.UUID
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		cs, err := q.GetChangeSet(ctx, changeSet)
@@ -76,11 +77,11 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		if err != nil {
 			return err
 		}
-		runs, err := q.RunsForWorkItem(ctx, &cs.WorkItemID)
+		prior, err := q.RunsForWorkItem(ctx, &cs.WorkItemID)
 		if err != nil {
 			return err
 		}
-		if latest.ID != cs.ID || (len(runs) > 0 && runs[0].ID != cs.RunID) {
+		if latest.ID != cs.ID || (len(prior) > 0 && prior[0].ID != cs.RunID) {
 			return core.Invalid("A later run took the task on since; answer its question, if it asks one.")
 		}
 		wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
@@ -102,9 +103,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &cs.RunID})
 	})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	s.Note(ctx, asked, fmt.Sprintf("%s answered the question: run %s continues the task.", by.DisplayName, next.ID.String()[:8]))
+	s.runs.Note(ctx, asked, fmt.Sprintf("%s answered the question: run %s continues the task.", by.DisplayName, next.ID.String()[:8]))
 	return next, nil
 }
 
@@ -163,7 +164,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		case d.Status == "failed":
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s, but it failed: %s\n", d.Command, files, who, strings.TrimSpace(d.Error))
 		case d.ExitCode != nil && *d.ExitCode != 0:
-			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, tailString(d.Output, 3000))
+			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, runs.TailString(d.Output, 3000))
 		default:
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s. The command ran, and what it wrote is in your sandbox.\n", d.Command, files, who)
 		}

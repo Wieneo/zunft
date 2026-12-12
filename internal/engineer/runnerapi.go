@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // ChangeRoutes serves the runner's side of a change: uploading what the Engineer made, and
@@ -18,7 +19,7 @@ import (
 func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 	// The Engineer's change: a multipart form with "meta" (JSON) and "bundle" (the git bundle,
 	// absent when there are no commits).
-	mux.HandleFunc("POST /run/v1/change-set", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/change-set", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxChangeSetBytes+(1<<20))
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			http.Error(w, "Expected a multipart form within the size limit: "+err.Error(), http.StatusBadRequest)
@@ -65,12 +66,12 @@ func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 			s.log.Error("runner api: change set", "run", run.ID, "err", err)
 			http.Error(w, "Couldn't store the change set.", http.StatusInternalServerError)
 		default:
-			WriteJSON(w, cs)
+			runs.WriteJSON(w, cs)
 		}
 	}))
 	// The change a run starts from, as a git bundle: the paused change a continuing run goes on
 	// with, or the change QA reviews before the ack (D102).
-	mux.HandleFunc("GET /run/v1/previous-change", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("GET /run/v1/previous-change", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
 		var cs dbq.ChangeSet
 		var err error
 		switch {
@@ -123,7 +124,7 @@ func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 // ticketUploads reports whether an Engineer run that has submitted still has to upload its
 // commits. A paused change (D99) and a question (D100) upload theirs too, for the run that
 // continues them.
-func (s *Service) ticketUploads(ctx context.Context, run Run) (bool, error) {
+func (s *Service) ticketUploads(ctx context.Context, run runs.Run) (bool, error) {
 	cs, err := s.ChangeSetForRun(ctx, run.ID)
 	if err != nil || cs == nil {
 		return false, err

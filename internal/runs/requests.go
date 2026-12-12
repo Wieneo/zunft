@@ -280,7 +280,7 @@ func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (
 	case err != nil:
 		return out, err
 	default:
-		v := reviewFrom(rv)
+		v := ReviewFrom(rv)
 		out.Review = &v
 	}
 	return out, nil
@@ -346,4 +346,14 @@ func (s *Service) RetryReviews(ctx context.Context, r Retry) (int, error) {
 		return nil
 	})
 	return started, err
+}
+
+// ReviewRequestRuns lists all of a review request's runs, its split's parts included, newest first.
+func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
+	rows, err := s.q.AllRunsForReviewRequest(ctx, &id)
+	out := make([]Run, len(rows))
+	for i, r := range rows {
+		out[i] = RunFrom(r)
+	}
+	return out, err
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"zunft/internal/engineer"
 	"zunft/internal/gitauth"
 	"zunft/internal/githubapp"
 	"zunft/internal/gitx"
@@ -43,7 +44,7 @@ func (g *GitPusher) header(ctx context.Context, repo runs.Repo) (string, error) 
 
 var zunftBranch = regexp.MustCompile(`^zunft/[a-z0-9][a-z0-9._/-]*$`)
 
-func (g *GitPusher) Push(ctx context.Context, repo runs.Repo, cs runs.ChangeSet, bundle []byte, lease string) (string, error) {
+func (g *GitPusher) Push(ctx context.Context, repo runs.Repo, cs engineer.ChangeSet, bundle []byte, lease string) (string, error) {
 	// Only Zunft's own branches; replacing one pushed earlier for the same ticket is fine.
 	if !zunftBranch.MatchString(cs.Branch) {
 		return "", fmt.Errorf("refusing to push %q: only zunft/ branches", cs.Branch)

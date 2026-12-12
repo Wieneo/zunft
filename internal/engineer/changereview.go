@@ -1,4 +1,4 @@
-package runs
+package engineer
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/runs"
 )
 
 // QA before the ack (D102): a change of Zunft's own that passed its checks is reviewed by QA
@@ -27,26 +28,26 @@ const qaTries = 2
 
 // ChangeSetQA is QA's review of a change set before the ack: its latest run and the review.
 type ChangeSetQA struct {
-	RunID     uuid.UUID `json:"runId"`
-	RunStatus string    `json:"runStatus"`
-	Review    *Review   `json:"review"`
+	RunID     uuid.UUID    `json:"runId"`
+	RunStatus string       `json:"runStatus"`
+	Review    *runs.Review `json:"review"`
 }
 
 // QABeforeAck says whether QA reviews checked change sets before the ack.
-func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && s.RoleOn(RoleQA) }
+func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && s.runs.RoleOn(runs.RoleQA) }
 
 // insertChangeSetQA queues QA on a checked change set.
-func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queries, cs dbq.ChangeSet) (Run, error) {
+func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queries, cs dbq.ChangeSet) (runs.Run, error) {
 	wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
-	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindChangeReview, Repo: wi.RepoID, ChangeSet: &cs.ID})
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindChangeReview, Repo: wi.RepoID, ChangeSet: &cs.ID})
 	if err != nil {
-		return Run{}, err
+		return runs.Run{}, err
 	}
 	return r, core.WriteAudit(ctx, q, core.SystemActor(), "run.start", r.ID.String(), map[string]any{
-		"role": RoleQA, "changeSet": cs.ID.String(), "workItem": wi.ID.String(),
+		"role": runs.RoleQA, "changeSet": cs.ID.String(), "workItem": wi.ID.String(),
 	})
 }
 
@@ -112,7 +113,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return err
 		}
-		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || !s.RoleOn(RoleEngineer) {
+		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || !s.runs.RoleOn(runs.RoleEngineer) {
 			return ready("QA asks for changes; the change waits for the ack with QA's review.", data)
 		}
 		if _, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "revised"}); err != nil {
@@ -134,7 +135,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &cs.RunID})
 	})
 	if err == nil && note != "" {
-		s.Note(ctx, noteRun, note)
+		s.runs.Note(ctx, noteRun, note)
 	}
 	return out, err
 }
@@ -161,14 +162,14 @@ func (s *Service) changeSetQA(ctx context.Context, c *ChangeSet) error {
 	if err != nil {
 		return err
 	}
-	r := reviewFrom(rv)
+	r := runs.ReviewFrom(rv)
 	c.QA.Review = &r
 	return nil
 }
 
 // qaRoundsFor is how often QA asked for changes before the change a run submits: the count of the
 // change it continues, one more when QA sent that one back.
-func qaRoundsFor(ctx context.Context, q *dbq.Queries, run Run) (int32, error) {
+func qaRoundsFor(ctx context.Context, q *dbq.Queries, run runs.Run) (int32, error) {
 	if run.ContinuesRunID == nil {
 		return 0, nil
 	}
@@ -187,7 +188,7 @@ func qaRoundsFor(ctx context.Context, q *dbq.Queries, run Run) (int32, error) {
 
 // changeReviewChange is the commit QA starts from when it reviews a change set of Zunft's own. The
 // change's commits aren't on any server: the runner puts them on top of this base.
-func (s *Service) changeReviewChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
+func (s *Service) changeReviewChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
 	if err != nil || cs.BundleSize > 0 {
 		return cs.BaseSha, cs.BaseSha, err
@@ -199,7 +200,7 @@ func (s *Service) changeReviewChange(ctx context.Context, run Run, _ Repo) (stri
 
 // briefChangeReview fills a QA run's briefing for a change set of Zunft's own: the ticket, the
 // Engineer's summary, Zunft's checks and, from the second round, QA's review of the last version.
-func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *Draft) error {
+func (s *Service) briefChangeReview(ctx context.Context, run runs.Run, _ runs.Repo, b *runs.Draft) error {
 	cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
 	if err != nil {
 		return err
@@ -234,7 +235,7 @@ func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *Dra
 		return err
 	}
 	b.Vars["Others"] = reposText(b.Parts)
-	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
 }
 
@@ -258,7 +259,7 @@ func (s *Service) earlierQAReview(ctx context.Context, cs dbq.ChangeSet) (string
 	if err != nil {
 		return "", err
 	}
-	return reviewText(reviewFrom(rv)), nil
+	return reviewText(runs.ReviewFrom(rv)), nil
 }
 
 // revisionText tells an Engineer run that revises a change what QA asked for.
@@ -275,7 +276,7 @@ func (s *Service) revisionText(ctx context.Context, cs dbq.ChangeSet) (string, e
 	b.WriteString("Your commits are on the branch already. Your summary was:\n\n")
 	b.WriteString(strings.TrimSpace(cs.Summary))
 	b.WriteString("\n\nQA's review:\n\n")
-	b.WriteString(reviewText(reviewFrom(rv)))
+	b.WriteString(reviewText(runs.ReviewFrom(rv)))
 	b.WriteString("\n\nRevise the change: fix what QA marks as blocker or major, the minor points where it's quick, and add the missing tests. " +
 		"Where you're sure a comment is wrong, leave the code as it is and say why in your summary. Commit on the branch as before, run the tests, " +
 		"and submit a summary of the whole change, not only of this revision.")
@@ -283,7 +284,7 @@ func (s *Service) revisionText(ctx context.Context, cs dbq.ChangeSet) (string, e
 }
 
 // reviewText is a review as a briefing shows it.
-func reviewText(r Review) string {
+func reviewText(r runs.Review) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Verdict: %s.\n\n%s\n", strings.ReplaceAll(r.Verdict, "_", " "), strings.TrimSpace(r.Summary))
 	if len(r.Comments) > 0 {

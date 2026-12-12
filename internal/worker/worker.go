@@ -22,6 +22,7 @@ import (
 	"zunft/internal/changeset"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/fixer"
 	"zunft/internal/gitauth"
 	"zunft/internal/indexer"
@@ -191,12 +192,12 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		),
 	}
 	if d.Runs != nil {
-		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
+		river.AddWorker(workers, &changeSetCheckWorker{runs: d.Runs, engineer: d.Engineer, outbox: d.Outbox, checker: &changeset.Checker{Auth: d.GitAuth, Cache: d.Cache}, log: d.Log})
 		river.AddWorker(workers, &outboxWorker{outbox: d.Outbox})
-		rw := &runWorker{runs: d.Runs, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
+		rw := &runWorker{runs: d.Runs, engineer: d.Engineer, backend: d.Backend, url: d.RunURL, gitURL: d.RunGitURL, log: d.Log, id: processID, stopping: d.stopping}
 		river.AddWorker(workers, rw)
 		river.AddWorker(workers, &runEndedWorker{
-			runs: d.Runs, indexer: d.Indexer, audit: d.Audit, outbox: d.Outbox, log: d.Log,
+			runs: d.Runs, engineer: d.Engineer, indexer: d.Indexer, audit: d.Audit, outbox: d.Outbox, log: d.Log,
 			applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign,
 		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
@@ -212,10 +213,10 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &caseSweepWorker{runs: d.Runs, log: d.Log})
 		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{audit: d.Audit, limits: d.Audits, log: d.Log})
-		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, retry: d.Retry, log: d.Log})
+		river.AddWorker(workers, &retrySweepWorker{runs: d.Runs, engineer: d.Engineer, retry: d.Retry, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
-		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, outbox: d.Outbox, log: d.Log})
+		river.AddWorker(workers, &qaSweepWorker{runs: d.Runs, engineer: d.Engineer, outbox: d.Outbox, log: d.Log})
 		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
 		periodic = append(periodic,
 			river.NewPeriodicJob(
@@ -412,18 +413,19 @@ func (QASweepArgs) Kind() string { return "qa_sweep" }
 
 type qaSweepWorker struct {
 	river.WorkerDefaults[QASweepArgs]
-	runs   *runs.Service
-	outbox *outbox.Service
-	log    *slog.Logger
+	runs     *runs.Service
+	engineer *engineer.Service
+	outbox   *outbox.Service
+	log      *slog.Logger
 }
 
 func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) error {
-	ids, err := w.runs.ReviewedChangeSets(ctx)
+	ids, err := w.engineer.ReviewedChangeSets(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := moveReviewed(ctx, w.runs, w.outbox, id); err != nil {
+		if err := moveReviewed(ctx, w.engineer, w.outbox, id); err != nil {
 			w.log.Warn("qa: move the reviewed change set on", "changeSet", id, "err", err)
 		}
 	}
@@ -432,7 +434,7 @@ func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) err
 
 // moveReviewed moves a change set on once QA's runs on it ended: its push waits for the ack now,
 // or the Engineer revises it (D102).
-func moveReviewed(ctx context.Context, r *runs.Service, ob *outbox.Service, id uuid.UUID) error {
+func moveReviewed(ctx context.Context, r *engineer.Service, ob *outbox.Service, id uuid.UUID) error {
 	cs, err := r.MoveReviewedChangeSet(ctx, id)
 	if err != nil || cs == nil || ob == nil {
 		return err

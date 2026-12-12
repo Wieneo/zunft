@@ -14,6 +14,7 @@ import (
 
 	"zunft/internal/catalog"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
@@ -28,6 +29,7 @@ const Budget = 24000
 type Builder struct {
 	Runs     *runs.Service
 	Indexer  *indexer.Service
+	Engineer *engineer.Service
 	Catalog  *catalog.Catalog
 	Findings *findings.Store
 	Memory   *memory.Service
@@ -215,7 +217,7 @@ func (b *Builder) Build(ctx context.Context, viewer core.User, req Request) (str
 	}
 
 	if repo != nil {
-		items, err := b.Runs.ListWorkItems(ctx, 50)
+		items, err := b.Engineer.ListWorkItems(ctx, 50)
 		if err != nil {
 			return "", err
 		}
@@ -271,21 +273,21 @@ func mentions(text, name string) bool {
 }
 
 // ticket finds a ticket by its ID or the start of it, as branch names carry it.
-func (b *Builder) ticket(ctx context.Context, t string) (runs.WorkItem, error) {
+func (b *Builder) ticket(ctx context.Context, t string) (engineer.WorkItem, error) {
 	t = strings.ToLower(strings.TrimPrefix(t, "zunft/"))
 	if len(t) < 8 {
-		return runs.WorkItem{}, core.Invalid("A ticket is named by its ID, or at least its first 8 characters.")
+		return engineer.WorkItem{}, core.Invalid("A ticket is named by its ID, or at least its first 8 characters.")
 	}
-	items, err := b.Runs.ListWorkItems(ctx, 200)
+	items, err := b.Engineer.ListWorkItems(ctx, 200)
 	if err != nil {
-		return runs.WorkItem{}, err
+		return engineer.WorkItem{}, err
 	}
 	for _, wi := range items {
 		if strings.HasPrefix(wi.ID.String(), t[:min(len(t), 36)]) {
 			return wi, nil
 		}
 	}
-	return runs.WorkItem{}, core.Invalid("No ticket " + t + ".")
+	return engineer.WorkItem{}, core.Invalid("No ticket " + t + ".")
 }
 
 func (b *Builder) link(path string) string {

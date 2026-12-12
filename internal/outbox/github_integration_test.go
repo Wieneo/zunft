@@ -10,6 +10,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/outbox"
@@ -45,11 +46,11 @@ func setupGitHub(t *testing.T) (*env, *githubtest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wi, err := svc.Runs.CreateWorkItem(t.Context(), u, runs.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Description: "Median of a slice, for the report."})
+	wi, err := svc.Engineer.CreateWorkItem(t.Context(), u, engineer.WorkItemInput{RepoID: repo.ID, Title: "Add Median", Description: "Median of a slice, for the report."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ob := outbox.New(pool, svc.Runs, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
+	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
 	ob.WithGitHub(app, "https://zunft.example.com")
 	return &env{pool: pool, svc: svc, outbox: ob, queue: q, user: u, remote: remote, wi: wi}, gh
 }
@@ -92,7 +93,7 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 	if write != 1 {
 		t.Errorf("tokens that can write: %d, want 1 (the outbox's)", write)
 	}
-	wi, err := e.svc.Runs.WorkItem(ctx, e.wi.ID)
+	wi, err := e.svc.Engineer.WorkItem(ctx, e.wi.ID)
 	if err != nil || wi.PullRequest == nil || wi.PullRequest.Number != 1 || wi.PullRequest.State != "open" || !wi.PullRequest.Draft || wi.PullRequest.HeadSHA != cs.HeadSHA {
 		t.Fatalf("the ticket's pull request: %+v, %v", wi.PullRequest, err)
 	}

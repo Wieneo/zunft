@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/engineer"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
@@ -37,7 +38,7 @@ func (e *env) retry(t *testing.T, r runs.Retry, want int, why string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tickets, err := e.Runs.RetryTickets(t.Context(), r)
+	tickets, err := e.Engineer.RetryTickets(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestRetryEngineer(t *testing.T) {
 	e := setup(t, 1000)
 	ctx := t.Context()
 	r := runs.Retry{After: time.Hour, Times: 2}
-	wi, err := e.Runs.CreateWorkItem(ctx, e.User, runs.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.Engineer.CreateWorkItem(ctx, e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestRetryEngineer(t *testing.T) {
 	e.retry(t, r, 1, "an hour after the failure")
 	e.retry(t, r, 0, "while the retry is queued")
 
-	wi, _ = e.Runs.WorkItem(ctx, wi.ID)
+	wi, _ = e.Engineer.WorkItem(ctx, wi.ID)
 	if wi.LatestRun.ID == first || wi.LatestRun.Status != "queued" {
 		t.Fatalf("latest run = %+v, want a new queued one", wi.LatestRun)
 	}
@@ -79,12 +80,12 @@ func TestRetryEngineer(t *testing.T) {
 	}
 	e.fail(t, wi.LatestRun.ID)
 	e.retry(t, r, 1, "second failure")
-	wi, _ = e.Runs.WorkItem(ctx, wi.ID)
+	wi, _ = e.Engineer.WorkItem(ctx, wi.ID)
 	e.fail(t, wi.LatestRun.ID)
 	e.retry(t, r, 0, "three failures in a row, two retries allowed")
 
 	// A person starts it again; they cancel it: no retry.
-	run, err := e.Runs.StartEngineer(ctx, e.User, wi.ID)
+	run, err := e.Engineer.StartEngineer(ctx, e.User, wi.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestSummaryRetriesStop(t *testing.T) {
 func TestRetryRun(t *testing.T) {
 	e := setup(t, 1000)
 	ctx := t.Context()
-	wi, err := e.Runs.CreateWorkItem(ctx, e.User, runs.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
+	wi, err := e.Engineer.CreateWorkItem(ctx, e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "Add Median", Start: true})
 	if err != nil {
 		t.Fatal(err)
 	}
