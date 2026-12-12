@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/svelte-query';
 // Live updates: the server names the tables that changed (GET /api/events, server-sent events
 // from Postgres notifications), and this reloads what the open pages show of them. Only queries a
 // page is showing reload; the others are marked stale and load when opened.
-const keysByTable: Record<string, string[][]> = {
+export const keysByTable: Record<string, string[][]> = {
 	cases: [['cases'], ['case']],
 	designs: [['design'], ['cases'], ['case'], ['approvals-summary']],
 	finding_checks: [['cases'], ['case'], ['findings'], ['finding']],

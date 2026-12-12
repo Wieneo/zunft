@@ -344,7 +344,7 @@ PostgreSQL holds everything except Mem0's internals.
 - **Git:** any local repository (`ZUNFT_ALLOW_LOCAL_REPOS`, set in `deploy/dev.env`), or any remote, including GitHub with a token.
 - **Runs:** the Docker backend starts the same runner image as production. The process backend runs the harness directly, for fast iteration.
 - **Never point a dev setup at an external model provider.** Dev data can include internal code.
-- **Tests:** Go unit tests with fakes (an in-memory memory engine instead of Mem0); integration tests with testcontainers (Postgres with pgvector); an opt-in test against a running Mem0; svelte-check for the UI.
+- **Tests:** Go unit tests with fakes (an in-memory memory engine instead of Mem0); integration tests with testcontainers (Postgres with pgvector); an opt-in test against a running Mem0; svelte-check and unit tests (vitest) for the UI.
 
 ## Repository layout
 

@@ -89,8 +89,8 @@ test: test-go test-web ## Run all tests
 test-go: ## Go unit and integration tests (integration tests need Docker)
 	go test ./cmd/... ./internal/...
 
-test-web: ## Type-check the frontend
-	cd web && npm run check
+test-web: ## Type-check the frontend and run its unit tests
+	cd web && npm run check && npm test
 
 lint: ## Lint Go and frontend code
 	@test -z "$$(gofmt -l cmd internal)" || { echo "gofmt needed:"; gofmt -l cmd internal; exit 1; }
