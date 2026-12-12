@@ -2,6 +2,7 @@ package runs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/modeljson"
 )
 
 // The Architect in plan mode (D103): for a case, it proposes a design: up to three options with a
@@ -126,7 +128,7 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 		return Design{}, err
 	}
 	var id uuid.UUID
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		caseID, err := s.caseFor(ctx, q, by, WorkItemInput{Title: in.Title, Finding: in.Finding, Case: in.Case})
 		if err != nil {
 			return err
@@ -156,24 +158,24 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 }
 
 func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, d dbq.Design) (Run, error) {
-	if s.roleOff(RoleArchitect) {
-		return Run{}, s.offErr(RoleArchitect)
+	if !s.RoleOn(RoleArchitect) {
+		return Run{}, s.OffErr(RoleArchitect)
 	}
-	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindDesign, repo: d.RepoID, by: by, design: &d.ID})
+	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindDesign, Repo: d.RepoID, By: by, Design: &d.ID})
 	if err != nil {
 		return Run{}, err
 	}
 	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "drafting"}); err != nil {
 		return Run{}, err
 	}
-	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleArchitect, "design": d.ID.String()})
+	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleArchitect, "design": d.ID.String()})
 }
 
 // Design returns a design with its versions.
 func (s *Service) Design(ctx context.Context, id uuid.UUID) (Design, error) {
 	d, err := s.q.GetDesign(ctx, id)
 	if err != nil {
-		return Design{}, notFound(err)
+		return Design{}, core.NotFound(err)
 	}
 	return s.designFrom(ctx, d)
 }
@@ -217,7 +219,7 @@ func (s *Service) designFrom(ctx context.Context, d dbq.Design) (Design, error) 
 		return out, err
 	}
 	if len(rs) > 0 {
-		r := runFrom(rs[0])
+		r := RunFrom(rs[0])
 		out.LatestRun = &r
 	}
 	vs, err := s.q.DesignVersions(ctx, d.ID)
@@ -342,15 +344,15 @@ func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (De
 		for j := range in.Options[i].Evidence {
 			e := &in.Options[i].Evidence[j]
 			if r, rel := placeIn(e.Path); r != "" {
-				e.Repo, e.Path = cmpOr(e.Repo, r), rel
+				e.Repo, e.Path = cmp.Or(e.Repo, r), rel
 			} else {
 				e.Path = rel
 			}
-			e.Repo = cmpOr(strings.TrimSpace(e.Repo), repo.Name)
+			e.Repo = cmp.Or(strings.TrimSpace(e.Repo), repo.Name)
 		}
 	}
 	for i := range in.Tickets {
-		in.Tickets[i].Repo = cmpOr(strings.TrimSpace(in.Tickets[i].Repo), repo.Name)
+		in.Tickets[i].Repo = cmp.Or(strings.TrimSpace(in.Tickets[i].Repo), repo.Name)
 	}
 	if p := in.Problems(names); len(p) > 0 {
 		return DesignVersion{}, core.Invalid("Fix these and submit again: " + strings.Join(p, "; ") + ".")
@@ -362,7 +364,7 @@ func (s *Service) SubmitDesign(ctx context.Context, run Run, in DesignInput) (De
 	risks, _ := json.Marshal(in.Risks)
 	tickets, _ := json.Marshal(in.Tickets)
 	var out DesignVersion
-	err = s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 		n, err := q.MarkRunSubmitted(ctx, run.ID)
 		if err != nil {
 			return err
@@ -397,7 +399,7 @@ func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, 
 	}
 	v, err := s.q.DesignVersionForRun(ctx, run.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		return nil, dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 			d, err := q.LockDesign(ctx, *run.DesignID)
 			if err != nil || d.Status != "drafting" {
 				return err
@@ -437,7 +439,7 @@ func (s *Service) DesignRunEnded(ctx context.Context, run Run) (*DesignToCheck, 
 // engineer.
 func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options []DesignOption) error {
 	b, _ := json.Marshal(options)
-	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 		if err := q.CheckDesignVersion(ctx, dbq.CheckDesignVersionParams{ID: version, Options: b}); err != nil {
 			return err
 		}
@@ -457,10 +459,10 @@ func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options 
 // are for: each joins the case, and the Engineer starts on it. Another option needs a revision
 // that plans it.
 func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID, option int) (Design, error) {
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		d, err := q.LockDesign(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if d.Status != "proposed" {
 			return core.Invalid("The design doesn't wait for a decision.")
@@ -560,10 +562,10 @@ func (s *Service) ReviseDesign(ctx context.Context, by core.User, id uuid.UUID, 
 	if len(feedback) > 4000 {
 		return Design{}, core.Invalid("Feedback must be at most 4000 characters.")
 	}
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		d, err := q.LockDesign(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		switch {
 		case d.Status == "failed":
@@ -606,18 +608,18 @@ func (s *Service) CountProposedDesigns(ctx context.Context) (int, error) {
 
 // briefDesign fills an Architect run's briefing: the ask, the finding it's for, and for a
 // revision the last version with what an engineer asked to change.
-func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *draft) error {
+func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *Draft) error {
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
 	if err != nil {
 		return err
 	}
 	b.Title = d.Title
-	b.vars["Title"], b.vars["Description"], b.vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
-	b.vars["MaxOptions"], b.vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
+	b.Vars["Title"], b.Vars["Description"], b.Vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
+	b.Vars["MaxOptions"], b.Vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
 	if d.FindingID != nil {
 		f, err := s.q.GetFindingBrief(ctx, *d.FindingID)
 		if err == nil {
-			b.vars["Finding"] = fmt.Sprintf("%s (%s, %s)\n\n%s\n\nHow to fix it, as the Auditor saw it: %s", f.Title, f.Severity, f.Domain, f.Explanation, f.Fix)
+			b.Vars["Finding"] = fmt.Sprintf("%s (%s, %s)\n\n%s\n\nHow to fix it, as the Auditor saw it: %s", f.Title, f.Severity, f.Domain, f.Explanation, f.Fix)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -628,10 +630,10 @@ func (s *Service) briefDesign(ctx context.Context, run Run, repo Repo, b *draft)
 	}
 	if len(vs) > 0 {
 		v := designVersionFrom(vs[0])
-		b.vars["Previous"] = designText(v)
-		b.vars["Feedback"] = v.Feedback
+		b.Vars["Previous"] = designText(v)
+		b.Vars["Feedback"] = v.Feedback
 	}
-	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
 	return err
 }
 
@@ -665,7 +667,7 @@ func (s *Service) DesignRuns(ctx context.Context, id uuid.UUID) ([]Run, error) {
 	rows, err := s.q.RunsForDesign(ctx, &id)
 	out := make([]Run, len(rows))
 	for i, r := range rows {
-		out[i] = runFrom(r)
+		out[i] = RunFrom(r)
 	}
 	return out, err
 }
@@ -739,25 +741,25 @@ var DesignInputSchema = json.RawMessage(`{
 func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
 	in := DesignInput{Summary: raw.Summary}
 	var options []map[string]any
-	if b := unquote(raw.Options); len(b) > 0 && string(b) != "null" {
+	if b := modeljson.Unquote(raw.Options); len(b) > 0 && string(b) != "null" {
 		if err := json.Unmarshal(b, &options); err != nil {
 			return in, core.Invalid(`options must be a list like [{"title": "…", "approach": "…", "evidence": [{"path": "main.go", "line": 12, "quote": "…"}]}].`)
 		}
 	}
 	for _, o := range options {
 		opt := DesignOption{
-			Title:    str(o["title"], o["name"]),
-			Approach: str(o["approach"], o["description"], o["summary"]),
+			Title:    modeljson.String(o["title"], o["name"]),
+			Approach: modeljson.String(o["approach"], o["description"], o["summary"]),
 			Pros:     strList(o["pros"]),
 			Cons:     strList(o["cons"]),
 		}
 		for _, e := range objList(o["evidence"]) {
 			opt.Evidence = append(opt.Evidence, DesignEvidence{
-				Repo:  str(e["repo"], e["repository"]),
-				Path:  str(e["path"], e["file"]),
-				Line:  lineOf(e["line"]),
-				Quote: str(e["quote"], e["text"], e["code"], e["snippet"]),
-				Note:  str(e["note"], e["why"]),
+				Repo:  modeljson.String(e["repo"], e["repository"]),
+				Path:  modeljson.String(e["path"], e["file"]),
+				Line:  modeljson.Line(e["line"]),
+				Quote: modeljson.String(e["quote"], e["text"], e["code"], e["snippet"]),
+				Note:  modeljson.String(e["note"], e["why"]),
 			})
 		}
 		in.Options = append(in.Options, opt)
@@ -765,7 +767,7 @@ func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
 	if b := bytes.TrimSpace(raw.Recommended); len(b) > 0 && string(b) != "null" {
 		var v any
 		if err := json.Unmarshal(b, &v); err == nil {
-			in.Recommended = lineOf(v)
+			in.Recommended = modeljson.Line(v)
 		}
 	}
 	var risks any
@@ -774,16 +776,16 @@ func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
 	}
 	in.Risks = strList(risks)
 	var tickets []map[string]any
-	if b := unquote(raw.Tickets); len(b) > 0 && string(b) != "null" {
+	if b := modeljson.Unquote(raw.Tickets); len(b) > 0 && string(b) != "null" {
 		if err := json.Unmarshal(b, &tickets); err != nil {
 			return in, core.Invalid(`tickets must be a list like [{"title": "…", "description": "…", "done": ["…"]}].`)
 		}
 	}
 	for _, t := range tickets {
 		in.Tickets = append(in.Tickets, DesignTicket{
-			Title:       str(t["title"], t["name"]),
-			Repo:        str(t["repo"], t["repository"]),
-			Description: str(t["description"], t["body"], t["details"]),
+			Title:       modeljson.String(t["title"], t["name"]),
+			Repo:        modeljson.String(t["repo"], t["repository"]),
+			Description: modeljson.String(t["description"], t["body"], t["details"]),
 			Done:        strList(t["done"]),
 			Also:        strList(t["also"]),
 		})
@@ -797,7 +799,7 @@ func strList(v any) []string {
 	case []any:
 		var out []string
 		for _, it := range x {
-			if s := str(it); s != "" {
+			if s := modeljson.String(it); s != "" {
 				out = append(out, s)
 			}
 		}

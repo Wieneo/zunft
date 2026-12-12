@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -101,7 +102,7 @@ func (r Run) Kind() Kind {
 	return ""
 }
 
-// kindInfo is what Zunft knows about a kind of run.
+// kindInfo is what Zunft knows about a kind of run before any package handles it.
 type kindInfo struct {
 	role string
 	// prompt is the template the run's prompt is made from, in roles/. A brief may pick another
@@ -118,79 +119,51 @@ type kindInfo struct {
 	issues bool
 	// limits are a run's token budget and its working time.
 	limits func(Config) (tokens int, work time.Duration)
-	// change is what the run works on: the commit it starts from and the head of the change it
-	// looks at. A run that looks at one commit has both the same.
-	change func(s *Service, ctx context.Context, run Run, repo Repo) (base, head string, err error)
-	// brief writes the kind's part of the briefing: its title, the prompt's variables, and
-	// whatever else its runner needs.
-	brief func(s *Service, ctx context.Context, run Run, repo Repo, d *draft) error
-	// again starts an ended run's work again for a person, as the run's page offers. Nil: it
-	// can't be started again from there.
-	again func(s *Service, ctx context.Context, by core.User, run Run) (RetryResult, error)
 }
 
-// draft is a briefing being written: the briefing, the variables of its prompt, and the template
-// the prompt is made from.
-type draft struct {
-	*Briefing
-	vars   map[string]string
-	prompt string
-}
-
-// kinds holds every kind of run. It's filled in init, since what it names refers back to it.
-var kinds map[Kind]kindInfo
-
-func init() {
-	kinds = map[Kind]kindInfo{
-		KindSummary: {
-			role: RoleIndexer, prompt: "indexer.md",
-			reminder: `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
-			limits:   func(c Config) (int, time.Duration) { return c.SummaryTokenBudget, c.SummaryTimeout },
-			change:   (*Service).summaryChange, brief: (*Service).briefSummary, again: (*Service).summarizeAgain,
-		},
-		KindAudit: {
-			role: RoleAuditor, prompt: "auditor.md",
-			reminder: `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
-			limits:   func(c Config) (int, time.Duration) { return c.AuditTokenBudget, c.AuditTimeout },
-			change:   (*Service).auditChange, brief: (*Service).briefAudit, again: (*Service).auditAgain,
-		},
-		KindFindingCheck: {
-			role: RoleAuditor, prompt: "auditor-check.md",
-			reminder: `You haven't said yet whether the finding still holds. Call the %[1]ssubmit_check tool now, once. Its arguments look like this: {"holds": false, "reason": "The handler checks the signature before parsing (internal/webhooks/handler.go:44)."}, or, when it still holds: {"holds": true, "reason": "Why it still holds.", "path": "internal/webhooks/handler.go", "line": 42, "quote": "body, _ := io.ReadAll(r.Body)"}.`,
-			limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.AuditTimeout },
-			change:   defaultBranch, brief: (*Service).briefFindingCheck,
-		},
-		KindCompaction: {
-			role: RoleCompactor, prompt: "compactor.md",
-			reminder: `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
-			limits:   func(c Config) (int, time.Duration) { return c.CompactorTokenBudget, c.CompactorTimeout },
-			change:   (*Service).compactionChange, brief: (*Service).briefCompaction,
-		},
-		KindDesign: {
-			role: RoleArchitect, prompt: "architect.md", reads: true, issues: true,
-			reminder: `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
-			limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.ArchitectTimeout },
-			change:   defaultBranch, brief: (*Service).briefDesign,
-		},
-		KindReview: {
-			role: RoleQA, prompt: "qa.md", reads: true, issues: true,
-			reminder: qaReminder,
-			limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
-			change:   (*Service).reviewChange, brief: (*Service).briefReview, again: (*Service).reviewAgain,
-		},
-		KindChangeReview: {
-			role: RoleQA, prompt: "qa-change.md", reads: true, issues: true,
-			reminder: qaReminder,
-			limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
-			change:   (*Service).changeReviewChange, brief: (*Service).briefChangeReview,
-		},
-		KindTicket: {
-			role: RoleEngineer, prompt: "engineer.md", writes: true, reads: true, issues: true,
-			reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide."`,
-			limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.EngineerTimeout },
-			change:   (*Service).ticketChange, brief: (*Service).briefTicket, again: (*Service).engineerAgain,
-		},
-	}
+// kinds holds every kind of run. What a kind's runs work on and what their briefings say comes
+// from the package of the agent that does them (Work).
+var kinds = map[Kind]kindInfo{
+	KindSummary: {
+		role: RoleIndexer, prompt: "indexer.md",
+		reminder: `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
+		limits:   func(c Config) (int, time.Duration) { return c.SummaryTokenBudget, c.SummaryTimeout },
+	},
+	KindAudit: {
+		role: RoleAuditor, prompt: "auditor.md",
+		reminder: `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
+		limits:   func(c Config) (int, time.Duration) { return c.AuditTokenBudget, c.AuditTimeout },
+	},
+	KindFindingCheck: {
+		role: RoleAuditor, prompt: "auditor-check.md",
+		reminder: `You haven't said yet whether the finding still holds. Call the %[1]ssubmit_check tool now, once. Its arguments look like this: {"holds": false, "reason": "The handler checks the signature before parsing (internal/webhooks/handler.go:44)."}, or, when it still holds: {"holds": true, "reason": "Why it still holds.", "path": "internal/webhooks/handler.go", "line": 42, "quote": "body, _ := io.ReadAll(r.Body)"}.`,
+		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.AuditTimeout },
+	},
+	KindCompaction: {
+		role: RoleCompactor, prompt: "compactor.md",
+		reminder: `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
+		limits:   func(c Config) (int, time.Duration) { return c.CompactorTokenBudget, c.CompactorTimeout },
+	},
+	KindDesign: {
+		role: RoleArchitect, prompt: "architect.md", reads: true, issues: true,
+		reminder: `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
+		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.ArchitectTimeout },
+	},
+	KindReview: {
+		role: RoleQA, prompt: "qa.md", reads: true, issues: true,
+		reminder: qaReminder,
+		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
+	},
+	KindChangeReview: {
+		role: RoleQA, prompt: "qa-change.md", reads: true, issues: true,
+		reminder: qaReminder,
+		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
+	},
+	KindTicket: {
+		role: RoleEngineer, prompt: "engineer.md", writes: true, reads: true, issues: true,
+		reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide."`,
+		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.EngineerTimeout },
+	},
 }
 
 const qaReminder = `You haven't submitted your review yet. Call the %[1]ssubmit_review tool now, once. Its arguments look like this: {"verdict": "comment", "summary": "What the change does and your main points.", "comments": [{"path": "stats/stats.go", "line": 12, "severity": "major", "body": "What to change and why."}], "missingTests": ["Median with an empty slice"]}. comments is a list, and line is one number.`
@@ -203,45 +176,106 @@ func Kinds() []Kind {
 // Role is the agent that does runs of the kind.
 func (k Kind) Role() string { return kinds[k].role }
 
-// defaultBranch is the change of a run that looks at the repository as it is now.
-func defaultBranch(_ *Service, _ context.Context, _ Run, repo Repo) (string, string, error) {
-	return repo.DefaultBranch, repo.DefaultBranch, nil
+// Work is what an agent's package does for the runs of a kind. The package registers it with
+// Handle when its service is made, so this package needs to know none of them.
+type Work struct {
+	// Change is what the run works on: the commit it starts from and the head of the change it
+	// looks at. A run that looks at one commit has both the same. Nil: the repository's default
+	// branch as it is now.
+	Change func(ctx context.Context, run Run, repo Repo) (base, head string, err error)
+	// Brief writes the kind's part of the briefing: its title, the prompt's variables, and
+	// whatever else its runner needs.
+	Brief func(ctx context.Context, run Run, repo Repo, d *Draft) error
+	// Again starts an ended run's work again for a person, as the run's page offers. Nil: it
+	// can't be started again from there.
+	Again func(ctx context.Context, by core.User, run Run) (RetryResult, error)
+	// Uploads reports whether a run that has submitted still has to upload what it made. Nil:
+	// runs of the kind upload nothing.
+	Uploads func(ctx context.Context, run Run) (bool, error)
 }
 
-// newRun is a run to queue: what it does, in which repository, and what it's attached to.
-type newRun struct {
-	kind Kind
-	repo uuid.UUID
-	// by is the person who asked for it; nil when Zunft started it on its own.
-	by            *uuid.UUID
-	reviewRequest *uuid.UUID
-	part          *uuid.UUID
-	workItem      *uuid.UUID
-	changeSet     *uuid.UUID
-	design        *uuid.UUID
-	findingCheck  *uuid.UUID
+// Draft is a briefing being written: the briefing, the variables of its prompt, and the template
+// the prompt is made from.
+type Draft struct {
+	*Briefing
+	Vars   map[string]string
+	Prompt string
 }
 
-// queueRun creates a run with its kind's limits, fixes which related repositories it may read,
-// and queues it, in the caller's transaction. Whether the role may run at all, and the entry in
-// the audit log, are the caller's: they differ by what starts the run.
-func (s *Service) queueRun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n newRun) (dbq.Run, error) {
-	k := kinds[n.kind]
+// Handle registers what a kind's package does for its runs. Every kind needs one before the
+// first run of it starts; Unhandled names those still missing.
+func (s *Service) Handle(k Kind, w Work) { s.work[k] = w }
+
+// Unhandled lists the kinds no package handles, for the test of how Zunft is put together.
+func (s *Service) Unhandled() []Kind {
+	var out []Kind
+	for _, k := range Kinds() {
+		if _, ok := s.work[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// workOf is what a run's kind does for it.
+func (s *Service) workOf(run Run) (Work, error) {
+	k := run.Kind()
+	if _, ok := kinds[k]; !ok {
+		return Work{}, errNoKind
+	}
+	w, ok := s.work[k]
+	if !ok {
+		return Work{}, fmt.Errorf("no package handles runs of the kind %q", k)
+	}
+	return w, nil
+}
+
+// NewRun is a run to queue: what it does, in which repository, and what it's attached to.
+type NewRun struct {
+	Kind Kind
+	Repo uuid.UUID
+	// By is the person who asked for it; nil when Zunft started it on its own.
+	By            *uuid.UUID
+	ReviewRequest *uuid.UUID
+	Part          *uuid.UUID
+	WorkItem      *uuid.UUID
+	ChangeSet     *uuid.UUID
+	Design        *uuid.UUID
+	FindingCheck  *uuid.UUID
+}
+
+// Queue creates a run with its kind's limits, fixes which related repositories it may read, and
+// queues it, in the caller's transaction. Whether the role may run at all, and the entry in the
+// audit log, are the caller's: they differ by what starts the run.
+func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun) (Run, error) {
+	k := kinds[n.Kind]
 	tokens, work := k.limits(s.cfg)
 	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
-		Role: k.role, RepoID: n.repo, CreatedBy: n.by,
-		ReviewRequestID: n.reviewRequest, ReviewPartID: n.part, WorkItemID: n.workItem,
-		ChangeSetID: n.changeSet, DesignID: n.design, FindingCheckID: n.findingCheck,
+		Role: k.role, RepoID: n.Repo, CreatedBy: n.By,
+		ReviewRequestID: n.ReviewRequest, ReviewPartID: n.Part, WorkItemID: n.WorkItem,
+		ChangeSetID: n.ChangeSet, DesignID: n.Design, FindingCheckID: n.FindingCheck,
 		TokenBudget: int32(tokens), TimeLimitSeconds: int32(work.Seconds()),
 		Backend: s.cfg.Backend, Harness: s.cfg.Harness,
 	})
 	if err != nil {
-		return dbq.Run{}, err
+		return Run{}, err
 	}
 	if k.reads {
-		if err := s.addReads(ctx, q, r.ID, n.repo, k.role); err != nil {
-			return dbq.Run{}, err
+		if err := s.addReads(ctx, q, r.ID, n.Repo, k.role); err != nil {
+			return Run{}, err
 		}
 	}
-	return r, s.queue.EnqueueRun(ctx, tx, r.ID)
+	return RunFrom(r), s.queue.EnqueueRun(ctx, tx, r.ID)
+}
+
+// handleAll registers the work of the kinds this package still does itself.
+func (s *Service) handleAll() {
+	s.Handle(KindSummary, Work{Change: s.summaryChange, Brief: s.briefSummary, Again: s.summarizeAgain})
+	s.Handle(KindAudit, Work{Change: s.auditChange, Brief: s.briefAudit, Again: s.auditAgain})
+	s.Handle(KindFindingCheck, Work{Brief: s.briefFindingCheck})
+	s.Handle(KindCompaction, Work{Change: s.compactionChange, Brief: s.briefCompaction})
+	s.Handle(KindDesign, Work{Brief: s.briefDesign})
+	s.Handle(KindReview, Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
+	s.Handle(KindChangeReview, Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})
+	s.Handle(KindTicket, Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads})
 }

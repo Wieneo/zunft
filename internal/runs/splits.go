@@ -56,9 +56,6 @@ const maxAttempts = 2
 
 var organizerActor = core.Actor{Kind: "system", ID: "organizer", Name: "Work organizer"}
 
-// pullActor starts reviews of pull requests on GitHub (step 5b).
-var pullActor = core.Actor{Kind: "system", ID: "github", Name: "GitHub"}
-
 // Limits are the bounds a review plan must keep.
 func (s *Service) Limits() organizer.Limits {
 	return organizer.Limits{PartTokens: s.cfg.ReviewPartTokens, MaxParts: s.cfg.ReviewMaxParts}
@@ -67,16 +64,16 @@ func (s *Service) Limits() organizer.Limits {
 // StartReview starts a review the worker planned: one QA run when the plan has no parts, else a
 // case. since is when the review was asked for: if one started since, the call does nothing.
 func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.UUID, since time.Time, plan *organizer.Plan) error {
-	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if started, err := q.SplitStartedSince(ctx, dbq.SplitStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
 			return err
 		}
 		rr, err := q.GetReviewRequest(ctx, reviewRequestID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		// Asked for by a person, or by a pull request on GitHub (no user).
-		by, actor := (*uuid.UUID)(nil), pullActor
+		by, actor := (*uuid.UUID)(nil), core.GitHubActor()
 		if userID != uuid.Nil {
 			u, err := q.GetUser(ctx, userID)
 			if err != nil {
@@ -117,7 +114,7 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 // RefuseReview records a review that can't be done, e.g. a change too large even for parts, so
 // the review request says why.
 func (s *Service) RefuseReview(ctx context.Context, reviewRequestID, userID uuid.UUID, since time.Time, plan organizer.Plan, reason string) error {
-	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if started, err := q.SplitStartedSince(ctx, dbq.SplitStartedSinceParams{ReviewRequestID: reviewRequestID, Since: since}); err != nil || (started != nil && *started) {
 			return err
 		}
@@ -165,13 +162,13 @@ func (s *Service) RunningSplits(ctx context.Context) ([]uuid.UUID, error) {
 // AdvanceSplit moves a case on after its runs changed: settles finished tasks, retries failed
 // ones, starts parts up to the parallel limit, then the synthesis, then finishes the case.
 func (s *Service) AdvanceSplit(ctx context.Context, id uuid.UUID) error {
-	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error { return s.advance(ctx, tx, q, id) })
+	return dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error { return s.advance(ctx, tx, q, id) })
 }
 
 func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID) error {
 	c, err := q.LockSplit(ctx, id)
 	if err != nil {
-		return notFound(err)
+		return core.NotFound(err)
 	}
 	if c.Status != "running" || c.ReviewRequestID == nil {
 		return nil
@@ -322,10 +319,10 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 
 // CancelSplit stops a case and its runs.
 func (s *Service) CancelSplit(ctx context.Context, by core.User, id uuid.UUID) error {
-	return s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.LockSplit(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if c.Status != "running" {
 			return core.Invalid("The review in parts has ended already.")

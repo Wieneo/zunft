@@ -3,28 +3,21 @@
 package runs
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"embed"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"text/template"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/core"
@@ -102,14 +95,20 @@ type Service struct {
 	cfg   Config
 	queue Enqueuer
 	log   *slog.Logger
+	// work is what each kind's package does for its runs (Handle).
+	work map[Kind]Work
 	// jira: the Jira issues a task mentions go into its briefing (step 9d); nil: no Jira.
 	jira *jira.Service
 	// neighbours: a repository's neighbours for the Auditor's briefing; nil: none.
 	neighbours func(ctx context.Context, repo uuid.UUID, role string) (string, error)
-	// reads: the repositories a QA or Engineer run may read besides its own (D91); nil: none.
+	// reads: the repositories a run may read besides its own (D91); nil: none.
 	reads func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)
 	// known lists the repositories and services the Indexer can name as connections (D93).
 	known func(ctx context.Context, repo uuid.UUID) (string, error)
+	// summaries: what the Indexer wrote about repositories, for briefings; nil: nothing.
+	summaries Summaries
+	// replays: the dependency requests a run repeats before its agent starts (D99); nil: none.
+	replays func(ctx context.Context, run Run) ([]DependencyReplay, error)
 	// deps starts the worker's part of dependency requests (D99); nil: runs can't ask for any.
 	deps DependencyQueue
 }
@@ -124,33 +123,29 @@ func (s *Service) WithNeighbours(f func(ctx context.Context, repo uuid.UUID, rol
 	s.neighbours = f
 }
 
-// WithReads lets QA and Engineer runs read their repository's direct neighbours (D91), as the
-// relations package works them out.
-func (s *Service) WithReads(f func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)) {
-	s.reads = f
-}
-
 // WithKnown gives the Indexer's briefing the repositories and services it can name as
 // connections (D93), as the relations package lists them.
 func (s *Service) WithKnown(f func(ctx context.Context, repo uuid.UUID) (string, error)) {
 	s.known = f
 }
 
-// addReads fixes, when a run is created, which other repositories it may read.
-func (s *Service) addReads(ctx context.Context, q *dbq.Queries, runID, repo uuid.UUID, role string) error {
-	if s.reads == nil {
-		return nil
-	}
-	list, err := s.reads(ctx, repo, role)
-	if err != nil {
-		return err
-	}
-	for _, r := range list {
-		if err := q.InsertRunRepo(ctx, dbq.InsertRunRepoParams{RunID: runID, RepoID: r.ID, Relation: r.Relation}); err != nil {
-			return err
-		}
-	}
-	return nil
+// Summaries is what the Indexer wrote about repositories, as briefings use it. The Indexer's
+// package builds on this one, so it comes in from outside.
+type Summaries interface {
+	// BriefingText is a repository's newest summary as text for a briefing; "" without one.
+	BriefingText(ctx context.Context, repo uuid.UUID) string
+	// Purposes says what each summarized repository is for, by repository.
+	Purposes(ctx context.Context) (map[uuid.UUID]string, error)
+}
+
+// WithSummaries lets briefings say what the Indexer wrote about a run's repository and about
+// those it may read.
+func (s *Service) WithSummaries(sum Summaries) { s.summaries = sum }
+
+// WithReplays lets a run's briefing name the dependency requests its runner repeats before the
+// agent starts (D99).
+func (s *Service) WithReplays(f func(ctx context.Context, run Run) ([]DependencyReplay, error)) {
+	s.replays = f
 }
 
 func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Service {
@@ -186,7 +181,11 @@ func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Serv
 	if cfg.CompactorTimeout <= 0 {
 		cfg.CompactorTimeout = 45 * time.Minute
 	}
-	return &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log}
+	s := &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
+	s.summaries = s
+	s.replays = s.dependencyReplays
+	s.handleAll()
+	return s
 }
 
 func (s *Service) Config() Config { return s.cfg }
@@ -194,481 +193,27 @@ func (s *Service) Config() Config { return s.cfg }
 // ErrRunsOff: this deployment doesn't run agents (ZUNFT_RUN_BACKEND=none).
 var ErrRunsOff = core.Invalid("Agent runs are off in this deployment (ZUNFT_RUN_BACKEND=none).")
 
-func (s *Service) runsOff() bool { return s.cfg.Backend == "none" }
-
-// roleOff reports whether runs of a role may not start: runs are off, or ZUNFT_RUN_ROLES names
-// only other roles.
-func (s *Service) roleOff(role string) bool {
-	return s.runsOff() || (len(s.cfg.Roles) > 0 && !slices.Contains(s.cfg.Roles, role))
+// RoleOn reports whether runs of a role may start: runs are on, and ZUNFT_RUN_ROLES names the
+// role or nothing.
+func (s *Service) RoleOn(role string) bool {
+	return s.cfg.Backend != "none" && (len(s.cfg.Roles) == 0 || slices.Contains(s.cfg.Roles, role))
 }
 
-// RoleOn reports whether runs of a role may start.
-func (s *Service) RoleOn(role string) bool { return !s.roleOff(role) }
-
-// offErr says why runs of a role may not start.
-func (s *Service) offErr(role string) error {
-	if s.runsOff() {
+// OffErr says why runs of a role may not start.
+func (s *Service) OffErr(role string) error {
+	if s.cfg.Backend == "none" {
 		return ErrRunsOff
 	}
 	return core.Invalid(RoleName(role) + " runs are off in this deployment (ZUNFT_RUN_ROLES).")
 }
 
-func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(tx, s.q.WithTx(tx)) })
-}
-
-func notFound(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return core.ErrNotFound
-	}
-	return err
-}
-
-// Repositories
-
-type Repo struct {
-	ID            uuid.UUID `json:"id"`
-	Name          string    `json:"name" doc:"e.g. billing-api or example-org/billing-api"`
-	Remote        string    `json:"remote" doc:"https URL, or a local path in development"`
-	DefaultBranch string    `json:"defaultBranch"`
-	CreatedAt     time.Time `json:"createdAt"`
-	// The worker's clone (the repo cache): last fetched, the default branch's commit then, and
-	// the error if the last fetch failed.
-	SyncedAt  *time.Time `json:"syncedAt"`
-	HeadSHA   string     `json:"headSha"`
-	SyncError string     `json:"syncError"`
-	// SourceID is the git server it comes from (sources); nil for one added by hand.
-	SourceID *uuid.UUID `json:"sourceId"`
-	// A repository added by hand can carry its own https token, encrypted; HasToken and
-	// TokenHint tell the UI one is set without exposing it.
-	HasToken  bool   `json:"hasToken"`
-	TokenHint string `json:"tokenHint"`
-	// Archived: archived on its server, gone from its source, or filtered out. Kept for its
-	// history, no longer fetched.
-	ArchivedAt     *time.Time `json:"archivedAt"`
-	ArchivedReason string     `json:"archivedReason"`
-}
-
-func repoFrom(r dbq.Repo) Repo {
-	return Repo{
-		ID: r.ID, Name: r.Name, Remote: r.Remote, DefaultBranch: r.DefaultBranch, CreatedAt: r.CreatedAt,
-		SyncedAt: r.SyncedAt, HeadSHA: r.HeadSha, SyncError: r.SyncError,
-		SourceID: r.SourceID, HasToken: r.Token != nil, TokenHint: r.TokenHint,
-		ArchivedAt: r.ArchivedAt, ArchivedReason: r.ArchivedReason,
-	}
-}
-
-// RecordSync stores the outcome of fetching a repository into the repo cache.
-func (s *Service) RecordSync(ctx context.Context, id uuid.UUID, head string, syncErr error) error {
-	msg := ""
-	if syncErr != nil {
-		msg = syncErr.Error()
-		if len(msg) > 2000 {
-			msg = msg[:2000]
-		}
-	}
-	return s.q.RecordRepoSync(ctx, dbq.RecordRepoSyncParams{ID: id, HeadSha: head, Error: msg})
-}
-
-var repoName = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$`)
-
-type RepoInput struct {
-	Name          string
-	Remote        string
-	DefaultBranch string
-}
-
-func (in *RepoInput) clean() error {
-	in.Name, in.Remote = strings.TrimSpace(in.Name), strings.TrimSpace(in.Remote)
-	in.DefaultBranch = strings.TrimSpace(in.DefaultBranch)
-	if in.DefaultBranch == "" {
-		in.DefaultBranch = "main"
-	}
-	if !gitRef.MatchString(in.DefaultBranch) || strings.HasPrefix(in.DefaultBranch, "-") {
-		return core.Invalid("Default branch must be a branch name.")
-	}
-	return nil
-}
-
-func (s *Service) AddRepo(ctx context.Context, by core.User, in RepoInput) (Repo, error) {
-	if err := in.clean(); err != nil {
-		return Repo{}, err
-	}
-	if !repoName.MatchString(in.Name) || strings.Contains(in.Name, "..") {
-		return Repo{}, core.Invalid("Name must look like billing-api or example-org/billing-api.")
-	}
-	if err := s.checkRemote(in.Remote); err != nil {
-		return Repo{}, err
-	}
-	var out Repo
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		r, err := q.InsertRepo(ctx, dbq.InsertRepoParams{Name: in.Name, Remote: in.Remote, DefaultBranch: in.DefaultBranch, CreatedBy: &by.ID})
-		if err != nil {
-			if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.ConstraintName == "repos_name_key" {
-				return core.Invalid("A repository with this name exists.")
-			}
-			return err
-		}
-		out = repoFrom(r)
-		return core.WriteAudit(ctx, q, core.UserActor(by), "repo.add", r.ID.String(), map[string]any{"name": r.Name})
-	})
-	return out, err
-}
-
-// UpdateRepo changes a repository's default branch; name and remote stay.
-func (s *Service) UpdateRepo(ctx context.Context, by core.User, id uuid.UUID, in RepoInput) (Repo, error) {
-	if err := in.clean(); err != nil {
-		return Repo{}, err
-	}
-	var out Repo
-	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
-		r, err := q.UpdateRepo(ctx, dbq.UpdateRepoParams{ID: id, DefaultBranch: in.DefaultBranch})
-		if err != nil {
-			return notFound(err)
-		}
-		out = repoFrom(r)
-		return core.WriteAudit(ctx, q, core.UserActor(by), "repo.update", id.String(), map[string]any{"defaultBranch": r.DefaultBranch})
-	})
-	return out, err
-}
-
-// checkRemote accepts https URLs, and local repositories when allowed (development).
-func (s *Service) checkRemote(remote string) error {
-	switch {
-	case strings.HasPrefix(remote, "https://"):
-		return nil
-	case strings.HasPrefix(remote, "http://") && s.cfg.AllowLocalRepos:
-		return nil // a git server in development, such as the fake GitHub
-	case filepath.IsAbs(remote):
-		if !s.cfg.AllowLocalRepos {
-			return core.Invalid("Remote must be an https URL.")
-		}
-		if _, err := os.Stat(filepath.Join(remote, ".git")); err == nil {
-			return nil
-		}
-		if _, err := os.Stat(filepath.Join(remote, "HEAD")); err == nil {
-			return nil // a bare repository
-		}
-		return core.Invalid("No git repository at this path.")
-	default:
-		if s.cfg.AllowLocalRepos {
-			return core.Invalid("Remote must be an https URL or an absolute path to a local repository.")
-		}
-		return core.Invalid("Remote must be an https URL.")
-	}
-}
-
-func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
-	rows, err := s.q.ListRepos(ctx)
-	out := make([]Repo, len(rows))
-	for i, r := range rows {
-		out[i] = repoFrom(r)
-	}
-	return out, err
-}
-
-func (s *Service) Repo(ctx context.Context, id uuid.UUID) (Repo, error) {
-	r, err := s.q.GetRepo(ctx, id)
-	return repoFrom(r), notFound(err)
-}
-
-func (s *Service) RepoByName(ctx context.Context, name string) (Repo, error) {
-	r, err := s.q.GetRepoByName(ctx, name)
-	return repoFrom(r), notFound(err)
-}
-
-func (s *Service) DeleteRepo(ctx context.Context, by core.User, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		n, err := q.DeleteRepo(ctx, id)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return core.Invalid("Only repositories without review requests, tickets or runs can be removed.")
-		}
-		return core.WriteAudit(ctx, q, core.UserActor(by), "repo.delete", id.String(), nil)
-	})
-}
-
-// Review requests
-
-type ReviewRequest struct {
-	ID uuid.UUID `json:"id"`
-	// CaseID is the case the review belongs to (D101).
-	CaseID      uuid.UUID `json:"caseId"`
-	Repo        Repo      `json:"repo"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Base        string    `json:"base" doc:"Branch, tag or commit the change starts from"`
-	Head        string    `json:"head" doc:"Branch, tag or commit with the change"`
-	CreatedAt   time.Time `json:"createdAt"`
-	// The latest run of its own, the latest case (a review split into parts) and the latest
-	// review, if any. Neither run nor case: the worker is planning the review.
-	LatestRun *Run    `json:"latestRun"`
-	Split     *Split  `json:"split"`
-	Review    *Review `json:"review"`
-	// The pull request on GitHub it's for, if any (step 5b).
-	PullRequest *PullRequest `json:"pullRequest"`
-}
-
-type ReviewRequestInput struct {
-	RepoID      uuid.UUID
-	Title       string
-	Description string
-	Base        string
-	Head        string
-}
+// ErrAlreadySubmitted: a run submits its result once.
+var ErrAlreadySubmitted = errors.New("this run has submitted its result already")
 
 var gitRef = regexp.MustCompile(`^[A-Za-z0-9._/@^~-]+$`)
 
-// CreateReviewRequest stores the request and starts a QA run for it.
-func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in ReviewRequestInput) (ReviewRequest, error) {
-	in.Title, in.Description = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)
-	in.Base, in.Head = strings.TrimSpace(in.Base), strings.TrimSpace(in.Head)
-	switch {
-	case in.Title == "" || len(in.Title) > 200:
-		return ReviewRequest{}, core.Invalid("Title must be 1 to 200 characters.")
-	case len(in.Description) > 20000:
-		return ReviewRequest{}, core.Invalid("Description must be at most 20,000 characters.")
-	case !gitRef.MatchString(in.Base) || strings.HasPrefix(in.Base, "-"):
-		return ReviewRequest{}, core.Invalid("Base must be a branch, tag or commit.")
-	case !gitRef.MatchString(in.Head) || strings.HasPrefix(in.Head, "-"):
-		return ReviewRequest{}, core.Invalid("Head must be a branch, tag or commit.")
-	}
-	if s.roleOff(RoleQA) {
-		return ReviewRequest{}, s.offErr(RoleQA)
-	}
-	repo, err := s.Repo(ctx, in.RepoID)
-	if err != nil {
-		return ReviewRequest{}, err
-	}
-	var id uuid.UUID
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title, CreatedBy: &by.ID})
-		if err != nil {
-			return err
-		}
-		rr, err := q.InsertReviewRequest(ctx, dbq.InsertReviewRequestParams{
-			RepoID: repo.ID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head, CreatedBy: &by.ID, CaseID: kase.ID,
-		})
-		if err != nil {
-			return err
-		}
-		id = rr.ID
-		if err := core.WriteAudit(ctx, q, core.UserActor(by), "review_request.create", rr.ID.String(), map[string]any{"repo": repo.Name}); err != nil {
-			return err
-		}
-		now, err := q.DBNow(ctx)
-		if err != nil {
-			return err
-		}
-		return s.queue.EnqueueReviewStart(ctx, tx, rr.ID, by.ID, now)
-	})
-	if err != nil {
-		return ReviewRequest{}, err
-	}
-	return s.ReviewRequest(ctx, id)
-}
-
-// ReviewPull reviews a pull request on GitHub (step 5b): with a new review request the first
-// time, else with its review request again, at the pull request's current head. No person asked;
-// the worker plans it like any review. The pull request's row is locked meanwhile, so two events
-// at once make one review request.
-func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewRequestInput) (uuid.UUID, error) {
-	if s.roleOff(RoleQA) {
-		return uuid.Nil, s.offErr(RoleQA)
-	}
-	in.Title, in.Description = clipBytes(strings.TrimSpace(in.Title), 200), clipBytes(strings.TrimSpace(in.Description), 20000)
-	if in.Title == "" || !gitRef.MatchString(in.Base) || !gitRef.MatchString(in.Head) || strings.HasPrefix(in.Base, "-") || strings.HasPrefix(in.Head, "-") {
-		return uuid.Nil, core.Invalid("A pull request needs a title, a base branch and a head commit.")
-	}
-	var out uuid.UUID
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		pr, err := q.LockPullRequest(ctx, pullID)
-		if err != nil {
-			return notFound(err)
-		}
-		var rr dbq.ReviewRequest
-		action := "review_request.create"
-		if pr.ReviewRequestID == nil {
-			kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title})
-			if err != nil {
-				return err
-			}
-			if rr, err = q.InsertReviewRequest(ctx, dbq.InsertReviewRequestParams{
-				RepoID: pr.RepoID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head, CaseID: kase.ID,
-			}); err != nil {
-				return err
-			}
-			if err := q.SetPullRequestReviewRequest(ctx, dbq.SetPullRequestReviewRequestParams{ID: pr.ID, ReviewRequestID: &rr.ID}); err != nil {
-				return err
-			}
-		} else {
-			action = "review_request.review_again"
-			if c, err := q.LatestSplitForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == "running" {
-				return core.Invalid("A review of this pull request is running in parts.")
-			}
-			if rr, err = q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
-				ID: *pr.ReviewRequestID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head,
-			}); err != nil {
-				return err
-			}
-			if _, err := q.ReopenCase(ctx, rr.CaseID); err != nil {
-				return err
-			}
-		}
-		out = rr.ID
-		if err := core.WriteAudit(ctx, q, pullActor, action, rr.ID.String(), map[string]any{"pullRequest": pr.Number, "head": in.Head}); err != nil {
-			return err
-		}
-		now, err := q.DBNow(ctx)
-		if err != nil {
-			return err
-		}
-		return s.queue.EnqueueReviewStart(ctx, tx, rr.ID, uuid.Nil, now)
-	})
-	return out, err
-}
-
-// clipBytes shortens s to at most n bytes, on a rune boundary, ending with "…" if it cut.
-func clipBytes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	n -= len("…")
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
-}
-
-// ReviewAgain reviews a review request again. Like the first time, the worker plans it.
-func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (ReviewRequest, error) {
-	if s.roleOff(RoleQA) {
-		return ReviewRequest{}, s.offErr(RoleQA)
-	}
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		rr, err := q.GetReviewRequest(ctx, id)
-		if err != nil {
-			return notFound(err)
-		}
-		if c, err := q.LatestSplitForRequest(ctx, &rr.ID); err == nil && c.Status == "running" {
-			return core.Invalid("A review of this change is running in parts. Cancel it first.")
-		}
-		// A pull request on GitHub is reviewed at its head now (step 5b).
-		if pr, err := q.PullRequestForReviewRequest(ctx, &rr.ID); err == nil && pr.HeadSha != "" && pr.HeadSha != rr.Head {
-			if _, err := q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
-				ID: rr.ID, Title: clipBytes(pr.Title, 200), Description: rr.Description, Base: pr.BaseBranch, Head: pr.HeadSha,
-			}); err != nil {
-				return err
-			}
-		}
-		if err := core.WriteAudit(ctx, q, core.UserActor(by), "review_request.review_again", rr.ID.String(), nil); err != nil {
-			return err
-		}
-		if _, err := q.ReopenCase(ctx, rr.CaseID); err != nil {
-			return err
-		}
-		now, err := q.DBNow(ctx)
-		if err != nil {
-			return err
-		}
-		return s.queue.EnqueueReviewStart(ctx, tx, rr.ID, by.ID, now)
-	})
-	if err != nil {
-		return ReviewRequest{}, err
-	}
-	return s.ReviewRequest(ctx, id)
-}
-
-// insertQARun queues a QA run for a review request: the whole change, or a part of a split
-// review.
-func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID) (Run, error) {
-	if s.roleOff(RoleQA) {
-		return Run{}, s.offErr(RoleQA)
-	}
-	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindReview, repo: rr.RepoID, by: by, reviewRequest: &rr.ID, part: part})
-	if err != nil {
-		return Run{}, err
-	}
-	data := map[string]any{"role": RoleQA, "reviewRequest": rr.ID.String()}
-	if part != nil {
-		data["part"] = part.String()
-	}
-	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), data)
-}
-
-func (s *Service) ReviewRequest(ctx context.Context, id uuid.UUID) (ReviewRequest, error) {
-	rr, err := s.q.GetReviewRequest(ctx, id)
-	if err != nil {
-		return ReviewRequest{}, notFound(err)
-	}
-	return s.reviewRequestFrom(ctx, rr)
-}
-
-func (s *Service) ListReviewRequests(ctx context.Context, limit int) ([]ReviewRequest, error) {
-	rows, err := s.q.ListReviewRequests(ctx, int32(min(max(limit, 1), 200)))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ReviewRequest, 0, len(rows))
-	for _, rr := range rows {
-		r, err := s.reviewRequestFrom(ctx, rr)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-func (s *Service) reviewRequestFrom(ctx context.Context, rr dbq.ReviewRequest) (ReviewRequest, error) {
-	repo, err := s.Repo(ctx, rr.RepoID)
-	if err != nil {
-		return ReviewRequest{}, err
-	}
-	out := ReviewRequest{ID: rr.ID, CaseID: rr.CaseID, Repo: repo, Title: rr.Title, Description: rr.Description, Base: rr.Base, Head: rr.Head, CreatedAt: rr.CreatedAt}
-	runs, err := s.q.RunsForReviewRequest(ctx, &rr.ID)
-	if err != nil {
-		return out, err
-	}
-	if len(runs) > 0 {
-		r := runFrom(runs[0])
-		out.LatestRun = &r
-	}
-	c, err := s.q.LatestSplitForRequest(ctx, &rr.ID)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return out, err
-	default:
-		v, err := s.splitFrom(ctx, c)
-		if err != nil {
-			return out, err
-		}
-		out.Split = &v
-	}
-	if pr, err := s.q.PullRequestForReviewRequest(ctx, &rr.ID); err == nil {
-		p := PullRequestFrom(pr)
-		out.PullRequest = &p
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	}
-	rv, err := s.q.LatestReviewForRequest(ctx, &rr.ID)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return out, err
-	default:
-		v := reviewFrom(rv)
-		out.Review = &v
-	}
-	return out, nil
-}
-
-// Runs
+// ValidRef reports whether s can be a branch, tag or commit to hand to git.
+func ValidRef(s string) bool { return gitRef.MatchString(s) && !strings.HasPrefix(s, "-") }
 
 type Run struct {
 	ID              uuid.UUID  `json:"id"`
@@ -703,7 +248,7 @@ type Run struct {
 	FindingCheckID *uuid.UUID `json:"findingCheckId"`
 }
 
-func runFrom(r dbq.Run) Run {
+func RunFrom(r dbq.Run) Run {
 	return Run{
 		ID: r.ID, Role: r.Role, Status: r.Status, RepoID: r.RepoID, ReviewRequestID: r.ReviewRequestID, WorkItemID: r.WorkItemID, PartID: r.ReviewPartID,
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
@@ -732,14 +277,14 @@ func (r Run) Active() bool { return r.Status == "running" && time.Now().Before(r
 
 func (s *Service) Run(ctx context.Context, id uuid.UUID) (Run, error) {
 	r, err := s.q.GetRun(ctx, id)
-	return runFrom(r), notFound(err)
+	return RunFrom(r), core.NotFound(err)
 }
 
 func (s *Service) ListRuns(ctx context.Context, limit int) ([]Run, error) {
 	rows, err := s.q.ListRuns(ctx, int32(min(max(limit, 1), 200)))
 	out := make([]Run, len(rows))
 	for i, r := range rows {
-		out[i] = runFrom(r)
+		out[i] = RunFrom(r)
 	}
 	return out, err
 }
@@ -753,21 +298,21 @@ func (s *Service) Start(ctx context.Context, id uuid.UUID) (Run, string, error) 
 	}
 	r, err := s.q.StartRun(ctx, dbq.StartRunParams{ID: id, TokenHash: hash})
 	if err != nil {
-		return Run{}, "", notFound(err)
+		return Run{}, "", core.NotFound(err)
 	}
-	return runFrom(r), secret, nil
+	return RunFrom(r), secret, nil
 }
 
 // Finish ends a run: succeeded when it submitted its result, else failed with the reason.
 // A run that ended already (cancelled, timed out) keeps its outcome.
 func (s *Service) Finish(ctx context.Context, id uuid.UUID, status, reason string) (Run, error) {
 	var out Run
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		r, err := q.FinishRun(ctx, dbq.FinishRunParams{ID: id, Status: status, Error: reason})
 		if err != nil {
 			return err
 		}
-		out = runFrom(r)
+		out = RunFrom(r)
 		return s.queue.EnqueueRunEnded(ctx, tx, id)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -790,7 +335,7 @@ func (s *Service) Cancel(ctx context.Context, by core.User, id uuid.UUID) (Run, 
 		if err != nil {
 			return err
 		}
-		out = runFrom(r)
+		out = RunFrom(r)
 		if err := core.WriteAudit(ctx, q, core.UserActor(by), "run.cancel", id.String(), nil); err != nil {
 			return err
 		}
@@ -808,65 +353,27 @@ func (s *Service) Change(ctx context.Context, run Run) (repo Repo, base, head st
 	if repo, err = s.Repo(ctx, run.RepoID); err != nil {
 		return
 	}
-	k, ok := kinds[run.Kind()]
-	if !ok {
-		return repo, "", "", errNoKind
+	w, err := s.workOf(run)
+	if err != nil {
+		return repo, "", "", err
 	}
-	base, head, err = k.change(s, ctx, run, repo)
+	base, head, err = s.change(ctx, w, run, repo)
 	return
 }
 
-// reviewChange is the change a review request asks about.
-func (s *Service) reviewChange(ctx context.Context, run Run, _ Repo) (string, string, error) {
-	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
-	return rr.Base, rr.Head, err
-}
-
-// briefReview fills a QA run's briefing for a review request. A part of a split review, and its
-// synthesis, have prompts of their own.
-func (s *Service) briefReview(ctx context.Context, run Run, _ Repo, b *draft) error {
-	rr, err := s.q.GetReviewRequest(ctx, *run.ReviewRequestID)
-	if err != nil {
-		return err
+// change is what a run works on, as its kind's package says; without a word from it, the
+// repository as it is now.
+func (s *Service) change(ctx context.Context, w Work, run Run, repo Repo) (base, head string, err error) {
+	if w.Change == nil {
+		return repo.DefaultBranch, repo.DefaultBranch, nil
 	}
-	b.Title = rr.Title
-	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Head"] = rr.Title, rr.Description, rr.Base, rr.Head
-	// The repositories that call or use this one, which QA may read (D89, D91).
-	if b.vars["Neighbours"], err = s.readsText(ctx, run.ID); err != nil {
-		return err
-	}
-	if run.PartID != nil {
-		b.prompt, err = s.partBriefing(ctx, run, b.vars)
-	}
-	return err
-}
-
-// reviewAgain reviews the run's review request again.
-func (s *Service) reviewAgain(ctx context.Context, by core.User, run Run) (RetryResult, error) {
-	_, err := s.ReviewAgain(ctx, by, *run.ReviewRequestID)
-	return RetryResult{Note: "The review is being planned; its run shows on the review's page."}, err
-}
-
-// continuedBase is the commit a run that continues a paused task starts from: the paused change's
-// base, if the paused run uploaded commits.
-func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, error) {
-	if run.ContinuesRunID == nil {
-		return "", false, nil
-	}
-	cs, err := s.q.ChangeSetForRun(ctx, *run.ContinuesRunID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return cs.BaseSha, true, nil
+	return w.Change(ctx, run, repo)
 }
 
 // ExpireOverdue ends runs that outlived their deadline, e.g. because their worker died.
 func (s *Service) ExpireOverdue(ctx context.Context) (int, error) {
 	n := 0
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		ids, err := q.ExpireRunsPastDeadline(ctx)
 		if err != nil {
 			return err
@@ -902,9 +409,9 @@ func (s *Service) ActiveRunForToken(ctx context.Context, secret string) (Run, er
 	h := sha256.Sum256([]byte(secret))
 	r, err := s.q.GetRunByTokenHash(ctx, h[:])
 	if err != nil {
-		return Run{}, notFound(err)
+		return Run{}, core.NotFound(err)
 	}
-	run := runFrom(r)
+	run := RunFrom(r)
 	if !run.Active() {
 		return Run{}, core.ErrNotFound
 	}
@@ -1011,129 +518,4 @@ func (s *Service) Events(ctx context.Context, id uuid.UUID, after int64, limit i
 		out[i] = Event{ID: e.ID, At: e.At, Kind: e.Kind, Data: e.Data}
 	}
 	return out, err
-}
-
-// Briefing: what the runner needs to start the harness
-
-//go:embed roles/*.md
-var roleFiles embed.FS
-
-var roleTemplates = template.Must(template.ParseFS(roleFiles, "roles/*.md"))
-
-type Briefing struct {
-	RunID uuid.UUID `json:"runId"`
-	Role  string    `json:"role"`
-	// Reads names the other repositories the run may read (D90, D91): the runner checks them out
-	// next to the run's own, under neighbours/<name>, before the agent starts.
-	Reads           []string  `json:"reads,omitempty"`
-	Title           string    `json:"title"`
-	Repo            string    `json:"repo"`
-	Base            string    `json:"base"`
-	Head            string    `json:"head"`
-	Prompt          string    `json:"prompt"`
-	Harness         string    `json:"harness"`
-	Model           string    `json:"model"`
-	ContextWindow   int       `json:"contextWindow"`
-	ReasoningEffort string    `json:"reasoningEffort"`
-	Deadline        time.Time `json:"deadline"`
-	// ReadOnly roles (QA) get no file-editing tools.
-	ReadOnly bool `json:"readOnly"`
-	// Engineer runs: the branch to commit on, and who the commits are by.
-	Branch         string `json:"branch,omitempty"`
-	GitAuthorName  string `json:"gitAuthorName,omitempty"`
-	GitAuthorEmail string `json:"gitAuthorEmail,omitempty"`
-	// Reminder is what the runner tells an agent that stopped without submitting.
-	Reminder string `json:"reminder"`
-	// Dependencies are the requests the runner repeats before the agent starts (D99).
-	Dependencies []DependencyReplay `json:"dependencies,omitempty"`
-	// Continue: the run continues a paused task; the runner puts the paused change's commits on
-	// the branch first (GET /run/v1/previous-change).
-	Continue bool `json:"continue,omitempty"`
-	// Parts are the changes in other repositories the run starts from (D92): the runner puts
-	// each on the branch in the repository's checkout (GET /run/v1/previous-change?repo=).
-	Parts []RepoPart `json:"parts,omitempty"`
-}
-
-// crushToolPrefix is how Crush names an MCP server's tools: mcp__<server>__<tool>. The runner
-// registers Zunft's MCP as "zunft", so search_memory is mcp__zunft__search_memory in a run.
-// Prompts and reminders use these names, so the agent doesn't have to guess them.
-const crushToolPrefix = "mcp__zunft__"
-
-// Briefing is what a run's runner needs to start the harness. What every run gets is put
-// together here; what its kind of work adds (the title, the prompt's variables, the branch to
-// commit on) comes from the kind (kinds.go).
-func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
-	k, ok := kinds[run.Kind()]
-	if !ok {
-		return Briefing{}, errNoKind
-	}
-	repo, err := s.Repo(ctx, run.RepoID)
-	if err != nil {
-		return Briefing{}, err
-	}
-	b := Briefing{
-		RunID: run.ID, Role: run.Role, Repo: repo.Name, Harness: run.Harness, Model: s.cfg.Model,
-		ContextWindow: s.cfg.ContextWindow, ReasoningEffort: s.cfg.ReasoningEffort, Deadline: run.Deadline,
-		ReadOnly: !k.writes, Reminder: fmt.Sprintf(k.reminder, crushToolPrefix),
-	}
-	if b.Base, b.Head, err = k.change(s, ctx, run, repo); err != nil {
-		return b, err
-	}
-	d := &draft{Briefing: &b, prompt: k.prompt, vars: map[string]string{
-		"Repo": repo.Name, "Tools": crushToolPrefix, "Summary": s.summaryFor(ctx, repo.ID),
-	}}
-	if err := k.brief(s, ctx, run, repo, d); err != nil {
-		return b, err
-	}
-	if s.jira != nil && k.issues {
-		if err := s.briefIssues(ctx, d.vars); err != nil {
-			return b, err
-		}
-	}
-	// Addresses in the ticket or the change's description may be fetched as they are.
-	if err := s.AddWebURLs(ctx, run.ID, "briefing", URLsIn(d.vars["Title"]+"\n"+d.vars["Description"])); err != nil {
-		return b, err
-	}
-	reads, err := s.RunReads(ctx, run.ID)
-	if err != nil {
-		return b, err
-	}
-	for _, r := range reads {
-		b.Reads = append(b.Reads, r.Name)
-	}
-	if s.deps != nil {
-		if b.Dependencies, err = s.dependencyReplays(ctx, run); err != nil {
-			return b, err
-		}
-	}
-	var prompt bytes.Buffer
-	err = roleTemplates.ExecuteTemplate(&prompt, d.prompt, d.vars)
-	b.Prompt = prompt.String()
-	return b, err
-}
-
-// The most of one issue a run's briefing carries, in characters.
-const briefingIssueSize = 4000
-
-// briefIssues adds the Jira issues the task's title, description and branch mention, and whether
-// any project is connected, for the hint to search_jira.
-func (s *Service) briefIssues(ctx context.Context, vars map[string]string) error {
-	connected, err := s.jira.Connected(ctx)
-	if err != nil || !connected {
-		return err
-	}
-	vars["Jira"] = "yes"
-	issues, more, err := s.jira.Mentioned(ctx, vars["Title"], vars["Description"], vars["Head"])
-	if err != nil {
-		return err
-	}
-	var parts []string
-	for _, is := range issues {
-		parts = append(parts, strings.TrimSpace(is.Text(briefingIssueSize)))
-	}
-	if len(more) > 0 {
-		parts = append(parts, "Also mentioned: "+strings.Join(more, ", ")+". Read them with "+crushToolPrefix+"get_jira_issue.")
-	}
-	vars["Issues"] = strings.Join(parts, "\n\n")
-	return nil
 }

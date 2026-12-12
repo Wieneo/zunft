@@ -48,14 +48,14 @@ type FindingCheckInput struct {
 // StartFindingCheck starts the Auditor on one check of a case's finding; by is nil when Zunft
 // starts it on its own.
 func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, findingID uuid.UUID) (FindingCheck, error) {
-	if s.roleOff(RoleAuditor) {
-		return FindingCheck{}, s.offErr(RoleAuditor)
+	if !s.RoleOn(RoleAuditor) {
+		return FindingCheck{}, s.OffErr(RoleAuditor)
 	}
 	var id uuid.UUID
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		f, err := q.FindingForCheck(ctx, findingID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if f.RepoID == nil {
 			return core.Invalid("The finding isn't about a repository.")
@@ -73,7 +73,7 @@ func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, 
 			return err
 		}
 		id = c.ID
-		r, err := s.queueRun(ctx, tx, q, newRun{kind: KindFindingCheck, repo: *f.RepoID, by: who, findingCheck: &c.ID})
+		r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindFindingCheck, Repo: *f.RepoID, By: who, FindingCheck: &c.ID})
 		if err != nil {
 			return err
 		}
@@ -93,7 +93,7 @@ func (s *Service) FindingCheck(ctx context.Context, id uuid.UUID) (FindingCheck,
 func (s *Service) findingCheck(ctx context.Context, id uuid.UUID) (FindingCheck, error) {
 	c, err := s.q.GetFindingCheck(ctx, id)
 	if err != nil {
-		return FindingCheck{}, notFound(err)
+		return FindingCheck{}, core.NotFound(err)
 	}
 	return s.findingCheckFrom(ctx, c)
 }
@@ -111,7 +111,7 @@ func (s *Service) findingCheckFrom(ctx context.Context, c dbq.FindingCheck) (Fin
 		return out, err
 	}
 	if len(rs) > 0 {
-		r := runFrom(rs[0])
+		r := RunFrom(rs[0])
 		out.Run = &r
 	}
 	return out, nil
@@ -169,7 +169,7 @@ func (s *Service) SubmitFindingCheck(ctx context.Context, run Run, in FindingChe
 	} else {
 		in.Path, in.Line, in.Quote = "", 0, ""
 	}
-	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 		n, err := q.MarkRunSubmitted(ctx, run.ID)
 		if err != nil {
 			return err
@@ -213,7 +213,7 @@ func (s *Service) FindingCheckRunEnded(ctx context.Context, run Run) error {
 
 // briefFindingCheck fills a check run's briefing: the finding with its places, and what the
 // case changed.
-func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *draft) error {
+func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *Draft) error {
 	c, err := s.q.GetFindingCheck(ctx, *run.FindingCheckID)
 	if err != nil {
 		return err
@@ -223,8 +223,8 @@ func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *
 		return err
 	}
 	b.Title = "Check again: " + f.Title
-	b.vars["Title"], b.vars["Severity"], b.vars["Explanation"], b.vars["Fix"] = f.Title, f.Severity, f.Explanation, f.Fix
-	b.vars["DefaultBranch"] = repo.DefaultBranch
+	b.Vars["Title"], b.Vars["Severity"], b.Vars["Explanation"], b.Vars["Fix"] = f.Title, f.Severity, f.Explanation, f.Fix
+	b.Vars["DefaultBranch"] = repo.DefaultBranch
 	var ev []struct {
 		Label   string `json:"label"`
 		Path    string `json:"path"`
@@ -247,7 +247,7 @@ func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *
 		}
 		places = append(places, line)
 	}
-	b.vars["Places"] = strings.Join(places, "\n")
+	b.Vars["Places"] = strings.Join(places, "\n")
 	wis, err := s.q.WorkItemsForCase(ctx, c.CaseID)
 	if err != nil {
 		return err
@@ -260,7 +260,7 @@ func (s *Service) briefFindingCheck(ctx context.Context, run Run, repo Repo, b *
 		}
 		work = append(work, line)
 	}
-	b.vars["Work"] = strings.Join(work, "\n")
+	b.Vars["Work"] = strings.Join(work, "\n")
 	return nil
 }
 

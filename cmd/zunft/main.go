@@ -231,7 +231,7 @@ func run(args []string) error {
 		}
 		g.Go(func() error { gate.Run(ctx); return nil })
 		internal["/llm/"] = http.StripPrefix("/llm", p)
-		internal["/run/v1/"] = runSvc.RunnerAPI()
+		internal["/run/v1/"] = runSvc.RunnerAPI(runSvc.ChangeRoutes, runSvc.DependencyRoutes)
 		checker := egressChecker(cfg, names, prints, p)
 		consults = consult.New(pool, checker, cfg.ConsultDailyLimit)
 		tools, err := webTools(cfg, checker, log)

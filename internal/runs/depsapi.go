@@ -8,27 +8,24 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/core"
-	"zunft/internal/db/dbq"
 )
 
-// dependencyAPI serves the runner's side of dependency requests (D99): sending a request's files,
-// unpacking its result, repeating earlier requests before the agent starts, and the paused
-// change a continuing run starts from.
-func (s *Service) dependencyAPI(mux *http.ServeMux) {
-	mux.HandleFunc("GET /run/v1/dependencies", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+// DependencyRoutes serves the runner's side of dependency requests (D99): sending a request's
+// files, unpacking its result, and repeating earlier requests before the agent starts.
+func (s *Service) DependencyRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /run/v1/dependencies", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		work, err := s.DependencyWork(r.Context(), run)
 		if err != nil {
 			s.log.Error("runner api: dependency work", "run", run.ID, "err", err)
 			http.Error(w, "Couldn't read the run's dependency requests.", http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, work)
+		WriteJSON(w, work)
 	}))
 	// A request the runner repeats before the agent starts.
-	mux.HandleFunc("POST /run/v1/dependencies", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		var in struct {
 			Command string   `json:"command"`
 			Paths   []string `json:"paths"`
@@ -41,9 +38,9 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		writeJSON(w, d)
+		WriteJSON(w, d)
 	}))
-	mux.HandleFunc("GET /run/v1/dependencies/{id}", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("GET /run/v1/dependencies/{id}", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -52,9 +49,9 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		writeJSON(w, dependencyRequestFrom(d))
+		WriteJSON(w, dependencyRequestFrom(d))
 	}))
-	mux.HandleFunc("POST /run/v1/dependencies/{id}/files", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies/{id}/files", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -82,9 +79,9 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		writeJSON(w, d)
+		WriteJSON(w, d)
 	}))
-	mux.HandleFunc("POST /run/v1/dependencies/{id}/delivered", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
+	mux.HandleFunc("POST /run/v1/dependencies/{id}/delivered", s.WithRun(func(w http.ResponseWriter, r *http.Request, run Run) {
 		id, ok := pathID(w, r)
 		if !ok {
 			return
@@ -100,57 +97,7 @@ func (s *Service) dependencyAPI(mux *http.ServeMux) {
 		if writeDepsError(w, err, s, run) {
 			return
 		}
-		writeJSON(w, d)
-	}))
-	// The change a run starts from, as a git bundle: the paused change a continuing run goes on
-	// with, or the change QA reviews before the ack (D102).
-	mux.HandleFunc("GET /run/v1/previous-change", s.withRun(func(w http.ResponseWriter, r *http.Request, run Run) {
-		var cs dbq.ChangeSet
-		var err error
-		switch {
-		case run.ChangeSetID != nil:
-			cs, err = s.q.GetChangeSet(r.Context(), *run.ChangeSetID)
-		case run.ContinuesRunID != nil:
-			cs, err = s.q.ChangeSetForRun(r.Context(), *run.ContinuesRunID)
-		default:
-			http.Error(w, "This run doesn't continue another.", http.StatusNotFound)
-			return
-		}
-		// A part in another repository (D92).
-		if name := r.URL.Query().Get("repo"); name != "" && err == nil {
-			part, bundle, err := s.partBundle(r.Context(), cs.ID, name)
-			if errors.Is(err, pgx.ErrNoRows) {
-				http.Error(w, "The change has no part in "+name+".", http.StatusNotFound)
-				return
-			}
-			if err != nil {
-				s.log.Error("runner api: previous change's part", "run", run.ID, "repo", name, "err", err)
-				http.Error(w, "Couldn't read the part.", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("X-Zunft-Head", part.HeadSHA)
-			w.Header().Set("X-Zunft-Branch", part.Branch)
-			_, _ = w.Write(bundle)
-			return
-		}
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
-			http.Error(w, "The run it continues left no commits.", http.StatusNotFound)
-			return
-		}
-		var bundle []byte
-		if err == nil {
-			bundle, err = s.Bundle(r.Context(), cs.ID)
-		}
-		if err != nil {
-			s.log.Error("runner api: previous change", "run", run.ID, "err", err)
-			http.Error(w, "Couldn't read the previous change.", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("X-Zunft-Head", cs.HeadSha)
-		w.Header().Set("X-Zunft-Branch", cs.Branch)
-		_, _ = w.Write(bundle)
+		WriteJSON(w, d)
 	}))
 }
 

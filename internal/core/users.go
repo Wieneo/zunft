@@ -64,7 +64,7 @@ func (c *Core) LoginOIDC(ctx context.Context, id OIDCIdentity) (User, error) {
 func (c *Core) User(ctx context.Context, id uuid.UUID) (User, error) {
 	row, err := c.q.GetUser(ctx, id)
 	if err != nil {
-		return User{}, notFound(err)
+		return User{}, NotFound(err)
 	}
 	return userFrom(row), nil
 }

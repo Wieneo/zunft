@@ -17,7 +17,7 @@ import (
 // ClaimSupervision takes or renews the lease on watching a running run. It's false when another
 // worker holds it, or the run isn't running any more.
 func (s *Service) ClaimSupervision(ctx context.Context, id uuid.UUID, supervisor string, lease time.Duration) (bool, error) {
-	n, err := s.q.ClaimRunSupervision(ctx, dbq.ClaimRunSupervisionParams{ID: id, Supervisor: supervisor, Lease: interval(lease)})
+	n, err := s.q.ClaimRunSupervision(ctx, dbq.ClaimRunSupervisionParams{ID: id, Supervisor: supervisor, Lease: dbq.Interval(lease)})
 	return n > 0, err
 }
 

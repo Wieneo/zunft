@@ -48,15 +48,6 @@ type RepoToCheck struct {
 	Bundle []byte
 }
 
-// RepoPart is a change in another repository that a run starts from: the change it continues, or
-// the change QA reviews. The runner puts its commits on the branch in the repository's checkout.
-type RepoPart struct {
-	Repo   string `json:"repo"`
-	Branch string `json:"branch"`
-	Base   string `json:"base"`
-	Head   string `json:"head"`
-}
-
 func (s *Service) changeSetRepos(ctx context.Context, id uuid.UUID) ([]ChangeSetRepo, error) {
 	rows, err := s.q.ChangeSetRepos(ctx, id)
 	if err != nil {
@@ -82,7 +73,7 @@ func (s *Service) RecordRepoCheck(ctx context.Context, id, repo uuid.UUID, check
 	}
 	fb, _ := json.Marshal(files)
 	cb, _ := json.Marshal(checks)
-	return s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	return dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 		if err := q.FinishChangeSetRepoCheck(ctx, dbq.FinishChangeSetRepoCheckParams{ChangeSetID: id, RepoID: repo, Files: fb, Checks: cb}); err != nil || diff == "" {
 			return err
 		}

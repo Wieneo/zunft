@@ -30,7 +30,8 @@ func (c *Core) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
 	})
 }
 
-func notFound(err error) error {
+// NotFound turns a query's "no rows" into ErrNotFound and leaves other errors as they are.
+func NotFound(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

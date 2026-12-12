@@ -32,10 +32,15 @@ func (e *env) endedAgo(t *testing.T, id uuid.UUID) {
 
 func (e *env) retry(t *testing.T, r runs.Retry, want int, why string) {
 	t.Helper()
-	n, err := e.svc.RetryFailed(t.Context(), r)
+	n, err := e.svc.RetryReviews(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
+	tickets, err := e.svc.RetryTickets(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n += tickets
 	if n != want {
 		t.Fatalf("%s: started %d, want %d", why, n, want)
 	}

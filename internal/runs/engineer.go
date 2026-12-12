@@ -96,11 +96,11 @@ func (s *Service) CreateWorkItem(ctx context.Context, by core.User, in WorkItemI
 		return WorkItem{}, core.Invalid("Title must be 1 to 200 characters.")
 	case len(in.Description) > 20000:
 		return WorkItem{}, core.Invalid("Description must be at most 20,000 characters.")
-	case !gitRef.MatchString(in.Base) || strings.HasPrefix(in.Base, "-"):
+	case !ValidRef(in.Base):
 		return WorkItem{}, core.Invalid("Base must be a branch, tag or commit.")
 	}
 	var id uuid.UUID
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		caseID, err := s.caseFor(ctx, q, by, in)
 		if err != nil {
 			return err
@@ -152,7 +152,7 @@ func (s *Service) WorkItemRuns(ctx context.Context, id uuid.UUID) ([]Run, error)
 	slices.SortFunc(rows, func(a, b dbq.Run) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	out := make([]Run, len(rows))
 	for i, r := range rows {
-		out[i] = runFrom(r)
+		out[i] = RunFrom(r)
 	}
 	return out, nil
 }
@@ -162,7 +162,7 @@ func (s *Service) ReviewRequestRuns(ctx context.Context, id uuid.UUID) ([]Run, e
 	rows, err := s.q.AllRunsForReviewRequest(ctx, &id)
 	out := make([]Run, len(rows))
 	for i, r := range rows {
-		out[i] = runFrom(r)
+		out[i] = RunFrom(r)
 	}
 	return out, err
 }
@@ -173,7 +173,7 @@ func (s *Service) caseFor(ctx context.Context, q *dbq.Queries, by core.User, in 
 	if in.Case != nil {
 		c, err := q.GetCase(ctx, *in.Case)
 		if err != nil {
-			return uuid.Nil, notFound(err)
+			return uuid.Nil, core.NotFound(err)
 		}
 		if c.Status == "closed" {
 			return uuid.Nil, core.Invalid("That case is closed.")
@@ -197,10 +197,10 @@ func (s *Service) caseFor(ctx context.Context, q *dbq.Queries, by core.User, in 
 // StartEngineer starts an Engineer run on a ticket; one at a time per ticket.
 func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID) (Run, error) {
 	var out Run
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		wi, err := q.GetWorkItem(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		runs, err := q.RunsForWorkItem(ctx, &wi.ID)
 		if err != nil {
@@ -222,14 +222,14 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
 func (s *Service) startEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (Run, error) {
-	if s.roleOff(RoleEngineer) {
-		return Run{}, s.offErr(RoleEngineer)
+	if !s.RoleOn(RoleEngineer) {
+		return Run{}, s.OffErr(RoleEngineer)
 	}
-	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindTicket, repo: wi.RepoID, by: by, workItem: &wi.ID})
+	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID})
 	if err != nil {
 		return Run{}, err
 	}
-	return runFrom(r), core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleEngineer, "workItem": wi.ID.String()})
+	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": RoleEngineer, "workItem": wi.ID.String()})
 }
 
 // ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
@@ -250,7 +250,7 @@ func (s *Service) ticketChange(ctx context.Context, run Run, _ Repo) (string, st
 
 // briefTicket fills an Engineer run's briefing: the ticket, the branch to commit on, and what a
 // follow-up run builds on.
-func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *draft) error {
+func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *Draft) error {
 	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
 	if err != nil {
 		return err
@@ -258,14 +258,14 @@ func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *draft) er
 	b.Title = wi.Title
 	b.Branch = BranchName(wi.ID, wi.Title)
 	b.GitAuthorName, b.GitAuthorEmail = s.cfg.GitAuthorName, s.cfg.GitAuthorEmail
-	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Branch"] = wi.Title, wi.Description, b.Base, b.Branch
+	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Branch"] = wi.Title, wi.Description, b.Base, b.Branch
 	// A follow-up fix for failed checks: on the pull request's branch, with what failed (step 5b).
 	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
 		pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
 		if err != nil {
 			return err
 		}
-		b.vars["Checks"], b.vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
+		b.Vars["Checks"], b.Vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -275,7 +275,7 @@ func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *draft) er
 		if _, b.Continue, err = s.continuedBase(ctx, run); err != nil {
 			return err
 		}
-		if b.vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
+		if b.Vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
 			return err
 		}
 	}
@@ -286,9 +286,9 @@ func (s *Service) briefTicket(ctx context.Context, run Run, _ Repo, b *draft) er
 	for _, p := range b.Parts {
 		changed = append(changed, p.Repo)
 	}
-	b.vars["ChangedRepos"] = strings.Join(changed, ", ")
+	b.Vars["ChangedRepos"] = strings.Join(changed, ", ")
 	// The repositories related to this one, which the Engineer may read (D91).
-	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
 	return err
 }
 
@@ -301,7 +301,7 @@ func (s *Service) engineerAgain(ctx context.Context, by core.User, run Run) (Ret
 func (s *Service) WorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {
 	wi, err := s.q.GetWorkItem(ctx, id)
 	if err != nil {
-		return WorkItem{}, notFound(err)
+		return WorkItem{}, core.NotFound(err)
 	}
 	return s.workItemFrom(ctx, wi)
 }
@@ -336,7 +336,7 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		return out, err
 	}
 	if len(runs) > 0 {
-		r := runFrom(runs[0])
+		r := RunFrom(runs[0])
 		out.LatestRun = &r
 	}
 	cs, err := s.q.LatestChangeSetForWorkItem(ctx, wi.ID)
@@ -463,7 +463,7 @@ func changeSetFrom(c dbq.ChangeSet) ChangeSet {
 func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error) {
 	c, err := s.q.GetChangeSet(ctx, id)
 	if err != nil {
-		return ChangeSet{}, notFound(err)
+		return ChangeSet{}, core.NotFound(err)
 	}
 	out := changeSetFrom(c)
 	if c.AnsweredBy != nil {
@@ -508,7 +508,7 @@ func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*Change
 // Bundle returns a change set's git bundle.
 func (s *Service) Bundle(ctx context.Context, id uuid.UUID) ([]byte, error) {
 	b, err := s.q.GetChangeSetBundle(ctx, id)
-	return b, notFound(err)
+	return b, core.NotFound(err)
 }
 
 // ResultInput is the submit_result tool's input.
@@ -545,7 +545,7 @@ func (s *Service) SubmitResult(ctx context.Context, run Run, in ResultInput) (Ch
 		status = "question"
 	}
 	var out ChangeSet
-	err := s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
 		n, err := q.MarkRunSubmitted(ctx, run.ID)
 		if err != nil {
 			return err
@@ -626,7 +626,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run Run, up Upload) (Chan
 		return ChangeSet{}, core.Invalid("The bundle's branch must be " + want + ".")
 	}
 	var out ChangeSet
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.UploadChangeSet(ctx, dbq.UploadChangeSetParams{
 			RunID: run.ID, Status: status, Branch: up.Branch, BaseSha: up.BaseSHA, HeadSha: up.HeadSHA,
 			BundleSize: int32(len(up.Bundle)),
@@ -722,10 +722,10 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 	fb, _ := json.Marshal(files)
 	cb, _ := json.Marshal(checks)
 	var out ChangeSet
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Files: fb, Checks: cb})
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if diff != "" {
 			if err := q.SetChangeSetDiff(ctx, dbq.SetChangeSetDiffParams{ChangeSetID: id, Diff: diff}); err != nil {
@@ -773,4 +773,56 @@ func tailString(s string, n int) string {
 		return s
 	}
 	return "…" + s[len(s)-n:]
+}
+
+// continuedBase is the commit a run that continues a paused task starts from: the paused change's
+// base, if the paused run uploaded commits.
+func (s *Service) continuedBase(ctx context.Context, run Run) (string, bool, error) {
+	if run.ContinuesRunID == nil {
+		return "", false, nil
+	}
+	cs, err := s.q.ChangeSetForRun(ctx, *run.ContinuesRunID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return cs.BaseSha, true, nil
+}
+
+// RetryTickets starts the Engineer again on the tickets whose newest run failed, as r allows
+// (D86). It returns how many it started.
+func (s *Service) RetryTickets(ctx context.Context, r Retry) (int, error) {
+	if !s.RoleOn(RoleEngineer) || r.Times <= 0 {
+		return 0, nil
+	}
+	started := 0
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		items, err := q.WorkItemsToRetry(ctx, dbq.WorkItemsToRetryParams{RetryAfter: dbq.Interval(r.After), Retries: int32(r.Times)})
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			wi, err := q.GetWorkItem(ctx, it.WorkItemID)
+			if err != nil {
+				return err
+			}
+			by := it.RunBy // who started the failed run, else who made the ticket; nobody for Zunft's own (D95)
+			if by == nil {
+				by = it.TicketBy
+			}
+			run, err := s.startEngineer(ctx, tx, q, by, RetryActor, wi)
+			if err != nil {
+				return err
+			}
+			if err := core.WriteAudit(ctx, q, RetryActor, "run.retry", run.ID.String(),
+				map[string]any{"workItem": wi.ID.String(), "retry": it.Failures, "of": r.Times}); err != nil {
+				return err
+			}
+			started++
+		}
+		return nil
+	})
+	return started, err
 }

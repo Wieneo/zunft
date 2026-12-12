@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,10 +64,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 	}
 	var next Run
 	var asked uuid.UUID
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		cs, err := q.GetChangeSet(ctx, changeSet)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if cs.Status != "question" {
 			return core.Invalid("This result doesn't ask a question, or it was answered already.")
@@ -150,7 +151,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 	}
 	b.WriteString("\nWhat the engineers decided on the dependencies it asked for:\n")
 	for _, d := range decided {
-		who := cmpOr(d.DecidedByName, "an engineer")
+		who := cmp.Or(d.DecidedByName, "an engineer")
 		files := strings.Join(d.Paths, ", ")
 		switch {
 		case d.Status == "rejected":
@@ -168,11 +169,4 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		}
 	}
 	return b.String(), nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

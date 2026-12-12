@@ -215,7 +215,7 @@ func (s *Service) RequestDependencies(ctx context.Context, run Run, in Dependenc
 // DependencyRequest returns one request.
 func (s *Service) DependencyRequest(ctx context.Context, id uuid.UUID) (DependencyRequest, error) {
 	d, err := s.q.GetDependencyRequest(ctx, id)
-	return dependencyRequestFrom(d), notFound(err)
+	return dependencyRequestFrom(d), core.NotFound(err)
 }
 
 // RunnerDependencyWork is what the runner has to do for a request: send its files, or unpack its
@@ -243,7 +243,7 @@ func (s *Service) DependencyWork(ctx context.Context, run Run) ([]RunnerDependen
 func (s *Service) ownRequest(ctx context.Context, run Run, id uuid.UUID) (dbq.DependencyRequest, error) {
 	d, err := s.q.GetDependencyRequest(ctx, id)
 	if err != nil {
-		return d, notFound(err)
+		return d, core.NotFound(err)
 	}
 	if d.RunID != run.ID {
 		return d, core.ErrNotFound
@@ -292,7 +292,7 @@ func (s *Service) UploadDependencyFiles(ctx context.Context, run Run, id uuid.UU
 		return DependencyRequest{}, err
 	}
 	var out DependencyRequest
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		u, err := q.SetDependencyFiles(ctx, dbq.SetDependencyFilesParams{ID: id, RunID: run.ID, Files: b})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Invalid("The request has its files already.")
@@ -310,7 +310,7 @@ func (s *Service) UploadDependencyFiles(ctx context.Context, run Run, id uuid.UU
 func (s *Service) DependencyFiles(ctx context.Context, id uuid.UUID) ([]DependencyFile, error) {
 	d, err := s.q.GetDependencyRequest(ctx, id)
 	if err != nil {
-		return nil, notFound(err)
+		return nil, core.NotFound(err)
 	}
 	var files []DependencyFile
 	err = json.Unmarshal(d.Files, &files)
@@ -345,10 +345,10 @@ type DependencyCheck struct {
 func (s *Service) RecordDependencyCheck(ctx context.Context, id uuid.UUID, c DependencyCheck) (DependencyRequest, error) {
 	var out DependencyRequest
 	var why string
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		d, err := q.GetDependencyRequest(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		commandOK, err := q.DependencyCommandApproved(ctx, dbq.DependencyCommandApprovedParams{RepoID: d.RepoID, Command: d.Command})
 		if err != nil {
@@ -422,11 +422,11 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 		status, action = "approved", "dependencies.approve"
 	}
 	var out DependencyRequest
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		d, err := q.DecideDependencyRequest(ctx, dbq.DecideDependencyRequestParams{ID: id, Status: status, DecidedBy: &by.ID, DecisionReason: reason})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if _, gerr := q.GetDependencyRequest(ctx, id); gerr != nil {
-				return notFound(gerr)
+				return core.NotFound(gerr)
 			}
 			return core.Invalid("This request doesn't wait for a decision any more.")
 		}
@@ -500,7 +500,7 @@ func (s *Service) StartDependencyFetch(ctx context.Context, id uuid.UUID) (Depen
 	}
 	d, err := s.q.StartDependencyFetch(ctx, dbq.StartDependencyFetchParams{ID: id, FetchTokenHash: hash})
 	if err != nil {
-		return DependencyRequest{}, "", notFound(err)
+		return DependencyRequest{}, "", core.NotFound(err)
 	}
 	return dependencyRequestFrom(d), secret, nil
 }
@@ -522,7 +522,7 @@ func (s *Service) FetchForToken(ctx context.Context, secret string) (DependencyR
 	}
 	h := sha256.Sum256([]byte(secret))
 	d, err := s.q.GetDependencyRequestByFetchToken(ctx, h[:])
-	return dependencyRequestFrom(d), notFound(err)
+	return dependencyRequestFrom(d), core.NotFound(err)
 }
 
 // RunForFetchToken returns the run whose request a fetch sandbox works on: the git proxy lets the
@@ -551,7 +551,7 @@ func (s *Service) FinishDependencyFetch(ctx context.Context, id uuid.UUID, r Fet
 		ID: id, Holder: r.Holder, HolderUrl: r.HolderURL, ResultBytes: r.Bytes, ExitCode: &exit, Output: tailString(r.Output, 16000),
 	})
 	if err != nil {
-		return DependencyRequest{}, notFound(err)
+		return DependencyRequest{}, core.NotFound(err)
 	}
 	out := dependencyRequestFrom(d)
 	s.Note(ctx, out.RunID, fmt.Sprintf("Fetched: `%s` ended with exit code %d and wrote %s.", out.Command, r.ExitCode, sizeText(r.Bytes)))
@@ -652,12 +652,6 @@ func (s *Service) WaitForDependencies(ctx context.Context, run Run, id uuid.UUID
 	}
 }
 
-// DependencyReplay is a request the runner repeats before the agent starts.
-type DependencyReplay struct {
-	Command string   `json:"command"`
-	Paths   []string `json:"paths"`
-}
-
 // dependencyReplays are what a run repeats before its agent starts: for a run that continues
 // another, every request that run fetched cleanly, in order; else the repository's last one.
 // Each goes through only without a person: with the base commit's files, or contents approved.
@@ -718,7 +712,7 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 		return err
 	}
 	var next Run
-	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		wi, err := q.GetWorkItem(ctx, *run.WorkItemID)
 		if err != nil {
 			return err

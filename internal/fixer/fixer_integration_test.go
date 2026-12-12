@@ -135,7 +135,7 @@ func TestFixer(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	if n, err := svc.RetryFailed(ctx, runs.Retry{After: time.Nanosecond, Times: 3}); err != nil || n != 1 {
+	if n, err := svc.RetryTickets(ctx, runs.Retry{After: time.Nanosecond, Times: 3}); err != nil || n != 1 {
 		t.Fatalf("retry: %d, %v", n, err)
 	}
 	if again, _ := svc.WorkItem(ctx, wi.ID); again.LatestRun == nil || again.LatestRun.Status != "queued" || again.LatestRun.ID == wi.LatestRun.ID {

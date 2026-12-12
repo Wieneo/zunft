@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 )
 
@@ -69,15 +70,15 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 // of the commit that failed. One run per failed commit; none while another Engineer run of the
 // ticket is queued or running.
 func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run, string, error) {
-	if s.roleOff(RoleEngineer) {
+	if !s.RoleOn(RoleEngineer) {
 		return nil, "The Engineer is switched off.", nil
 	}
 	var out *Run
 	note := ""
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		c, err := q.LockPullRequestCheck(ctx, checksID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if c.RunID != nil || c.Status != "failed" {
 			return nil
@@ -103,7 +104,7 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*Run,
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})
 		}
-		r, err := s.startEngineer(ctx, tx, q, nil, pullActor, wi)
+		r, err := s.startEngineer(ctx, tx, q, nil, core.GitHubActor(), wi)
 		if err != nil {
 			return err
 		}

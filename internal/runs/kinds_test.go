@@ -34,14 +34,21 @@ func TestKindsAreComplete(t *testing.T) {
 		if !strings.Contains(info.reminder, "%[1]s") {
 			t.Errorf("%s: its reminder doesn't name a tool to call", k)
 		}
-		if info.limits == nil || info.change == nil || info.brief == nil {
-			t.Errorf("%s: limits, change and brief are all needed", k)
+		if info.limits == nil {
+			t.Errorf("%s: no limits", k)
 		}
 	}
 	for role, used := range roles {
 		if !used {
 			t.Errorf("role %s has no kind of run", role)
 		}
+	}
+}
+
+// Every kind's work is registered when the service is made.
+func TestEveryKindIsHandled(t *testing.T) {
+	if missing := New(nil, Config{}, nil, nil).Unhandled(); len(missing) > 0 {
+		t.Errorf("no package handles %v", missing)
 	}
 }
 

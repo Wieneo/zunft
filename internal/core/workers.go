@@ -36,7 +36,7 @@ type WorkerStatus struct {
 func (c *Core) WorkerStatus(ctx context.Context) (WorkerStatus, error) {
 	hb, err := c.q.LatestHeartbeat(ctx)
 	if err != nil {
-		if errors.Is(notFound(err), ErrNotFound) {
+		if errors.Is(NotFound(err), ErrNotFound) {
 			return WorkerStatus{}, nil
 		}
 		return WorkerStatus{}, err

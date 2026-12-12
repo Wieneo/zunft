@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -47,14 +46,6 @@ type Judged struct {
 	Line    int       `json:"line,omitempty"`
 }
 
-// ReadRepo is a repository a Compactor run may read besides its own.
-type ReadRepo struct {
-	ID       uuid.UUID `json:"id"`
-	Name     string    `json:"name"`
-	HeadSha  string    `json:"headSha"`
-	Relation string    `json:"relation" doc:"How it's related to the run's repository"`
-}
-
 // MaxCompactionFindings is the most findings one Compactor run checks.
 const MaxCompactionFindings = 15
 
@@ -87,14 +78,14 @@ type CompactionStart struct {
 // StartCompaction starts a Compactor run if fewer than the parallel limit run. It reports
 // whether it started one.
 func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool, error) {
-	if s.roleOff(RoleCompactor) {
+	if !s.RoleOn(RoleCompactor) {
 		return false, nil
 	}
 	if len(in.Findings) == 0 || len(in.Findings) > MaxCompactionFindings {
 		return false, fmt.Errorf("a check needs 1 to %d findings, not %d", MaxCompactionFindings, len(in.Findings))
 	}
 	started := false
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockAuditStarts(ctx, compactorLockKey); err != nil {
 			return err
 		}
@@ -104,14 +95,14 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 		}
 		r, err := q.GetRepo(ctx, in.Repo)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if in.Queued == nil {
 			if n, err := q.ActiveCompactionForRepo(ctx, in.Repo); err != nil || n > 0 {
 				return err
 			}
 		}
-		run, err := s.queueRun(ctx, tx, q, newRun{kind: KindCompaction, repo: r.ID})
+		run, err := s.Queue(ctx, tx, q, NewRun{Kind: KindCompaction, Repo: r.ID})
 		if err != nil {
 			return err
 		}
@@ -148,17 +139,17 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 // QueueCompaction queues a check of a repository's findings by hand ("Check now"); the
 // Compactor's sweep starts it first, when a slot is free.
 func (s *Service) QueueCompaction(ctx context.Context, by core.User, repoID uuid.UUID) (Compaction, error) {
-	if s.roleOff(RoleCompactor) {
-		return Compaction{}, s.offErr(RoleCompactor)
+	if !s.RoleOn(RoleCompactor) {
+		return Compaction{}, s.OffErr(RoleCompactor)
 	}
 	var out Compaction
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockAuditStarts(ctx, compactorLockKey); err != nil {
 			return err
 		}
 		r, err := q.GetRepo(ctx, repoID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if r.ArchivedAt != nil {
 			return core.Invalid("The repository is archived.")
@@ -213,7 +204,7 @@ func (s *Service) LatestCompaction(ctx context.Context, repoID uuid.UUID) (*Comp
 
 func (s *Service) CompactionOfRun(ctx context.Context, runID uuid.UUID) (Compaction, error) {
 	c, err := s.q.CompactionForRun(ctx, &runID)
-	return compactionFrom(c), notFound(err)
+	return compactionFrom(c), core.NotFound(err)
 }
 
 // CompleteCompaction ends a check: done, or failed with the reason.
@@ -230,40 +221,6 @@ func (s *Service) FailOrphanedCompactions(ctx context.Context) (int, error) {
 	return int(n), err
 }
 
-// RunReads lists the repositories a run may read besides its own: those that call or use its
-// repository first.
-func (s *Service) RunReads(ctx context.Context, runID uuid.UUID) ([]ReadRepo, error) {
-	rows, err := s.q.RunRepos(ctx, runID)
-	out := make([]ReadRepo, len(rows))
-	for i, r := range rows {
-		out[i] = ReadRepo{ID: r.RepoID, Name: r.Name, HeadSha: r.HeadSha, Relation: r.Relation}
-	}
-	caller := func(r ReadRepo) int {
-		if strings.HasPrefix(r.Relation, "calls this repository") || strings.HasPrefix(r.Relation, "uses this repository") {
-			return 0
-		}
-		return 1
-	}
-	slices.SortStableFunc(out, func(a, b ReadRepo) int { return caller(a) - caller(b) })
-	return out, err
-}
-
-// MayFetch reports whether a run may fetch a repository through the git proxy: its own, or one
-// its briefing names (D90, D91).
-func (s *Service) MayFetch(ctx context.Context, run Run, repoID uuid.UUID) (bool, error) {
-	if repoID == run.RepoID {
-		return true, nil
-	}
-	return s.q.RunMayFetch(ctx, dbq.RunMayFetchParams{RunID: run.ID, RepoID: repoID})
-}
-
-// RecordFetch notes in a run's transcript and the audit log that it fetched another repository.
-func (s *Service) RecordFetch(ctx context.Context, run Run, repo Repo) error {
-	s.Note(ctx, run.ID, "Fetched "+repo.Name+" through the git proxy.")
-	actor := core.Actor{Kind: "system", ID: run.Role, Name: RoleName(run.Role)}
-	return core.WriteAudit(ctx, s.q, actor, "run.fetch", run.ID.String(), map[string]any{"repo": repo.Name})
-}
-
 // JudgeFinding records a Compactor run's judgement of one of its findings: by its ID, or the
 // first 8 characters of it. A later judgement of the same finding replaces an earlier one.
 func (s *Service) JudgeFinding(ctx context.Context, run Run, j Judged, ref string) (Judged, error) {
@@ -272,7 +229,7 @@ func (s *Service) JudgeFinding(ctx context.Context, run Run, j Judged, ref strin
 	}
 	c, err := s.q.CompactionForRun(ctx, &run.ID)
 	if err != nil {
-		return Judged{}, notFound(err)
+		return Judged{}, core.NotFound(err)
 	}
 	ref = strings.ToLower(strings.TrimSpace(ref))
 	var match []uuid.UUID
@@ -360,9 +317,9 @@ func (s *Service) compactionChange(ctx context.Context, run Run, _ Repo) (string
 
 // briefCompaction fills a Compactor run's briefing: the findings to check, and the related
 // repositories with how to fetch each.
-func (s *Service) briefCompaction(ctx context.Context, run Run, repo Repo, b *draft) error {
+func (s *Service) briefCompaction(ctx context.Context, run Run, repo Repo, b *Draft) error {
 	b.Title = "Findings of " + repo.Name + " against related repositories"
-	b.vars["Commit"], b.vars["DefaultBranch"] = b.Base, repo.DefaultBranch
+	b.Vars["Commit"], b.Vars["DefaultBranch"] = b.Base, repo.DefaultBranch
 	c, err := s.CompactionOfRun(ctx, run.ID)
 	if err != nil {
 		return err
@@ -407,34 +364,8 @@ func (s *Service) briefCompaction(ctx context.Context, run Run, repo Repo, b *dr
 			fmt.Fprintf(&list, "  An engineer said it still holds, against %s: judge `elsewhere` only with another place that handles it.\n", strings.Join(r, " and "))
 		}
 	}
-	b.vars["Findings"] = strings.TrimRight(list.String(), "\n")
+	b.Vars["Findings"] = strings.TrimRight(list.String(), "\n")
 
-	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
 	return err
-}
-
-// readsText lists the repositories a run may read besides its own, for its briefing: how each is
-// related, its purpose, and where the runner checked it out.
-func (s *Service) readsText(ctx context.Context, runID uuid.UUID) (string, error) {
-	reads, err := s.RunReads(ctx, runID)
-	if err != nil || len(reads) == 0 {
-		return "", err
-	}
-	sums, err := s.SummaryOverview(ctx)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	for _, r := range reads {
-		fmt.Fprintf(&b, "- %s: %s", r.Name, r.Relation)
-		if sum, ok := sums[r.ID]; ok && sum.Fields != nil && sum.Fields.Purpose != "" {
-			p := strings.Join(strings.Fields(sum.Fields.Purpose), " ")
-			if rr := []rune(p); len(rr) > 200 {
-				p = string(rr[:200]) + "…"
-			}
-			fmt.Fprintf(&b, ". %s", p)
-		}
-		fmt.Fprintf(&b, "\n  Checked out at `../neighbours/%s`.\n", r.Name)
-	}
-	return strings.TrimRight(b.String(), "\n"), nil
 }

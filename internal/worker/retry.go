@@ -31,8 +31,12 @@ type retrySweepWorker struct {
 }
 
 func (w *retrySweepWorker) Work(ctx context.Context, _ *river.Job[RetrySweepArgs]) error {
-	n, err := w.runs.RetryFailed(ctx, w.retry)
-	if n > 0 {
+	reviews, err := w.runs.RetryReviews(ctx, w.retry)
+	if err != nil {
+		return err
+	}
+	tickets, err := w.runs.RetryTickets(ctx, w.retry)
+	if n := reviews + tickets; n > 0 {
 		w.log.Info("failed runs started again", "count", n)
 	}
 	return err

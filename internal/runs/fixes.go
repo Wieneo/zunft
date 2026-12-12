@@ -79,11 +79,11 @@ func (s *Service) FixCandidates(ctx context.Context, limit int) ([]FixCandidate,
 // the Engineer is off, parallel fixes run already, or the finding has a ticket by now, and
 // reports whether it started one.
 func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (bool, error) {
-	if s.roleOff(RoleEngineer) || parallel <= 0 {
+	if !s.RoleOn(RoleEngineer) || parallel <= 0 {
 		return false, nil
 	}
 	started := false
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockAuditStarts(ctx, fixLockKey); err != nil {
 			return err
 		}
@@ -95,7 +95,7 @@ func (s *Service) StartFix(ctx context.Context, c FixCandidate, parallel int) (b
 		}
 		repo, err := q.GetRepo(ctx, c.Repo)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		// The fix is a case of its own, from the finding (D101).
 		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "finding", Title: fixTitle(c.Title), FindingID: &c.Finding})

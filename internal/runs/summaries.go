@@ -11,10 +11,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/modeljson"
 )
 
 // SummaryFields is a repository's summary, as an Indexer run submits it (submit_summary): what
@@ -74,7 +74,7 @@ func (n *LineNumber) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return errors.New("expected a line number")
 	}
-	*n = LineNumber(lineOf(v))
+	*n = LineNumber(modeljson.Line(v))
 	return nil
 }
 
@@ -85,7 +85,7 @@ func splitPathLine(path string, line LineNumber) (string, LineNumber) {
 	path = strings.Trim(strings.TrimSpace(path), "`")
 	if line == 0 {
 		if i := strings.LastIndex(path, ":"); i > 0 {
-			if n := lineOf(path[i+1:]); n > 0 {
+			if n := modeljson.Line(path[i+1:]); n > 0 {
 				return path[:i], LineNumber(n)
 			}
 		}
@@ -563,11 +563,11 @@ func (s *Service) summaryParallel() int { return max(s.cfg.SummaryParallel, 1) }
 // StartSummaries starts Indexer runs while fewer than the parallel limit run: queued ones first
 // ("Summarise now"), then repositories without a current summary. It returns how many it started.
 func (s *Service) StartSummaries(ctx context.Context, l SummaryLimits) (int, error) {
-	if s.roleOff(RoleIndexer) {
+	if !s.RoleOn(RoleIndexer) {
 		return 0, nil
 	}
 	started := 0
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockSummaryStarts(ctx, summaryLockKey); err != nil {
 			return err
 		}
@@ -576,10 +576,6 @@ func (s *Service) StartSummaries(ctx context.Context, l SummaryLimits) (int, err
 		return err
 	})
 	return started, err
-}
-
-func interval(d time.Duration) pgtype.Interval {
-	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
 }
 
 // fillSummarySlots starts summaries in the free slots: the queued ones, oldest first; then, with
@@ -625,7 +621,7 @@ func (s *Service) fillSummarySlots(ctx context.Context, tx pgx.Tx, q *dbq.Querie
 		return started, nil
 	}
 	repos, err := q.ReposToSummarise(ctx, dbq.ReposToSummariseParams{
-		Refresh: interval(l.Refresh), RetryAfter: interval(l.Retry.After), Retries: int32(max(l.Retry.Times, 0)),
+		Refresh: dbq.Interval(l.Refresh), RetryAfter: dbq.Interval(l.Retry.After), Retries: int32(max(l.Retry.Times, 0)),
 		MaxRows: int32(slots - started),
 	})
 	if err != nil {
@@ -652,17 +648,17 @@ func (s *Service) fillSummarySlots(ctx context.Context, tx pgx.Tx, q *dbq.Querie
 // once if fewer than the parallel limit run, else when the next one ends, ahead of the sweep's.
 // The run reads the branch as the worker last fetched it when the run starts.
 func (s *Service) SummarizeNow(ctx context.Context, by core.User, repoID uuid.UUID) (RepoSummary, error) {
-	if s.roleOff(RoleIndexer) {
-		return RepoSummary{}, s.offErr(RoleIndexer)
+	if !s.RoleOn(RoleIndexer) {
+		return RepoSummary{}, s.OffErr(RoleIndexer)
 	}
 	var out RepoSummary
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockSummaryStarts(ctx, summaryLockKey); err != nil {
 			return err
 		}
 		r, err := q.GetRepo(ctx, repoID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		switch {
 		case r.ArchivedAt != nil:
@@ -703,10 +699,10 @@ func (s *Service) SummarizeNow(ctx context.Context, by core.User, repoID uuid.UU
 }
 
 // startIndexer creates and enqueues an Indexer run of the repository's default branch.
-func (s *Service) startIndexer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (dbq.Run, error) {
-	run, err := s.queueRun(ctx, tx, q, newRun{kind: KindSummary, repo: r.ID, by: by})
+func (s *Service) startIndexer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (Run, error) {
+	run, err := s.Queue(ctx, tx, q, NewRun{Kind: KindSummary, Repo: r.ID, By: by})
 	if err != nil {
-		return dbq.Run{}, err
+		return Run{}, err
 	}
 	detail := map[string]any{"role": RoleIndexer, "repo": r.Name, "commit": r.HeadSha}
 	if by != nil {
@@ -723,12 +719,12 @@ func (s *Service) summaryChange(ctx context.Context, run Run, _ Repo) (string, s
 
 // briefSummary fills an Indexer run's briefing: the commit, and the repositories and services it
 // can name as connections (D93).
-func (s *Service) briefSummary(ctx context.Context, _ Run, repo Repo, b *draft) (err error) {
+func (s *Service) briefSummary(ctx context.Context, _ Run, repo Repo, b *Draft) (err error) {
 	b.Title = "Summary of " + repo.Name
-	b.vars["Commit"], b.vars["DefaultBranch"] = b.Base, repo.DefaultBranch
-	b.vars["Summary"] = "" // it writes the new one
+	b.Vars["Commit"], b.Vars["DefaultBranch"] = b.Base, repo.DefaultBranch
+	b.Vars["Summary"] = "" // it writes the new one
 	if s.known != nil {
-		b.vars["Known"], err = s.known(ctx, repo.ID)
+		b.Vars["Known"], err = s.known(ctx, repo.ID)
 	}
 	return err
 }
@@ -779,7 +775,7 @@ func (s *Service) SubmitSummary(ctx context.Context, run Run, f SummaryFields) (
 func (s *Service) SummaryOfRun(ctx context.Context, runID uuid.UUID) (RepoSummary, error) {
 	r, err := s.q.SummaryForRun(ctx, &runID)
 	if err != nil {
-		return RepoSummary{}, notFound(err)
+		return RepoSummary{}, core.NotFound(err)
 	}
 	return summaryFrom(r), nil
 }
@@ -826,8 +822,8 @@ func (s *Service) SearchRepos(ctx context.Context, query string, limit int) ([]S
 	return out, err
 }
 
-// summaryFor is a repository's newest summary as text, cut to fit a briefing; "" without one.
-func (s *Service) summaryFor(ctx context.Context, repoID uuid.UUID) string {
+// BriefingText is a repository's newest summary as text, cut to fit a briefing; "" without one.
+func (s *Service) BriefingText(ctx context.Context, repoID uuid.UUID) string {
 	sum, err := s.LatestSummary(ctx, repoID)
 	if err != nil || sum == nil {
 		return ""
@@ -881,4 +877,16 @@ func (s *Service) SummaryOverview(ctx context.Context) (map[uuid.UUID]SummaryBri
 		out[r.RepoID] = b
 	}
 	return out, nil
+}
+
+// Purposes says what each summarized repository is for, by repository.
+func (s *Service) Purposes(ctx context.Context) (map[uuid.UUID]string, error) {
+	sums, err := s.SummaryOverview(ctx)
+	out := make(map[uuid.UUID]string, len(sums))
+	for id, b := range sums {
+		if b.Fields != nil {
+			out[id] = b.Fields.Purpose
+		}
+	}
+	return out, err
 }

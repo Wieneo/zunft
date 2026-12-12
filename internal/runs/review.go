@@ -1,7 +1,6 @@
 package runs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/modeljson"
 )
 
 // Review is what a QA run submits: a draft an engineer checks before anything is posted.
@@ -118,8 +118,6 @@ func (in *ReviewInput) Normalize() {
 	}
 	in.MissingTests = tests
 }
-
-var ErrAlreadySubmitted = errors.New("this run has submitted its result already")
 
 // SubmitReview stores a QA run's review. A run submits once.
 func (s *Service) SubmitReview(ctx context.Context, run Run, in ReviewInput) (Review, error) {
@@ -242,7 +240,7 @@ var lineRange = regexp.MustCompile(`("line"\s*:\s*)(\d+)\s*-\s*\d+`)
 // returns an error the model can act on when the input can't be understood.
 func DecodeReviewInput(raw RawReviewInput) (ReviewInput, error) {
 	in := ReviewInput{Verdict: strings.ToLower(strings.TrimSpace(raw.Verdict)), Summary: raw.Summary}
-	if b := unquote(raw.Comments); len(b) > 0 && string(b) != "null" {
+	if b := modeljson.Unquote(raw.Comments); len(b) > 0 && string(b) != "null" {
 		b = lineRange.ReplaceAll(b, []byte("${1}${2}")) // "line": 13-19 → "line": 13
 		var items []map[string]any
 		if err := json.Unmarshal(b, &items); err != nil {
@@ -250,15 +248,15 @@ func DecodeReviewInput(raw RawReviewInput) (ReviewInput, error) {
 		}
 		for _, it := range items {
 			c := Comment{
-				Path:     str(it["path"], it["file"]),
-				Line:     lineOf(it["line"]),
-				Severity: strings.ToLower(str(it["severity"])),
-				Body:     str(it["body"], it["comment"], it["message"]),
+				Path:     modeljson.String(it["path"], it["file"]),
+				Line:     modeljson.Line(it["line"]),
+				Severity: strings.ToLower(modeljson.String(it["severity"])),
+				Body:     modeljson.String(it["body"], it["comment"], it["message"]),
 			}
 			in.Comments = append(in.Comments, c)
 		}
 	}
-	if b := unquote(raw.MissingTests); len(b) > 0 && string(b) != "null" {
+	if b := modeljson.Unquote(raw.MissingTests); len(b) > 0 && string(b) != "null" {
 		if err := json.Unmarshal(b, &in.MissingTests); err != nil {
 			var one string
 			if json.Unmarshal(b, &one) != nil {
@@ -268,46 +266,4 @@ func DecodeReviewInput(raw RawReviewInput) (ReviewInput, error) {
 		}
 	}
 	return in, nil
-}
-
-// unquote returns the JSON inside a JSON string, or the input as it is.
-func unquote(b json.RawMessage) json.RawMessage {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '"' {
-		var s string
-		if json.Unmarshal(b, &s) == nil {
-			s = strings.TrimSpace(s)
-			if strings.HasPrefix(s, "[") {
-				return json.RawMessage(s)
-			}
-		}
-	}
-	return b
-}
-
-func str(vals ...any) string {
-	for _, v := range vals {
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// lineOf reads a line number from a number or a string such as "12" or "12-19".
-func lineOf(v any) int {
-	switch x := v.(type) {
-	case float64:
-		return int(x)
-	case string:
-		n := 0
-		for _, r := range strings.TrimSpace(x) {
-			if r < '0' || r > '9' {
-				break
-			}
-			n = n*10 + int(r-'0')
-		}
-		return n
-	}
-	return 0
 }

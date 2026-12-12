@@ -33,7 +33,7 @@ type ChangeSetQA struct {
 }
 
 // QABeforeAck says whether QA reviews checked change sets before the ack.
-func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && !s.roleOff(RoleQA) }
+func (s *Service) QABeforeAck() bool { return s.cfg.QABeforeAck && s.RoleOn(RoleQA) }
 
 // insertChangeSetQA queues QA on a checked change set.
 func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queries, cs dbq.ChangeSet) (Run, error) {
@@ -41,11 +41,11 @@ func (s *Service) insertChangeSetQA(ctx context.Context, tx pgx.Tx, q *dbq.Queri
 	if err != nil {
 		return Run{}, err
 	}
-	r, err := s.queueRun(ctx, tx, q, newRun{kind: KindChangeReview, repo: wi.RepoID, changeSet: &cs.ID})
+	r, err := s.Queue(ctx, tx, q, NewRun{Kind: KindChangeReview, Repo: wi.RepoID, ChangeSet: &cs.ID})
 	if err != nil {
 		return Run{}, err
 	}
-	return runFrom(r), core.WriteAudit(ctx, q, core.SystemActor(), "run.start", r.ID.String(), map[string]any{
+	return r, core.WriteAudit(ctx, q, core.SystemActor(), "run.start", r.ID.String(), map[string]any{
 		"role": RoleQA, "changeSet": cs.ID.String(), "workItem": wi.ID.String(),
 	})
 }
@@ -58,10 +58,10 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 	var out *ChangeSet
 	var note string
 	var noteRun uuid.UUID
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		cs, err := q.GetChangeSet(ctx, id)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		if cs.Status != "reviewing" {
 			return nil
@@ -112,7 +112,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return err
 		}
-		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || s.roleOff(RoleEngineer) {
+		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || !s.RoleOn(RoleEngineer) {
 			return ready("QA asks for changes; the change waits for the ack with QA's review.", data)
 		}
 		if _, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "revised"}); err != nil {
@@ -199,7 +199,7 @@ func (s *Service) changeReviewChange(ctx context.Context, run Run, _ Repo) (stri
 
 // briefChangeReview fills a QA run's briefing for a change set of Zunft's own: the ticket, the
 // Engineer's summary, Zunft's checks and, from the second round, QA's review of the last version.
-func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *draft) error {
+func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *Draft) error {
 	cs, err := s.q.GetChangeSet(ctx, *run.ChangeSetID)
 	if err != nil {
 		return err
@@ -210,12 +210,12 @@ func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *dra
 	}
 	c := changeSetFrom(cs)
 	b.Continue, b.Title = cs.BundleSize > 0, wi.Title
-	b.vars["Title"], b.vars["Description"], b.vars["Base"], b.vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
+	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Head"] = wi.Title, wi.Description, b.Base, cs.HeadSha
 	if cs.BundleSize == 0 {
-		b.vars["Head"] = b.Base
+		b.Vars["Head"] = b.Base
 	}
-	b.vars["Change"] = strings.TrimSpace(cs.Summary)
-	b.vars["Round"], b.vars["Rounds"] = fmt.Sprint(cs.QaRounds+1), fmt.Sprint(maxQARounds+1)
+	b.Vars["Change"] = strings.TrimSpace(cs.Summary)
+	b.Vars["Round"], b.Vars["Rounds"] = fmt.Sprint(cs.QaRounds+1), fmt.Sprint(maxQARounds+1)
 	var checks []string
 	for _, ch := range c.Checks {
 		mark := "passed"
@@ -224,17 +224,17 @@ func (s *Service) briefChangeReview(ctx context.Context, run Run, _ Repo, b *dra
 		}
 		checks = append(checks, fmt.Sprintf("- %s: %s. %s", ch.Name, mark, strings.TrimSpace(ch.Detail)))
 	}
-	b.vars["Checks"] = strings.Join(checks, "\n")
+	b.Vars["Checks"] = strings.Join(checks, "\n")
 	if cs.QaRounds > 0 {
-		if b.vars["Earlier"], err = s.earlierQAReview(ctx, cs); err != nil {
+		if b.Vars["Earlier"], err = s.earlierQAReview(ctx, cs); err != nil {
 			return err
 		}
 	}
 	if b.Parts, err = s.partsOf(ctx, cs.ID); err != nil {
 		return err
 	}
-	b.vars["Others"] = reposText(b.Parts)
-	b.vars["Neighbours"], err = s.readsText(ctx, run.ID)
+	b.Vars["Others"] = reposText(b.Parts)
+	b.Vars["Neighbours"], err = s.ReadsText(ctx, run.ID)
 	return err
 }
 

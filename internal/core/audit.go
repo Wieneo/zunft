@@ -19,6 +19,9 @@ func UserActor(u User) Actor { return Actor{Kind: "user", ID: u.ID.String(), Nam
 
 func SystemActor() Actor { return Actor{Kind: "system", Name: "Zunft"} }
 
+// GitHubActor is GitHub as the one who did something: what a webhook reports.
+func GitHubActor() Actor { return Actor{Kind: "system", ID: "github", Name: "GitHub"} }
+
 type AuditEntry struct {
 	ID        int64          `json:"id"`
 	At        time.Time      `json:"at"`

@@ -190,7 +190,7 @@ func auditFrom(a dbq.RepoAudit) RepoAudit {
 func (s *Service) AuditOfRun(ctx context.Context, runID uuid.UUID) (RepoAudit, error) {
 	a, err := s.q.RepoAuditForRun(ctx, &runID)
 	if err != nil {
-		return RepoAudit{}, notFound(err)
+		return RepoAudit{}, core.NotFound(err)
 	}
 	return auditFrom(a), nil
 }
@@ -264,11 +264,11 @@ func (s *Service) auditParallel() int { return max(s.cfg.AuditParallel, 1) }
 // StartAudits starts Auditor runs while fewer than the parallel limit run: queued ones first
 // ("Audit now"), then repositories due for an audit. It returns how many it started.
 func (s *Service) StartAudits(ctx context.Context, l AuditLimits) (int, error) {
-	if s.roleOff(RoleAuditor) {
+	if !s.RoleOn(RoleAuditor) {
 		return 0, nil
 	}
 	started := 0
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockAuditStarts(ctx, auditLockKey); err != nil {
 			return err
 		}
@@ -317,7 +317,7 @@ func (s *Service) fillAuditSlots(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 		return started, nil
 	}
 	repos, err := q.ReposToAudit(ctx, dbq.ReposToAuditParams{
-		Refresh: interval(l.Refresh), RetryAfter: interval(l.Retry.After), Retries: int32(max(l.Retry.Times, 0)),
+		Refresh: dbq.Interval(l.Refresh), RetryAfter: dbq.Interval(l.Retry.After), Retries: int32(max(l.Retry.Times, 0)),
 		MaxRows: int32(slots - started),
 	})
 	if err != nil {
@@ -343,17 +343,17 @@ func (s *Service) fillAuditSlots(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 // AuditNow queues an audit of a repository's default branch first in line: it starts at once if
 // fewer than the parallel limit run, else when the next one ends.
 func (s *Service) AuditNow(ctx context.Context, by core.User, repoID uuid.UUID) (RepoAudit, error) {
-	if s.roleOff(RoleAuditor) {
-		return RepoAudit{}, s.offErr(RoleAuditor)
+	if !s.RoleOn(RoleAuditor) {
+		return RepoAudit{}, s.OffErr(RoleAuditor)
 	}
 	var out RepoAudit
-	err := s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.LockAuditStarts(ctx, auditLockKey); err != nil {
 			return err
 		}
 		r, err := q.GetRepo(ctx, repoID)
 		if err != nil {
-			return notFound(err)
+			return core.NotFound(err)
 		}
 		switch {
 		case r.ArchivedAt != nil:
@@ -389,10 +389,10 @@ func (s *Service) AuditNow(ctx context.Context, by core.User, repoID uuid.UUID) 
 }
 
 // startAuditor creates and enqueues an Auditor run of the repository's default branch.
-func (s *Service) startAuditor(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (dbq.Run, error) {
-	run, err := s.queueRun(ctx, tx, q, newRun{kind: KindAudit, repo: r.ID, by: by})
+func (s *Service) startAuditor(ctx context.Context, tx pgx.Tx, q *dbq.Queries, r dbq.Repo, by *uuid.UUID) (Run, error) {
+	run, err := s.Queue(ctx, tx, q, NewRun{Kind: KindAudit, Repo: r.ID, By: by})
 	if err != nil {
-		return dbq.Run{}, err
+		return Run{}, err
 	}
 	detail := map[string]any{"role": RoleAuditor, "repo": r.Name, "commit": r.HeadSha}
 	if by != nil {
@@ -409,17 +409,17 @@ func (s *Service) auditChange(ctx context.Context, run Run, _ Repo) (string, str
 
 // briefAudit fills an Auditor run's briefing: the open findings, what engineers dismissed, and
 // the repository's neighbours (D88).
-func (s *Service) briefAudit(ctx context.Context, _ Run, repo Repo, b *draft) (err error) {
+func (s *Service) briefAudit(ctx context.Context, _ Run, repo Repo, b *Draft) (err error) {
 	b.Title = "Audit of " + repo.Name
-	b.vars["Commit"], b.vars["DefaultBranch"] = b.Base, repo.DefaultBranch
-	if b.vars["Findings"], err = s.openFindingsFor(ctx, repo.ID); err != nil {
+	b.Vars["Commit"], b.Vars["DefaultBranch"] = b.Base, repo.DefaultBranch
+	if b.Vars["Findings"], err = s.openFindingsFor(ctx, repo.ID); err != nil {
 		return err
 	}
-	if b.vars["Dismissed"], err = s.dismissedFindingsFor(ctx, repo.ID); err != nil {
+	if b.Vars["Dismissed"], err = s.dismissedFindingsFor(ctx, repo.ID); err != nil {
 		return err
 	}
 	if s.neighbours != nil {
-		b.vars["Neighbours"], err = s.neighbours(ctx, repo.ID, RoleAuditor)
+		b.Vars["Neighbours"], err = s.neighbours(ctx, repo.ID, RoleAuditor)
 	}
 	return err
 }
