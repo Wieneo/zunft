@@ -1,12 +1,12 @@
 ---
-title: Zunft
+title: Your own AI engineering team, on your own model
 description: A self-hosted AI hub for engineering teams. Agents review, plan, code and audit on a model you run yourself, and nothing is written without an engineer's ack.
 template: splash
 editUrl: false
 lastUpdated: false
 hero:
-  title: An AI guild for your engineering team
-  tagline: Agents that plan, code, review and audit, on a model you host yourself. They work in sandboxes without internet, share what the team knows, and write nothing until an engineer acks it.
+  title: Your own AI engineering team, on your own model
+  tagline: Agents that find what's wrong in your code, plan the fix, write it, review it, and check it's gone. They run on the model you host, in sandboxes without internet, and push nothing until you ack it.
   image:
     file: ../../assets/logo.svg
     alt: The Zunft logo
@@ -24,6 +24,19 @@ hero:
 ---
 
 import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import work from '../../assets/screenshots/work.png';
+import caseDone from '../../assets/screenshots/case.png';
+import map from '../../assets/screenshots/map.png';
+
+<figure class="zunft-shot">
+  <Image src={work} alt="Zunft's Work screen: a queue of decisions on the left; on the right, a fix the Engineer made on its own for a High finding in a public GitOps repository, approved by QA, all checks passed, with an Ack and push button" />
+  <figcaption>
+    <strong>Real output, nothing staged.</strong> On its own, the Engineer fixed a High finding the
+    Auditor made in a public GitOps repository. QA approved the change, 3 of 3 checks passed, and one
+    key pushes it.
+  </figcaption>
+</figure>
 
 <Aside type="caution" title="An experiment, not a product">
   Zunft was written almost entirely by an AI coding agent under human direction. It has unit and
@@ -118,8 +131,24 @@ import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
   </li>
 </ol>
 
+<figure class="zunft-shot">
+  <Image src={caseDone} alt="A finished case in Zunft: Audit, Design, Implement, Review, Ship and Verify all done; the Auditor's SQL injection finding and the Architect's plan to use a parameterised query" />
+  <figcaption>
+    <strong>From finding to verified fix in ten minutes.</strong> A case from Zunft's end-to-end test
+    on a laptop (the test acks where a person would).
+  </figcaption>
+</figure>
+
 Zunft checks every change before QA sees it: it builds on the right commit, holds only its branch, and adds no secrets. Each step happens in a **case**, and every decision a person makes waits in one place: **Work**.
 [More on cases and Work](concepts/cases-and-work.md).
+
+<figure class="zunft-shot">
+  <Image src={map} alt="Zunft's map of how repositories relate, with a side panel for the k8s-agents repository: the Indexer's summary, the services it runs as, what deploys and uses it, and its open findings" />
+  <figcaption>
+    <strong>It knows how your code fits together:</strong> what calls, uses and deploys what, with the
+    line in the code that shows each link.
+  </figcaption>
+</figure>
 
 ## What else is in the box
 

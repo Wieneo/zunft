@@ -1,115 +1,113 @@
-<p align="center"><img src="docs/src/assets/logo.svg" width="96" height="96" alt=""></p>
+<p align="center">
+  <img src="docs/src/assets/logo.svg" width="80" height="80" alt="">
+</p>
 
 <h1 align="center">Zunft</h1>
 
-<p align="center"><b>An AI guild for your engineering team.</b><br>
-Agents that plan, code, review and audit on a model you host yourself, in sandboxes without internet.<br>
-They share what the team knows, and write nothing until an engineer acks it.</p>
+<h3 align="center">Your own AI engineering team, on your own model.</h3>
 
 <p align="center">
-  <a href="https://zunft-org.github.io/zunft/"><b>Documentation</b></a> ·
-  <a href="https://zunft-org.github.io/zunft/start/quickstart/">Quickstart</a> ·
-  <a href="https://zunft-org.github.io/zunft/start/tour/">30-minute tour</a> ·
+  Agents that find what's wrong in your code, plan the fix, write it, review it, and check it's gone.<br>
+  They run on the model you host, in sandboxes without internet, and push nothing until you ack it.
+</p>
+
+<p align="center">
+  <a href="https://zunft-org.github.io/zunft/start/quickstart/"><b>Quickstart</b></a> &nbsp;·&nbsp;
+  <a href="https://zunft-org.github.io/zunft/"><b>Docs</b></a> &nbsp;·&nbsp;
+  <a href="https://zunft-org.github.io/zunft/start/tour/">30-minute tour</a> &nbsp;·&nbsp;
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/zunft-org/zunft/actions/workflows/ci.yml"><img src="https://github.com/zunft-org/zunft/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-4f3df5" alt="License: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/status-experimental-c2410c" alt="Status: experimental">
+  <a href="#status"><img src="https://img.shields.io/badge/status-experimental-c2410c" alt="Status: experimental"></a>
+  <img src="https://img.shields.io/badge/runs%20on-your%20own%20model-16133a" alt="Runs on your own model">
 </p>
 
-> [!WARNING]
-> **Zunft is vibe coded and has not been tested in production.** Most of its code and documentation was written by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a local kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design: read the code before you give it credentials.
+<br>
 
-## Why Zunft
+<img src="docs/src/assets/screenshots/work.png" alt="Zunft's Work screen: a queue of decisions on the left; on the right, a fix the Engineer made on its own for a High finding in a public GitOps repository, approved by QA, all checks passed, with an Ack and push button">
 
-Your team wants AI agents working on its code, but the code may only go to models you run yourself. Zunft runs in your Kubernetes cluster and puts that model (any OpenAI-compatible endpoint: LiteLLM, vLLM, Ollama) to work for the whole team: agents that know your repositories, tickets and conventions, and remember what the team has learned.
+<p align="center"><sub><b>Real output, nothing staged.</b> On its own, the Engineer fixed a High finding the Auditor made in a public GitOps repository.<br>QA approved the change, 3 of 3 checks passed, and one key pushes it.</sub></p>
 
-*Zunft* is German for guild: craftspeople with shared standards, shared knowledge, and a closed shop.
+<br>
 
-| Nothing is written without an ack | Nothing internal leaves | Evidence decides |
-|---|---|---|
-| Pushes, pull requests, reviews and shared memory wait until an engineer acks them. Agents hold no write credentials, so this doesn't depend on prompts. | Agents use only your model, in sandboxes without internet. Their web searches pass checks for secrets, internal names, personal data and your own code. | Zunft checks what agents claim against the code (every finding's file and line, every quote in a plan, every commit) before anyone sees it. |
+## What it does
+
+🔍 **Finds what's wrong.** Point Zunft at a GitHub organisation or a GitLab group. It summarises every repository, maps how they call, use and deploy each other, and audits each one. Every finding comes with a file and line that Zunft has checked.
+
+🛠️ **Fixes it, end to end.** The Architect plans the fix, the Engineer writes it in a sandbox, QA reviews it, and after your ack Zunft opens a draft pull request. Once it's merged, the Auditor checks the problem is really gone. When the model has nothing else to do, Zunft starts on the open findings by itself.
+
+👀 **Reviews your team's pull requests** seconds after they open. You edit the review, ack it, and Zunft posts it.
+
+🧠 **Remembers what your team learns.** Personal notes, and team knowledge a second engineer confirms, in every agent's briefing.
+
+💻 **Works in your own editor.** Point OpenCode or Crush at Zunft with one address and a token. The model can then read every repository, search memory and Jira, and suggest a case for you to open.
+
+<br>
+
+<img src="docs/src/assets/screenshots/case.png" alt="A finished case in Zunft: Audit, Design, Implement, Review, Ship and Verify all done; the Auditor's SQL injection finding at store.go line 11 and the Architect's plan to use a parameterised query">
+
+<p align="center"><sub><b>From finding to verified fix in ten minutes.</b> A case from Zunft's end-to-end test on a laptop (the test acks where a person would):<br>the Auditor found an SQL injection, the Architect planned the fix, the Engineer wrote it, QA approved it, and after the merge the Auditor confirmed it was gone.</sub></p>
+
+<br>
+
+## Why teams with private code use it
+
+|  |  |
+|---|---|
+| 🔒 **Your model, your network** | Any OpenAI-compatible endpoint you run: LiteLLM, vLLM, Ollama. Agents work in sandboxes without internet, and their web searches pass checks for secrets, internal names and your own code. Nothing calls an external model. |
+| ✋ **Nothing written without an ack** | Agents hold no write credentials, so this doesn't depend on a prompt. Pushes, reviews and shared memory wait for an engineer. |
+| 🔎 **Evidence, not vibes** | Every finding's file and line, every quote in a plan, every commit in a change is checked against the code before you see it. |
+| ⚖️ **Your engineers come first** | One queue in front of your model that backs off when it slows down, so the team's own tools keep their share. |
 
 ## Meet the guild
 
-| Agent | What it does |
-|---|---|
-| **Architect** | Plans every change before it's built: options, the evidence in the code each rests on, and one task per repository |
-| **Engineer** | Implements each task on its own branch, asks when it can't go on, and fixes failing CI on its own pull requests |
-| **QA** | Reviews your team's pull requests and Zunft's own changes; large changes are split across runs and merged into one review |
-| **Indexer** | Summarises every repository and reads how they connect: what calls, uses or deploys what |
-| **Auditor** | Reports what's wrong in each repository, and checks a finding again once its fix is merged |
-| **Compactor** | Checks findings against related repositories and proposes dismissing what another one already handles |
+| | Agent | Its job |
+|:-:|---|---|
+| 🟤 | **Architect** | Plans every change: the options, the code each one rests on, one task per repository |
+| 🟣 | **Engineer** | Implements each task on its own branch, asks when it's stuck, fixes failing CI on its pull requests |
+| 🔴 | **QA** | Reviews your team's pull requests and Zunft's own changes; splits big ones across runs |
+| 🟢 | **Indexer** | Summarises every repository and reads how they connect |
+| 🟠 | **Auditor** | Finds what's wrong, and checks again once a fix is merged |
+| 🔵 | **Compactor** | Drops findings that a neighbouring repository already handles, once you agree |
 
-Each runs as [Crush](https://github.com/charmbracelet/crush), headless, in a Kubernetes Job or Docker container that reaches nothing but Zunft: your model through Zunft's model proxy, code through a read-only git proxy, and context through Zunft's tools over MCP.
+Each one is [Crush](https://github.com/charmbracelet/crush), headless, in a Kubernetes Job or Docker container that can reach nothing but Zunft.
 
-## How a change flows
+<img src="docs/src/assets/screenshots/map.png" alt="Zunft's map of how repositories relate, with a side panel for the k8s-agents repository: the Indexer's summary, the services it runs as, what deploys and uses it, and its open findings">
 
-```mermaid
-flowchart LR
-  ask(["You ask for a change,<br/>or take on a finding"]) --> plan["<b>Architect</b><br/>plans it"] --> eng["<b>Engineer</b><br/>builds it"] --> qa["<b>QA</b><br/>reviews it"] --> ack["<b>You</b><br/>ack it"] --> pr(["Draft<br/>pull request"])
-  qa -. "asks for changes" .-> eng
-```
+<p align="center"><sub><b>It knows how your code fits together.</b> The map of what calls, uses and deploys what, with the line in the code that shows each link, and every repository summarised.</sub></p>
 
-Every step happens in a **case**, and every decision a person makes waits in one place: **Work**. When the model is idle, the Engineer takes on what the Auditor found by itself, and the change waits there for you too.
+## Try it
 
-## What's in the box
-
-- **Your own tools, with the team's knowledge:** point your OpenCode or Crush at Zunft's model endpoint with one address and a token. The model gets Zunft's tools in reach (memory, briefings, every repository's summary and code, the service catalog, Jira) and Zunft runs them, shows what it looked up, and can suggest a case for you to open. No MCP server to set up; MCP works too.
-- **Shared memory** on [Mem0](https://github.com/mem0ai/mem0): personal notes, and team knowledge that a second engineer confirms.
-- **A map of your code:** summaries of every repository, and how they call, use and deploy each other, with the line in the code that shows it.
-- **A model proxy:** one priority queue in front of your model, a concurrency limit that adapts to its latency, and token budgets per run, so your engineers' own tools keep room.
-- **Sources:** GitHub organisations, GitLab groups and Jira Data Center projects, all read-only. Writes go through a GitHub App, after an ack.
-- **Egress checks** for everything outbound: gitleaks, internal names, your own code, Presidio and an LLM judge.
-- **Deployment:** one image and a Helm chart with Mem0, Presidio, SearXNG and optionally CloudNativePG.
-
-## Quickstart
-
-**Look around without a model** (Docker, kind, kubectl, Helm): the Helm chart on a local cluster, with a scripted fake model.
+On a laptop with Go, Node, Docker and [Ollama](https://ollama.com). Zunft takes over two real open-source repositories ([podinfo](https://github.com/stefanprodan/podinfo) and the Flux example that deploys it) and gets to work:
 
 ```sh
-make kind-up     # then open http://localhost:8090 and log in as lena / password
-make kind-down
-```
-
-**Watch agents work on real code** (Go 1.27, Node, Docker, [Ollama](https://ollama.com)): Zunft takes over two pinned upstream repositories, podinfo and the Flux example that deploys it, and summarises, audits and fixes them.
-
-```sh
+git clone https://github.com/zunft-org/zunft && cd zunft
 ollama pull qwen3.5:4b && ollama pull qwen3-embedding:0.6b
-make dev-services runner-image
-make dev-fresh   # terminal 1: Zunft with the example repositories
-make dev-web     # terminal 2: http://localhost:5175, log in as lena / password
+make dev-services runner-image   # once: Postgres, Keycloak, Mem0, … and the sandbox image
+make dev-fresh                   # Zunft, with the two repositories to work on
+make dev-web                     # in a second terminal: http://localhost:5175, log in as lena / password
 ```
 
-The [quickstart](https://zunft-org.github.io/zunft/start/quickstart/) explains what you'll see; the [tour](https://zunft-org.github.io/zunft/start/tour/) walks through memory, your own Crush, a review and a change in about 30 minutes. To run Zunft in a cluster, see [Deploy to Kubernetes](https://zunft-org.github.io/zunft/guides/deploy/).
+No model at hand? `make kind-up` runs the whole Helm chart on a local kind cluster with a scripted model.
+The [quickstart](https://zunft-org.github.io/zunft/start/quickstart/) explains what you'll see, and [Deploy to Kubernetes](https://zunft-org.github.io/zunft/guides/deploy/) how to run it for real.
 
 ## Documentation
 
-All of it is on **[zunft-org.github.io/zunft](https://zunft-org.github.io/zunft/)**, searchable, and as [`llms-full.txt`](https://zunft-org.github.io/zunft/llms-full.txt) for your own model.
-
-| | |
-|---|---|
-| **Start here** | [What is Zunft?](https://zunft-org.github.io/zunft/start/introduction/) · [Quickstart](https://zunft-org.github.io/zunft/start/quickstart/) · [A 30-minute tour](https://zunft-org.github.io/zunft/start/tour/) |
-| **Guides** | [Connect your laptop](https://zunft-org.github.io/zunft/guides/laptop/) · [Choose a model](https://zunft-org.github.io/zunft/guides/model/) · [Connect repositories and Jira](https://zunft-org.github.io/zunft/guides/sources/) · [Deploy](https://zunft-org.github.io/zunft/guides/deploy/) · [Before you go live](https://zunft-org.github.io/zunft/guides/go-live/) |
-| **Concepts** | [Cases and Work](https://zunft-org.github.io/zunft/concepts/cases-and-work/) · [The agents](https://zunft-org.github.io/zunft/concepts/agents/) · [Agent runs](https://zunft-org.github.io/zunft/concepts/runs/) · [Memory](https://zunft-org.github.io/zunft/concepts/memory/) · [What may leave](https://zunft-org.github.io/zunft/concepts/egress/) · [Security](https://zunft-org.github.io/zunft/concepts/security/) |
-| **Reference** | [Configuration](https://zunft-org.github.io/zunft/reference/configuration/) · [Tools](https://zunft-org.github.io/zunft/reference/mcp-tools/) · [Architecture](https://zunft-org.github.io/zunft/project/architecture/) · [Decisions](https://zunft-org.github.io/zunft/project/decisions/) |
-
-The pages are Markdown in [`docs/src/content/docs`](docs/src/content/docs) and read fine on GitHub too.
+Everything is at **[zunft-org.github.io/zunft](https://zunft-org.github.io/zunft/)**: [how a case flows](https://zunft-org.github.io/zunft/concepts/cases-and-work/), [the agents](https://zunft-org.github.io/zunft/concepts/agents/), [what may leave your network](https://zunft-org.github.io/zunft/concepts/egress/), [connecting your editor](https://zunft-org.github.io/zunft/guides/laptop/), [every setting](https://zunft-org.github.io/zunft/reference/configuration/) and [every design decision](https://zunft-org.github.io/zunft/project/decisions/). Feeding it to a model? There's [`llms-full.txt`](https://zunft-org.github.io/zunft/llms-full.txt).
 
 ## Status
 
-**Built:** the six agents above, cases and Work, shared memory, the model endpoint for engineers' own tools, the model proxy, git servers and Jira as sources, the GitHub App (draft pull requests, posted reviews, fixes for failing CI), the agents' web tools with their egress checks, consults, the Helm chart and the kind cluster.
+> [!WARNING]
+> **Zunft is vibe coded and has not been tested in production.** Most of its code and documentation was written by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design: read the code before you give it credentials.
 
-**Designed, not built yet:** a chat in the UI, the SRE agent with Mimir, Loki, Alertmanager and Kubernetes as sources, the Architect's review mode, writing to Jira, and the rest of the work organizer. The [roadmap](ROADMAP.md) has the details.
+**Built:** the six agents, cases and Work, shared memory, the model endpoint for your editor, the model proxy, GitHub, GitLab and Jira Data Center as read-only sources, the GitHub App (draft pull requests, posted reviews, CI fixes), checked web tools, the Helm chart.
+**Next:** a chat in the UI, the SRE agent with Mimir, Loki and Alertmanager, the Architect's review mode, and writing to Jira. See the [roadmap](ROADMAP.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. `make test` runs all tests (the integration tests need Docker), and `make lint` the linters; [Develop Zunft](https://zunft-org.github.io/zunft/guides/development/) has the rest. The [decisions](https://zunft-org.github.io/zunft/project/decisions/) explain why things are the way they are; a change that goes against one should say so.
+Issues and pull requests are welcome: `make test` and `make lint` should pass, and [Develop Zunft](https://zunft-org.github.io/zunft/guides/development/) has the rest. A change that goes against one of the [decisions](https://zunft-org.github.io/zunft/project/decisions/) should say so. Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
-Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
-
-## License
-
-[Apache License 2.0](LICENSE)
+*Zunft* is German for guild: craftspeople with shared standards, shared knowledge, and a closed shop. Licensed under [Apache 2.0](LICENSE).

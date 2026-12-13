@@ -178,3 +178,28 @@ h3,
 .sl-markdown-content ol.zunft-flow > li.architect { border-top-color: #8a5a14; }
 .sl-markdown-content ol.zunft-flow > li.engineer { border-top-color: #6d3fe0; }
 .sl-markdown-content ol.zunft-flow > li.qa { border-top-color: #c2255c; }
+
+/* Screenshots of the app on the landing page. */
+.zunft-shot {
+	margin: 2rem 0 2.5rem;
+}
+
+.zunft-shot img {
+	display: block;
+	width: 100%;
+	height: auto;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.875rem;
+	box-shadow: 0 30px 70px -30px rgb(22 19 58 / 0.45);
+}
+
+.zunft-shot figcaption {
+	margin-top: 0.9rem;
+	text-align: center;
+	font-size: 0.92rem;
+	color: var(--sl-color-gray-3);
+}
+
+.zunft-shot figcaption strong {
+	color: var(--sl-color-white);
+}
