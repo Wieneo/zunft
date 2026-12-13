@@ -58,6 +58,17 @@ func (q *Queries) CheckDesignVersion(ctx context.Context, arg CheckDesignVersion
 	return err
 }
 
+const countDesignsForCase = `-- name: CountDesignsForCase :one
+SELECT count(*) FROM designs WHERE case_id = $1
+`
+
+func (q *Queries) CountDesignsForCase(ctx context.Context, caseID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countDesignsForCase, caseID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countProposedDesigns = `-- name: CountProposedDesigns :one
 SELECT count(*) FROM designs WHERE status = 'proposed'
 `
@@ -67,31 +78,6 @@ func (q *Queries) CountProposedDesigns(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const designForCase = `-- name: DesignForCase :one
-SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen FROM designs WHERE case_id = $1 ORDER BY created_at DESC LIMIT 1
-`
-
-// A case's design, the newest if it had several.
-func (q *Queries) DesignForCase(ctx context.Context, caseID uuid.UUID) (Design, error) {
-	row := q.db.QueryRow(ctx, designForCase, caseID)
-	var i Design
-	err := row.Scan(
-		&i.ID,
-		&i.CaseID,
-		&i.RepoID,
-		&i.Title,
-		&i.Ask,
-		&i.FindingID,
-		&i.Status,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.DecidedBy,
-		&i.DecidedAt,
-		&i.Chosen,
-	)
-	return i, err
 }
 
 const designVersionForRun = `-- name: DesignVersionForRun :one
@@ -148,6 +134,45 @@ func (q *Queries) DesignVersions(ctx context.Context, designID uuid.UUID) ([]Des
 			&i.Feedback,
 			&i.FeedbackBy,
 			&i.FeedbackAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const designsForCase = `-- name: DesignsForCase :many
+SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen FROM designs WHERE case_id = $1 ORDER BY created_at DESC, id
+`
+
+// A case's designs, newest first: its plan, and the follow-ups for what another repository
+// needed (D112).
+func (q *Queries) DesignsForCase(ctx context.Context, caseID uuid.UUID) ([]Design, error) {
+	rows, err := q.db.Query(ctx, designsForCase, caseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Design{}
+	for rows.Next() {
+		var i Design
+		if err := rows.Scan(
+			&i.ID,
+			&i.CaseID,
+			&i.RepoID,
+			&i.Title,
+			&i.Ask,
+			&i.FindingID,
+			&i.Status,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.Chosen,
 		); err != nil {
 			return nil, err
 		}

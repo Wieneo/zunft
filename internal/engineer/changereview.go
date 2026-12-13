@@ -197,7 +197,7 @@ func (s *Service) changeReviewChange(ctx context.Context, run runs.Run, _ runs.R
 	if err != nil || cs.BundleSize > 0 {
 		return cs.BaseSha, cs.BaseSha, err
 	}
-	// Only other repositories changed (D92): the ticket's own is at its base.
+	// No commits of its own: the ticket's repository is at its base.
 	wi, err := s.q.GetWorkItem(ctx, cs.WorkItemID)
 	return wi.Base, wi.Base, err
 }
@@ -235,10 +235,6 @@ func (s *Service) briefChangeReview(ctx context.Context, run runs.Run, _ runs.Re
 			return err
 		}
 	}
-	if b.Parts, err = s.partsOf(ctx, cs.ID); err != nil {
-		return err
-	}
-	b.Vars["Others"] = reposText(b.Parts)
 	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
 }

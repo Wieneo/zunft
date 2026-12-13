@@ -86,21 +86,7 @@ type ChangeSetBundle struct {
 
 type ChangeSetDiff struct {
 	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
 	Diff        string
-}
-
-type ChangeSetRepo struct {
-	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
-	Branch      string
-	BaseSha     string
-	HeadSha     string
-	Bundle      []byte
-	BundleSize  int32
-	Files       []byte
-	Checks      []byte
-	CreatedAt   time.Time
 }
 
 type CodePrint struct {

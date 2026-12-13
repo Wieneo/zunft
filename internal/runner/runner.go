@@ -74,8 +74,6 @@ type Briefing struct {
 	Dependencies []DependencyReplay `json:"dependencies"`
 	// Continue: the run continues a paused task, from the paused change's commits.
 	Continue bool `json:"continue"`
-	// Parts are the changes in related repositories the run starts from (D92).
-	Parts []Part `json:"parts"`
 }
 
 // state is what Zunft knows about the run: whether the agent submitted, and whether the
@@ -140,7 +138,9 @@ func (r *runner) run(ctx context.Context) error {
 		return fmt.Errorf("clone: %w", err)
 	}
 	r.cloneNeighbours(ctx, dir, b.Reads)
-	r.prepareNeighbours(ctx, dir, b)
+	if b.Branch != "" {
+		r.markNeighbours(ctx, dir, b) // a run that changes files: to see what it changed elsewhere
+	}
 	if b.Continue {
 		if err := r.continueChange(ctx, dir, repo, b); err != nil {
 			return fmt.Errorf("the previous run's commits: %w", err)

@@ -2,6 +2,7 @@ package engineer
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,8 +25,8 @@ type Landing struct {
 }
 
 // SeeMerges looks at the changes pushed as branches to a repository that was just fetched, and
-// notes those whose every part is on its repository's default branch now: onDefault says so for
-// one part, from the repo cache. It returns how many it noted.
+// notes those that are on the repository's default branch now: onDefault says so, from the repo
+// cache. It returns how many it noted.
 func (s *Service) SeeMerges(ctx context.Context, repoID uuid.UUID, onDefault func(context.Context, Landing) bool) (int, error) {
 	ids, err := s.q.PushedUnmerged(ctx, repoID)
 	if err != nil {
@@ -33,18 +34,14 @@ func (s *Service) SeeMerges(ctx context.Context, repoID uuid.UUID, onDefault fun
 	}
 	seen := 0
 	for _, id := range ids {
-		parts, err := s.q.ChangeSetLandings(ctx, id)
+		p, err := s.q.ChangeSetLanding(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // nothing was pushed
+		}
 		if err != nil {
 			return seen, err
 		}
-		landed := len(parts) > 0
-		for _, p := range parts {
-			if !onDefault(ctx, Landing{RepoID: p.RepoID, DefaultBranch: p.DefaultBranch, Commit: p.HeadSha}) {
-				landed = false
-				break
-			}
-		}
-		if !landed {
+		if !onDefault(ctx, Landing{RepoID: p.RepoID, DefaultBranch: p.DefaultBranch, Commit: p.HeadSha}) {
 			continue
 		}
 		n, err := s.q.MarkChangeSetMerged(ctx, id)

@@ -2104,7 +2104,6 @@ export interface components {
 			/** Format: int64 */
 			qaRounds: number;
 			question: string;
-			repos: components['schemas']['ChangeSetRepo'][];
 			runId: string;
 			/**
 			 * @description paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)
@@ -2138,18 +2137,6 @@ export interface components {
 			review: components['schemas']['Review'];
 			runId: string;
 			runStatus: string;
-		};
-		ChangeSetRepo: {
-			baseSha: string;
-			branch: string;
-			/** Format: int64 */
-			bundleSize: number;
-			checks: components['schemas']['Check'][];
-			diff?: string;
-			files: components['schemas']['File'][];
-			headSha: string;
-			repo: string;
-			repoId: string;
 		};
 		ChangedFile: {
 			/** Format: int64 */
@@ -2370,7 +2357,6 @@ export interface components {
 			title: string;
 		};
 		DesignTicket: {
-			also?: string[];
 			description: string;
 			done: string[];
 			repo: string;

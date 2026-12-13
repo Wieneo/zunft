@@ -116,7 +116,9 @@ type Case struct {
 	// that time came and no check since, so Settle starts one; lastWork is when its tickets last
 	// moved, which a check must be newer than.
 	verifying, needsCheck bool
-	lastWork              time.Time
+	// designs are all the case's designs, newest first; Design is the one to look at.
+	designs  []architect.Design
+	lastWork time.Time
 }
 
 // CaseStage is one step of a case, done by one agent, with its state across the case's tickets.
@@ -282,23 +284,28 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 			return c, err
 		}
 	}
-	// The Architect's design comes first; approving it opens the tickets (D103).
-	d, err := s.architect.DesignForCase(ctx, r.ID)
+	// The Architect's design comes first: its tickets start when every quote was found, or when
+	// an engineer approves it (D103, D112). A case can have more than one: what a ticket needed
+	// in another repository is planned as a follow-up. Each that waits is a decision of its own.
+	designs, err := s.architect.DesignsForCase(ctx, r.ID)
 	if err != nil {
 		return c, err
 	}
-	if d != nil {
-		cd := &CaseDesign{Design: *d}
-		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
-		c.Design = cd
+	c.designs = designs
+	for _, d := range designs {
 		if d.Status == "proposed" {
-			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(*d)})
+			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(d)})
 		}
 		c.addRepo(d.Repo.Name)
 		c.touch(d.CreatedAt, d.LatestRun, nil)
 		if d.DecidedAt != nil && d.DecidedAt.After(c.UpdatedAt) {
 			c.UpdatedAt = *d.DecidedAt
 		}
+	}
+	if d := current(designs); d != nil {
+		cd := &CaseDesign{Design: *d}
+		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
+		c.Design = cd
 	}
 	wis, err := s.q.WorkItemsForCase(ctx, r.ID)
 	if err != nil {
@@ -324,11 +331,6 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		c.Tickets = append(c.Tickets, t)
 		c.worked(wi, t.Outbox)
 		c.addRepo(wi.Repo.Name)
-		if wi.ChangeSet != nil {
-			for _, p := range wi.ChangeSet.Repos {
-				c.addRepo(p.Repo) // the other repositories its change spans (D92)
-			}
-		}
 		c.touch(wi.CreatedAt, wi.LatestRun, t.Outbox)
 	}
 	rrs, err := s.q.ReviewRequestsForCase(ctx, r.ID)

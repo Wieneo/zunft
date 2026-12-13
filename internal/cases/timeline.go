@@ -54,8 +54,8 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 	if f := c.Finding; f != nil {
 		add(CaseEvent{At: f.FirstSeen, Role: runs.RoleAuditor, Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
 	}
-	if d := c.Design; d != nil {
-		if err := s.designEvents(ctx, add, d.Design); err != nil {
+	for _, d := range c.designs {
+		if err := s.designEvents(ctx, add, d); err != nil {
 			return CaseDetail{}, err
 		}
 	}
@@ -92,7 +92,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 				add(CaseEvent{At: *cs.AnsweredAt, Role: "person", Who: who, Text: "answered: " + clip(cs.Answer, 200), Detail: t.Repo.Name})
 			}
 		}
-		outboxEvents(add, t.Outbox, "the push to "+pushRepos(t.WorkItem))
+		outboxEvents(add, t.Outbox, "the push to "+t.Repo.Name)
 		// A branch pushed without a pull request: when it was seen merged, or said to be (D111).
 		if cs := t.ChangeSet; cs != nil && cs.MergedAt != nil {
 			add(CaseEvent{At: *cs.MergedAt, Role: "zunft", Who: "Zunft", Text: "saw the change on " + t.Repo.DefaultBranch, Detail: cs.Branch + " is merged"})

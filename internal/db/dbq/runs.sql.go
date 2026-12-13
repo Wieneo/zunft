@@ -112,33 +112,15 @@ func (q *Queries) CancelRun(ctx context.Context, arg CancelRunParams) (Run, erro
 	return i, err
 }
 
-const changeSetDiffs = `-- name: ChangeSetDiffs :many
-SELECT repo_id, diff FROM change_set_diffs WHERE change_set_id = $1
+const changeSetDiff = `-- name: ChangeSetDiff :one
+SELECT diff FROM change_set_diffs WHERE change_set_id = $1
 `
 
-type ChangeSetDiffsRow struct {
-	RepoID uuid.UUID
-	Diff   string
-}
-
-func (q *Queries) ChangeSetDiffs(ctx context.Context, changeSetID uuid.UUID) ([]ChangeSetDiffsRow, error) {
-	rows, err := q.db.Query(ctx, changeSetDiffs, changeSetID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ChangeSetDiffsRow{}
-	for rows.Next() {
-		var i ChangeSetDiffsRow
-		if err := rows.Scan(&i.RepoID, &i.Diff); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) ChangeSetDiff(ctx context.Context, changeSetID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, changeSetDiff, changeSetID)
+	var diff string
+	err := row.Scan(&diff)
+	return diff, err
 }
 
 const changeSetForRun = `-- name: ChangeSetForRun :one
@@ -174,70 +156,6 @@ func (q *Queries) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (ChangeS
 		&i.MergedAt,
 	)
 	return i, err
-}
-
-const changeSetRepoBundle = `-- name: ChangeSetRepoBundle :one
-SELECT bundle FROM change_set_repos WHERE change_set_id = $1 AND repo_id = $2
-`
-
-type ChangeSetRepoBundleParams struct {
-	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
-}
-
-func (q *Queries) ChangeSetRepoBundle(ctx context.Context, arg ChangeSetRepoBundleParams) ([]byte, error) {
-	row := q.db.QueryRow(ctx, changeSetRepoBundle, arg.ChangeSetID, arg.RepoID)
-	var bundle []byte
-	err := row.Scan(&bundle)
-	return bundle, err
-}
-
-const changeSetRepos = `-- name: ChangeSetRepos :many
-SELECT csr.repo_id, r.name AS repo_name, csr.branch, csr.base_sha, csr.head_sha, csr.bundle_size, csr.files, csr.checks
-FROM change_set_repos csr JOIN repos r ON r.id = csr.repo_id
-WHERE csr.change_set_id = $1
-ORDER BY r.name
-`
-
-type ChangeSetReposRow struct {
-	RepoID     uuid.UUID
-	RepoName   string
-	Branch     string
-	BaseSha    string
-	HeadSha    string
-	BundleSize int32
-	Files      []byte
-	Checks     []byte
-}
-
-// The other repositories a change set changes, without their bundles.
-func (q *Queries) ChangeSetRepos(ctx context.Context, changeSetID uuid.UUID) ([]ChangeSetReposRow, error) {
-	rows, err := q.db.Query(ctx, changeSetRepos, changeSetID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ChangeSetReposRow{}
-	for rows.Next() {
-		var i ChangeSetReposRow
-		if err := rows.Scan(
-			&i.RepoID,
-			&i.RepoName,
-			&i.Branch,
-			&i.BaseSha,
-			&i.HeadSha,
-			&i.BundleSize,
-			&i.Files,
-			&i.Checks,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const changeSetsReviewed = `-- name: ChangeSetsReviewed :many
@@ -481,28 +399,6 @@ func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetC
 		&i.MergedAt,
 	)
 	return i, err
-}
-
-const finishChangeSetRepoCheck = `-- name: FinishChangeSetRepoCheck :exec
-UPDATE change_set_repos SET files = $1, checks = $2
-WHERE change_set_id = $3 AND repo_id = $4
-`
-
-type FinishChangeSetRepoCheckParams struct {
-	Files       []byte
-	Checks      []byte
-	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
-}
-
-func (q *Queries) FinishChangeSetRepoCheck(ctx context.Context, arg FinishChangeSetRepoCheckParams) error {
-	_, err := q.db.Exec(ctx, finishChangeSetRepoCheck,
-		arg.Files,
-		arg.Checks,
-		arg.ChangeSetID,
-		arg.RepoID,
-	)
-	return err
 }
 
 const finishRun = `-- name: FinishRun :one
@@ -870,36 +766,6 @@ type InsertChangeSetBundleParams struct {
 
 func (q *Queries) InsertChangeSetBundle(ctx context.Context, arg InsertChangeSetBundleParams) error {
 	_, err := q.db.Exec(ctx, insertChangeSetBundle, arg.ChangeSetID, arg.Bundle)
-	return err
-}
-
-const insertChangeSetRepo = `-- name: InsertChangeSetRepo :exec
-
-INSERT INTO change_set_repos (change_set_id, repo_id, branch, base_sha, head_sha, bundle, bundle_size)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-`
-
-type InsertChangeSetRepoParams struct {
-	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
-	Branch      string
-	BaseSha     string
-	HeadSha     string
-	Bundle      []byte
-	BundleSize  int32
-}
-
-// Several repositories (D92)
-func (q *Queries) InsertChangeSetRepo(ctx context.Context, arg InsertChangeSetRepoParams) error {
-	_, err := q.db.Exec(ctx, insertChangeSetRepo,
-		arg.ChangeSetID,
-		arg.RepoID,
-		arg.Branch,
-		arg.BaseSha,
-		arg.HeadSha,
-		arg.Bundle,
-		arg.BundleSize,
-	)
 	return err
 }
 
@@ -1947,38 +1813,18 @@ func (q *Queries) RunsToAdopt(ctx context.Context, maxRows int32) ([]uuid.UUID, 
 
 const setChangeSetDiff = `-- name: SetChangeSetDiff :exec
 
-INSERT INTO change_set_diffs (change_set_id, repo_id, diff)
-SELECT cs.id, wi.repo_id, $1::text FROM change_sets cs JOIN work_items wi ON wi.id = cs.work_item_id
-WHERE cs.id = $2
-ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff
+INSERT INTO change_set_diffs (change_set_id, diff) VALUES ($1, $2)
+ON CONFLICT (change_set_id) DO UPDATE SET diff = EXCLUDED.diff
 `
 
 type SetChangeSetDiffParams struct {
-	Diff        string
 	ChangeSetID uuid.UUID
+	Diff        string
 }
 
-// A change set's diffs, kept apart from its rows: only the view of one change set reads them.
-// The diff in the ticket's own repository.
+// A change set's diff, kept apart from its row: only the view of one change set reads it.
 func (q *Queries) SetChangeSetDiff(ctx context.Context, arg SetChangeSetDiffParams) error {
-	_, err := q.db.Exec(ctx, setChangeSetDiff, arg.Diff, arg.ChangeSetID)
-	return err
-}
-
-const setChangeSetRepoDiff = `-- name: SetChangeSetRepoDiff :exec
-INSERT INTO change_set_diffs (change_set_id, repo_id, diff) VALUES ($1, $2, $3)
-ON CONFLICT (change_set_id, repo_id) DO UPDATE SET diff = EXCLUDED.diff
-`
-
-type SetChangeSetRepoDiffParams struct {
-	ChangeSetID uuid.UUID
-	RepoID      uuid.UUID
-	Diff        string
-}
-
-// The diff in another repository the change spans (D92).
-func (q *Queries) SetChangeSetRepoDiff(ctx context.Context, arg SetChangeSetRepoDiffParams) error {
-	_, err := q.db.Exec(ctx, setChangeSetRepoDiff, arg.ChangeSetID, arg.RepoID, arg.Diff)
+	_, err := q.db.Exec(ctx, setChangeSetDiff, arg.ChangeSetID, arg.Diff)
 	return err
 }
 

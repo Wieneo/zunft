@@ -11,43 +11,26 @@ import (
 	"github.com/google/uuid"
 )
 
-const changeSetLandings = `-- name: ChangeSetLandings :many
+const changeSetLanding = `-- name: ChangeSetLanding :one
 SELECT r.id AS repo_id, r.default_branch, cs.head_sha FROM change_sets cs
 JOIN work_items wi ON wi.id = cs.work_item_id
 JOIN repos r ON r.id = wi.repo_id
 WHERE cs.id = $1 AND cs.bundle_size > 0
-UNION ALL
-SELECT r.id AS repo_id, r.default_branch, p.head_sha FROM change_set_repos p
-JOIN repos r ON r.id = p.repo_id
-WHERE p.change_set_id = $1
 `
 
-type ChangeSetLandingsRow struct {
+type ChangeSetLandingRow struct {
 	RepoID        uuid.UUID
 	DefaultBranch string
 	HeadSha       string
 }
 
-// Where each part of a change set has to arrive: its repository, that repository's default
-// branch, and the commit that was pushed.
-func (q *Queries) ChangeSetLandings(ctx context.Context, id uuid.UUID) ([]ChangeSetLandingsRow, error) {
-	rows, err := q.db.Query(ctx, changeSetLandings, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ChangeSetLandingsRow{}
-	for rows.Next() {
-		var i ChangeSetLandingsRow
-		if err := rows.Scan(&i.RepoID, &i.DefaultBranch, &i.HeadSha); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// Where a change set has to arrive: its repository, that repository's default branch, and the
+// commit that was pushed.
+func (q *Queries) ChangeSetLanding(ctx context.Context, id uuid.UUID) (ChangeSetLandingRow, error) {
+	row := q.db.QueryRow(ctx, changeSetLanding, id)
+	var i ChangeSetLandingRow
+	err := row.Scan(&i.RepoID, &i.DefaultBranch, &i.HeadSha)
+	return i, err
 }
 
 const markChangeSetMerged = `-- name: MarkChangeSetMerged :execrows
@@ -84,13 +67,13 @@ JOIN outbox_items o ON o.change_set_id = cs.id AND o.kind = 'push_change_set' AN
 JOIN work_items wi ON wi.id = cs.work_item_id
 WHERE cs.merged_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = wi.id)
-	AND (wi.repo_id = $1 OR EXISTS (SELECT 1 FROM change_set_repos p WHERE p.change_set_id = cs.id AND p.repo_id = $1))
+	AND wi.repo_id = $1
 ORDER BY cs.created_at
 `
 
-// The change sets with a part in this repository that were pushed as branches, without a pull
-// request, and aren't seen on the default branch yet (D111): what a fetch of the repository may
-// show as merged.
+// The change sets of this repository that were pushed as branches, without a pull request, and
+// aren't seen on the default branch yet (D111): what a fetch of the repository may show as
+// merged.
 func (q *Queries) PushedUnmerged(ctx context.Context, repoID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, pushedUnmerged, repoID)
 	if err != nil {

@@ -161,7 +161,7 @@ var kinds = map[Kind]kindInfo{
 	},
 	KindTicket: {
 		role: RoleEngineer, prompt: "engineer.md", writes: true, reads: true, issues: true,
-		reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide."`,
+		reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide." If another repository must change for your change to work, add "elsewhere": [{"repo": "its-name", "change": "What must change there."}]`,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.EngineerTimeout },
 	},
 }

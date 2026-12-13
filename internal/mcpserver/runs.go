@@ -157,7 +157,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 		runs.KindTicket: func(srv *mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_result",
-				Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Call it exactly once; it ends your task. Errors say what to fix.",
+				Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Name in elsewhere what another repository must change for yours to work; you change only your own. Call it exactly once; it ends your task. Errors say what to fix.",
 			}, s.submitResult)
 		},
 	}
@@ -380,6 +380,9 @@ func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, 
 		out.Note = "Result submitted. Zunft packs your commits on this branch as a change set for an engineer to review. Your task is done: stop now."
 		if cs.Status == "paused" {
 			out.Note = "Result submitted. Your change waits for an engineer's decision on the dependencies you asked for; Zunft continues the task in a new run once they decided. Your task is done: stop now."
+		}
+		if len(in.Elsewhere) > 0 {
+			out.Note += " What you named in elsewhere goes to the Architect, who plans it as a task of its own."
 		}
 		if cs.Status == "question" {
 			out.Note = "Question submitted. Zunft keeps your commits; once an engineer answers, a new run continues the task from them, with the answer. Your task is done: stop now."

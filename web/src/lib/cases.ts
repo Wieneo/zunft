@@ -148,7 +148,7 @@ export type GateFacts = {
 export function gateFacts(c: Case, g: CaseGate): GateFacts {
 	const cs = c.tickets.find((t) => t.id === g.ticketId)?.changeSet;
 	const review = c.reviews.find((r) => r.id === g.reviewId)?.review;
-	const files = cs ? [...cs.files, ...(cs.repos ?? []).flatMap((r) => r.files)] : [];
+	const files = cs?.files ?? [];
 	return {
 		severity: c.finding?.severity ?? null,
 		files: files.length,

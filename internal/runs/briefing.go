@@ -46,24 +46,12 @@ type Briefing struct {
 	// Continue: the run continues a paused task; the runner puts the paused change's commits on
 	// the branch first (GET /run/v1/previous-change).
 	Continue bool `json:"continue,omitempty"`
-	// Parts are the changes in other repositories the run starts from (D92): the runner puts
-	// each on the branch in the repository's checkout (GET /run/v1/previous-change?repo=).
-	Parts []RepoPart `json:"parts,omitempty"`
 }
 
 // DependencyReplay is a request the runner repeats before the agent starts.
 type DependencyReplay struct {
 	Command string   `json:"command"`
 	Paths   []string `json:"paths"`
-}
-
-// RepoPart is a change in another repository that a run starts from: the change it continues, or
-// the change QA reviews. The runner puts its commits on the branch in the repository's checkout.
-type RepoPart struct {
-	Repo   string `json:"repo"`
-	Branch string `json:"branch"`
-	Base   string `json:"base"`
-	Head   string `json:"head"`
 }
 
 // crushToolPrefix is how Crush names an MCP server's tools: mcp__<server>__<tool>. The runner

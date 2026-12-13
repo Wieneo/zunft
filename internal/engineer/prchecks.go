@@ -72,8 +72,8 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*runs
 		if err != nil {
 			return err
 		}
-		// A fix starts from the ticket's own repository; another repository's pull request from
-		// the same ticket (D92) waits for people.
+		// A fix starts from the ticket's own repository; a pull request in another one, from
+		// before a task changed one repository only (D112), waits for people.
 		if pr.RepoID != wi.RepoID {
 			note = "The pull request is in another repository than the task's; the Engineer fixes checks only in the task's own."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})

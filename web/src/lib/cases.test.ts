@@ -79,7 +79,7 @@ describe('blocksAgent', () => {
 describe('gateFacts', () => {
 	const gate = (g: object) => ({ ticketId: null, reviewId: null, ...g }) as unknown as CaseGate;
 
-	it('adds up a change across its repositories, with the finding and QA', () => {
+	it('adds up a change, with the finding and QA', () => {
 		const c = make({
 			finding: { severity: 'high' },
 			reviews: [],
@@ -87,8 +87,10 @@ describe('gateFacts', () => {
 				{
 					id: 't1',
 					changeSet: {
-						files: [{ path: 'a.go', added: 10, deleted: 2 }],
-						repos: [{ files: [{ path: 'b.yaml', added: 6, deleted: 0 }] }],
+						files: [
+							{ path: 'a.go', added: 10, deleted: 2 },
+							{ path: 'b.yaml', added: 6, deleted: 0 }
+						],
 						qa: { review: { verdict: 'approve' } }
 					}
 				}

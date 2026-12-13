@@ -39,20 +39,6 @@ func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		// The other repositories' bundles (D92), as bundle:<repository>.
-		for i, o := range up.Repos {
-			f, _, err := r.FormFile("bundle:" + o.Repo)
-			if err != nil {
-				http.Error(w, "No bundle for "+o.Repo+".", http.StatusBadRequest)
-				return
-			}
-			up.Repos[i].Bundle, err = io.ReadAll(f)
-			f.Close()
-			if err != nil {
-				http.Error(w, "Couldn't read the bundle for "+o.Repo+".", http.StatusBadRequest)
-				return
-			}
-		}
 		cs, err := s.UploadChangeSet(r.Context(), run, up)
 		switch {
 		case errors.Is(err, ErrNothingToUpload):
@@ -81,24 +67,6 @@ func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 			cs, err = s.q.ChangeSetForRun(r.Context(), *run.ContinuesRunID)
 		default:
 			http.Error(w, "This run doesn't continue another.", http.StatusNotFound)
-			return
-		}
-		// A part in another repository (D92).
-		if name := r.URL.Query().Get("repo"); name != "" && err == nil {
-			part, bundle, err := s.partBundle(r.Context(), cs.ID, name)
-			if errors.Is(err, pgx.ErrNoRows) {
-				http.Error(w, "The change has no part in "+name+".", http.StatusNotFound)
-				return
-			}
-			if err != nil {
-				s.log.Error("runner api: previous change's part", "run", run.ID, "repo", name, "err", err)
-				http.Error(w, "Couldn't read the part.", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("X-Zunft-Head", part.HeadSHA)
-			w.Header().Set("X-Zunft-Branch", part.Branch)
-			_, _ = w.Write(bundle)
 			return
 		}
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && cs.BundleSize == 0) {

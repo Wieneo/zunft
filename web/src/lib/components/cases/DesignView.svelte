@@ -230,9 +230,7 @@
 						<span class="font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
 						<span class="flex min-w-0 flex-1 flex-col gap-1">
 							<span class="font-semibold">{t.title}</span>
-							<span class="text-xs text-muted-foreground">
-								{t.repo}{t.also?.length ? ` + ${t.also.join(', ')}` : ''}
-							</span>
+							<span class="text-xs text-muted-foreground">{t.repo}</span>
 							<span class="leading-relaxed text-muted-foreground">{t.description}</span>
 							<ul class="flex flex-col gap-0.5">
 								{#each t.done as c (c)}<li class="flex gap-1.5">

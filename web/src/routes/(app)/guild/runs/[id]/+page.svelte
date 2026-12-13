@@ -266,10 +266,7 @@
 					</details>
 				</section>
 			{:else if r.changeSet}
-				{@const files = [
-					...r.changeSet.files,
-					...(r.changeSet.repos ?? []).flatMap((p) => p.files)
-				]}
+				{@const files = r.changeSet.files}
 				<section class="flex flex-col gap-2">
 					<div class="flex flex-wrap items-center gap-3">
 						<h2 class="text-lg leading-7 font-bold">Result</h2>

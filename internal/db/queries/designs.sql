@@ -9,9 +9,13 @@ SELECT * FROM designs WHERE id = @id;
 -- name: LockDesign :one
 SELECT * FROM designs WHERE id = @id FOR UPDATE;
 
--- name: DesignForCase :one
--- A case's design, the newest if it had several.
-SELECT * FROM designs WHERE case_id = @case_id ORDER BY created_at DESC LIMIT 1;
+-- name: DesignsForCase :many
+-- A case's designs, newest first: its plan, and the follow-ups for what another repository
+-- needed (D112).
+SELECT * FROM designs WHERE case_id = @case_id ORDER BY created_at DESC, id;
+
+-- name: CountDesignsForCase :one
+SELECT count(*) FROM designs WHERE case_id = @case_id;
 
 -- name: SetDesignStatus :exec
 UPDATE designs SET status = @status WHERE id = @id;

@@ -35,10 +35,9 @@
 	const active = $derived(runActive(run?.status));
 	// The task's latest change set, once its latest run handed one in.
 	const cs = $derived(t.changeSet && t.changeSet.runId === run?.id ? t.changeSet : null);
-	const files = $derived([...(cs?.files ?? []), ...(cs?.repos ?? []).flatMap((p) => p.files)]);
+	const files = $derived(cs?.files ?? []);
 	const added = $derived(files.reduce((n, f) => n + f.added, 0));
 	const deleted = $derived(files.reduce((n, f) => n + f.deleted, 0));
-	const repos = $derived([t.repo.name, ...(cs?.repos ?? []).map((p) => p.repo)]);
 	const mine = $derived(gates.filter((g) => g.ticketId === t.id));
 	const pushWaits = $derived(mine.some((g) => g.kind === 'ack' || g.kind === 'fix'));
 	const asks = $derived(mine.some((g) => g.kind === 'question'));
@@ -81,11 +80,8 @@
 			class="size-4 shrink-0 text-muted-foreground transition-transform group-open/task:rotate-90"
 		/>
 		<span class="min-w-0 flex-[1_1_14rem] text-sm leading-5 font-medium">{t.title}</span>
-		<span
-			class="max-w-52 truncate font-mono text-xs text-muted-foreground"
-			title={repos.join(', ')}
-		>
-			{repos.join(', ')}
+		<span class="max-w-52 truncate font-mono text-xs text-muted-foreground" title={t.repo.name}>
+			{t.repo.name}
 		</span>
 		{#if files.length}
 			<span class="inline-flex gap-1.5 font-mono text-xs">

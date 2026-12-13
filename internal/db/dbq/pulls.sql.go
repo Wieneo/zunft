@@ -423,7 +423,8 @@ const pullRequestsForWorkItem = `-- name: PullRequestsForWorkItem :many
 SELECT DISTINCT ON (repo_id) id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes FROM pull_requests WHERE work_item_id = $1 ORDER BY repo_id, updated_at DESC
 `
 
-// All of the ticket's pull requests: its own repository's and the other repositories' (D92).
+// All of the ticket's pull requests: its repository's, and for a ticket from before a task changed
+// one repository only (D112), the other repositories' too.
 func (q *Queries) PullRequestsForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]PullRequest, error) {
 	rows, err := q.db.Query(ctx, pullRequestsForWorkItem, workItemID)
 	if err != nil {

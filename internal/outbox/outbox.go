@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -163,7 +164,7 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
-			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, pushTargets(tc)), Target: tc.Repo.Name,
+			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
 			ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -451,41 +452,22 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		// The ticket's repository, then each other one the change spans (D92): one ack, all of
-		// them; a retry pushes the same commits again.
-		all := []engineer.ToCheck{}
-		if len(tc.Bundle) > 0 {
-			all = append(all, engineer.ToCheck{ChangeSet: tc.ChangeSet, Repo: tc.Repo, Bundle: tc.Bundle})
+		if len(tc.Bundle) == 0 {
+			return "", nil
 		}
-		for _, p := range tc.Repos {
-			part := tc.ChangeSet
-			part.Branch, part.BaseSHA, part.HeadSHA = p.Part.Branch, p.Part.BaseSHA, p.Part.HeadSHA
-			all = append(all, engineer.ToCheck{ChangeSet: part, Repo: p.Repo, Bundle: p.Bundle})
+		// A retry pushes the same commits again.
+		result, err := s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, lease)
+		if err != nil {
+			return result, err
 		}
-		var names []string
-		for _, one := range all {
-			names = append(names, one.Repo.Name)
+		pr, err := s.pullFor(ctx, o, tc)
+		if err != nil {
+			return "", fmt.Errorf("pushed to %s, but the pull request: %w", tc.Repo.Name, err)
 		}
-		var results []string
-		for i, one := range all {
-			l := ""
-			if one.Repo.ID == tc.Repo.ID {
-				l = lease
-			}
-			result, err := s.push.Push(ctx, one.Repo, one.ChangeSet, one.Bundle, l)
-			if err != nil {
-				return strings.Join(append(results, result), " "), err
-			}
-			results = append(results, result)
-			pr, err := s.pullFor(ctx, o, one, names[:i:i], names[i+1:])
-			if err != nil {
-				return "", fmt.Errorf("pushed to %s, but the pull request: %w", one.Repo.Name, err)
-			}
-			if pr != "" {
-				results = append(results, pr)
-			}
+		if pr != "" {
+			result += " " + pr
 		}
-		return strings.Join(results, " "), nil
+		return result, nil
 	case "post_review":
 		return s.postReview(ctx, o)
 	}
@@ -495,8 +477,8 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // pullFor opens or updates the pull request for a pushed change in a repository the GitHub App
-// covers; nothing for others. before and after name the change's other repositories (D92).
-func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, before, after []string) (string, error) {
+// covers; nothing for others.
+func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck) (string, error) {
 	if s.github == nil {
 		return "", nil
 	}
@@ -504,7 +486,7 @@ func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToC
 	if !ok {
 		return "", nil
 	}
-	pr, err := s.openPull(ctx, o, tc, r, append(append([]string{}, before...), after...))
+	pr, err := s.openPull(ctx, o, tc, r)
 	if errors.Is(err, githubapp.ErrNotInstalled) {
 		return "", nil
 	}
@@ -513,15 +495,18 @@ func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToC
 
 // openPull opens a draft pull request for a pushed change set, naming the engineer who acked it
 // (D34), or tells the open one what changed.
-func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, r githubapp.Repo, others []string) (string, error) {
+func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, r githubapp.Repo) (string, error) {
 	it := s.itemFrom(ctx, o)
 	wi, err := s.engineer.WorkItem(ctx, tc.ChangeSet.WorkItemID)
 	if err != nil {
 		return "", err
 	}
+	others, err := s.caseRepos(ctx, wi)
+	if err != nil {
+		return "", err
+	}
 	base := wi.Base
-	if commitLike.MatchString(base) || tc.Repo.ID != wi.Repo.ID {
-		// Another repository's change (D92) starts from its default branch.
+	if commitLike.MatchString(base) {
 		base = tc.Repo.DefaultBranch
 	}
 	cs := tc.ChangeSet
@@ -575,7 +560,7 @@ func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by strin
 		b.WriteString(clip(d, 6000) + "\n\n")
 	}
 	if len(others) > 0 {
-		fmt.Fprintf(&b, "This change goes together with Zunft's changes on the same branch in %s: they were approved together and belong merged together.\n\n", strings.Join(others, ", "))
+		fmt.Fprintf(&b, "This change belongs to a piece of work that also changes %s: Zunft planned them together, each as a task of its own, and they belong merged together.\n\n", strings.Join(others, ", "))
 	}
 	if cs.Summary != "" {
 		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, 4000) + "\n\n")
@@ -614,21 +599,25 @@ func clip(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// pushTargets names the repositories a change set's push goes to: its ticket's, and the others
-// it spans (D92).
-func pushTargets(tc engineer.ToCheck) string {
+// caseRepos names the other repositories that have tasks in a task's case: what a plan that
+// spans repositories changes besides this one (D112).
+func (s *Service) caseRepos(ctx context.Context, wi engineer.WorkItem) ([]string, error) {
+	items, err := s.q.WorkItemsForCase(ctx, wi.CaseID)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
-	if len(tc.Bundle) > 0 {
-		names = append(names, tc.Repo.Name)
+	for _, it := range items {
+		if it.RepoID == wi.Repo.ID {
+			continue
+		}
+		r, err := s.runs.Repo(ctx, it.RepoID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(names, r.Name) {
+			names = append(names, r.Name)
+		}
 	}
-	for _, p := range tc.Repos {
-		names = append(names, p.Repo.Name)
-	}
-	switch len(names) {
-	case 0:
-		return tc.Repo.Name
-	case 1:
-		return names[0]
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return names, nil
 }

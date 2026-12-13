@@ -517,15 +517,10 @@ def planned(call, case_id, timeout):
 
 
 def changed_repos(call, case_id, pushed):
-    """The repositories the pushed change sets changed: each one's own, and its parts."""
+    """The repositories the pushed change sets changed: a task changes one (D112)."""
     c = must(*call("GET", "/api/cases/%s" % case_id), "get-case")
     own = {t["id"]: t["repo"]["name"] for t in c.get("tickets", [])}
-    names = []
-    for cs in pushed:
-        if cs.get("bundleSize") and own.get(cs.get("workItemId")):
-            names.append(own[cs["workItemId"]])
-        names += [p["repo"] for p in cs.get("repos", [])]
-    return names
+    return [own[cs["workItemId"]] for cs in pushed if cs.get("bundleSize") and own.get(cs.get("workItemId"))]
 
 
 def scenario_engineer(call, a):

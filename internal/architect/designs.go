@@ -34,6 +34,10 @@ const (
 	// planTries is how many runs the Architect gets to plan a case before the Engineer starts
 	// from the task as written.
 	planTries = 2
+	// maxCasePlans is how many designs a case may have: its plan and the follow-ups for what
+	// another repository needed. Beyond that a need is left to people, so that two repositories
+	// can't send each other work forever.
+	maxCasePlans = 4
 )
 
 // planActor is Zunft as the one who starts a plan's tickets, tries a failed plan again, or
@@ -54,6 +58,7 @@ type Service struct {
 func New(pool *pgxpool.Pool, rs *runs.Service, eng *engineer.Service) *Service {
 	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, engineer: eng}
 	rs.Handle(runs.KindDesign, runs.Work{Brief: s.briefDesign})
+	eng.PlanWith(s.planFollowUp)
 	return s
 }
 
@@ -121,8 +126,6 @@ type DesignTicket struct {
 	Repo        string   `json:"repo" jsonschema:"the repository the Engineer works in, by its name"`
 	Description string   `json:"description" jsonschema:"what to change, for the Engineer"`
 	Done        []string `json:"done" jsonschema:"1 to 6 things that are true when it's done"`
-	// Repos the Engineer will likely change with it; it may change the repositories related to Repo (D92).
-	Also []string `json:"also,omitempty" jsonschema:"other repositories the change likely touches, by name"`
 }
 
 // DesignInput is the submit_design tool's input.
@@ -187,6 +190,68 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 	return s.Design(ctx, id)
 }
 
+// planFollowUp plans what a ticket needs in another repository (D112): a design of its own in
+// the ticket's case, for that repository, owned by whoever owns the ticket. It reports false, and
+// plans nothing, where the Architect doesn't run or the case has its share of plans already.
+func (s *Service) planFollowUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f engineer.FollowUp) (bool, error) {
+	if !s.Plans() {
+		return false, nil
+	}
+	if n, err := q.CountDesignsForCase(ctx, f.Ticket.CaseID); err != nil || n >= maxCasePlans {
+		return false, err
+	}
+	from, err := q.GetRepo(ctx, f.Ticket.RepoID)
+	if err != nil {
+		return false, err
+	}
+	// The repository as the Engineer named it; one Zunft doesn't know is planned from the
+	// ticket's own, where the Architect reads what is related.
+	repo, err := q.GetRepoByName(ctx, f.Repo)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && repo.ArchivedAt != nil) {
+		repo, err = from, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	title := "Follow-up in " + f.Repo + ": " + f.Ticket.Title
+	if r := []rune(title); len(r) > 200 {
+		title = string(r[:199]) + "…"
+	}
+	ask := fmt.Sprintf("The task \"%s\" in %s needs a change in %s for its own change to work:\n\n%s\n\nPlan that change in %s. The task's own change in %s is made already and isn't part of this plan.",
+		f.Ticket.Title, from.Name, f.Repo, f.Change, f.Repo, from.Name)
+	d, err := q.InsertDesign(ctx, dbq.InsertDesignParams{CaseID: f.Ticket.CaseID, RepoID: repo.ID, Title: title, Ask: ask, FindingID: f.Ticket.FindingID, CreatedBy: f.Ticket.CreatedBy})
+	if err != nil {
+		return false, err
+	}
+	if err := core.WriteAudit(ctx, q, planActor, "design.create", d.ID.String(), map[string]any{
+		"repo": repo.Name, "case": f.Ticket.CaseID.String(), "followUpOf": f.Ticket.ID.String(),
+	}); err != nil {
+		return false, err
+	}
+	if _, err := s.startArchitect(ctx, tx, q, f.Ticket.CreatedBy, planActor, d); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DesignsForCase lists a case's designs, newest first: its plan, and the follow-ups for what
+// another repository needed.
+func (s *Service) DesignsForCase(ctx context.Context, caseID uuid.UUID) ([]Design, error) {
+	rows, err := s.q.DesignsForCase(ctx, caseID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Design, 0, len(rows))
+	for _, r := range rows {
+		d, err := s.designFrom(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
 // Plans reports whether the Architect plans cases in this deployment: its runs may start.
 func (s *Service) Plans() bool { return s.runs.RoleOn(runs.RoleArchitect) }
 
@@ -242,19 +307,6 @@ func (s *Service) Design(ctx context.Context, id uuid.UUID) (Design, error) {
 		return Design{}, core.NotFound(err)
 	}
 	return s.designFrom(ctx, d)
-}
-
-// DesignForCase returns a case's design, or nil.
-func (s *Service) DesignForCase(ctx context.Context, caseID uuid.UUID) (*Design, error) {
-	d, err := s.q.DesignForCase(ctx, caseID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	out, err := s.designFrom(ctx, d)
-	return &out, err
 }
 
 func (s *Service) designFrom(ctx context.Context, d dbq.Design) (Design, error) {
@@ -682,9 +734,6 @@ func ticketText(d dbq.Design, v DesignVersion, option, i int) string {
 	for _, c := range t.Done {
 		fmt.Fprintf(&b, "- %s\n", strings.TrimSpace(c))
 	}
-	if len(t.Also) > 0 {
-		fmt.Fprintf(&b, "\nIt likely changes %s too.\n", strings.Join(t.Also, ", "))
-	}
 	fmt.Fprintf(&b, "\nThis task is %d of %d from the design \"%s\", option \"%s\": %s\n", i+1, len(v.Tickets), d.Title, o.Title, o.Approach)
 	if len(v.Tickets) > 1 {
 		b.WriteString("\nThe design's tasks:\n")
@@ -868,8 +917,7 @@ var DesignInputSchema = json.RawMessage(`{
 					"title": {"type": "string"},
 					"repo": {"type": "string", "description": "The repository the Engineer works in; leave it out for the one you plan in"},
 					"description": {"type": "string", "description": "What to change, for the Engineer"},
-					"done": {"type": ["array", "string"], "description": "1 to 6 things that are true when it's done", "items": {"type": "string"}},
-					"also": {"type": ["array", "string"], "description": "Other repositories the change likely touches", "items": {"type": "string"}}
+					"done": {"type": ["array", "string"], "description": "1 to 6 things that are true when it's done", "items": {"type": "string"}}
 				}
 			}
 		}
@@ -927,7 +975,6 @@ func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
 			Repo:        modeljson.String(t["repo"], t["repository"]),
 			Description: modeljson.String(t["description"], t["body"], t["details"]),
 			Done:        strList(t["done"]),
-			Also:        strList(t["also"]),
 		})
 	}
 	return in, nil

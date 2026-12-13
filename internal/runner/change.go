@@ -21,19 +21,20 @@ type change struct {
 	Branch  string `json:"branch"`
 	BaseSHA string `json:"baseSha"`
 	HeadSHA string `json:"headSha"`
-	// Repos are the changes in related repositories (D92).
-	Repos []repoChange `json:"repos,omitempty"`
+	// Elsewhere names the related repositories the agent changed. Those changes stay behind: a
+	// task changes one repository (D112).
+	Elsewhere []string `json:"elsewhere,omitempty"`
 }
 
 // upload packs the agent's work as a change set: it commits what the agent left uncommitted,
-// bundles the new commits, in its repository and in the related ones it committed in, and sends
-// them to Zunft.
+// bundles the new commits and sends them to Zunft, with the names of the related repositories
+// the agent changed, which aren't part of it.
 func (r *runner) upload(ctx context.Context, dir, repo string, b Briefing) error {
 	c, bundle, err := r.pack(ctx, dir, repo, b)
 	if err != nil {
 		return fmt.Errorf("pack the change: %w", err)
 	}
-	c.Repos = r.packNeighbours(ctx, dir, b)
+	c.Elsewhere = r.changedNeighbours(ctx, dir, b)
 	return r.send(c, bundle)
 }
 
@@ -116,11 +117,6 @@ func (r *runner) send(c change, bundle string) error {
 			return err
 		}
 	}
-	for _, o := range c.Repos {
-		if err := attach("bundle:"+o.Repo, o.bundle); err != nil {
-			return err
-		}
-	}
 	if err := mw.Close(); err != nil {
 		return err
 	}
@@ -140,12 +136,9 @@ func (r *runner) send(c change, bundle string) error {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 1000))
 		return fmt.Errorf("upload the change set: %s: %s", res.Status, strings.TrimSpace(string(msg)))
 	}
-	switch {
-	case bundle == "" && len(c.Repos) == 0:
+	if bundle == "" {
 		r.note("Uploaded the result without a change.")
-	case len(c.Repos) > 0:
-		r.note(fmt.Sprintf("Uploaded the change set, with changes in %d related %s; Zunft checks it now.", len(c.Repos), map[bool]string{true: "repository", false: "repositories"}[len(c.Repos) == 1]))
-	default:
+	} else {
 		r.note("Uploaded the change set; Zunft checks it now.")
 	}
 	return nil

@@ -1,7 +1,7 @@
 // Package engineer is the Engineer's work: tickets and the runs on them, the change sets those
-// runs upload and what the checks say about them, their parts in other repositories (D92),
-// questions and answers (D100), fixes of findings (D95) and of failed CI checks, and QA's review
-// of a change before the ack (D102).
+// runs upload and what the checks say about them, questions and answers (D100), fixes of findings
+// (D95) and of failed CI checks, and QA's review of a change before the ack (D102). A ticket
+// changes one repository; what another one needs goes back to the Architect (D112).
 package engineer
 
 import (
@@ -40,6 +40,36 @@ type Service struct {
 	cfg   runs.Config
 	queue Queue
 	log   *slog.Logger
+	// plan gives what a ticket needs in another repository to the Architect (PlanWith); nil: it
+	// stays a note for people.
+	plan func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error)
+}
+
+// FollowUp is a change another repository needs so that a ticket's change works: said by the
+// Engineer when it submits (ResultInput.Elsewhere), or seen by Zunft when a run changed a
+// repository that isn't its ticket's.
+type FollowUp struct {
+	// Ticket is the ticket it came up in.
+	Ticket dbq.WorkItem
+	// Repo is the other repository, by name, as the Engineer wrote it.
+	Repo string
+	// Change is what must change there.
+	Change string
+}
+
+// PlanWith sets who plans what a ticket needs in another repository: the Architect's package,
+// which builds on this one. f reports whether it took the follow-up on.
+func (s *Service) PlanWith(f func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error)) {
+	s.plan = f
+}
+
+// followUp hands a need in another repository to the Architect, in the caller's transaction, and
+// reports whether it was taken on.
+func (s *Service) followUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error) {
+	if s.plan == nil {
+		return false, nil
+	}
+	return s.plan(ctx, tx, q, f)
 }
 
 // New makes the service and registers the kinds of run on tickets and change sets: the
@@ -69,8 +99,8 @@ type WorkItem struct {
 	ChangeSet *ChangeSet `json:"changeSet"`
 	// The pull request the outbox opened for it on GitHub, if any (step 5b).
 	PullRequest *runs.PullRequest `json:"pullRequest"`
-	// PullRequests are all of the ticket's pull requests: its own repository's and those in the
-	// other repositories its change spans (D92).
+	// PullRequests are all of the ticket's pull requests: its repository's, and for a ticket from
+	// before a task changed one repository only (D112), those in other repositories too.
 	PullRequests []runs.PullRequest `json:"pullRequests"`
 }
 
@@ -274,14 +304,6 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, _ runs.Repo, b 
 			return err
 		}
 	}
-	if b.Parts, err = s.partsFor(ctx, run); err != nil {
-		return err
-	}
-	var changed []string
-	for _, p := range b.Parts {
-		changed = append(changed, p.Repo)
-	}
-	b.Vars["ChangedRepos"] = strings.Join(changed, ", ")
 	// The repositories related to this one, which the Engineer may read (D91).
 	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	return err
@@ -342,9 +364,6 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 	default:
 		c := changeSetFrom(cs)
 		if err := s.changeSetQA(ctx, &c); err != nil {
-			return out, err
-		}
-		if c.Repos, err = s.changeSetRepos(ctx, c.ID); err != nil {
 			return out, err
 		}
 		out.ChangeSet = &c
@@ -424,8 +443,6 @@ type ChangeSet struct {
 	// QA's review before the ack (D102), and how often QA asked for changes before this version.
 	QA       *ChangeSetQA `json:"qa"`
 	QARounds int          `json:"qaRounds"`
-	// Repos are its parts in other repositories than the ticket's (D92).
-	Repos []ChangeSetRepo `json:"repos"`
 }
 
 type File struct {
@@ -448,7 +465,7 @@ func changeSetFrom(c dbq.ChangeSet) ChangeSet {
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
 		MergedAt: c.MergedAt,
-		Files:    []File{}, Checks: []Check{}, QARounds: int(c.QaRounds), Repos: []ChangeSetRepo{},
+		Files:    []File{}, Checks: []Check{}, QARounds: int(c.QaRounds),
 	}
 	if c.TestExit != nil {
 		n := int(*c.TestExit)
@@ -470,22 +487,12 @@ func (s *Service) ChangeSet(ctx context.Context, id uuid.UUID) (ChangeSet, error
 			return out, err
 		}
 	}
-	if out.Repos, err = s.changeSetRepos(ctx, id); err != nil {
+	// The diff is kept apart from the row, like the bundle: lists of change sets don't load it.
+	diff, err := s.q.ChangeSetDiff(ctx, id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	// The diffs: of each other repository the change spans, and the remaining one of the
-	// ticket's own.
-	diffs, err := s.q.ChangeSetDiffs(ctx, id)
-	if err != nil {
-		return out, err
-	}
-	for _, d := range diffs {
-		if i := slices.IndexFunc(out.Repos, func(p ChangeSetRepo) bool { return p.RepoID == d.RepoID }); i >= 0 {
-			out.Repos[i].Diff = d.Diff
-		} else {
-			out.Diff = d.Diff
-		}
-	}
+	out.Diff = diff
 	return out, s.changeSetQA(ctx, &out)
 }
 
@@ -498,9 +505,6 @@ func (s *Service) ChangeSetForRun(ctx context.Context, runID uuid.UUID) (*Change
 		return nil, err
 	}
 	out := changeSetFrom(c)
-	if out.Repos, err = s.changeSetRepos(ctx, c.ID); err != nil {
-		return nil, err
-	}
 	return &out, nil
 }
 
@@ -510,10 +514,20 @@ func (s *Service) Bundle(ctx context.Context, id uuid.UUID) ([]byte, error) {
 	return b, core.NotFound(err)
 }
 
+// Need is a change another repository needs so that the Engineer's change works.
+type Need struct {
+	Repo   string `json:"repo" jsonschema:"the other repository, by its name"`
+	Change string `json:"change" jsonschema:"what must change there, and why your change needs it"`
+}
+
+// maxNeeds is how many other repositories one result may name.
+const maxNeeds = 5
+
 // ResultInput is the submit_result tool's input.
 type ResultInput struct {
-	Summary  string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences"`
-	Question string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
+	Summary   string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences"`
+	Question  string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
+	Elsewhere []Need `json:"elsewhere,omitempty" jsonschema:"only if another repository must change for your change to work: which one, and what. You change only your own repository; the Architect plans the rest"`
 }
 
 func (in ResultInput) Check() error {
@@ -524,6 +538,14 @@ func (in ResultInput) Check() error {
 	if len(strings.TrimSpace(in.Question)) > 2000 {
 		problems = append(problems, "question must be at most 2000 characters")
 	}
+	if len(in.Elsewhere) > maxNeeds {
+		problems = append(problems, fmt.Sprintf("elsewhere names at most %d repositories", maxNeeds))
+	}
+	for i, n := range in.Elsewhere {
+		if r, c := strings.TrimSpace(n.Repo), strings.TrimSpace(n.Change); r == "" || len(r) > 200 || len(c) < 10 || len(c) > 2000 {
+			problems = append(problems, fmt.Sprintf("elsewhere %d needs repo (the other repository's name) and change (what must change there, 10 to 2000 characters)", i))
+		}
+	}
 	if len(problems) > 0 {
 		return core.Invalid(strings.Join(problems, "; ") + ".")
 	}
@@ -531,7 +553,9 @@ func (in ResultInput) Check() error {
 }
 
 // SubmitResult records what an Engineer run did. With a change, the runner then commits,
-// bundles and uploads it; with a question, there's nothing to upload.
+// bundles and uploads it; with a question, there's nothing to upload. What the run says another
+// repository needs goes to the Architect, who plans it in the ticket's case (D112); where nobody
+// plans, it is added to the summary for the people who review the change.
 func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput) (ChangeSet, error) {
 	if run.Role != runs.RoleEngineer || run.WorkItemID == nil {
 		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
@@ -544,13 +568,32 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		status = "question"
 	}
 	var out ChangeSet
-	err := dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.MarkRunSubmitted(ctx, run.ID)
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			return runs.ErrAlreadySubmitted
+		}
+		summary := strings.TrimSpace(in.Summary)
+		if len(in.Elsewhere) > 0 {
+			wi, err := q.GetWorkItem(ctx, *run.WorkItemID)
+			if err != nil {
+				return err
+			}
+			var left []string
+			for _, need := range in.Elsewhere {
+				f := FollowUp{Ticket: wi, Repo: strings.TrimSpace(need.Repo), Change: strings.TrimSpace(need.Change)}
+				if planned, err := s.followUp(ctx, tx, q, f); err != nil {
+					return err
+				} else if !planned {
+					left = append(left, "- "+f.Repo+": "+f.Change)
+				}
+			}
+			if len(left) > 0 {
+				summary += "\n\nNeeded in other repositories, and not planned by Zunft:\n" + strings.Join(left, "\n")
+			}
 		}
 		// Dependencies the run asked for wait for a person: the change waits too, and a new run
 		// continues it once they decided (D99).
@@ -566,7 +609,7 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 			return err
 		}
 		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
-			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: strings.TrimSpace(in.Summary), Question: question,
+			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: summary, Question: question,
 			QaRounds: rounds,
 		})
 		if err != nil {
@@ -585,8 +628,10 @@ type Upload struct {
 	BaseSHA string `json:"baseSha"`
 	HeadSHA string `json:"headSha"`
 	Bundle  []byte `json:"-"`
-	// Repos are the changes in other repositories (D92).
-	Repos []RepoUpload `json:"repos"`
+	// Elsewhere names the related repositories whose checkouts the agent changed. Those changes
+	// aren't kept: a ticket changes one repository (D112), and the Architect plans what the
+	// others need.
+	Elsewhere []string `json:"elsewhere"`
 }
 
 var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -605,27 +650,18 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 	if err != nil {
 		return ChangeSet{}, err
 	}
-	others, err := s.checkRepoUploads(ctx, run, wi, up.Repos)
-	if err != nil {
-		return ChangeSet{}, err
-	}
-	total := int64(len(up.Bundle))
-	for _, u := range up.Repos {
-		total += int64(len(u.Bundle))
-	}
-	if s.cfg.MaxChangeSetBytes > 0 && total > s.cfg.MaxChangeSetBytes {
-		return ChangeSet{}, core.Invalid(fmt.Sprintf("The bundles are %d bytes together; at most %d are allowed.", total, s.cfg.MaxChangeSetBytes))
-	}
 	status := "checking"
-	if len(up.Bundle) == 0 && len(up.Repos) == 0 {
+	if len(up.Bundle) == 0 {
 		status = "empty"
-	} else if len(up.Bundle) > 0 && (!sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA)) {
+	} else if !sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA) {
 		return ChangeSet{}, core.Invalid("A bundle needs both commits.")
-	} else if want := BranchName(wi.ID, wi.Title); len(up.Bundle) > 0 && up.Branch != want {
+	} else if want := BranchName(wi.ID, wi.Title); up.Branch != want {
 		return ChangeSet{}, core.Invalid("The bundle's branch must be " + want + ".")
 	}
 	var out ChangeSet
+	var notes []string
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		notes = nil
 		c, err := q.UploadChangeSet(ctx, dbq.UploadChangeSetParams{
 			RunID: run.ID, Status: status, Branch: up.Branch, BaseSha: up.BaseSHA, HeadSha: up.HeadSHA,
 			BundleSize: int32(len(up.Bundle)),
@@ -637,27 +673,36 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 			return err
 		}
 		out = changeSetFrom(c)
+		// A ticket changes one repository (D112). What the run changed in another one isn't kept:
+		// the Architect plans what that repository needs, as if the Engineer had said so.
+		for _, name := range up.Elsewhere {
+			planned, err := s.followUp(ctx, tx, q, FollowUp{Ticket: wi, Repo: name,
+				Change: "The Engineer changed files in " + name + " while working on this task. That change wasn't kept, since a task changes one repository. Plan what " + name + " needs so that the task's change works."})
+			if err != nil {
+				return err
+			}
+			note := "The run also changed " + name + ". That isn't kept: a task changes one repository."
+			if planned {
+				note += " The Architect plans what " + name + " needs."
+			}
+			notes = append(notes, note)
+		}
 		if status == "empty" {
 			return nil
 		}
-		if len(up.Bundle) > 0 {
-			if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
-				return err
-			}
-		}
-		for _, u := range up.Repos {
-			if err := q.InsertChangeSetRepo(ctx, dbq.InsertChangeSetRepoParams{
-				ChangeSetID: c.ID, RepoID: others[u.Repo], Branch: u.Branch, BaseSha: u.BaseSHA, HeadSha: u.HeadSHA,
-				Bundle: u.Bundle, BundleSize: int32(len(u.Bundle)),
-			}); err != nil {
-				return err
-			}
+		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
+			return err
 		}
 		if c.Status == "paused" || c.Status == "question" {
 			return nil // kept for the run that continues it, unchecked
 		}
 		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)
 	})
+	if err == nil {
+		for _, n := range notes {
+			s.runs.Note(ctx, run.ID, n)
+		}
+	}
 	if err == nil && status == "empty" {
 		// This task needed no change, so it is finished: the case's other changes may be reviewed.
 		s.reviewsMayStart(ctx, out.WorkItemID)
@@ -669,9 +714,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 type ToCheck struct {
 	ChangeSet ChangeSet
 	Repo      runs.Repo
-	// Bundle is empty when the run changed only other repositories (D92).
-	Bundle []byte
-	Repos  []RepoToCheck
+	Bundle    []byte
 }
 
 func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, error) {
@@ -692,17 +735,6 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 		if out.Bundle, err = s.Bundle(ctx, id); err != nil {
 			return out, err
 		}
-	}
-	for _, p := range c.Repos {
-		r, err := s.runs.Repo(ctx, p.RepoID)
-		if err != nil {
-			return out, err
-		}
-		b, err := s.q.ChangeSetRepoBundle(ctx, dbq.ChangeSetRepoBundleParams{ChangeSetID: id, RepoID: p.RepoID})
-		if err != nil {
-			return out, err
-		}
-		out.Repos = append(out.Repos, RepoToCheck{Repo: r, Part: p, Bundle: b})
 	}
 	return out, nil
 }

@@ -28,7 +28,7 @@ func designInput() architect.DesignInput {
 		Risks:       []string{"Senders without a secret break."},
 		Tickets: []architect.DesignTicket{
 			{Title: "Verify webhook signatures", Repo: "demo", Description: "Check X-Signature against the secret.", Done: []string{"Unsigned webhooks get a 401"}},
-			{Title: "Add the webhook secret to the chart", Repo: "platform", Description: "Mount the secret.", Done: []string{"The secret is in the pod's env"}, Also: []string{"demo"}},
+			{Title: "Add the webhook secret to the chart", Repo: "platform", Description: "Mount the secret.", Done: []string{"The secret is in the pod's env"}},
 		},
 	}
 }

@@ -32,7 +32,7 @@ func ticketGates(wi engineer.WorkItem, p pending) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
 	for _, it := range p.pushes[wi.ID] {
-		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + pushRepos(wi), Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
+		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
 			g.Kind, g.Title = "fix", fmt.Sprintf("Ack a fix for failing checks on #%d", it.ChecksFix.Number)
 		}
@@ -171,8 +171,9 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 	return shipTicket(wi)
 }
 
-// shipTicket is where a ticket's pushed change stands on GitHub: with pull requests in several
-// repositories (D92), where the first one that isn't done stands.
+// shipTicket is where a ticket's pushed change stands on GitHub. A ticket from before a task
+// changed one repository only (D112) can have pull requests in several: it stands where the
+// first one that isn't done stands.
 func shipTicket(wi engineer.WorkItem) (string, string, string) {
 	if len(wi.PullRequests) <= 1 {
 		if wi.PullRequest != nil {
@@ -198,23 +199,6 @@ func shipTicket(wi engineer.WorkItem) (string, string, string) {
 		return done, done, fmt.Sprintf("All %d pull requests merged", merged)
 	}
 	return done, done, fmt.Sprintf("%d of %d pull requests merged, the others closed", merged, len(wi.PullRequests))
-}
-
-// pushRepos names the repositories a ticket's change goes to.
-func pushRepos(wi engineer.WorkItem) string {
-	names := []string{wi.Repo.Name}
-	if cs := wi.ChangeSet; cs != nil {
-		if cs.BundleSize == 0 && len(cs.Repos) > 0 {
-			names = nil
-		}
-		for _, p := range cs.Repos {
-			names = append(names, p.Repo)
-		}
-	}
-	if len(names) == 1 {
-		return names[0]
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // shipState is where a pushed change stands on GitHub.
@@ -408,6 +392,20 @@ func repoOf(p *runs.PullRequest) string {
 		return parts[len(parts)-3]
 	}
 	return "another repository"
+}
+
+// current picks the design of a case to show: the newest one that isn't through (it waits for an
+// engineer, is being drafted, or failed), else the newest.
+func current(designs []architect.Design) *architect.Design {
+	for i, d := range designs {
+		if d.Status != "approved" && d.Status != "skipped" {
+			return &designs[i]
+		}
+	}
+	if len(designs) > 0 {
+		return &designs[0]
+	}
+	return nil
 }
 
 // deriveDesign says where the Architect's design stands (D103).

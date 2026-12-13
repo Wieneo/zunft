@@ -32,8 +32,7 @@ type zunft struct {
 	notes  []string
 	meta   change
 	bundle []byte
-	// The other repositories' bundles uploaded, and the ones served as the previous change (D92).
-	repos    map[string][]byte
+	// The bundles served as the previous change, and their heads.
 	previous map[string][]byte
 	heads    map[string]string
 }
@@ -55,12 +54,6 @@ func (z *zunft) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal([]byte(r.FormValue("meta")), &z.meta)
 		if f, _, err := r.FormFile("bundle"); err == nil {
 			z.bundle, _ = io.ReadAll(f)
-		}
-		z.repos = map[string][]byte{}
-		for _, o := range z.meta.Repos {
-			if f, _, err := r.FormFile("bundle:" + o.Repo); err == nil {
-				z.repos[o.Repo], _ = io.ReadAll(f)
-			}
 		}
 		_, _ = io.WriteString(w, "{}")
 	case "/run/v1/previous-change":

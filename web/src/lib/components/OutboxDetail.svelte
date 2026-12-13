@@ -36,18 +36,9 @@
 	const cs = $derived(query.data);
 	const added = $derived(cs?.files.reduce((n, f) => n + f.added, 0) ?? 0);
 	const deleted = $derived(cs?.files.reduce((n, f) => n + f.deleted, 0) ?? 0);
-	const files = $derived(
-		(cs?.files.length ?? 0) + (cs?.repos ?? []).reduce((n, p) => n + p.files.length, 0)
-	);
-	const moreAdded = $derived(
-		(cs?.repos ?? []).flatMap((p) => p.files).reduce((n, f) => n + f.added, 0)
-	);
-	const moreDeleted = $derived(
-		(cs?.repos ?? []).flatMap((p) => p.files).reduce((n, f) => n + f.deleted, 0)
-	);
-	const checks = $derived([...(cs?.checks ?? []), ...(cs?.repos ?? []).flatMap((p) => p.checks)]);
+	const files = $derived(cs?.files.length ?? 0);
+	const checks = $derived(cs?.checks ?? []);
 	const passed = $derived(checks.filter((c) => c.ok).length);
-	const targets = $derived([item.target, ...(cs?.repos ?? []).map((p) => p.repo)]);
 	const file = $derived(cs ? `cs-${cs.id.slice(0, 8)}.bundle` : '');
 
 	let busy = $state(false);
@@ -130,8 +121,8 @@
 			<div class="flex flex-col gap-0.5">
 				<dt class={dt}>Change</dt>
 				<dd class={cn(dd, 'flex flex-wrap items-baseline gap-x-1.5')}>
-					<span class="font-mono text-xs text-success">+{added + moreAdded}</span>
-					<span class="font-mono text-xs text-destructive">−{deleted + moreDeleted}</span>
+					<span class="font-mono text-xs text-success">+{added}</span>
+					<span class="font-mono text-xs text-destructive">−{deleted}</span>
 					in {files}
 					{files === 1 ? 'file' : 'files'}
 				</dd>
@@ -167,9 +158,7 @@
 			<div class="flex flex-col gap-0.5">
 				<dt class={dt}>After the ack</dt>
 				<dd class={dd}>
-					{targets.length === 1
-						? 'A push to 1 repository'
-						: `Pushes to ${targets.length} repositories`}
+					A push to {item.target}
 				</dd>
 			</div>
 		</dl>
@@ -231,25 +220,9 @@
 
 		{#if cs.diff}
 			<section class="flex flex-col gap-2">
-				{#if cs.repos.length}
-					<h3 class="text-[13px] font-semibold">In {item.target}</h3>
-				{/if}
 				<DiffView diff={cs.diff} />
 			</section>
 		{/if}
-		{#each cs.repos as p (p.repoId)}
-			<!-- Another repository the change spans (D92): the ack pushes it too. -->
-			<section class="flex flex-col gap-2">
-				<h3 class="text-[13px] font-semibold">
-					And in {p.repo}
-					<span class="font-normal text-muted-foreground">
-						· {p.files.length}
-						{p.files.length === 1 ? 'file' : 'files'} · <span class="font-mono">{p.branch}</span>
-					</span>
-				</h3>
-				{#if p.diff}<DiffView diff={p.diff} />{/if}
-			</section>
-		{/each}
 
 		<details class="text-sm">
 			<summary class="cursor-pointer py-1 text-muted-foreground hover:text-foreground">
@@ -304,11 +277,7 @@
 			{#if rejecting}
 				Say why not. The reason stays with the change set, and the next run reads it.
 			{:else}
-				One ack pushes
-				{targets.length === 1
-					? `the branch to ${item.target}`
-					: `${targets.length} branches (${targets.join(', ')})`}
-				as the bot. Nothing else in the {targets.length === 1 ? 'repository' : 'repositories'} changes.
+				The ack pushes the branch to {item.target} as the bot. Nothing else in the repository changes.
 			{/if}
 		{/snippet}
 		{#if rejecting}
