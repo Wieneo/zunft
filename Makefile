@@ -12,7 +12,7 @@ generate: ## Regenerate sqlc code, the OpenAPI spec and the TypeScript API types
 	go run ./cmd/zunft openapi > api/openapi.json
 	cd web && npm run generate:api
 
-dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama, see docs/try-it.md)
+dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama; see Choose a model in the docs)
 	$(COMPOSE) up -d --build --wait
 
 dev-api: ## Run server and worker in one process against the dev services (:8070)
@@ -27,7 +27,7 @@ dev-fresh: ## Empty the dev database, run dev-api and add the example repositori
 dev-web: ## Run the Vite dev server (:5175, proxies to :8070)
 	cd web && { test -d node_modules || npm ci; } && npm run dev
 
-e2e: ## Drive Zunft end to end with its model: SCENARIO=qa (default), engineer, architect, finding or all (needs dev-services, dev-api and dev-web; see docs/try-it.md)
+e2e: ## Drive Zunft end to end with its model: SCENARIO=qa (default), engineer, architect, finding or all (needs dev-services, dev-api and dev-web; see Develop Zunft in the docs)
 	python3 scripts/e2e.py --scenario $(or $(SCENARIO),qa)
 
 reset-db: ## Empty the dev database, memory included (all local Zunft data is lost)

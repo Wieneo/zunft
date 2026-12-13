@@ -1,16 +1,16 @@
 # Roadmap
 
-What's built, what's next, and ideas. Decisions live in [docs/decisions.md](docs/decisions.md), the reasoning behind them in the other [docs](docs/). The docs refer to the build steps below by number ("built so far, step 7a").
+What's built, what's next, and ideas. Decisions live in [the decisions](https://zunft-org.github.io/zunft/project/decisions/) (`docs/src/content/docs/project/decisions.md`), the reasoning behind them in [the docs](https://zunft-org.github.io/zunft/).
 
 Ordering principle: **value early, risk tested early, and the most expensive and least reliable part last.**
 
-Everything is built and tested on a laptop first, against fakes of Jira and GitHub and a scripted fake model ([how](docs/technical-architecture.md#development-on-a-laptop)). Nothing has run in production yet.
+Everything is built and tested on a laptop first, against fakes of Jira and GitHub and a scripted fake model ([how](https://zunft-org.github.io/zunft/guides/development/)). Nothing has run in production yet.
 
 ## Build steps
 
 - [x] **1. Skeleton:** one binary with roles (`serve`, `work`, `dev`, `migrate`), Postgres and migrations, SSO with Keycloak, the append-only audit log, the River worker with its heartbeat, and the first UI shell.
 - [x] **2a. Memory:** the memory service, personal memory, shared entries confirmed by a second engineer in the Inbox, expiry, personal tokens, the MCP server (`search_memory`, `propose_memory`, `get_memory`), setup for OpenCode and Crush.
-- [x] **2b. Mem0:** Mem0 as the only memory engine, in a small service around the pinned `mem0ai` library (Zunft's Postgres, no graph store, no telemetry), tested against Ollama on a laptop (`qwen3.5:4b`, `qwen3-embedding:0.6b`), and a [walkthrough](docs/try-it.md) with Crush.
+- [x] **2b. Mem0:** Mem0 as the only memory engine, in a small service around the pinned `mem0ai` library (Zunft's Postgres, no graph store, no telemetry), tested against Ollama on a laptop (`qwen3.5:4b`, `qwen3-embedding:0.6b`), and a [walkthrough](https://zunft-org.github.io/zunft/start/tour/) with Crush.
 - [x] **3. Model proxy:** the OpenAI-compatible proxy in every server replica, sharing one gate in Postgres: priority queue with an adaptive limit below the hard cap, call records and Prometheus metrics, the scripted fake model, the capacity page. Mem0 calls the model through it.
 - [x] **4. Runs**, in four parts:
   - [x] **4a. First run, a QA review:** repositories and review requests in the UI, run tokens, the read-only git proxy, the runner (`zunft run`) with the Crush adapter, the process backend, MCP tools for runs (briefing, memory, `submit_review`), run identity, budgets and transcripts in the model proxy, and the runs and review pages.
@@ -22,30 +22,30 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 - [ ] **5. Outbox and approvals**, in three parts:
   - [x] **5a. The outbox:** every write outside Zunft waits in the Inbox until an engineer acks or rejects it (with a reason); the worker carries it out as the bot, with retries, and everything goes into the audit log. First target: pushing a checked change set's `zunft/` branch to the repository's own remote (D42).
   - [x] **5b. GitHub:** the GitHub App (D33), built against a fake GitHub:
-    - [x] **Draft pull requests:** read-only App tokens for fetching; after the ack, the outbox pushes with a token that can write and opens a draft pull request naming the acking engineer ([how](docs/technical-architecture.md#change-set-engineer)).
-    - [x] **Reviews of pull requests:** signed webhooks; a person's pull request becomes a review request when it's opened or ready; QA's review waits in the Inbox, editable (D31), and is posted as a comment review after the ack (D96, [how](docs/technical-architecture.md#pr-review-qa)).
+    - [x] **Draft pull requests:** read-only App tokens for fetching; after the ack, the outbox pushes with a token that can write and opens a draft pull request naming the acking engineer ([how](https://zunft-org.github.io/zunft/project/architecture/#change-set-engineer)).
+    - [x] **Reviews of pull requests:** signed webhooks; a person's pull request becomes a review request when it's opened or ready; QA's review waits in the Inbox, editable (D31), and is posted as a comment review after the ack (D96, [how](https://zunft-org.github.io/zunft/project/architecture/#pr-review-qa)).
     - [x] **CI feedback:** when checks fail on a pull request Zunft opened, the task shows the failing checks and their logs, and the Engineer tries a follow-up fix (D97).
     - [x] **Follow-up pushes without a second ack:** once a person approved the pull request on GitHub, Zunft pushes up to 3 fixes for its failing checks without an ack, each named in a comment on it, and never over someone else's commits (D98).
   - [ ] **5c. Jira:** tickets and comments drafted by agents, created by the service account after an ack.
 - [x] **6. Deployable:** one production image (server and worker, UI embedded), a Helm chart with Mem0, Presidio and SearXNG, GitHub Actions (CI, images to GHCR) and a local kind cluster (`make kind-up`).
 - [x] **7. Context, large reviews and consults**, built against local repositories and fakes:
-  - [x] **7a. The context layer, locally:** a repo cache on the worker, service discovery from the repositories, first checks with findings, `get_briefing` over MCP for laptops ([what's built](docs/context-layer.md#built-so-far-step-7a)).
-  - [x] **7b. Work organizer:** splitting large reviews across runs ([what's built](docs/work-organizer.md#built-so-far-step-7b-large-reviews), D72).
-  - [x] **7c. Consults:** drafting, the automatic checks, approval, answers, and a security review of everything outbound ([what's built](docs/egress.md#built-so-far-step-7c), [review](docs/egress-review.md), D73–D75).
+  - [x] **7a. The context layer, locally:** a repo cache on the worker, service discovery from the repositories, first checks with findings, `get_briefing` over MCP for laptops ([what's built](https://zunft-org.github.io/zunft/concepts/knowledge/#sources)).
+  - [x] **7b. Work organizer:** splitting large reviews across runs ([what's built](https://zunft-org.github.io/zunft/concepts/large-reviews/), D72).
+  - [x] **7c. Consults:** drafting, the automatic checks, approval, answers, and a security review of everything outbound ([what's built](https://zunft-org.github.io/zunft/concepts/egress/#consults), [review](https://zunft-org.github.io/zunft/project/egress-review/), D73–D75).
 - [ ] **8. Clusters and observability:**
-  - [x] **8a. Runs as Kubernetes Jobs** in their own namespace `zunft-runs` (D76) ([agent runs](docs/deployment.md#agent-runs)).
+  - [x] **8a. Runs as Kubernetes Jobs** in their own namespace `zunft-runs` (D76) ([agent runs](https://zunft-org.github.io/zunft/guides/runs-in-kubernetes/)).
   - [ ] **8b.** Ingestion from Mimir, Loki, Alertmanager and Kubernetes, then the SRE and Architect agents.
 - [x] **9. Sources and indexing** (D77):
-  - [x] **9a. Git servers as sources:** GitHub organisations and GitLab groups added in the UI with an encrypted read-only token; Zunft lists their repositories and keeps them in step ([how](docs/context-layer.md#git-servers-as-sources-step-9a)).
-  - [x] **9b. Repository summaries:** a read-only Indexer run per repository writes a structured summary of the default branch at its commit; shown on the repository's page, searchable (`search_repos`), and in every run's briefing and `get_briefing` ([how](docs/context-layer.md#repo-summaries), [Indexer](docs/roles.md#indexer)).
-  - [x] **9c. The catalog around repositories:** search first, a card per repository with its purpose, where it runs, findings and summary state; services, internal names and git servers on their own pages ([how](docs/context-layer.md#repo-summaries)).
+  - [x] **9a. Git servers as sources:** GitHub organisations and GitLab groups added in the UI with an encrypted read-only token; Zunft lists their repositories and keeps them in step ([how](https://zunft-org.github.io/zunft/guides/sources/#git-servers)).
+  - [x] **9b. Repository summaries:** a read-only Indexer run per repository writes a structured summary of the default branch at its commit; shown on the repository's page, searchable (`search_repos`), and in every run's briefing and `get_briefing` ([how](https://zunft-org.github.io/zunft/concepts/knowledge/#repository-summaries), [Indexer](https://zunft-org.github.io/zunft/concepts/agents/#indexer)).
+  - [x] **9c. The catalog around repositories:** search first, a card per repository with its purpose, where it runs, findings and summary state; services, internal names and git servers on their own pages ([how](https://zunft-org.github.io/zunft/concepts/knowledge/#repository-summaries)).
   - [x] **9d. Jira as a source**, in three parts:
-    - [x] **Projects and issues:** connect a Jira Data Center project in the UI with an encrypted token; the worker polls it every 5 minutes and lists it fully once a day; full-text search for engineers and agents (`search_jira`, `get_jira_issue`); the Jira server, projects, components and issue keys become internal names; a fake Jira for development ([how](docs/context-layer.md#jira-as-a-source-step-9d)).
+    - [x] **Projects and issues:** connect a Jira Data Center project in the UI with an encrypted token; the worker polls it every 5 minutes and lists it fully once a day; full-text search for engineers and agents (`search_jira`, `get_jira_issue`); the Jira server, projects, components and issue keys become internal names; a fake Jira for development ([how](https://zunft-org.github.io/zunft/concepts/knowledge/#jira)).
     - [x] **Knowledge from finished issues:** the model reads each issue finished since a date (default a year back) and proposes at most 3 lasting facts as team memory, for engineers to confirm (D78).
     - [x] **Briefings:** issues a task mentions go into its briefing; `get_briefing` takes a Jira key.
-  - [x] **9e. Agents instead of rules** (D81): the Indexer reports each repository's services for the catalog, and the Auditor finds what's wrong; Zunft checks the evidence ([how](docs/context-layer.md#agents-instead-of-rules-d81)).
-  - [x] **9f. The whole context:** the map of how repositories relate (D87), the neighbours in the Auditor's and QA's briefings (D88, D89), the connections the Indexer reads (D93), and the Compactor, which checks open findings against related repositories it may read whole (D90) ([how](docs/roles.md#compactor)).
-- [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](docs/roles.md#engineer)).
+  - [x] **9e. Agents instead of rules** (D81): the Indexer reports each repository's services for the catalog, and the Auditor finds what's wrong; Zunft checks the evidence ([how](https://zunft-org.github.io/zunft/concepts/knowledge/#the-service-catalog)).
+  - [x] **9f. The whole context:** the map of how repositories relate (D87), the neighbours in the Auditor's and QA's briefings (D88, D89), the connections the Indexer reads (D93), and the Compactor, which checks open findings against related repositories it may read whole (D90) ([how](https://zunft-org.github.io/zunft/concepts/agents/#compactor)).
+- [x] **10. Automatic fixes** (D95): when the model has room, the Engineer works on open high- and medium-severity findings nobody took on, one at a time; the change waits in the Inbox in the finding's place ([how](https://zunft-org.github.io/zunft/concepts/agents/#engineer)).
 - [x] **11. Cases** (D101), in steps:
   - [x] **11a. Cases and Work:** every task, finding taken on and review is a case with its stages and decisions; Work shows what needs you inside each case, new findings, the pipeline and what ended; each case has a page with a timeline; Home and the Inbox are gone, memory and catalog proposals wait in Knowledge › To review.
   - [x] **11b. QA before the ack** (D102): QA reviews each of Zunft's own change sets that passed its checks; when it asks for changes, the Engineer revises the change, at most twice; then it waits for the ack with QA's review next to it.
@@ -53,14 +53,14 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **11d. The Architect, plan mode** (D103): a design for a case with up to 3 options, each with quoted evidence Zunft checks, a recommendation, risks and up to 6 tickets; any engineer approves it and the tickets start, or asks for changes and a new run revises it.
   - [x] **11e. Closing cases by checking the finding again** (D104): when a finding's case is done, a narrow Auditor run checks the finding at the default branch; gone, the finding is resolved and the case ends; still there, the case waits for a person.
 - [ ] **12. The model through Zunft** (D116), in two parts:
-  - [x] **12a. For people's harnesses:** an OpenAI-compatible model endpoint (`/v1`) with a personal token. The model `zunft` is the internal model with Zunft's tools in reach (briefing, memory, repository summaries and code, services, Jira, suggesting a case); Zunft runs them, shows what it looked up, and keeps what the harness never saw so the model has it on the next call. No MCP server to set up ([how](docs/technical-architecture.md#the-model-through-zunft), [laptop setup](docs/laptop-setup.md#with-the-model)).
+  - [x] **12a. For people's harnesses:** an OpenAI-compatible model endpoint (`/v1`) with a personal token. The model `zunft` is the internal model with Zunft's tools in reach (briefing, memory, repository summaries and code, services, Jira, suggesting a case); Zunft runs them, shows what it looked up, and keeps what the harness never saw so the model has it on the next call. No MCP server to set up ([how](https://zunft-org.github.io/zunft/project/architecture/#the-model-through-zunft), [laptop setup](https://zunft-org.github.io/zunft/guides/laptop/#2a-with-the-model)).
   - [ ] **12b. A chat in the UI:** the same loop with no tools but Zunft's, which only read. Every answer is marked as resting on sources or as the model's own.
 
 ## Next
 
 - **Jira writes (5c):** tickets and comments drafted by agents, created after an ack.
 - **Observability (8b):** ingestion from Mimir, Loki, Alertmanager and Kubernetes rollouts; then the SRE and the Architect.
-- **The rest of the work organizer:** a plan by concern made by the model, plans that wait for an ack, follow-up rounds, merging in levels, explorations and discussions ([work organizer](docs/work-organizer.md)).
+- **The rest of the work organizer:** a plan by concern made by the model, plans that wait for an ack, follow-up rounds, merging in levels, explorations and discussions ([work organizer](https://zunft-org.github.io/zunft/project/design/#the-work-organizer)).
 - **The UI rework:** one scroll per screen, a UI that keeps your place, one place for each thing, and a look that impresses ([the list](#ui-rework)).
 - **Consults from agent runs,** and runs that continue with the answer.
 - **Less parsing in Zunft (D93):** switch what Zunft still parses or matches itself to the Indexer's reports, and remove it:
@@ -135,10 +135,10 @@ From a review of the running UI on 12 December 2026: every page at 1440 px and a
 
 Zunft works without any of these; they switch on the real integrations.
 
-- [ ] A Jira service account with a personal access token ([accounts](docs/security.md#accounts-and-apps)).
-- [ ] A GitHub App with the permissions in [accounts](docs/security.md#accounts-and-apps).
+- [ ] A Jira service account with a personal access token ([accounts](https://zunft-org.github.io/zunft/concepts/security/#accounts)).
+- [ ] A GitHub App with the permissions in [accounts](https://zunft-org.github.io/zunft/concepts/security/#accounts).
 - [ ] One ingress for the UI, the MCP endpoints and the GitHub webhook path, secured by the team.
-- [ ] Internal names seeded by hand (customers, codenames, internal domains) before web tools and consults are switched on ([egress review](docs/egress-review.md#before-you-switch-on-web-tools-and-consults)).
+- [ ] Internal names seeded by hand (customers, codenames, internal domains) before web tools and consults are switched on ([egress review](https://zunft-org.github.io/zunft/guides/go-live/#checklist)).
 - [ ] A check that your model handles long tool-call chains in Crush and OpenCode.
 
 ## A suggested rollout

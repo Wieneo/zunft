@@ -1,8 +1,21 @@
-# Configuration
+---
+title: Configuration
+description: Every ZUNFT_* setting, with its default and what it does.
+---
 
-Zunft is one binary. It reads its configuration from `ZUNFT_*` environment variables. Each variable can also come from a file: `ZUNFT_X_FILE=/path` sets `ZUNFT_X` to the file's content, for Docker and Kubernetes secrets. For development, `deploy/dev.env` sets everything ([try it](try-it.md)).
+Zunft is one binary. It reads its configuration from `ZUNFT_*` environment variables. Each variable can also come from a file: `ZUNFT_X_FILE=/path` sets `ZUNFT_X` to the file's content, for Docker and Kubernetes secrets. For development, `deploy/dev.env` sets everything ([Develop Zunft](../guides/development.md)). In the Helm chart, the common settings have values of their own, and any other goes under `env` ([Deploy](../guides/deploy.md#install)).
 
-Commands: `zunft serve` (web UI, API, MCP, model proxy), `zunft work` (background jobs), `zunft dev` (both in one process), `zunft migrate`, `zunft openapi`, `zunft version`.
+## Commands
+
+| Command | What it runs |
+|---|---|
+| `zunft serve` | The web UI, API, MCP servers and the model proxy |
+| `zunft work` | Background jobs: sources, agent runs, the git proxy, the outbox |
+| `zunft dev` | Both in one process, for development |
+| `zunft run` | Inside an agent run's sandbox: the runner |
+| `zunft migrate` | Database migrations |
+| `zunft openapi` | Prints the REST API's OpenAPI spec |
+| `zunft version` | The version |
 
 ## Server
 
@@ -34,13 +47,13 @@ Commands: `zunft serve` (web UI, API, MCP, model proxy), `zunft work` (backgroun
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ZUNFT_MEM0_URL` | `http://localhost:8072` | Zunft's Mem0 service ([`mem0/`](../mem0/README.md)) |
+| `ZUNFT_MEM0_URL` | `http://localhost:8072` | Zunft's Mem0 service ([`mem0/`](../../../../../mem0/README.md)) |
 | `ZUNFT_MEM0_TOKEN` | | Token Zunft sends to Mem0 (`MEM0_SERVICE_TOKEN` there). Required |
 | `ZUNFT_MEMORY_EXPIRY` | `4320h` (180 days) | Confirmed shared memory expires after this, unless someone confirms it again |
 
 ## Model
 
-All model calls from runs and Mem0 go through Zunft's model proxy in the server ([how it works](technical-architecture.md#model-proxy)). It holds the only model credentials. The limits below hold for all server replicas together.
+All model calls from runs and Mem0 go through Zunft's model proxy in the server ([how it works](../concepts/model-proxy.md)). It holds the only model credentials. The limits below hold for all server replicas together.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -64,7 +77,7 @@ The capacity page shows these settings and what the proxy measured.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ZUNFT_RUN_BACKEND` | `docker` | Where runs execute. `kubernetes`: a Job per run in `ZUNFT_RUN_NAMESPACE` ([agent runs](deployment.md#agent-runs)). `docker`: a container per run on a network without internet. `process`: `zunft run` on the worker's machine, without a sandbox, for working on the runner. `none`: runs are off |
+| `ZUNFT_RUN_BACKEND` | `docker` | Where runs execute. `kubernetes`: a Job per run in `ZUNFT_RUN_NAMESPACE` ([Agent runs in Kubernetes](../guides/runs-in-kubernetes.md)). `docker`: a container per run on a network without internet. `process`: `zunft run` on the worker's machine, without a sandbox, for working on the runner. `none`: runs are off |
 | `ZUNFT_RUN_IMAGE` | `zunft-runner:dev` | The run image (`make runner-image`) |
 | `ZUNFT_RUN_DOCKER_NETWORK` | `zunft-runs` | Docker network for runs, created with `--internal`; its only way out is the gateway to Zunft's internal port |
 | `ZUNFT_RUN_MEMORY_MB`, `ZUNFT_RUN_CPUS` | `4096`, `2` | Limits of a run's container or pod |
@@ -82,7 +95,7 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_RUN_RETRY_AFTER`, `ZUNFT_RUN_RETRIES` | `1h`, `3` | Chart: `runs.retry.after`, `runs.retry.times`. How long after a failed run ended Zunft starts it again on its own, and how many times in a row: audits and summaries per commit, reviews and Engineer tickets per request. Then a new commit or a person starts it again; cancelled runs aren't retried. `0` retries: never on its own (D86) |
 | `ZUNFT_RUN_WORKERS` | `4` | How many runs one worker runs at once (runs have their own queue) |
 | `ZUNFT_RUN_ROLES` | | The agents whose runs may start, comma-separated (`qa`, `engineer`, `architect`, `indexer`, `auditor`, `compactor`); empty: all. The others' sweeps start nothing, and asking for one is refused with the reason, e.g. to try one agent on a laptop |
-| `ZUNFT_REVIEW_PART_TOKENS` | `0` | The most diff, in tokens, one QA run reviews; a larger change is reviewed in parts. `0`: a quarter of `ZUNFT_RUN_CONTEXT_WINDOW` ([work organizer](work-organizer.md#built-so-far-step-7b-large-reviews)) |
+| `ZUNFT_REVIEW_PART_TOKENS` | `0` | The most diff, in tokens, one QA run reviews; a larger change is reviewed in parts. `0`: a quarter of `ZUNFT_RUN_CONTEXT_WINDOW` ([large reviews](../concepts/large-reviews.md)) |
 | `ZUNFT_REVIEW_MAX_PARTS` | `10` | The most parts a review may have; larger changes are refused |
 | `ZUNFT_REVIEW_PARALLEL` | `3` | How many parts of one review run at once |
 | `ZUNFT_REVIEW_TOKEN_BUDGET` | `10000000` | Chart: `runs.tokenBudgets.review`. Model tokens all runs of a review in parts may use together |

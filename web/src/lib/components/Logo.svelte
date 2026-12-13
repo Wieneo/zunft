@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The Zunft seal: a Z inside a ring of marks, like a guild's stamp. `inverse` is for dark
-	// backgrounds. Same drawing as docs/assets/logo.svg.
+	// backgrounds. Same drawing as docs/src/assets/logo.svg.
 	let { class: className = '', inverse = false }: { class?: string; inverse?: boolean } = $props();
 
 	const bg = $derived(inverse ? '#ffffff' : '#4f3df5');

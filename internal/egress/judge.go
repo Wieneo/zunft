@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// judgeInstructions apply the publish test (docs/egress.md) to one text.
+// judgeInstructions apply the publish test (docs/src/content/docs/concepts/egress.md) to one text.
 const judgeInstructions = `You check text that one of our company's AI agents or engineers wants to send outside the company: a public web search, a public code search, a web address, or a question to an external AI model. Our rule: nothing internal leaves the company.
 
 Allowed: generic technical terms; names of public products, libraries, APIs, standards and tools; public error messages; public documentation addresses.

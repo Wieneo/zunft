@@ -1,4 +1,4 @@
-// Package memory is Zunft's shared memory (docs/memory.md): learned facts in four scopes.
+// Package memory is Zunft's shared memory (docs/src/content/docs/concepts/memory.md): learned facts in four scopes.
 // Personal entries are for their owner only and need no review. Shared entries (repo, team,
 // global) start as proposals and are used once another engineer confirms them; confirmed
 // entries expire unless someone confirms them again.

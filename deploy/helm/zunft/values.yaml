@@ -1,5 +1,6 @@
-# Zunft's Helm chart. Everything needed is in docs/deployment.md; the settings are described in
-# docs/configuration.md.
+# Zunft's Helm chart. Everything needed is in the docs' Deploy guide
+# (docs/src/content/docs/guides/deploy.md); the settings are described in its Configuration
+# reference (docs/src/content/docs/reference/configuration.md).
 
 image:
   repository: ghcr.io/wieneo/zunft

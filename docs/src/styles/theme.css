@@ -1,0 +1,180 @@
+/* The guild hall, as in the app (web/src/routes/layout.css): deep ink, one violet-blue,
+   Bricolage Grotesque for headings, Inter for text, JetBrains Mono for code. */
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+	--sl-font: 'Inter Variable', system-ui, sans-serif;
+	--sl-font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+	--zunft-display: 'Bricolage Grotesque Variable', 'Inter Variable', system-ui, sans-serif;
+
+	/* Dark */
+	--sl-color-accent-low: #262350;
+	--sl-color-accent: #8f80ff;
+	--sl-color-accent-high: #d4ceff;
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #ecebf7;
+	--sl-color-gray-2: #c9c6e0;
+	--sl-color-gray-3: #a7a4c4;
+	--sl-color-gray-4: #6e6b8f;
+	--sl-color-gray-5: #3a3760;
+	--sl-color-gray-6: #1c1b33;
+	--sl-color-black: #0f0e1a;
+}
+
+:root[data-theme='light'] {
+	--sl-color-accent-low: #efedff;
+	--sl-color-accent: #4f3df5;
+	--sl-color-accent-high: #3a2bb8;
+	--sl-color-white: #16133a;
+	--sl-color-gray-1: #24214d;
+	--sl-color-gray-2: #3d3a63;
+	--sl-color-gray-3: #5b587a;
+	--sl-color-gray-4: #8e8aab;
+	--sl-color-gray-5: #d9d5ec;
+	--sl-color-gray-6: #f6f5fd;
+	--sl-color-gray-7: #fbfaff;
+	--sl-color-black: #ffffff;
+}
+
+h1,
+h2,
+h3,
+.hero h1,
+.site-title,
+.sl-markdown-content :is(h1, h2, h3) {
+	font-family: var(--zunft-display);
+	letter-spacing: -0.01em;
+}
+
+.site-title {
+	font-weight: 700;
+}
+
+/* The landing page */
+.hero {
+	padding-block: clamp(2.5rem, 6vw, 5rem);
+}
+
+.hero h1 {
+	font-size: clamp(2.6rem, 6vw, 4rem);
+	line-height: 1.05;
+}
+
+.hero .tagline {
+	font-size: clamp(1.1rem, 2.2vw, 1.35rem);
+	max-width: 38rem;
+}
+
+.hero img {
+	filter: drop-shadow(0 18px 40px rgb(79 61 245 / 0.35));
+}
+
+.zunft-lead {
+	font-size: 1.2rem;
+	line-height: 1.6;
+	color: var(--sl-color-gray-2);
+	max-width: 46rem;
+}
+
+.zunft-rules {
+	display: grid;
+	gap: 1rem;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	margin-block: 1.5rem 0.5rem;
+}
+
+.zunft-rule {
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.875rem;
+	padding: 1.25rem 1.4rem;
+	background: var(--sl-color-gray-6);
+}
+
+.zunft-rule strong {
+	display: block;
+	font-family: var(--zunft-display);
+	font-size: 1.15rem;
+	margin-bottom: 0.35rem;
+	color: var(--sl-color-white);
+}
+
+.zunft-rule p {
+	margin: 0;
+	color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content img.screenshot {
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.75rem;
+	box-shadow: 0 24px 60px -24px rgb(22 19 58 / 0.35);
+}
+
+/* Diagrams: a light panel in both themes, so the app's colours read the same. */
+.sl-markdown-content pre.mermaid,
+.sl-markdown-content pre.mermaid[data-processed] {
+	background: #fbfaff !important;
+	border: 1px solid #e7e4f4;
+	border-radius: 0.875rem;
+	padding: 1.25rem;
+	text-align: center;
+}
+
+.zunft-rules > * {
+	margin: 0 !important;
+}
+
+/* The landing page's six steps of a change. */
+.sl-markdown-content ol.zunft-flow {
+	list-style: none;
+	padding: 0;
+	margin-block: 1.5rem 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+	gap: 0.75rem;
+	counter-reset: step;
+}
+
+.sl-markdown-content ol.zunft-flow > li {
+	margin: 0;
+	padding: 1rem 1.1rem 1.1rem;
+	border: 1px solid var(--sl-color-gray-5);
+	border-top: 3px solid var(--sl-color-accent);
+	border-radius: 0.875rem;
+	background: var(--sl-color-gray-6);
+	counter-increment: step;
+}
+
+.sl-markdown-content ol.zunft-flow > li::before {
+	content: counter(step);
+	display: inline-grid;
+	place-items: center;
+	width: 1.6rem;
+	height: 1.6rem;
+	margin-bottom: 0.7rem;
+	border-radius: 999px;
+	background: var(--sl-color-accent);
+	color: var(--sl-color-black);
+	font-size: 0.8rem;
+	font-weight: 700;
+}
+
+.zunft-flow strong {
+	display: block;
+	font-family: var(--zunft-display);
+	font-size: 1.1rem;
+	color: var(--sl-color-white);
+}
+
+.zunft-flow span {
+	display: block;
+	margin-top: 0.3rem;
+	font-size: 0.9rem;
+	line-height: 1.45;
+	color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content ol.zunft-flow > li.architect { border-top-color: #8a5a14; }
+.sl-markdown-content ol.zunft-flow > li.engineer { border-top-color: #6d3fe0; }
+.sl-markdown-content ol.zunft-flow > li.qa { border-top-color: #c2255c; }

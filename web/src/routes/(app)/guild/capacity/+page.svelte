@@ -9,6 +9,8 @@
 	import { capacityQuery } from '#lib/queries.js';
 	import { formatMs, formatTime, formatTokens, timeAgo } from '#lib/format.js';
 
+	// The settings' reference in the docs.
+	const settingsDocs = 'https://zunft-org.github.io/zunft/reference/configuration/#model';
 	const capacity = createQuery(() => capacityQuery());
 	const data = $derived(capacity.data);
 	const gate = $derived(data?.gate ?? null);
@@ -148,7 +150,9 @@
 			<Card.Header>
 				<Card.Title>Settings</Card.Title>
 				<Card.Description>
-					Set with <code class="font-mono">ZUNFT_LLM_*</code> environment variables (docs/configuration.md).
+					Set with <code class="font-mono">ZUNFT_LLM_*</code> environment variables, described in
+					the
+					<a class="underline" href={settingsDocs} target="_blank" rel="noreferrer">docs</a>.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content>

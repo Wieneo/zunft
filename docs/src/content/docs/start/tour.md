@@ -1,8 +1,11 @@
-# Try Zunft on your laptop
+---
+title: A 30-minute tour
+description: Memory, Crush on your laptop, a QA review, an Engineer task, the web tools and Jira, step by step on your laptop.
+---
 
 A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let Crush use the team's memory with a local model, and finally let Zunft's agents review a change and implement a task. Everything runs on your laptop; nothing leaves it.
 
-You need Go, Node, Docker and Ollama. Steps 6 to 8 also need Crush; steps 9 to 11 bring their own, in the run image.
+You need Go 1.27, Node, Docker and Ollama. Steps 6 to 8 also need [Crush](https://github.com/charmbracelet/crush); steps 9 to 11 bring their own, in the run image. If you only want to watch agents at work, the [quickstart](quickstart.md) is shorter.
 
 ## 1. Start Zunft
 
@@ -118,7 +121,7 @@ As Lena, click **Revoke** next to the token. Zunft refuses it from then on: the 
 
 ## 9. Let QA review a change
 
-Now an agent works on its own. You need a git repository on your laptop with a change on a branch, e.g. a feature branch off `main`, and once the image runs use:
+Now an agent works on its own. You need a git repository on your laptop with a change on a branch, e.g. a feature branch off `main`, and the image agent runs execute in:
 
 ```sh
 make runner-image   # Crush, git, Go, Python and language servers; a few minutes the first time
@@ -127,7 +130,7 @@ make runner-image   # Crush, git, Go, Python and language servers; a few minutes
 1. Open **Settings** (the gear at the top right) → **Sources** and add the repository: a name, and as remote the absolute path to the repository (e.g. `/Users/you/src/billing-api`). On a laptop, Zunft reads local repositories; in a cluster only https remotes are allowed.
 2. Click **New case**, choose **A review of a branch**, pick the repository, give it a title, and set base (`main`) and the branch to review.
 3. QA starts at once. The case's page updates by itself; the review is a section of it, and each of its runs opens the run's page, which shows each step live: what the agent was told, the commands it ran, and its calls to Zunft's tools.
-4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in **Work › Needs you** and the GitHub App posts it after an ack ([technical architecture](technical-architecture.md#pr-review-qa)).
+4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in **Work › Needs you** and the GitHub App posts it after an ack ([QA](../concepts/agents.md#qa)).
 
 What happens underneath: Zunft starts a container from that image, on a Docker network without internet. Its only way out is a gateway to Zunft's internal port. In it, `zunft run` clones the repository through Zunft's read-only git proxy and runs Crush with Zunft as its only model provider and MCP server. Crush's web tools are off, and for QA its file-editing tools too. The run's token works only while the run is active; afterwards the container is removed.
 
@@ -183,12 +186,12 @@ make reset-db   # deletes all local Zunft data
 
 Then restart `make dev-api`; it sets up the empty database again. Mem0 is restarted with an empty memory; Keycloak's users stay.
 
-To start over with something for Zunft to work on, stop `make dev-api` and run `make dev-fresh` in its place. It empties the database, starts the API and, once it's up, adds two upstream repositories as Lena, each pinned to a commit: [podinfo](https://github.com/stefanprodan/podinfo), a small Go web service, at a release with four problems upstream fixed later (listed in `scripts/examples.py`, with upstream's fixes to compare the Auditor's findings and the Fixer's work with), and [Flux's kustomize-helm example](https://github.com/fluxcd/flux2-kustomize-helm-example), which deploys it. Nothing else is set up: within minutes the Indexer summarises them, then the Auditor audits them and the Fixer takes on what it finds. The first run clones them from GitHub. Zunft's remotes are fresh copies in your cache directory (`zunft/examples`), so what it pushes stays on your laptop.
+To start over with something for Zunft to work on, stop `make dev-api` and run `make dev-fresh` in its place. It empties the database, starts the API and, once it's up, adds two upstream repositories as Lena, each pinned to a commit: [podinfo](https://github.com/stefanprodan/podinfo), a small Go web service, at a release with four problems upstream fixed later (listed in `scripts/examples.py`, with upstream's fixes to compare the Auditor's findings and the Fixer's work with), and [Flux's kustomize-helm example](https://github.com/fluxcd/flux2-kustomize-helm-example), which deploys it. Nothing else is set up: within minutes the Indexer summarises them, then the Auditor audits them and the Engineer takes on what it finds. The first run clones them from GitHub. Zunft's remotes are fresh copies in your cache directory (`zunft/examples`), so what it pushes stays on your laptop.
 
 ## Good to know
 
-- `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. In production, Zunft's Mem0 and your Crush or OpenCode use your internal model gateway instead (D4).
+- `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. In production, Zunft's Mem0 and your Crush or OpenCode use your internal model gateway instead.
 - The `models` block pins Crush to the local model, so it never falls back to an external provider.
-- OpenCode works the same way; its config is in the [laptop setup](laptop-setup.md).
+- OpenCode works the same way; its config is in [Connect your laptop](../guides/laptop.md).
 - `reasoning_effort: none` turns off the model's thinking. With thinking on, the 4B model is several times slower and sometimes ends without an answer.
 - Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on a scripted fake model: memory works (stored as written), Crush doesn't. Run `make reset-db` when switching between the fake and a real model, since their embeddings don't mix.

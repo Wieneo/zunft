@@ -1,0 +1,168 @@
+---
+title: Connect your laptop
+description: Give your OpenCode or Crush the team's memory, every repository's summary and code, briefings and Jira - through Zunft's model endpoint, or as an MCP server.
+---
+
+Your own coding agent can use what Zunft knows: the team's memory, every repository's summary and code, the service catalog, briefings for a task, and Jira. There are two ways to connect it, both with a personal token:
+
+| | With the model (recommended) | Tools only, over MCP |
+|---|---|---|
+| **Your tool's model** | The internal model, through Zunft | Your own model address, as before |
+| **Setup** | One provider: an address and a token | An MCP server added to your tool |
+| **Zunft's tools** | Zunft runs them for the model, and shows what it looked up | Your tool calls them |
+| **Extra** | Reads the code of every repository Zunft knows; suggests cases | Consults |
+
+## 1. Create a token
+
+In Zunft, click the avatar at the top right, then **Your tokens**. Name it, choose when it expires (at most a year) and click **Create token**. It's shown once, together with the configuration for both ways, filled in with your Zunft's address and your model's context window.
+
+Store it as an environment variable, e.g. in your shell profile:
+
+```sh
+export ZUNFT_TOKEN=zft_…
+```
+
+You can revoke it any time on the same page; Zunft refuses it from then on.
+
+## 2a. With the model
+
+Your tool uses the internal model through Zunft's model endpoint, `/v1`. The model has Zunft's tools in reach, and Zunft runs them: there is no MCP server to add, and everyone's tool is set up the same way.
+
+Replace the address with your Zunft's, plus `/v1`, and the context window with your model's.
+
+**Crush** (`crush.json` in the project, or the global config):
+
+```json
+{
+  "options": { "disable_metrics": true },
+  "providers": {
+    "zunft": {
+      "name": "Zunft",
+      "type": "openai-compat",
+      "base_url": "https://zunft.example.com/v1",
+      "api_key": "$ZUNFT_TOKEN",
+      "models": [
+        { "id": "zunft", "name": "Zunft", "context_window": 120000, "default_max_tokens": 8192 }
+      ]
+    }
+  },
+  "models": {
+    "large": { "model": "zunft", "provider": "zunft" },
+    "small": { "model": "zunft", "provider": "zunft" }
+  }
+}
+```
+
+**OpenCode** (`opencode.json` in the project, or `~/.config/opencode/opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "zunft": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Zunft",
+      "options": { "baseURL": "https://zunft.example.com/v1", "apiKey": "{env:ZUNFT_TOKEN}" },
+      "models": {
+        "zunft": { "name": "Zunft", "limit": { "context": 120000, "output": 8192 } }
+      }
+    }
+  },
+  "model": "zunft/zunft"
+}
+```
+
+:::note
+The OpenCode snippet is untested: check the provider's format against your version's docs.
+:::
+
+### What happens then
+
+- **The model `zunft` is the internal model with Zunft's tools next to your tool's own.** When the model calls one of Zunft's, Zunft runs it and lets the model go on. A call of one of your tool's own tools (read a file, run a command) reaches your tool as always.
+- **You see what Zunft does.** While one of its tools runs, a line in the model's thinking says so (`Zunft is reading billing-api: internal/retry.go…`), if your tool shows thinking. Afterwards one line in the answer says what was looked up:
+
+  ```
+  > Zunft searched the team's memory for “retry”; read billing-api: internal/retry.go. (ref zk3v…)
+  ```
+
+  Leave that line in the conversation. Your tool sends it back with the next call, and Zunft uses its reference to give the model back what it looked up. Zunft keeps that for 30 days, for you alone.
+- **A suggested case is yours to open.** When you and the model agree that something should be built, it can suggest a case and give you a link. The link opens **New case** in Zunft, filled in; you open the case, edit it first, or close the dialog. Nothing starts before you do.
+- **The internal model under its own name** (`GET /v1/models` lists it) is the same model without Zunft's tools. Calls your tool makes without tools of its own, such as a session's title, also pass through unchanged.
+- **Your calls don't wait behind Zunft's agents.** They take no slot at the [model gate](../concepts/model-proxy.md). Zunft records them like every model call: tokens and timings, never their content, and as one group, not per person.
+- **If Zunft is down, so is your model.** Keep your gateway as a second provider in your tool if you want a way around.
+
+## 2b. Tools only: Zunft as an MCP server
+
+Your tool keeps its own model address and gets Zunft's tools over MCP, at your Zunft's address plus `/mcp`.
+
+**Crush:**
+
+```json
+{
+  "options": { "disable_metrics": true },
+  "mcp": {
+    "zunft": {
+      "type": "http",
+      "url": "https://zunft.example.com/mcp",
+      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
+    }
+  }
+}
+```
+
+**OpenCode:**
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "zunft": {
+        "type": "remote",
+        "url": "https://zunft.example.com/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:ZUNFT_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+Older OpenCode versions put the server directly under `mcp` instead of `mcp.servers`; check your version's docs if the server doesn't show up.
+
+To check the token over MCP (prints `200`; `401` means wrong, expired or revoked):
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://zunft.example.com/mcp \
+  -H "Authorization: Bearer $ZUNFT_TOKEN" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+```
+
+## 3. Try it
+
+Ask your agent something only the team knows, e.g. *"How do I run billing-api's integration tests?"* or *"Which repositories deploy ledger-api?"*
+
+## The tools
+
+With the model, the tools' names start with `zunft_`, so none is mistaken for one of your tool's own.
+
+| Tool | What it does | With the model | Over MCP |
+|---|---|:-:|:-:|
+| `get_briefing` | A start for a task, a Jira issue, a repository or a service: the services involved with owners and dependencies, the repository's guidelines, related memory, open findings | ✓ | ✓ |
+| `search_memory` | Searches your personal memory and the team's confirmed entries | ✓ | ✓ |
+| `propose_memory` | Remembers a fact: personal by default (usable at once), or proposed to the team (used once another engineer confirms it) | ✓ | ✓ |
+| `get_memory` | One entry, with where it came from and who reviewed it | | ✓ |
+| `search_repos`, `get_repo_summary` | Finds the team's repositories by what they do, and reads Zunft's summary of one | ✓ | ✓ |
+| `list_files`, `read_file`, `search_code` | Reads the code of any repository Zunft knows, at its default branch: a directory, a file's lines (400 a call), the lines that match a pattern (60 a call). For repositories you haven't cloned | ✓ | |
+| `get_service` | One service's catalog entry | ✓ | ✓ |
+| `search_jira`, `get_jira_issue` | Finds issues in the connected Jira projects, and reads one | ✓ | ✓ |
+| `suggest_case` | Suggests a case: a change Zunft's agents would plan and implement. You get a link and open it yourself | ✓ | |
+| `draft_consult`, `get_consult` | Drafts a generic question for an external model, which an engineer checks, approves and sends ([consults](../concepts/egress.md#consults)) | | ✓ |
+
+Zunft tells the model when to use them: get the briefing before starting a task, look the company's own things up instead of guessing, propose a fact when it learns something worth keeping, and never store secrets or personal data. With the model, Jira's tools are on offer only while a Jira project is connected. All tools, including the agents': [Tools](../reference/mcp-tools.md).
+
+## Keep everything internal
+
+- **Point your tool's model at Zunft or at your internal model gateway,** never at an external provider. In Crush, pin the `models` block to that provider so it never falls back to another one.
+- **Turn off telemetry:** Crush with `"options": { "disable_metrics": true }` (or `CRUSH_DISABLE_METRICS=1`), OpenCode per its docs for your version.

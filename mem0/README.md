@@ -1,6 +1,6 @@
 # Zunft's memory engine
 
-A small HTTP service around the [mem0ai](https://pypi.org/project/mem0ai/) library, pinned to one version. Zunft calls it to turn text into facts, and to find them again. Everything else (scopes, review, expiry, who may see what) lives in Zunft ([memory](../docs/memory.md)).
+A small HTTP service around the [mem0ai](https://pypi.org/project/mem0ai/) library, pinned to one version. Zunft calls it to turn text into facts, and to find them again. Everything else (scopes, review, expiry, who may see what) lives in Zunft ([memory](https://zunft-org.github.io/zunft/concepts/memory/)).
 
 - **Storage:** Zunft's Postgres, in its own schema (`mem0`, table `facts`), with pgvector. The service creates the schema and the `vector` extension if they're missing.
 - **Models:** through Zunft's model proxy (`/llm/v1` on the server's internal port), which picks the model and counts the calls against Zunft's share. Mem0 holds only the proxy's token, no model credentials. One model call per add with extraction, plus embeddings.
@@ -32,11 +32,11 @@ In the pinned version, Mem0 only **adds** facts: extraction never changes or del
 | `MEM0_EMBEDDING_DIMS` | The embedding model's dimensions, e.g. `1024` for `qwen3-embedding:0.6b`. Required. Changing it means a new table. |
 | `MEM0_LOG_LEVEL` | Default `INFO`. |
 
-In development, `make dev-services` builds and starts it on `http://localhost:8072`. It calls the model through Zunft's proxy on the host, so memory can only be added while `make dev-api` runs ([try it](../docs/try-it.md)).
+In development, `make dev-services` builds and starts it on `http://localhost:8072`. It calls the model through Zunft's proxy on the host, so memory can only be added while `make dev-api` runs ([the tour](https://zunft-org.github.io/zunft/start/tour/)).
 
 ## Upgrading Mem0
 
 1. Change the version in `requirements.txt`.
 2. Read the new version's `mem0/memory/telemetry.py`, `notices.py` and the `add` path in `memory/main.py`: telemetry must still be switched off by `MEM0_TELEMETRY`, and `add` must still only add.
 3. Regenerate the pins: build the image, then `docker run --rm --entrypoint pip <image> freeze --exclude pip` into `constraints.txt` (keep the two comment lines).
-4. Run `go test ./internal/memory -run Mem0Live` against it (see the test for the variables), and try the [walkthrough](../docs/try-it.md).
+4. Run `go test ./internal/memory -run Mem0Live` against it (see the test for the variables), and try the [walkthrough](https://zunft-org.github.io/zunft/start/tour/).

@@ -6,7 +6,7 @@ import Shrink from '@lucide/svelte/icons/shrink';
 import DraftingCompass from '@lucide/svelte/icons/drafting-compass';
 
 // The guild's agents as the UI shows them: each has a colour and an icon, so a run, a proposal or
-// a finding shows at a glance who made it. Roles are the runs' `role` values (docs/roles.md).
+// a finding shows at a glance who made it. Roles are the runs' `role` values (docs/src/content/docs/concepts/agents.md).
 export type Role = 'indexer' | 'auditor' | 'compactor' | 'architect' | 'engineer' | 'qa';
 
 export type Agent = {

@@ -1,6 +1,9 @@
-# Tech stack
+---
+title: Tech stack and look
+description: The libraries and services Zunft is built from, and the look of its UI.
+---
 
-Zunft uses a conventional Go and SvelteKit stack, so there's little new to learn. How the pieces fit together is in [technical architecture](technical-architecture.md).
+Zunft uses a conventional Go and SvelteKit stack, so there's little new to learn. How the pieces fit together is in [Architecture](architecture.md).
 
 ## Backend (Go)
 
@@ -76,6 +79,6 @@ The guild hall (D82, D101, D106), built from shadcn-svelte components. A top bar
 ## Build and deploy
 
 - **Makefile:** `make help` lists the targets; sqlc and other tools run via `go tool` from `tools/go.mod`.
-- **CI:** GitHub Actions for tests, lint, the Helm chart, a kind deployment, and images.
+- **CI:** GitHub Actions for tests, lint, the Helm chart, a kind deployment, images, and this site (Astro Starlight on GitHub Pages).
 - **Images:** `zunft` (server and worker, UI embedded), `zunft-mem0` (the memory engine) and `zunft-runner` (the run image).
 - **Deployment:** a Helm chart in `deploy/helm/zunft`.

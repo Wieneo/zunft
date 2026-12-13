@@ -7,7 +7,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The guild hall (docs/tech-stack.md#look): white working area, deep ink, one violet-blue for
+/* The guild hall (docs/src/content/docs/project/tech-stack.md#look): white working area, deep ink, one violet-blue for
    actions, a colour and an icon per agent, orange only where something needs a person. */
 :root {
 	--background: #ffffff;

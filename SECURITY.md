@@ -10,7 +10,7 @@ There is no bug bounty and no guaranteed response time.
 
 ## What matters most
 
-- ways around the egress checks ([egress review](docs/egress-review.md) lists the bypasses already tried),
+- ways around the egress checks ([egress review](https://zunft-org.github.io/zunft/project/egress-review/) lists the bypasses already tried),
 - a run escaping its sandbox, or reaching anything but Zunft,
 - a run or a repository getting hold of write credentials, or Zunft's own secrets,
 - the outbox writing to GitHub or a git remote without an ack,

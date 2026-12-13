@@ -1,0 +1,69 @@
+---
+title: Connect repositories and Jira
+description: Add GitHub organisations, GitLab groups and single repositories, set up the GitHub App for pull requests and reviews, and connect Jira Data Center.
+---
+
+Zunft reads everything with read-only credentials. The only credential that can write is the GitHub App's, and only the outbox uses it, after an ack.
+
+## Git servers
+
+In **Settings → Sources**, add a GitHub organisation (github.com or GitHub Enterprise) or a group on a GitLab, with a read-only token:
+
+- **GitHub:** a fine-grained token with read access to the repositories' *Contents* and *Metadata*.
+- **GitLab:** a group access token with `read_api` and `read_repository`. Subgroups are included.
+
+Zunft checks that it can list the repositories before it stores the source. The token is encrypted with `ZUNFT_SECRET_KEY` and never shown again. Runs never see it: they clone through the [git proxy](../concepts/runs.md#the-read-only-git-proxy).
+
+Every 15 minutes, and when a source is added or changed, the worker keeps Zunft's repositories in step with the server:
+
+- new repositories are added and fetched, with their default branch;
+- renamed and moved ones keep their identity and follow;
+- archived, deleted or empty ones, and ones left out by the source's *only* and *not* path patterns (e.g. `payments/*`), are archived in Zunft: kept with their cases and runs, no longer fetched. They come back if they reappear.
+
+Two servers can have a repository at the same path; the second one's name gets its server in front (`gitlab.example.com/payments/api`). Removing a source archives its repositories.
+
+What happens next is automatic: the [Indexer](../concepts/agents.md#indexer) summarises each repository, at the model's lowest priority, then the [Auditor](../concepts/agents.md#auditor) audits it. Hundreds of repositories take a night or two the first time.
+
+## A single repository
+
+For a repository that isn't on a git server you've added, use **Add a repository by hand** in Settings → Sources: a name, an https remote, and a token for a private one (stored encrypted, only a hint shown later). On a laptop with `ZUNFT_ALLOW_LOCAL_REPOS=true` (set in `deploy/dev.env`), the remote can be an absolute path to a local repository.
+
+Zunft authenticates to each repository with that repository's own credential; there is no global git token. The outbox pushes acked `zunft/` branches with the same credential, so it needs write access where Zunft should push.
+
+## The GitHub App
+
+With the App, Zunft opens draft pull requests for its changes, reviews your team's pull requests as they open, and sees CI results on its own pull requests. Without it, reviews are started in Zunft, stay there (ready to copy as Markdown), and changes are pushed as branches with the repository's own token.
+
+1. **Create a GitHub App** in your organisation's settings:
+   - **Repository permissions:** Contents and Pull requests: read and write; Metadata, Checks, Commit statuses and Actions: read.
+   - **Organisation permissions:** Members: read.
+   - **Webhook:** URL `https://<your Zunft>/webhooks/github`, a long random secret, and the events *Pull request*, *Pull request review*, *Push*, *Check run*, *Check suite* and *Workflow run*.
+   - No *Workflows* permission, so Zunft can't change CI workflow files.
+2. **Generate a private key** for the App, and install it on the repositories Zunft should work on.
+3. **Give Zunft the App,** in the Helm values:
+
+   ```yaml
+   github:
+     appID: "123456"
+     url: https://github.com          # or your GitHub Enterprise server
+     existingSecret: zunft-github     # keys: private-key.pem, webhook-secret
+   ```
+
+   Or set `github.privateKey` and `github.webhookSecret` and the chart creates the Secret. Only the worker mounts the key; only the server gets the webhook secret.
+
+The App needs the [ingress](deploy.md#install) to route `/webhooks/github` to Zunft. Every delivery is checked against the secret; unsigned requests are refused. What the App does is described under [The agents](../concepts/agents.md#qa) and [Cases and Work](../concepts/cases-and-work.md#decisions).
+
+## Jira Data Center
+
+In **Knowledge → Jira**, connect a project: the server, the project's key and a personal access token of a service account that can browse it. Zunft checks that the token can read the project and search its issues before it stores it, encrypted. Nothing is written to Jira.
+
+- **Polling:** every 5 minutes the worker asks for the issues updated since the newest it has seen, relative to Jira's own clock. Once a day it lists all of them and drops the deleted or moved ones. Jira webhooks aren't needed.
+- **Read issues finished since:** a date, by default a year back. Every issue finished since then is read once by your model, which proposes what's worth keeping as team memory, for engineers to confirm in Work › To confirm. An earlier date reads older issues too.
+
+What Zunft keeps and how agents use it: [Jira](../concepts/knowledge.md#jira). For development, `ZUNFT_FAKE_JIRA=true` (set in `deploy/dev.env`) serves a fake Jira with a made-up project `PAY` at `http://localhost:8071/fake-jira`, any token.
+
+## Internal names
+
+Zunft refuses web queries and consults that contain internal names. It derives most of them: repositories and their organisations, git hosts, services and registries from the catalog, every user's name, email domains, and connected Jira projects with their components and issue keys.
+
+What it can't derive, add by hand in **Settings → Internal names** before you switch on the web tools: **customers, codenames, internal domains and hostnames** that appear only in configuration. Names made of ordinary words (Ledger, Payments) are judged in context when written as plain words; mark one *distinctive* to refuse it in any spelling. See [What may leave](../concepts/egress.md#web-tools-for-agents).

@@ -1,0 +1,182 @@
+---
+title: Zunft
+description: A self-hosted AI hub for engineering teams. Agents review, plan, code and audit on a model you run yourself, and nothing is written without an engineer's ack.
+template: splash
+editUrl: false
+lastUpdated: false
+hero:
+  title: An AI guild for your engineering team
+  tagline: Agents that plan, code, review and audit, on a model you host yourself. They work in sandboxes without internet, share what the team knows, and write nothing until an engineer acks it.
+  image:
+    file: ../../assets/logo.svg
+    alt: The Zunft logo
+  actions:
+    - text: Quickstart
+      link: /zunft/start/quickstart/
+      icon: right-arrow
+    - text: What is Zunft?
+      link: /zunft/start/introduction/
+      variant: minimal
+    - text: GitHub
+      link: https://github.com/zunft-org/zunft
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="An experiment, not a product">
+  Zunft was written almost entirely by an AI coding agent under human direction. It has unit and
+  integration tests, and CI deploys it to a kind cluster on every change, but no team has run it
+  against real repositories, Jira or GitHub yet. Read the code before you give it credentials.
+</Aside>
+
+<p class="zunft-lead">
+  <strong>Zunft</strong> is German for guild: craftspeople with shared standards, shared knowledge
+  and a closed shop. It runs in your Kubernetes cluster and puts a model you host yourself (any
+  OpenAI-compatible endpoint, such as LiteLLM, vLLM or Ollama) to work for your team.
+</p>
+
+<div class="zunft-rules">
+  <div class="zunft-rule">
+    <strong>Nothing is written without an ack.</strong>
+    <p>
+      Pushes, pull requests, reviews and shared memory wait until an engineer acks them. Agents
+      hold no write credentials, so this doesn't depend on prompts.
+    </p>
+  </div>
+  <div class="zunft-rule">
+    <strong>Nothing internal leaves.</strong>
+    <p>
+      Agents use only your model, in sandboxes without internet. Their web searches pass checks
+      for secrets, internal names, personal data and your own code.
+    </p>
+  </div>
+  <div class="zunft-rule">
+    <strong>Evidence decides.</strong>
+    <p>
+      Zunft checks what agents claim against the code: every finding's file and line, every quote
+      in a plan, every commit in a change, before anyone sees it.
+    </p>
+  </div>
+</div>
+
+## Meet the guild
+
+<CardGrid>
+  <Card title="Architect" icon="puzzle">
+    Plans every change before it is built: where it goes, the options, the evidence in the code each
+    rests on, and one task per repository.
+  </Card>
+  <Card title="Engineer" icon="pencil">
+    Implements the tasks on its own branch, asks when it can't go on, and fixes failing CI on its
+    own pull requests.
+  </Card>
+  <Card title="QA" icon="approve-check">
+    Reviews your team's pull requests and Zunft's own changes. Large changes are split across runs
+    and merged into one review.
+  </Card>
+  <Card title="Indexer" icon="open-book">
+    Summarises every repository and reads how they connect: what calls, uses or deploys what.
+  </Card>
+  <Card title="Auditor" icon="magnifier">
+    Reports what's wrong in each repository. Zunft drops every finding whose file and line it
+    can't find.
+  </Card>
+  <Card title="Compactor" icon="random">
+    Checks findings against related repositories and proposes dismissing what another one already
+    handles.
+  </Card>
+</CardGrid>
+
+## How a change flows
+
+<ol class="zunft-flow">
+  <li>
+    <strong>You ask</strong>
+    <span>for a change in a repository, or take on a finding</span>
+  </li>
+  <li class="architect">
+    <strong>Architect</strong>
+    <span>plans it: options, evidence, one task per repository</span>
+  </li>
+  <li class="engineer">
+    <strong>Engineer</strong>
+    <span>builds each task on its own branch, in a sandbox</span>
+  </li>
+  <li class="qa">
+    <strong>QA</strong>
+    <span>reviews the changes, and sends them back if needed</span>
+  </li>
+  <li>
+    <strong>You ack</strong>
+    <span>with the diff, QA's review and Zunft's checks beside it</span>
+  </li>
+  <li>
+    <strong>Draft PR</strong>
+    <span>Zunft pushes a branch and opens a draft pull request</span>
+  </li>
+</ol>
+
+Zunft checks every change before QA sees it: it builds on the right commit, holds only its branch, and adds no secrets. Each step happens in a **case**, and every decision a person makes waits in one place: **Work**.
+[More on cases and Work](concepts/cases-and-work.md).
+
+## What else is in the box
+
+<CardGrid>
+  <Card title="Your tools, with the team's knowledge" icon="laptop">
+    Point your OpenCode or Crush at Zunft's model endpoint. The model gets memory, briefings, every
+    repository's code and Jira in reach, and Zunft shows what it looked up.
+  </Card>
+  <Card title="Shared memory" icon="comment">
+    Personal notes, and team knowledge a second engineer confirms, for agents and engineers alike.
+  </Card>
+  <Card title="A map of your code" icon="list-format">
+    Summaries of every repository, and how they call, use and deploy each other, with the line in
+    the code that shows it.
+  </Card>
+  <Card title="A model proxy" icon="setting">
+    One priority queue in front of your model, a concurrency limit that adapts to its latency, and
+    token budgets per run.
+  </Card>
+  <Card title="Sandboxed runs" icon="approve-check-circle">
+    Each run is Crush, headless, in a Kubernetes Job or Docker container. It reaches nothing but
+    Zunft.
+  </Card>
+  <Card title="Sources" icon="seti:git">
+    GitHub organisations, GitLab groups and Jira Data Center projects, all read-only. Writes go
+    through a GitHub App, after an ack.
+  </Card>
+  <Card title="Checks on everything outbound" icon="warning">
+    Web searches and questions for outside models pass gitleaks, internal names, your own code,
+    Presidio and a judge on your model.
+  </Card>
+  <Card title="Ready to deploy" icon="rocket">
+    One image and a Helm chart with Mem0, Presidio and SearXNG, and a kind cluster to try it on.
+  </Card>
+</CardGrid>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard
+    title="Quickstart"
+    description="See Zunft running on your laptop in a few minutes."
+    href="/zunft/start/quickstart/"
+  />
+  <LinkCard
+    title="A 30-minute tour"
+    description="Memory, Crush, a QA review and an Engineer task, step by step."
+    href="/zunft/start/tour/"
+  />
+  <LinkCard
+    title="How Zunft works"
+    description="Cases, the agents, runs, and what Zunft knows."
+    href="/zunft/concepts/cases-and-work/"
+  />
+  <LinkCard
+    title="Deploy to Kubernetes"
+    description="The Helm chart, your model, SSO and the database."
+    href="/zunft/guides/deploy/"
+  />
+</CardGrid>
