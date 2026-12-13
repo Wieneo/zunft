@@ -94,7 +94,7 @@ The `models` block pins Crush to Zunft, so it never falls back to another provid
 
 ### What happens then
 
-- **The model `zunft` is the internal model with Zunft's tools next to your tool's own,** and with the list of repositories Zunft knows. When the model calls one of Zunft's tools, Zunft runs it and lets the model go on; when it gets a tool's name wrong, Zunft tells it the right one. A call of one of your tool's own tools (read a file, run a command) reaches your tool as always.
+- **The model `zunft` is the internal model with Zunft's tools next to your tool's own,** and with the list of repositories Zunft knows. Zunft tells it that your tool's own tools still do the work on your machine, and that its own only read what the company knows. When the model calls one of Zunft's tools, Zunft runs it and lets the model go on; when it calls a tool that doesn't exist, Zunft tells it the name it likely meant, or lists the tools there are. A call of one of your tool's own tools (read a file, run a command, load a skill) reaches your tool as always.
 - **You see what Zunft does.** While one of its tools runs, a line in the model's thinking says so (`Zunft is reading billing-api: internal/retry.go…`), if your tool shows thinking. Afterwards one line in the answer says what was looked up:
 
   ```

@@ -131,14 +131,17 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 		}
 	}
 	taken := map[string]bool{}
+	// names are the tools on offer as the model reads them: the caller's, then Zunft's.
+	var names []string
 	for _, t := range callerTools {
 		var d struct {
 			Function struct {
 				Name string `json:"name"`
 			} `json:"function"`
 		}
-		if json.Unmarshal(t, &d) == nil {
+		if json.Unmarshal(t, &d) == nil && !taken[d.Function.Name] {
 			taken[d.Function.Name] = true
+			names = append(names, d.Function.Name)
 		}
 	}
 	own := map[string]*Tool{}
@@ -150,6 +153,7 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 		}
 		own[t.Name] = t
 		ownDefs = append(ownDefs, t.definition())
+		names = append(names, t.Name)
 	}
 	messages = withInstructions(messages, req.Instructions)
 
@@ -221,8 +225,10 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			}
 			switch {
 			case own[c.Name] == nil:
-				// Not a tool there is: the model is told so, with the name it likely meant.
-				use.Failed, use.Result = true, unknownTool(c.Name, own, taken)
+				// Not a tool there is: the model is told so, with the name it likely meant or
+				// the names there are. The log keeps what models get wrong.
+				use.Failed, use.Result = true, unknownTool(c.Name, names)
+				e.Log.Info("chat: the model called a tool there isn't", "name", clip(c.Name, 80), "caller", req.Caller.Kind+"/"+req.Caller.Name)
 			case round < MaxRounds:
 				e.use(ctx, req.User, own[c.Name], c, use, sink)
 				res.Uses = append(res.Uses, use)
@@ -298,26 +304,41 @@ var emptyNudge, _ = json.Marshal(map[string]string{
 	"content": "(Zunft: your last reply was empty. Answer now, in text, with what you found so far.)",
 })
 
-// unknownTool is the result of a call of a tool there isn't, with the name the model likely
-// meant: one of the tools on offer that is at most two letters away.
-func unknownTool(name string, own map[string]*Tool, theirs map[string]bool) string {
+// maxNamed is how many tools the answer to a wrong name lists at most.
+const maxNamed = 80
+
+// unknownTool is the result of a call of a tool there isn't. It names the tool the model likely
+// meant, one of those on offer at most two letters away; with none that close, it lists the tools
+// there are, in the order the model was given them, so the model can find the right one (a
+// harness's skill, say, is loaded with its tool for reading files, not called by its name).
+func unknownTool(name string, names []string) string {
 	best, dist := "", 3
-	try := func(n string) {
+	for _, n := range names {
 		if d := distance(name, n); d < dist {
 			best, dist = n, d
 		}
 	}
-	for n := range own {
-		try(n)
-	}
-	for n := range theirs {
-		try(n)
-	}
-	msg := "There is no tool named " + name + "."
-	if best != "" {
+	msg := "There is no tool named " + clip(name, 80) + "."
+	switch {
+	case best != "":
 		msg += " Did you mean " + best + "? Call it by that name."
+	case len(names) > 0:
+		listed := names[:min(len(names), maxNamed)]
+		msg += " The tools are: " + strings.Join(listed, ", ")
+		if more := len(names) - len(listed); more > 0 {
+			msg += fmt.Sprintf(" and %d more", more)
+		}
+		msg += ". Use one of them, by its name exactly as written, or answer without one."
 	}
 	return msg
+}
+
+// clip shortens a name the model made up to at most n bytes.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 // distance is the edit distance between two names.

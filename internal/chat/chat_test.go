@@ -456,13 +456,25 @@ func TestAMisspelledToolIsAnswered(t *testing.T) {
 	want := []string{
 		"tool There is no tool named zuft_echo. Did you mean zunft_echo? Call it by that name.",
 		"tool There is no tool named veiw. Did you mean view? Call it by that name.",
-		"tool There is no tool named nothing_like_it.",
+		"tool There is no tool named nothing_like_it. The tools are: view, zunft_echo. Use one of them, by its name exactly as written, or answer without one.",
 	}
 	if len(got) != 6 || strings.Join(got[3:], " | ") != strings.Join(want, " | ") {
 		t.Errorf("the model read %s", join(got))
 	}
 	if res.Finish != "stop" || len(res.Uses) != 0 {
 		t.Errorf("finish %s, uses %d", res.Finish, len(res.Uses))
+	}
+}
+
+// A harness with many tools gets the first of them listed, and how many more there are.
+func TestAWrongNameListsAtMostSoManyTools(t *testing.T) {
+	var names []string
+	for i := range maxNamed + 5 {
+		names = append(names, fmt.Sprintf("tool%03d", i))
+	}
+	got := unknownTool("crush-config", names)
+	if !strings.Contains(got, "tool079 and 5 more.") || strings.Contains(got, "tool080") {
+		t.Errorf("got %s", got)
 	}
 }
 

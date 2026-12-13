@@ -42,7 +42,7 @@ When the person and the model agree that something should be built or changed, t
 - **Stop** ends an answer, and so does leaving Zunft while it is written. What there is of it is kept, marked *Stopped*, and the next question reads it.
 - **An answer whose server stopped** (a restart, a crash) is marked as broken off within half a minute: its server marks it alive every few seconds while it works. Its text so far is kept.
 - **Ask again** repeats the last question of a chat whose answer didn't finish.
-- **A misspelled tool name** ("zuft_read_file") is answered by Zunft with the name the model likely meant, and the model goes on. **An empty reply**, which small models sometimes give, is asked for once more.
+- **A misspelled tool name** ("zuft_read_file") is answered by Zunft with the name the model likely meant, and the model goes on. A name like no tool's gets the list of tools there are. **An empty reply**, which small models sometimes give, is asked for once more.
 
 ## Whose chats
 
