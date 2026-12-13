@@ -132,18 +132,23 @@ type CaseStage struct {
 type CaseTicket struct {
 	engineer.WorkItem
 	Outbox *outbox.Item `json:"outbox"`
-	Stage  string       `json:"stage" enum:"implement,review,ship,done"`
-	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
-	Status string       `json:"status" doc:"Where it stands, in a few words"`
+	// Runs are all the runs on it, the Engineer's and QA's on its changes, newest first; only
+	// where one case is shown, whose page lists them: a task has no page of its own.
+	Runs   []runs.Run `json:"runs,omitempty" doc:"Every run on the task, the Engineer's and QA's, newest first; only where one case is shown"`
+	Stage  string     `json:"stage" enum:"implement,review,ship,done"`
+	State  string     `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string     `json:"status" doc:"Where it stands, in a few words"`
 }
 
 // CaseReview is a review of a person's pull request in the case, with where it stands.
 type CaseReview struct {
 	qa.ReviewRequest
 	Outbox *outbox.Item `json:"outbox"`
-	Stage  string       `json:"stage" enum:"review,post,done"`
-	State  string       `json:"state" enum:"done,active,you,ci,failed,pending"`
-	Status string       `json:"status"`
+	// Runs are all of QA's runs on it, newest first; only where one case is shown.
+	Runs   []runs.Run `json:"runs,omitempty" doc:"Every run on the review, newest first; only where one case is shown"`
+	Stage  string     `json:"stage" enum:"review,post,done"`
+	State  string     `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string     `json:"status"`
 }
 
 // CaseDesign is the case's design with where it stands; Note says it in a few words (the

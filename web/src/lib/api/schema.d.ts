@@ -1979,6 +1979,8 @@ export interface components {
 			pullRequest: components['schemas']['PullRequest'];
 			repo: components['schemas']['Repo'];
 			review: components['schemas']['Review'];
+			/** @description Every run on the review, newest first; only where one case is shown */
+			runs?: components['schemas']['Run'][];
 			split: components['schemas']['Split'];
 			/** @enum {string} */
 			stage: 'review' | 'post' | 'done';
@@ -2015,6 +2017,8 @@ export interface components {
 			pullRequest: components['schemas']['PullRequest'];
 			pullRequests: components['schemas']['PullRequest'][];
 			repo: components['schemas']['Repo'];
+			/** @description Every run on the task, the Engineer's and QA's, newest first; only where one case is shown */
+			runs?: components['schemas']['Run'][];
 			/** @enum {string} */
 			stage: 'implement' | 'review' | 'ship' | 'done';
 			/** @enum {string} */

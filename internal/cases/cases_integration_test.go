@@ -328,6 +328,14 @@ func TestTicketInReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The case's detail lists the task's runs, the Engineer's and QA's, newest first: the case's
+	// page shows them, since a task has no page of its own.
+	if rs := d.Tickets[0].Runs; len(rs) != 2 || rs[0].ID != qaRun.ID || rs[0].Role != "qa" || rs[1].ID != run.ID || rs[1].Role != "engineer" {
+		t.Errorf("the task's runs = %+v", rs)
+	}
+	if c = e.only(t); len(c.Tickets[0].Runs) != 0 {
+		t.Errorf("the list of cases carries each task's runs: %d", len(c.Tickets[0].Runs))
+	}
 	var qaEvents []string
 	for _, ev := range d.Timeline {
 		if ev.Role == "qa" {

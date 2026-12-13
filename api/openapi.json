@@ -929,6 +929,13 @@
           "review": {
             "$ref": "#/components/schemas/Review"
           },
+          "runs": {
+            "description": "Every run on the review, newest first; only where one case is shown",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array"
+          },
           "split": {
             "$ref": "#/components/schemas/Split"
           },
@@ -1072,6 +1079,13 @@
           },
           "repo": {
             "$ref": "#/components/schemas/Repo"
+          },
+          "runs": {
+            "description": "Every run on the task, the Engineer's and QA's, newest first; only where one case is shown",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array"
           },
           "stage": {
             "enum": [

@@ -64,11 +64,12 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			return CaseDetail{}, err
 		}
 	}
-	for _, t := range c.Tickets {
+	for i, t := range c.Tickets {
 		rs, err := s.engineer.WorkItemRuns(ctx, t.ID)
 		if err != nil {
 			return d, err
 		}
+		d.Tickets[i].Runs = rs
 		for _, r := range rs {
 			runEvents(add, r, t.Repo.Name)
 			// QA's verdict on the change before the ack (D102).
@@ -105,11 +106,12 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			}
 		}
 	}
-	for _, v := range c.Reviews {
+	for i, v := range c.Reviews {
 		rs, err := s.qa.ReviewRequestRuns(ctx, v.ID)
 		if err != nil {
 			return d, err
 		}
+		d.Reviews[i].Runs = rs
 		for _, r := range rs {
 			runEvents(add, r, v.Repo.Name)
 		}
