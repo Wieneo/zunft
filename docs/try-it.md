@@ -183,6 +183,8 @@ make reset-db   # deletes all local Zunft data
 
 Then restart `make dev-api`; it sets up the empty database again. Mem0 is restarted with an empty memory; Keycloak's users stay.
 
+To start over with something for Zunft to work on, stop `make dev-api` and run `make dev-fresh` in its place. It empties the database, starts the API and, once it's up, adds two upstream repositories as Lena, each pinned to a commit: [podinfo](https://github.com/stefanprodan/podinfo), a small Go web service, and [Flux's kustomize-helm example](https://github.com/fluxcd/flux2-kustomize-helm-example), which deploys it. Nothing else is set up: within minutes the Indexer summarises them, then the Auditor audits them and the Fixer takes on what it finds. The first run clones them from GitHub. Zunft's remotes are fresh copies in your cache directory (`zunft/examples`), so what it pushes stays on your laptop.
+
 ## Good to know
 
 - `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. In production, Zunft's Mem0 and your Crush or OpenCode use your internal model gateway instead (D4).

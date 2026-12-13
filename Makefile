@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 DEV_ENV := set -a && . deploy/dev.env && set +a
 SQLC := go tool -modfile=tools/go.mod sqlc
 
-.PHONY: help generate dev-services dev-api dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
+.PHONY: help generate dev-services dev-api dev-fresh dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -17,6 +17,12 @@ dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama, see
 
 dev-api: ## Run server and worker in one process against the dev services (:8070)
 	$(DEV_ENV) && go run ./cmd/zunft dev
+
+dev-fresh: ## Empty the dev database, run dev-api and add the example repositories (podinfo, and Flux's example that deploys it) for Zunft to take over (instead of dev-api; needs dev-services and dev-web)
+	@if curl -s -o /dev/null --max-time 2 http://localhost:8070/healthz; then \
+		echo "Zunft already runs on :8070: stop make dev-api first."; exit 1; fi
+	$(MAKE) reset-db
+	python3 scripts/examples.py --wait 900 & $(DEV_ENV) && go run ./cmd/zunft dev
 
 dev-web: ## Run the Vite dev server (:5175, proxies to :8070)
 	cd web && { test -d node_modules || npm ci; } && npm run dev

@@ -11,3 +11,4 @@ web/build/
 web/.svelte-kit/
 .idea/
 zunft_values.yaml
+__pycache__/
