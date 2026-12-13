@@ -17,7 +17,7 @@ import (
 func testKube() (*Kubernetes, *fake.Clientset) {
 	c := fake.NewClientset()
 	return &Kubernetes{
-		Client: c, Namespace: "zunft-runs", Image: "ghcr.io/wieneo/zunft-runner:1", ServiceAccount: "zunft-run",
+		Client: c, Namespace: "zunft-runs", Image: "ghcr.io/zunft-org/zunft-runner:1", ServiceAccount: "zunft-run",
 		CPU: resource.MustParse("2"), Memory: resource.MustParse("4Gi"), Storage: resource.MustParse("10Gi"),
 		Poll: 10 * time.Millisecond,
 	}, c

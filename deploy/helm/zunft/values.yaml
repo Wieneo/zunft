@@ -3,7 +3,7 @@
 # reference (docs/src/content/docs/reference/configuration.md).
 
 image:
-  repository: ghcr.io/wieneo/zunft
+  repository: ghcr.io/zunft-org/zunft
   # Defaults to the chart's appVersion, which exists once that version is tagged (v0.1.0); until
   # then main or sha-<commit>. Mem0's and the runner's images follow this tag unless set below.
   tag: ""
@@ -65,7 +65,7 @@ runs:
   # the chart's Role, ServiceAccount and NetworkPolicy still go into it.
   createNamespace: true
   image:
-    repository: ghcr.io/wieneo/zunft-runner
+    repository: ghcr.io/zunft-org/zunft-runner
     # Default: image.tag.
     tag: ""
   imagePullSecrets: []
@@ -243,7 +243,7 @@ migrations:
 
 mem0:
   image:
-    repository: ghcr.io/wieneo/zunft-mem0
+    repository: ghcr.io/zunft-org/zunft-mem0
     # Default: image.tag.
     tag: ""
   # High availability: replicas are spread over nodes where possible, and a disruption budget keeps
