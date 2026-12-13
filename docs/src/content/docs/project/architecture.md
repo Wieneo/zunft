@@ -162,7 +162,7 @@ Zunft model proxy (any server replica)
    1. Identify       token → caller and priority; for runs: is the run still active?
    2. Wait           priority queue, adaptive limit, hard cap
    3. Budget         does the run have tokens left?
-   4. Normalise      set the model; ask for token usage in the stream
+   4. Normalise      set the model; ask for token usage in the stream; thinking under the server's name
    5. Forward  ────────────────────► LiteLLM (Zunft's key) ──► Qwen
    6. Stream back    to the caller as it arrives
    7. Record         tokens, wait, time to first token, duration, errors
@@ -174,7 +174,7 @@ Zunft model proxy (any server replica)
 | Identify | Maps the token to a caller and a priority: Mem0's service token; the worker's token, derived from `ZUNFT_SECRET_KEY`, for its own calls such as reading finished Jira issues (lowest priority, as `service/indexer`); and run tokens, refusing calls from runs that have ended or been cancelled. | Cancelling a run in the UI stops its model use at once |
 | Wait | Chat calls queue by priority (below). The adaptive limit decides how many run at once, never above the hard cap. Embeddings don't take a slot: they are short and run on their own model. | Zunft never takes more than its share of Qwen, and urgent work goes first |
 | Budget | Counts each run's tokens from the usage figures and refuses further calls once the run's budget is used up | A looping agent can't burn the GPUs |
-| Normalise | Sets the model name to the configured one, and asks for token usage in streamed answers. Everything else passes through unchanged. | Callers can't pick another model, and Zunft always gets exact token counts |
+| Normalise | Sets the model name to the configured one, asks for token usage in streamed answers, and puts the thinking in earlier answers under the name the model's server streams it by, once an answer has shown it (D118). Everything else passes through unchanged. | Callers can't pick another model, Zunft always gets exact token counts, and a model working through tool calls reads the thinking that led to them: Crush sends it as `reasoning_content`, Ollama reads only `reasoning` |
 | Forward and stream | Passes the answer through as it streams. If the caller hangs up, the call to LiteLLM is cancelled. | Harnesses behave exactly as they would against LiteLLM |
 | Record | Records tokens and timings per call (`llm_calls`, kept 90 days) and feeds errors and slow calls back into the limiter. A caller that gives up while waiting for a slot is recorded too, as an error with its wait. Prompts and answers aren't kept there: Mem0's prompts contain people's personal memory. Run transcripts go into `run_events`. | The capacity page, metrics, and the input the adaptive limit needs |
 
@@ -202,7 +202,7 @@ A person's harness can use the internal model through Zunft (D116): `/v1/chat/co
 | Hand back | An answer that calls one of the harness's tools ends the call: the harness runs its tool and calls again. So does an answer without calls |
 | Keep | If Zunft's tools ran, the model's answers (with its thinking) and the tools' results of this call are stored under the reference in the answer's line |
 
-**The model's thinking goes back with its answers** (D118), under the name its server streams it by: `reasoning` for Ollama, `reasoning_content` for vLLM and LiteLLM. Zunft's own rounds keep it, and the thinking a harness sends back under the other name is renamed before the model reads it. A model working through tool calls needs the thinking that led to them: gpt-oss without it writes calls as text and gets tool names wrong. Chat templates drop the thinking of answers before the last question, so it costs nothing once an answer is done.
+**The model's thinking goes back with its answers** (D118), under the name its server streams it by: `reasoning` for Ollama, `reasoning_content` for vLLM and LiteLLM. Zunft's own rounds keep it, and the model proxy renames the thinking a harness sends back under the other name, for every call, agent runs included. A model working through tool calls needs the thinking that led to them: gpt-oss without it writes calls as text and gets tool names wrong. Chat templates drop the thinking of answers before the last question, so it costs nothing once an answer is done.
 
 **The tools** are Go functions with fixed arguments, in `internal/chat/tools.go`: the briefing, memory, repository summaries (listing them all without words), the service catalog, Jira (only while a project is connected), suggesting a case, and the repositories' code. `search_code` without a repository searches all of them, six at a time, a few lines from each. No shell runs, so there is no sandbox. A tool's refusal ("no file `nope.go` in this repository") reaches the model as the tool's result; a tool that breaks tells the model only that the lookup failed.
 

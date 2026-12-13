@@ -17,6 +17,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -159,6 +160,10 @@ type Proxy struct {
 	runs RunHooks // nil: no runs
 	log  *slog.Logger
 	rp   *httputil.ReverseProxy // nil without a model
+
+	// thinkingField is the name the model's server gives the model's thinking, once an answer has
+	// carried some: the name the thinking in a conversation goes back under (D118).
+	thinkingField atomic.Pointer[string]
 }
 
 // WithRuns lets the proxy serve agent runs.
@@ -316,6 +321,9 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, e
 	// recorded all the same, or the leaked slot blocks every later call.
 	defer func() {
 		aborted := recover()
+		if f := c.thinkName; f != "" {
+			p.thinkingField.Store(&f)
+		}
 		c.finish(r.Context().Err() != nil || aborted != nil)
 		release(p.judge(c))
 		p.rec.Record(c.Call)
@@ -411,8 +419,9 @@ type normalised struct {
 	stream bool
 }
 
-// normalise sets the configured model, and asks for token usage in streamed answers. All
-// other fields pass through unchanged.
+// normalise sets the configured model, asks for token usage in streamed answers, and puts the
+// thinking in the conversation under the name the model's server reads it by. All other fields
+// pass through unchanged.
 func (p *Proxy) normalise(w http.ResponseWriter, r *http.Request, endpoint string) (normalised, error) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err != nil {
@@ -438,11 +447,48 @@ func (p *Proxy) normalise(w http.ResponseWriter, r *http.Request, endpoint strin
 			opts["include_usage"] = true
 			req["stream_options"] = opts
 		}
+		if field := p.thinkingField.Load(); field != nil {
+			thinkingAs(req, *field)
+		}
 	} else {
 		req["model"] = cmp.Or(p.cfg.EmbeddingModel, p.cfg.Model)
 	}
 	n.json, err = json.Marshal(req)
 	return n, err
+}
+
+// thinkingFields are the names model servers give the model's thinking: vLLM, LiteLLM and
+// harnesses use the first, Ollama the second.
+var thinkingFields = [2]string{"reasoning_content", "reasoning"}
+
+// thinkingAs puts the thinking of the answers in a chat request under field, the name the
+// model's server reads it by (D118). Harnesses send the thinking back under the name they know:
+// Crush as reasoning_content, which Ollama doesn't read. A model working through tool calls
+// without the thinking that led to them writes calls as text and gets tool names wrong.
+func thinkingAs(req map[string]any, field string) {
+	other := thinkingFields[0]
+	switch field {
+	case thinkingFields[0]:
+		other = thinkingFields[1]
+	case thinkingFields[1]:
+	default:
+		return
+	}
+	msgs, _ := req["messages"].([]any)
+	for _, m := range msgs {
+		msg, ok := m.(map[string]any)
+		if !ok || msg["role"] != "assistant" {
+			continue
+		}
+		think, ok := msg[other]
+		if !ok {
+			continue
+		}
+		delete(msg, other)
+		if _, has := msg[field]; !has {
+			msg[field] = think
+		}
+	}
 }
 
 // judge decides how the call counts for the adaptive limit.
@@ -486,6 +532,7 @@ type callState struct {
 	transcript bool // keep the answer, for a run's transcript
 	content    strings.Builder
 	reasoning  strings.Builder
+	thinkName  string // the name the server gave the model's thinking, "" while none came
 	toolCalls  []*toolCall
 	failed     bool // no answer from the model
 	complete   bool // the whole answer went through
@@ -615,13 +662,18 @@ func (c *callState) event(line []byte) {
 		d := chunk.Choices[0].Delta
 		c.collect(d.Content, d.Reasoning+d.ReasoningContent, d.ToolCalls)
 	}
-	if c.firstToken.IsZero() {
-		for _, ch := range chunk.Choices {
-			d := ch.Delta
-			if d.Content != "" || d.Reasoning != "" || d.ReasoningContent != "" || len(d.ToolCalls) > 0 {
-				c.firstToken = time.Now()
-				break
+	for _, ch := range chunk.Choices {
+		d := ch.Delta
+		if c.thinkName == "" {
+			switch {
+			case d.ReasoningContent != "":
+				c.thinkName = thinkingFields[0]
+			case d.Reasoning != "":
+				c.thinkName = thinkingFields[1]
 			}
+		}
+		if c.firstToken.IsZero() && (d.Content != "" || d.Reasoning != "" || d.ReasoningContent != "" || len(d.ToolCalls) > 0) {
+			c.firstToken = time.Now()
 		}
 	}
 	if chunk.Usage != nil {

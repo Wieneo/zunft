@@ -466,34 +466,19 @@ func TestAMisspelledToolIsAnswered(t *testing.T) {
 	}
 }
 
-// The model gets its thinking back with the calls it made, under the name its server sends it by:
-// Zunft's own rounds keep it, and the harness's answers get it renamed once the name is known.
+// The model gets its thinking back with the calls it made in Zunft's rounds, under the name its
+// server sent it by (D118); renaming what a harness sends back is the model proxy's.
 func TestTheThinkingGoesBackWithTheCalls(t *testing.T) {
 	m := &scripted{answers: []string{
 		sse("tool_calls", map[string]any{"reasoning": "Look it up."}, call(0, "c1", "zunft_echo", `{"word":"x"}`)),
 		sse("stop", text("Done.")),
 	}}
-	res, _ := run(t, m, request(`[
-		{"role":"user","content":"Go."},
-		{"role":"assistant","content":"","reasoning_content":"List them first.","tool_calls":[{"id":"h1","type":"function","function":{"name":"view","arguments":"{}"}}]},
-		{"role":"tool","tool_call_id":"h1","content":"a.go"}
-	]`, "view"))
-	thinking := func(call, msg int) string {
-		t.Helper()
-		var msgs []map[string]any
-		if err := json.Unmarshal(m.requests[call]["messages"], &msgs); err != nil {
-			t.Fatal(err)
-		}
-		return fmt.Sprintf("%v/%v", msgs[msg]["reasoning_content"], msgs[msg]["reasoning"])
+	res, _ := run(t, m, request(`[{"role":"user","content":"Go."}]`, "view"))
+	var msgs []map[string]any
+	if err := json.Unmarshal(m.requests[1]["messages"], &msgs); err != nil {
+		t.Fatal(err)
 	}
-	// The first call goes out as the harness sent it: the server's name isn't known yet.
-	if got := thinking(0, 2); got != "List them first./<nil>" {
-		t.Errorf("the first call carried %s", got)
-	}
-	if got := thinking(1, 2); got != "<nil>/List them first." {
-		t.Errorf("the harness's answer went back as %s", got)
-	}
-	if got := thinking(1, 4); got != "<nil>/Look it up." {
+	if got := fmt.Sprintf("%v/%v", msgs[2]["reasoning_content"], msgs[2]["reasoning"]); got != "<nil>/Look it up." {
 		t.Errorf("Zunft's round went back as %s", got)
 	}
 	if !strings.Contains(string(res.Messages[0]), `"reasoning":"Look it up."`) {

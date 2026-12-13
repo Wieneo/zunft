@@ -17,7 +17,8 @@ Zunft's model proxy (any server replica)
    1. Identify   token → caller and priority; for a run: is it still active?
    2. Wait       priority queue, adaptive limit, hard cap
    3. Budget     does the run have tokens left?
-   4. Normalise  set the configured model; ask for token usage in the stream
+   4. Normalise  set the configured model; ask for token usage in the stream;
+                 put the thinking under the name the model's server reads
    5. Forward    ──────► your gateway (Zunft's key) ──► your model
    6. Stream     back to the caller as it arrives
    7. Record     tokens, wait, time to first token, duration, errors
@@ -25,6 +26,7 @@ Zunft's model proxy (any server replica)
 
 - **Cancelling a run stops its model use at once:** the proxy refuses calls from runs that ended.
 - **Callers can't pick another model:** the proxy sets the configured one on every call.
+- **The model gets its thinking back.** Crush sends the model's thinking back with each answer as `reasoning_content`, which Ollama doesn't read. The proxy puts it under the name the model's server sends it by (`reasoning` for Ollama), learned from the first answer with thinking in it. gpt-oss without its thinking writes tool calls as text and gets tool names wrong (D118).
 - **A looping agent can't burn the GPUs:** each run has a token budget, counted from the usage figures. A run is charged each answer and the new part of each prompt, not the history it resends.
 - **Embeddings don't queue:** they're short and run on their own model.
 - **People's calls don't queue either.** An engineer's harness can use the model through Zunft's model endpoint ([Connect your laptop](../guides/laptop.md#2a-with-the-model)). Those calls take no slot at the gate and don't move the limit, so engineers never wait behind the agents; when the model slows down, the agents still back off. They're recorded like every call, as one group (`person/harness`), never per person.

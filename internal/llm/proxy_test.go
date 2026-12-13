@@ -176,6 +176,56 @@ func TestProxyStreamsAndMeasures(t *testing.T) {
 	}
 }
 
+// The thinking a harness sends back goes to the model under the name the model's server streams
+// it by, once an answer has shown that name (D118): Crush sends reasoning_content, Ollama reads
+// reasoning.
+func TestProxyGivesTheThinkingBackUnderTheServersName(t *testing.T) {
+	var sent []map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		msgs, _ := body["messages"].([]any)
+		sent = append(sent, msgs[1].(map[string]any))
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"Hm.\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	srv, rec := newTestProxy(t, upstream.URL+"/v1", testLimiter{})
+
+	request := `{"stream":true,"messages":[{"role":"user","content":"Go."},
+		{"role":"assistant","content":"","reasoning_content":"List them first.","tool_calls":[{"id":"h1","type":"function","function":{"name":"ls","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"h1","content":"a.go"}]}`
+	for range 2 {
+		res := post(t, srv.URL+"/llm/v1/chat/completions", mem0Token, request)
+		_, _ = io.ReadAll(res.Body)
+		<-rec
+	}
+	got := func(i int) string { return fmt.Sprintf("%v/%v", sent[i]["reasoning_content"], sent[i]["reasoning"]) }
+	// The first call goes as it came: the server's name isn't known before an answer shows it.
+	if got(0) != "List them first./<nil>" || got(1) != "<nil>/List them first." {
+		t.Errorf("the model got %s, then %s", got(0), got(1))
+	}
+}
+
+func TestThinkingAs(t *testing.T) {
+	req := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "Go.", "reasoning_content": "not an answer's"},
+		map[string]any{"role": "assistant", "reasoning_content": "Hm."},
+		map[string]any{"role": "assistant", "reasoning_content": "old", "reasoning": "kept"},
+	}}
+	thinkingAs(req, "reasoning")
+	b, _ := json.Marshal(req["messages"])
+	want := `[{"content":"Go.","reasoning_content":"not an answer's","role":"user"},{"reasoning":"Hm.","role":"assistant"},{"reasoning":"kept","role":"assistant"}]`
+	if string(b) != want {
+		t.Errorf("got %s", b)
+	}
+	thinkingAs(req, "something else") // a name Zunft doesn't know changes nothing
+	if b2, _ := json.Marshal(req["messages"]); string(b2) != want {
+		t.Errorf("got %s", b2)
+	}
+}
+
 func TestProxyCountsRateLimitsAsSlow(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
