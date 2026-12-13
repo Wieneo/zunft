@@ -28,6 +28,9 @@
 	function callerName(kind: string, name: string): string {
 		if (kind === 'service' && name === 'mem0') return 'Mem0';
 		if (kind === 'run') return `${roleNames[name] ?? name} runs`;
+		// People (D116): the chat, and their harnesses on Zunft's model endpoint. One group each,
+		// never a person; their calls take no slot at the gate.
+		if (kind === 'person') return name === 'chat' ? "People's chats" : "People's harnesses";
 		return name;
 	}
 	function endpointName(endpoint: string, kind: string, name: string): string {

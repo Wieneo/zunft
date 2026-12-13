@@ -28,6 +28,7 @@ It's built for teams whose code must stay on internal models. Two rules hold eve
   - **Compactor** checks findings against related repositories and proposes dismissing what another repository already handles.
   - **Architect** plans a case before the Engineer builds it: a design with options, the evidence in the code each rests on, and the tasks it would take.
 - **Shared memory** on [Mem0](https://github.com/mem0ai/mem0): personal notes, and team entries that a second engineer confirms. Engineers' OpenCode and Crush reach it over MCP with a personal token, along with briefings, repository summaries and Jira search.
+- **The model through Zunft:** an engineer's OpenCode or Crush can use the internal model through Zunft's own OpenAI-compatible endpoint, with one address and a personal token. The model then has Zunft's tools in reach without an MCP server: memory, briefings, every repository's summary and code, the service catalog, Jira, and suggesting a case that the engineer opens. Zunft runs the tools and shows what it looked up.
 - **A model proxy** in front of your model: one priority queue, a concurrency limit that adapts to the model's latency under a hard cap, token budgets per run, and a capacity page.
 - **Sources:** GitHub organisations and GitLab groups (read-only tokens, stored encrypted), Jira Data Center projects (polled, read-only), and a map of how the repositories relate.
 - **The outbox:** after an ack, Zunft pushes a `zunft/` branch and, through a GitHub App, opens a draft pull request or posts a review.

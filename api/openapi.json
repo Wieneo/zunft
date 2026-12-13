@@ -5858,6 +5858,10 @@
       "Status": {
         "additionalProperties": false,
         "properties": {
+          "contextWindow": {
+            "format": "int64",
+            "type": "integer"
+          },
           "memoryEngine": {
             "type": "boolean"
           },
@@ -5871,7 +5875,40 @@
         "required": [
           "version",
           "worker",
-          "memoryEngine"
+          "memoryEngine",
+          "contextWindow"
+        ],
+        "type": "object"
+      },
+      "SuggestedCase": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "repo": {
+            "description": "The repository's name",
+            "type": "string"
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repoId",
+          "repo",
+          "title",
+          "description"
         ],
         "type": "object"
       },
@@ -6654,6 +6691,54 @@
         "summary": "How much of the model Zunft uses",
         "tags": [
           "Capacity"
+        ]
+      }
+    },
+    "/api/case-suggestions/{id}": {
+      "get": {
+        "description": "What the case would say (D116): the model suggested it while you talked with it, in the chat or through your harness. Nothing has started. Opening the case is the usual operation, with these values or your own.",
+        "operationId": "get-case-suggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedCase"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "A case the model suggested to you",
+        "tags": [
+          "Chat"
         ]
       }
     },

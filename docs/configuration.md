@@ -8,8 +8,8 @@ Commands: `zunft serve` (web UI, API, MCP, model proxy), `zunft work` (backgroun
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ZUNFT_ADDR` | `:8070` | Listen address of the web UI, API and MCP server |
-| `ZUNFT_INTERNAL_ADDR` | `:8071` | The port runs and Mem0 reach, never routed through the ingress. Server: model proxy (`/llm/v1`), MCP for runs, runner API. Worker: git proxy, dependencies for runs and fetch sandboxes |
+| `ZUNFT_ADDR` | `:8070` | Listen address of the web UI, API, MCP server and the model endpoint for people's harnesses (`/v1`, D116) |
+| `ZUNFT_INTERNAL_ADDR` | `:8071` | The port runs and Mem0 reach, never routed through the ingress. Server: model proxy (`/llm/v1`), MCP for runs, runner API. Worker: git proxy, dependencies for runs and fetch sandboxes, code reads for the server (`/code/v1`) |
 | `ZUNFT_OPS_ADDR` | `:9070` | Prometheus metrics (`/metrics`) and Go's profiler (`/debug/pprof/`). Runs can't reach it |
 | `ZUNFT_BASE_URL` | `http://localhost:8070` | Public URL, for the SSO redirect and links |
 | `ZUNFT_DATABASE_URL` | the dev database | PostgreSQL with pgvector |
@@ -49,7 +49,7 @@ All model calls from runs and Mem0 go through Zunft's model proxy in the server 
 | `ZUNFT_LLM_MODEL` | | The chat model; the proxy sets it on every call. Required with a URL |
 | `ZUNFT_LLM_EMBEDDING_MODEL` | the chat model | The embedding model |
 | `ZUNFT_LLM_MEM0_TOKEN` | | Token Mem0 uses to call the proxy (`MEM0_LLM_API_KEY` there) |
-| `ZUNFT_LLM_FAKE_SCRIPT` | | JSON file with scripted replies for the fake model (see `internal/llm/fake.go`) |
+| `ZUNFT_LLM_FAKE_SCRIPT` | | JSON file with scripted replies for the fake model, and tool calls to make before a reply (see `internal/llm/fake.go`) |
 | `ZUNFT_LLM_START_CONCURRENT` | `2` | Model calls at once when the gate is first set up; the limit then adapts, and is kept across restarts |
 | `ZUNFT_LLM_MAX_CONCURRENT` | `4` | Hard cap during working hours, so engineers' own tools keep room |
 | `ZUNFT_LLM_MAX_CONCURRENT_NIGHT` | `8` | Hard cap at night |
@@ -98,8 +98,8 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_CHANGE_SET_MAX_MB` | `10` | The largest git bundle an Engineer run may upload |
 | `ZUNFT_GIT_AUTHOR_NAME`, `ZUNFT_GIT_AUTHOR_EMAIL` | `Zunft`, `zunft@localhost` | Author and committer of the commits runs make; in production, the GitHub App's bot |
 | `ZUNFT_RUN_URL` | `http://localhost:8071` | How runs reach the server's internal port: model proxy, MCP for runs, runner API |
-| `ZUNFT_RUN_GIT_URL` | `ZUNFT_RUN_URL` | How runs reach the worker's internal port: the git proxy |
-| `ZUNFT_RUN_CONTEXT_WINDOW` | `120000` | The model's context window, as the runner tells the harness |
+| `ZUNFT_RUN_GIT_URL` | `ZUNFT_RUN_URL` | How runs reach the worker's internal port: the git proxy. A server reaches the worker there too, to read the repositories' code for the model's tools (D116) |
+| `ZUNFT_RUN_CONTEXT_WINDOW` | `120000` | The model's context window, as the runner tells the harness. *Your tokens* puts it into the harness configuration it shows |
 | `ZUNFT_RUN_REASONING_EFFORT` | | Passed to the model on every call of a run, e.g. `none` for small local models |
 | `ZUNFT_RUN_CRUSH` | `crush` | The crush binary, for the process backend |
 | `ZUNFT_ALLOW_LOCAL_REPOS` | `false` | Allow absolute paths to local repositories as remotes, and http addresses for git servers and Jira. Development only |
@@ -127,7 +127,7 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_GITHUB_APP_KEY`, `ZUNFT_GITHUB_APP_KEY_FILE` | | The App's private key (PEM), or a file holding it; required with the ID. Only the worker gets it |
 | `ZUNFT_GITHUB_WEBHOOK_SECRET` | | The secret GitHub signs the App's webhooks with, server only; they arrive at `/webhooks/github` (D36). Empty: webhooks are refused |
 | `ZUNFT_GITHUB_URL` | `https://github.com` | The GitHub the App lives on; another address is a GitHub Enterprise server (API at `/api/v3`) |
-| `ZUNFT_SECRET_KEY` | | Encrypts secrets Zunft keeps in its database, such as git servers' tokens: 32 random bytes, base64 (`openssl rand -base64 32`). The Helm chart generates one and keeps it. Without it, git servers can only be added without a token. Losing it means entering the tokens again |
+| `ZUNFT_SECRET_KEY` | | Encrypts secrets Zunft keeps in its database, such as git servers' tokens: 32 random bytes, base64 (`openssl rand -base64 32`). The Helm chart generates one and keeps it. Without it, git servers can only be added without a token, and a server can't read code from the worker (their token for it is derived from this key). Losing it means entering the tokens again |
 
 ## Repository credentials
 

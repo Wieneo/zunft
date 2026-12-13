@@ -75,6 +75,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/case-suggestions/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * A case the model suggested to you
+		 * @description What the case would say (D116): the model suggested it while you talked with it, in the chat or through your harness. Nothing has started. Opening the case is the usual operation, with these values or your own.
+		 */
+		get: operations['get-case-suggestion'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/cases': {
 		parameters: {
 			query?: never;
@@ -3433,9 +3453,20 @@ export interface components {
 			last24h: number;
 		};
 		Status: {
+			/** Format: int64 */
+			contextWindow: number;
 			memoryEngine: boolean;
 			version: string;
 			worker: components['schemas']['WorkerStatus'];
+		};
+		SuggestedCase: {
+			description: string;
+			id: string;
+			/** @description The repository's name */
+			repo: string;
+			repoId: string;
+			title: string;
+			url?: string;
 		};
 		SummaryArea: {
 			description: string;
@@ -3739,6 +3770,37 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Capacity'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'get-case-suggestion': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SuggestedCase'];
 				};
 			};
 			/** @description Error */

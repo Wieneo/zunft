@@ -20,6 +20,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/cases"
 	"zunft/internal/changeset"
+	"zunft/internal/chat"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
@@ -42,6 +43,8 @@ type Deps struct {
 	Core   *core.Core
 	Memory *memory.Service
 	LLM    *llm.Store // nil: no model-call records to prune
+	// Chat: the chat's rounds and case suggestions to prune (D116); nil: none.
+	Chat *chat.Store
 	// The runs core and each agent's service; without Runs, this worker doesn't run agents.
 	agents.Set
 	Backend sandbox.Backend
@@ -151,6 +154,26 @@ func (w *llmPruneWorker) Work(ctx context.Context, _ *river.Job[LLMPruneArgs]) e
 	n, err := w.store.Prune(ctx, time.Now().Add(-llm.Retention))
 	if n > 0 {
 		w.log.Info("old model-call records deleted", "count", n)
+	}
+	return err
+}
+
+// ChatPruneArgs deletes what the chat kept longer than its retention (D116): the rounds behind
+// harnesses' answers, and case suggestions nobody opened.
+type ChatPruneArgs struct{}
+
+func (ChatPruneArgs) Kind() string { return "chat_prune" }
+
+type chatPruneWorker struct {
+	river.WorkerDefaults[ChatPruneArgs]
+	store *chat.Store
+	log   *slog.Logger
+}
+
+func (w *chatPruneWorker) Work(ctx context.Context, _ *river.Job[ChatPruneArgs]) error {
+	n, err := w.store.Prune(ctx, time.Now().Add(-chat.Retention))
+	if n > 0 {
+		w.log.Info("old chat rounds and case suggestions deleted", "count", n)
 	}
 	return err
 }
@@ -328,6 +351,14 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(24*time.Hour),
 			func() (river.JobArgs, *river.InsertOpts) { return LLMPruneArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+	if d.Chat != nil {
+		river.AddWorker(workers, &chatPruneWorker{store: d.Chat, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(24*time.Hour),
+			func() (river.JobArgs, *river.InsertOpts) { return ChatPruneArgs{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
 		))
 	}

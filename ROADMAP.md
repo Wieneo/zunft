@@ -52,6 +52,9 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **11c. Tickets across repositories** (D92): the Engineer may change the repositories related to its ticket's; each becomes a part of the change set, checked against its own repository and seen by QA, and one ack pushes them all, with a draft pull request in each.
   - [x] **11d. The Architect, plan mode** (D103): a design for a case with up to 3 options, each with quoted evidence Zunft checks, a recommendation, risks and up to 6 tickets; any engineer approves it and the tickets start, or asks for changes and a new run revises it.
   - [x] **11e. Closing cases by checking the finding again** (D104): when a finding's case is done, a narrow Auditor run checks the finding at the default branch; gone, the finding is resolved and the case ends; still there, the case waits for a person.
+- [ ] **12. The model through Zunft** (D116), in two parts:
+  - [x] **12a. For people's harnesses:** an OpenAI-compatible model endpoint (`/v1`) with a personal token. The model `zunft` is the internal model with Zunft's tools in reach (briefing, memory, repository summaries and code, services, Jira, suggesting a case); Zunft runs them, shows what it looked up, and keeps what the harness never saw so the model has it on the next call. No MCP server to set up ([how](docs/technical-architecture.md#the-model-through-zunft), [laptop setup](docs/laptop-setup.md#with-the-model)).
+  - [ ] **12b. A chat in the UI:** the same loop with no tools but Zunft's, which only read. Every answer is marked as resting on sources or as the model's own.
 
 ## Next
 

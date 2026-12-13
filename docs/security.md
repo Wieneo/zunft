@@ -25,6 +25,8 @@
 | **Egress gate** | – | – | – | – | – | – (holds no credentials) |
 | **Engineers** | Own access; ack outbox items | Own access | Own access | Own access | Read, propose, review | Answer consults; approve and send them with their own account |
 
+- **Every engineer reads every repository Zunft knows**, in the UI and through the model's tools (D116): Zunft has no permissions per repository.
+
 - **Any engineer on the team** can ack outbox items, approve consults, review memory entries and approve large work plans.
 - **Branch protection:** the bot account cannot approve or merge, and human review is required.
 - **Bot identity:** outbox writes appear as the bot (the GitHub App's bot user, the Jira service account), with the acking engineer named in the PR or comment.
@@ -48,11 +50,14 @@ One GitHub App and one Jira service account (decided). Only the worker's ingesti
 
 Ticket text, PR descriptions, commit messages, logs and consult answers are **untrusted**. Briefings mark them as data, not instructions. The real defence, though, is that agents can't write anything outside Zunft, whatever text they read.
 
+The same holds for the model in a person's harness or chat (D116). Zunft's tools there read, with two exceptions that change nothing by themselves: a note into memory is the person's own, or waits for another engineer when it's shared, and a suggested case waits for the person to open it. What the harness's own tools do on the laptop is the harness's to guard, as without Zunft.
+
 ## Audit and retention
 
 | Record | Kept for |
 |---|---|
 | Run transcripts, tool calls, briefings | 90 days: the worker deletes older transcript events once a day; the runs stay, with what they led to |
+| What Zunft's tools looked up for a person's harness (D116): the model's answers and the tools' results of those calls, never the person's own messages; and suggested cases nobody opened | 30 days, readable only with that person's token |
 | Acks, rejections, consults (question, checks, approver, answer), memory reviews | 1 year |
 | Findings and case files | Like episodic memory |
 

@@ -29,7 +29,7 @@ func (s *Store) Record(c Call) {
 		defer cancel()
 		err := s.q.InsertLLMCall(ctx, dbq.InsertLLMCallParams{
 			StartedAt: c.Started, ClientKind: c.Caller.Kind, ClientName: c.Caller.Name,
-			Priority: c.Caller.Priority.String(), Endpoint: c.Endpoint, Stream: c.Stream,
+			Priority: c.Caller.PriorityLabel(), Endpoint: c.Endpoint, Stream: c.Stream,
 			Status: int32(c.Status), Error: c.Error, QueueWaitMs: ms(c.QueueWait), TtftMs: msPtr(c.TTFT),
 			DurationMs: ms(c.Duration), PromptTokens: i32Ptr(c.PromptTokens), OutputTokens: i32Ptr(c.OutputTokens),
 			Slow: c.Slow, LimitAtStart: int32(c.LimitAtStart), RunID: c.RunID,

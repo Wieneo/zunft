@@ -13,8 +13,10 @@ import (
 	"zunft/internal/architect"
 	"zunft/internal/audit"
 	"zunft/internal/auth"
+	"zunft/internal/briefing"
 	"zunft/internal/cases"
 	"zunft/internal/catalog"
+	"zunft/internal/chat"
 	"zunft/internal/compactor"
 	"zunft/internal/consult"
 	"zunft/internal/core"
@@ -89,9 +91,12 @@ type server struct {
 	sources   *sources.Service
 	jira      *jira.Service
 	cases     *cases.Service
+	chat      *chat.Store
 	repoSync  func(ctx context.Context, id uuid.UUID) error
 	sm        *scs.SessionManager
 	version   string
+	// contextWindow is the model's, as harnesses are told.
+	contextWindow int
 }
 
 // Services are what the API serves. Any may be nil when only the spec is generated.
@@ -117,12 +122,21 @@ type Services struct {
 	Jira *jira.Service
 	// Cases: pieces of work from their trigger to done (D101).
 	Cases *cases.Service
+	// Chat: what the chat keeps (D116), here the cases the model suggested to people.
+	Chat *chat.Store
+	// Briefings: get_briefing, for laptops' tools and the chat's. Outside the API.
+	Briefings *briefing.Builder
+	// ModelEndpoint is Zunft's model endpoint for people's harnesses at /v1/ (D116), outside the
+	// API: it takes personal tokens.
+	ModelEndpoint http.Handler
 	// RepoSync queues fetching a repository into the repo cache.
 	RepoSync func(ctx context.Context, id uuid.UUID) error
 	// GitHubWebhook receives GitHub's webhooks at /webhooks/github (D36), outside the API.
 	GitHubWebhook http.Handler
 	Sessions      *scs.SessionManager
 	Version       string
+	// ContextWindow is the model's context window in tokens (ZUNFT_RUN_CONTEXT_WINDOW).
+	ContextWindow int
 }
 
 type Out[T any] struct{ Body T }
@@ -140,6 +154,9 @@ type Status struct {
 	Worker  core.WorkerStatus `json:"worker"`
 	// MemoryEngine is false when Zunft can't reach Mem0: memory can't be added or searched.
 	MemoryEngine bool `json:"memoryEngine"`
+	// ContextWindow is the internal model's context window in tokens, for the configuration of a
+	// harness that uses the model through Zunft (D116).
+	ContextWindow int `json:"contextWindow"`
 }
 
 type AuditInput struct {
@@ -150,7 +167,7 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version}
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)
@@ -171,6 +188,7 @@ func Register(a huma.API, svc Services) {
 	registerCatalogOverview(a, s)
 	registerRelations(a, s)
 	registerCompactor(a, s)
+	registerChat(a, s)
 
 	register(a, huma.Operation{
 		OperationID: "get-me", Method: http.MethodGet, Path: "/api/me",
@@ -208,7 +226,7 @@ func Register(a huma.API, svc Services) {
 		if err != nil {
 			return nil, err
 		}
-		return &Out[Status]{Body: Status{Version: s.version, Worker: w, MemoryEngine: s.memory.EngineReachable(ctx)}}, nil
+		return &Out[Status]{Body: Status{Version: s.version, Worker: w, MemoryEngine: s.memory.EngineReachable(ctx), ContextWindow: s.contextWindow}}, nil
 	})
 
 	register(a, huma.Operation{

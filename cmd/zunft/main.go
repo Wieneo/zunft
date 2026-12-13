@@ -45,7 +45,9 @@ import (
 	"zunft/internal/briefing"
 	"zunft/internal/cases"
 	"zunft/internal/catalog"
+	"zunft/internal/chat"
 	"zunft/internal/codeprint"
+	"zunft/internal/coderead"
 	"zunft/internal/compactor"
 	"zunft/internal/config"
 	"zunft/internal/consult"
@@ -226,6 +228,15 @@ func run(args []string) error {
 	// worker, the git proxy and the fetch sandboxes' and runs' side of dependencies.
 	internal := map[string]http.Handler{}
 	var consults *consult.Service
+	var briefings *briefing.Builder
+	var modelEndpoint http.Handler
+	chatStore := chat.NewStore(pool)
+	// The repositories' code for the chat's tools (D116), read from the worker's clones: here in
+	// zunft dev, over the worker's internal port from a server.
+	localCode := &coderead.Local{Cache: cache, Repo: func(ctx context.Context, id uuid.UUID) (repocache.Repo, error) {
+		r, err := runSvc.Repo(ctx, id)
+		return repocache.Repo{ID: r.ID, Remote: r.Remote, DefaultBranch: r.DefaultBranch}, err
+	}}
 	if cmd == "serve" || cmd == "dev" {
 		// The model proxy runs in every server replica; they share one gate in Postgres (D61).
 		gate, p, err := modelProxy(cfg, pool, store, metrics, runSvc, log)
@@ -242,6 +253,20 @@ func run(args []string) error {
 			return err
 		}
 		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Summaries: ag.Indexer, Jira: jiraSvc}, version, log)
+
+		// The chat (D116): Zunft's tools in reach of the model, for people's harnesses at /v1/.
+		briefings = &briefing.Builder{Runs: runSvc, Indexer: ag.Indexer, Engineer: ag.Engineer, Catalog: cat, Findings: findingStore, Memory: mem, Jira: jiraSvc, BaseURL: cfg.BaseURL}
+		var code coderead.Reader = localCode
+		if cmd == "serve" {
+			code = &coderead.Remote{Base: cfg.RunGitURL, Token: coderead.Token(cfg.SecretKey), Client: &http.Client{Timeout: time.Minute}}
+		}
+		modelEndpoint = (&chat.Endpoint{
+			Core: c, Proxy: p, Engine: &chat.Engine{Model: p, Log: log}, Store: chatStore, Log: log,
+			Knowledge: &chat.Knowledge{
+				Memory: mem, Repos: runSvc, Summaries: ag.Indexer, Catalog: cat, Jira: jiraSvc, Briefings: briefings,
+				Code: code, Cases: chatStore, BaseURL: cfg.BaseURL,
+			},
+		}).Handler()
 	}
 	if cmd == "dev" && cfg.FakeJira {
 		// A Jira Data Center with a made-up project, to try Jira without one (jiratest).
@@ -254,6 +279,7 @@ func run(args []string) error {
 	}
 	if cmd == "work" || cmd == "dev" {
 		internal["/git/"] = gitproxy.New(runSvc, gitAuth, log)
+		internal["/code/"] = coderead.Handler(localCode, coderead.Token(cfg.SecretKey), log)
 		if fetchDeps != nil {
 			fs := &fetch.Server{
 				Runs: runSvc, Dependencies: ag.Dependencies, Store: fetchDeps.Store, Holder: fetchDeps.Holder, URL: fetchDeps.URL, Env: fetchEnv,
@@ -267,7 +293,7 @@ func run(args []string) error {
 	g.Go(func() error { return serveOps(ctx, cfg.OpsAddr, reg, log) })
 	if cmd == "serve" || cmd == "dev" {
 		svc := api.Services{
-			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Version: version,
+			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Chat: chatStore, Briefings: briefings, ModelEndpoint: modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
 			RepoSync:      worker.RunQueue{Client: queue}.EnqueueRepoSync,
 			GitHubWebhook: &pulls.Receiver{Pool: pool, Secret: cfg.GitHubWebhookSecret, Queue: worker.RunQueue{Client: queue}, Log: log},
 		}
@@ -287,7 +313,7 @@ func run(args []string) error {
 		retry := runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}
 		g.Go(func() error {
 			return worker.Run(ctx, pool, worker.Deps{
-				Core: c, Memory: mem, LLM: store, Set: ag, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
+				Core: c, Memory: mem, LLM: store, Chat: chatStore, Set: ag, Cases: casesSvc, Fetch: fetchDeps, GitAuth: gitAuth, Sources: srcSvc, Jira: jiraSvc, JiraLearner: learner, Outbox: outboxSvc,
 				Cache: cache, RepoSyncInterval: cfg.RepoSyncInterval,
 				AfterSync: afterSync(runSvc, ag.Engineer, links, prints, cache, log),
 				Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
@@ -676,12 +702,14 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 		}
 		_, _ = w.Write([]byte("ok"))
 	})
-	// MCP authenticates with personal tokens, not the session cookie.
-	briefings := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: svc.Catalog, Findings: svc.Findings, Memory: mem, Jira: svc.Jira, BaseURL: cfg.BaseURL}
 	if svc.GitHubWebhook != nil {
 		r.Handle("/webhooks/github", svc.GitHubWebhook)
 	}
-	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira}, version, log))
+	// MCP and the model endpoint authenticate with personal tokens, not the session cookie.
+	if svc.ModelEndpoint != nil {
+		r.Handle("/v1/*", svc.ModelEndpoint)
+	}
+	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: svc.Briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira}, version, log))
 	// Live updates: the browsers learn which tables changed (live.Hub, from Postgres notifications).
 	hub := live.New(cfg.DatabaseURL, log)
 	go hub.Run(ctx)

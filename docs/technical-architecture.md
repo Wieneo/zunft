@@ -39,8 +39,8 @@ How Zunft is built: processes, modules, integrations, flows, data and the develo
 
 | Process | Runs as | Does |
 |---|---|---|
-| `zunft serve` | Deployment, 2+ replicas, stateless | Web UI (embedded SPA), REST API, MCP server, the GitHub webhook receiver; on its internal port, the model proxy |
-| `zunft work` | StatefulSet, 2+ replicas, a volume each | River job workers: ingestion, catalog discovery, orchestrator, work organizer, sandbox supervisor, outbox executor, egress checks, sweeps, repo summaries. Runs the read-only git proxy for runs and keeps a repo cache on its PVC. |
+| `zunft serve` | Deployment, 2+ replicas, stateless | Web UI (embedded SPA), REST API, MCP server, the model endpoint for people's harnesses, the GitHub webhook receiver; on its internal port, the model proxy |
+| `zunft work` | StatefulSet, 2+ replicas, a volume each | River job workers: ingestion, catalog discovery, orchestrator, work organizer, sandbox supervisor, outbox executor, egress checks, sweeps, repo summaries. Runs the read-only git proxy for runs and keeps a repo cache on its PVC, from which it reads code for the server's chat tools. |
 | `zunft run` | One Kubernetes Job per run, in `zunft-runs` | Inside the run pod: fetches the briefing and the repo, configures and starts Crush, uploads the results |
 | Mem0 service | Deployment | Memory engine: a small Python service around the pinned `mem0ai` library ([`mem0/`](../mem0/README.md)). Reachable only from Zunft, with a token; reaches only Postgres and the server's model proxy. |
 | Presidio analyzer | Deployment | Personal-data detection for everything outbound (Python) |
@@ -63,6 +63,8 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
+| `internal/chat` | The model with Zunft's tools in reach (D116): the loop that runs them between model calls, the tools, the model endpoint for harnesses, the rounds a harness doesn't hold, suggested cases |
+| `internal/coderead` | Reads the repositories' code from the worker's clones for the chat's tools: a directory, a file, a search |
 | `internal/runs` | What every agent run shares: repositories, the run lifecycle with its token, budget and transcript, the kinds of runs (`kinds.go`), the role prompts (`roles/`), briefings, and what a run may read; `runstest` has what tests of code built on runs share |
 | `internal/indexer`, `internal/audit`, `internal/compactor`, `internal/architect`, `internal/engineer`, `internal/qa` | One package per agent (D107): its state, what its runs submit, the sweep that starts them, and checking what a run reported against the code. `engineer` also holds change sets and QA's review of one before the ack |
 | `internal/dependencies` | Dependency requests of runs (D99): the requests, people's decisions, the fetches |
@@ -192,7 +194,39 @@ Zunft model proxy (any server replica)
 
 **Why not let runs call LiteLLM directly?** LiteLLM can cap a key's parallel requests and spend, but it knows nothing about runs or priorities. It can't put an alert investigation ahead of a sweep, back off when Qwen slows down, stop a cancelled run, or link a call to a run's transcript. Doing this in Zunft also means runs and Mem0 hold no LiteLLM credentials, Crush needs no plugins, and runs need no network destination besides Zunft.
 
-**What it isn't:** a second gateway. LiteLLM still does the model routing, and engineers' laptops keep talking to LiteLLM directly. The proxy is a few hundred lines of Go: the standard reverse proxy, the limiter library, token counting and the call records.
+**What it isn't:** a second gateway. LiteLLM still does the model routing. Engineers' laptops may keep talking to LiteLLM directly, or use the model through Zunft's [model endpoint](#the-model-through-zunft), which calls this proxy. The proxy is a few hundred lines of Go: the standard reverse proxy, the limiter library, token counting and the call records.
+
+## The model through Zunft
+
+A person's harness can use the internal model through Zunft (D116): `/v1/chat/completions` and `/v1/models` on the server's public port, OpenAI-compatible, with a personal token as the API key. `internal/chat` answers each call:
+
+| Step | What happens |
+|---|---|
+| Identify | The personal token names the person. Zunft's tools act as that person: their own memory counts, nobody else's |
+| Decide | A call for the model `zunft` that brings tools of its own gets Zunft's tools. Any other call (the internal model by its own name, a session's title, a summary) goes to the model proxy as it is |
+| Put back | Each answer in the conversation that carries Zunft's line is replaced by the model calls and tool results it stood for (`chat_rounds`), so the model reads the conversation it had |
+| Offer | Zunft's tools are added to the harness's (a tool of the harness's with the same name wins), and a paragraph on what they're for goes at the end of the system prompt. Everything else in the request reaches the model unchanged |
+| Loop | The model answers. Its text and thinking stream to the harness as they come, and so do its calls of the harness's tools, piece by piece. Its calls of Zunft's tools are held back and run when the answer is complete, their results go into the conversation, and the model is called again: at most 8 times a call, then it has to answer |
+| Hand back | An answer that calls one of the harness's tools ends the call: the harness runs its tool and calls again. So does an answer without calls |
+| Keep | If Zunft's tools ran, the model's answers and the tools' results of this call are stored under the reference in the answer's line |
+
+**The tools** are Go functions with fixed arguments, in `internal/chat/tools.go`: the briefing, memory, repository summaries, the service catalog, Jira (only while a project is connected), suggesting a case, and the repositories' code. No shell runs, so there is no sandbox. A tool's refusal ("no file `nope.go` in this repository") reaches the model as the tool's result; a tool that breaks tells the model only that the lookup failed.
+
+**Code** is read from the worker's clones (the repo cache) at the default branch, with `git ls-tree`, `git show` and `git grep` (`internal/coderead`). The clones are the worker's and the loop runs in the server, so the worker serves the three reads on its internal port (`/code/v1/`) and the server asks it at `ZUNFT_RUN_GIT_URL`, with a token both derive from `ZUNFT_SECRET_KEY`. `zunft dev` reads them in process.
+
+**What the harness sees** is one answer of the model. While one of Zunft's tools runs, a line goes out in the model's thinking (`reasoning_content`). Before the next text or call, one line in the answer says what the tools did since the last text, with the reference:
+
+```
+> Zunft searched the team's memory for “retry”; read billing-api: internal/retry.go. (ref zk3vq7pxea2c)
+```
+
+The model never reads that line: it is taken out when the conversation comes back, whether the rounds are still kept or not.
+
+**A suggested case** is a row in `case_suggestions` and a link (`/work?suggestion=<id>`). The UI reads the suggestion (the person's own only) and opens *New case* filled in; opening the case is the usual API call, made by the person.
+
+**The gate** doesn't apply: a person's call takes no slot and doesn't move the limit (the caller's `Ungated`). The proxy records it like every call, as `person/harness`, without a person's name.
+
+**The scripted fake model** can walk this loop: a rule with `calls` makes it call those tools in order, each once the one before has its result, then answer.
 
 ## Repos and change sets
 

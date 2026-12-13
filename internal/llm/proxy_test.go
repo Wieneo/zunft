@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -489,5 +491,90 @@ func TestNewPromptTokens(t *testing.T) {
 	}
 	if got := newPromptTokens([]byte(`not json`), 100, true); got != 100 {
 		t.Errorf("unreadable request: %d, want all of it", got)
+	}
+}
+
+// A person's call (the chat, a harness on Zunft's model endpoint, D116) takes no slot: it goes
+// through with the gate full, leaves the limit alone, and is recorded as a call that didn't wait.
+func TestAPersonsCallPassesTheGate(t *testing.T) {
+	gate := testLimiter{samples: make(chan Sample, 10), full: true}
+	rec := make(calls, 10)
+	p, err := NewProxy(ProxyConfig{Upstream: "fake", Model: "qwen-27b", TargetTTFT: time.Minute, TargetRate: 1}, gate, ServiceTokens(mem0Token, ""), rec, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := Caller{Kind: "person", Name: "harness", Ungated: true}
+	if person.PriorityLabel() != "none" || (Caller{Priority: PriorityReview}).PriorityLabel() != "review" {
+		t.Errorf("priority labels: %s", person.PriorityLabel())
+	}
+
+	// In process, streamed into the caller's writer as it comes.
+	w := httptest.NewRecorder()
+	if err := p.Serve(t.Context(), person, []byte(`{"stream":true,"messages":[{"role":"user","content":"hello"}]}`), w); err != nil {
+		t.Fatal(err)
+	}
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Scripted") || !strings.Contains(body, `"usage"`) {
+		t.Errorf("Serve wrote %d %s", w.Code, body)
+	}
+	if c := <-rec; c.Caller.Label() != "person/harness" || c.QueueWait > time.Second || c.Status != http.StatusOK {
+		t.Errorf("recorded %+v", c)
+	}
+
+	// Over HTTP, for a caller someone else authenticated.
+	w = httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"zunft","messages":[{"role":"user","content":"hello"}]}`))
+	p.Chat(w, r, person)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Scripted") {
+		t.Errorf("Chat wrote %d %s", w.Code, w.Body.String())
+	}
+	<-rec
+	select {
+	case s := <-gate.samples:
+		t.Errorf("a person's call moved the limit: %+v", s)
+	default:
+	}
+	if p.ChatModel() != "qwen-27b" {
+		t.Errorf("model = %s", p.ChatModel())
+	}
+}
+
+// The fake model walks a tool loop: a rule with calls makes it call those tools in order, each
+// once the one before has its result, while the request offers them, and answer after the last.
+func TestFakeModelCallsATool(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "script.json")
+	if err := os.WriteFile(script, []byte(`{"ttftMs":1,"tokensPerSecond":100000,"rules":[
+		{"match":"(?i)retry","calls":[{"name":"zunft_search_memory","arguments":{"query":"retry"}},{"name":"view","arguments":{"path":"retry.go"}}],"reply":"It retries three times."}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake, err := NewFake(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(body string) string {
+		w := httptest.NewRecorder()
+		fake.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
+		return w.Body.String()
+	}
+	tools := `"tools":[{"type":"function","function":{"name":"zunft_search_memory"}}]`
+	user := `{"role":"user","content":"How does retry work?"}`
+	for _, stream := range []string{"true", "false"} {
+		first := ask(`{"stream":` + stream + `,` + tools + `,"messages":[` + user + `]}`)
+		if !strings.Contains(first, `"name":"zunft_search_memory"`) || !strings.Contains(first, `"finish_reason":"tool_calls"`) || !strings.Contains(first, `retry`) {
+			t.Errorf("stream %s, first answer: %s", stream, first)
+		}
+		second := ask(`{"stream":` + stream + `,` + tools + `,"messages":[` + user + `,{"role":"assistant","content":""},{"role":"tool","content":"- three times"}]}`)
+		// The second call is of a tool the request doesn't offer: the walk ends with the reply.
+		if !strings.Contains(second, "three") || !strings.Contains(second, `"finish_reason":"stop"`) || strings.Contains(second, `"name"`) {
+			t.Errorf("stream %s, second answer: %s", stream, second)
+		}
+		both := `"tools":[{"type":"function","function":{"name":"zunft_search_memory"}},{"type":"function","function":{"name":"view"}}]`
+		next := ask(`{"stream":` + stream + `,` + both + `,"messages":[` + user + `,{"role":"assistant","content":""},{"role":"tool","content":"- three times"}]}`)
+		if !strings.Contains(next, `"name":"view"`) || !strings.Contains(next, `"finish_reason":"tool_calls"`) {
+			t.Errorf("stream %s, the next call: %s", stream, next)
+		}
+	}
+	// Without the tool on offer, it answers at once.
+	if plain := ask(`{"messages":[` + user + `]}`); !strings.Contains(plain, "It retries three times.") || strings.Contains(plain, "zunft_search_memory") {
+		t.Errorf("without the tool: %s", plain)
 	}
 }

@@ -22,12 +22,25 @@ import (
 	"github.com/google/uuid"
 )
 
-// Caller is who makes a model call: one of Zunft's services (Mem0), or an agent run.
+// Caller is who makes a model call: one of Zunft's services (Mem0), an agent run, or a person
+// (the chat, or their harness through Zunft's model endpoint, D116).
 type Caller struct {
-	Kind     string    // "service" or "run"
-	Name     string    // the service, e.g. "mem0", or the run's role, e.g. "qa"
+	Kind     string    // "service", "run" or "person"
+	Name     string    // the service, e.g. "mem0"; the run's role, e.g. "qa"; for a person "chat" or "harness"
 	RunID    uuid.UUID // for runs
 	Priority Priority
+	// Ungated: the call takes no slot at the gate and doesn't move the limit. A person's calls
+	// (D116): the limit is Zunft's own share of the model, and people come before it.
+	Ungated bool
+}
+
+// PriorityLabel is the caller's priority as the call records name it: "none" for a call that
+// doesn't wait at the gate.
+func (c Caller) PriorityLabel() string {
+	if c.Ungated {
+		return "none"
+	}
+	return c.Priority.String()
 }
 
 // RunHooks connect the proxy to agent runs: their token budget and their transcript.
@@ -270,8 +283,9 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, e
 	}
 	queued := time.Now()
 	release := func(Sample) {}
-	if endpoint == "chat" {
-		// Embeddings are short and run on their own model; only chat calls take a slot.
+	if endpoint == "chat" && !caller.Ungated {
+		// Embeddings are short and run on their own model; only chat calls take a slot, and a
+		// person's don't either (D116).
 		rel, err := p.gate.Acquire(r.Context(), caller.Priority)
 		if err != nil && r.Context().Err() == nil {
 			p.log.Error("model proxy: gate", "err", err)

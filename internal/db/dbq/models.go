@@ -53,6 +53,15 @@ type Case struct {
 	CloseReason string
 }
 
+type CaseSuggestion struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	RepoID      uuid.UUID
+	Title       string
+	Description string
+	CreatedAt   time.Time
+}
+
 type ChangeSet struct {
 	ID          uuid.UUID
 	RunID       uuid.UUID
@@ -87,6 +96,13 @@ type ChangeSetBundle struct {
 type ChangeSetDiff struct {
 	ChangeSetID uuid.UUID
 	Diff        string
+}
+
+type ChatRound struct {
+	Ref       string
+	UserID    uuid.UUID
+	Messages  []byte
+	CreatedAt time.Time
 }
 
 type CodePrint struct {

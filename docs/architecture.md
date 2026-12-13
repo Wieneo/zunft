@@ -110,13 +110,14 @@ Two things wait outside cases, both in Work (D106): **consult questions** from a
 - **LiteLLM has no external models configured.**
 - **No Zunft component holds credentials for any model provider.** Consults that leave the organisation are sent by the approving engineer, from their own seat with a provider such as Claude ([egress](egress.md)).
 - Each agent type gets its own LiteLLM key with rate limits and budgets, which shows usage per agent type.
+- **People's harnesses can use the internal model through Zunft** (D116): the same model, with Zunft's tools in reach of it. Zunft runs those tools; the harness needs no MCP server ([laptop setup](laptop-setup.md#with-the-model)).
 
 ## Capacity
 
 Zunft is designed for a mid-size open-weight model (Qwen, about 27B) with about 120k tokens of context, shared with engineers' own tools, and that can't necessarily be load-tested before deploying. So Zunft **starts with conservative defaults and measures capacity itself** from its first day.
 
 - Long-context runs use a lot of GPU memory for cached context (KV cache). Depending on the model's architecture and quantisation, one GPU may serve only a few near-full-context runs at the same time.
-- **Engineers come first.** The same Qwen serves OpenCode and Crush on engineers' laptops. Zunft uses its own LiteLLM key with a hard cap on parallel requests, and backs off as soon as the model slows down.
+- **Engineers come first.** The same Qwen serves OpenCode and Crush on engineers' laptops. Zunft uses its own LiteLLM key with a hard cap on parallel requests, and backs off as soon as the model slows down. A person's calls through Zunft's model endpoint don't count against that cap and never wait in the agents' queue (D116).
 
 ### Adaptive concurrency
 

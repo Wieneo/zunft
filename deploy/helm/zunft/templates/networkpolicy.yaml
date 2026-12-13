@@ -47,8 +47,9 @@ spec:
       ports:
         - { port: 8071, protocol: TCP }
 ---
-# The worker: metrics from anywhere, its git proxy and dependencies only from agent runs and fetch
-# sandboxes.
+# The worker: metrics from anywhere; its internal port from the server (the chat reads the
+# repositories' code from the worker's clones) and, for its git proxy and dependencies, from agent
+# runs and fetch sandboxes.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -61,11 +62,13 @@ spec:
   ingress:
     - ports:
         - { port: 9070, protocol: TCP }
-    {{- if eq .Values.runs.backend "kubernetes" }}
     - from:
+        - podSelector:
+            matchLabels: {{- $server | nindent 14 }}
+        {{- if eq .Values.runs.backend "kubernetes" }}
         {{- include "zunft.runPods" . | nindent 8 }}
         {{- include "zunft.fetchPods" . | nindent 8 }}
+        {{- end }}
       ports:
         - { port: 8071, protocol: TCP }
-    {{- end }}
 {{- end }}

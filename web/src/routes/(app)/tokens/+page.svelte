@@ -9,12 +9,14 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
 	import { api, unwrap, type CreatedToken } from '#lib/api/client.js';
-	import { tokensQuery } from '#lib/queries.js';
+	import { statusQuery, tokensQuery } from '#lib/queries.js';
 	import { formatDateTime, timeAgo } from '#lib/format.js';
 
 	const qc = useQueryClient();
 	const tokens = createQuery(() => tokensQuery());
+	const status = createQuery(() => statusQuery());
 
 	let name = $state('');
 	let validDays = $state('90');
@@ -65,8 +67,51 @@
 		}
 	}
 
+	// Two ways to connect a tool (D116). With the model: the tool's model address is Zunft, and
+	// the internal model comes with Zunft's tools in reach; nothing else to set up. Tools only:
+	// the tool keeps its model address and gets Zunft's tools over MCP.
+	type Way = 'model' | 'mcp';
+	let way = $state<Way>('model');
+	const modelURL = $derived(`${location.origin}/v1`);
 	const mcpURL = $derived(`${location.origin}/mcp`);
-	const crush = $derived(`{
+	const context = $derived(status.data?.contextWindow || 120000);
+	const snippets = $derived<Record<Way, { crush: string; opencode: string }>>({
+		model: {
+			crush: `{
+  "options": { "disable_metrics": true },
+  "providers": {
+    "zunft": {
+      "name": "Zunft",
+      "type": "openai-compat",
+      "base_url": "${modelURL}",
+      "api_key": "$ZUNFT_TOKEN",
+      "models": [
+        { "id": "zunft", "name": "Zunft", "context_window": ${context}, "default_max_tokens": 8192 }
+      ]
+    }
+  },
+  "models": {
+    "large": { "model": "zunft", "provider": "zunft" },
+    "small": { "model": "zunft", "provider": "zunft" }
+  }
+}`,
+			opencode: `{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "zunft": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Zunft",
+      "options": { "baseURL": "${modelURL}", "apiKey": "{env:ZUNFT_TOKEN}" },
+      "models": {
+        "zunft": { "name": "Zunft", "limit": { "context": ${context}, "output": 8192 } }
+      }
+    }
+  },
+  "model": "zunft/zunft"
+}`
+		},
+		mcp: {
+			crush: `{
   "options": { "disable_metrics": true },
   "mcp": {
     "zunft": {
@@ -75,8 +120,8 @@
       "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
     }
   }
-}`);
-	const opencode = $derived(`{
+}`,
+			opencode: `{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
@@ -88,12 +133,14 @@
       }
     }
   }
-}`);
+}`
+		}
+	});
 </script>
 
 <PageHeader
 	title="Your tokens"
-	description="Your personal tokens: they let your OpenCode or Crush reach Zunft's MCP server as you. A token is displayed once, at creation. Revoke tokens that are no longer in use."
+	description="Your personal tokens: they let your OpenCode or Crush use the internal model through Zunft, or reach Zunft's MCP server, as you. A token is displayed once, at creation. Revoke tokens that are no longer in use."
 />
 
 <div class="flex flex-wrap items-start gap-5">
@@ -192,7 +239,7 @@
 				<Dialog.Title>Your new token</Dialog.Title>
 				<Dialog.Description>
 					This token is displayed only once. Store it in the environment variable
-					<code class="font-mono">ZUNFT_TOKEN</code> and add the MCP server to your tool's configuration.
+					<code class="font-mono">ZUNFT_TOKEN</code>, then connect your tool.
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="flex flex-col gap-4">
@@ -205,21 +252,47 @@
 					<Button variant="outline" onclick={() => copy(shownToken!.secret)}>Copy</Button>
 				</div>
 				<div class="flex flex-col gap-2">
+					<Segmented
+						label="How to connect your tool"
+						items={[
+							{ id: 'model', label: 'With the model' },
+							{ id: 'mcp', label: 'Tools only (MCP)' }
+						]}
+						value={way}
+						onchange={(id) => (way = id)}
+					/>
+					<p class="text-sm text-muted-foreground">
+						{#if way === 'model'}
+							Your tool uses the internal model through Zunft. The model has Zunft's tools in reach
+							(memory, repositories and their code, services, Jira, suggesting a case), and Zunft
+							runs them: there is nothing else to set up.
+						{:else}
+							Your tool keeps its own model address and gets Zunft's tools as an MCP server.
+						{/if}
+					</p>
+				</div>
+				<div class="flex flex-col gap-2">
 					<span class="text-sm font-medium">Crush: <code class="font-mono">crush.json</code></span>
-					<pre
-						class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{crush}</pre>
+					<pre class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{snippets[
+							way
+						].crush}</pre>
 				</div>
 				<div class="flex flex-col gap-2">
 					<span class="text-sm font-medium">
 						OpenCode: <code class="font-mono">opencode.json</code>
 					</span>
-					<pre
-						class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{opencode}</pre>
+					<pre class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{snippets[
+							way
+						].opencode}</pre>
 					<p class="text-xs text-muted-foreground">
-						Older OpenCode versions expect the server directly under <code class="font-mono">
-							mcp
-						</code>
-						instead of <code class="font-mono">mcp.servers</code>.
+						{#if way === 'model'}
+							Check the provider's format against your OpenCode version's docs.
+						{:else}
+							Older OpenCode versions expect the server directly under <code class="font-mono">
+								mcp
+							</code>
+							instead of <code class="font-mono">mcp.servers</code>.
+						{/if}
 					</p>
 				</div>
 			</div>

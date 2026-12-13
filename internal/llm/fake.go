@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -39,10 +40,20 @@ type FakeScript struct {
 }
 
 // FakeRule answers with Reply when Match (a regular expression) matches the last user message.
+// With Calls, it first calls those tools, one per answer and in order, each once the result of
+// the one before is in the conversation, and answers with Reply after the last: enough to walk
+// a tool loop without a model. A call of a tool the request doesn't offer ends the walk.
 type FakeRule struct {
-	Match string `json:"match"`
-	Reply string `json:"reply"`
+	Match string     `json:"match"`
+	Reply string     `json:"reply"`
+	Calls []FakeCall `json:"calls"`
 	re    *regexp.Regexp
+}
+
+// FakeCall is a tool call the fake model makes.
+type FakeCall struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 const fakeDefaultReply = "Scripted reply from Zunft's fake model."
@@ -99,6 +110,12 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type fakeTool struct {
+	Function struct {
+		Name string `json:"name"`
+	} `json:"function"`
+}
+
 type fakeMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
@@ -126,6 +143,7 @@ func (f *Fake) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Messages       []fakeMessage `json:"messages"`
 		Stream         bool          `json:"stream"`
+		Tools          []fakeTool    `json:"tools"`
 		ResponseFormat *struct {
 			Type string `json:"type"`
 		} `json:"response_format"`
@@ -139,6 +157,7 @@ func (f *Fake) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	var system, lastUser strings.Builder
 	prompt := 0
+	results := 0 // tools' results since the last user message
 	for _, m := range req.Messages {
 		t := m.text()
 		prompt += len(t)
@@ -148,26 +167,54 @@ func (f *Fake) chat(w http.ResponseWriter, r *http.Request) {
 		case "user":
 			lastUser.Reset()
 			lastUser.WriteString(t)
+			results = 0
+		case "tool":
+			results++
 		}
 	}
 	jsonOut := req.ResponseFormat != nil && req.ResponseFormat.Type == "json_object"
 	reply := f.reply(system.String(), lastUser.String(), jsonOut)
+	var call *FakeCall
+	for _, r := range f.script.Rules {
+		if len(r.Calls) == 0 || !r.re.MatchString(lastUser.String()) {
+			continue
+		}
+		if results < len(r.Calls) && slices.ContainsFunc(req.Tools, func(t fakeTool) bool { return t.Function.Name == r.Calls[results].Name }) {
+			call, reply = &r.Calls[results], ""
+		}
+		break
+	}
 	usage := map[string]int{"prompt_tokens": tokens(prompt), "completion_tokens": tokens(len(reply))}
 	usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
 	id := fmt.Sprintf("chatcmpl-fake-%d", time.Now().UnixNano())
 	ttft := time.Duration(f.script.TTFTMs) * time.Millisecond
 	perToken := time.Duration(float64(time.Second) / f.script.TokensPerSecond)
 
+	// The tool call, as the answer carries it: whole in an answer, in one piece of a stream.
+	var toolCalls []any
+	finish := "stop"
+	if call != nil {
+		args := string(call.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		toolCalls = []any{map[string]any{
+			"index": 0, "id": fmt.Sprintf("call_fake_%d", time.Now().UnixNano()), "type": "function",
+			"function": map[string]any{"name": call.Name, "arguments": args},
+		}}
+		finish = "tool_calls"
+	}
 	if !req.Stream {
 		f.sleep(r.Context(), ttft+time.Duration(usage["completion_tokens"])*perToken)
+		msg := map[string]any{"role": "assistant", "content": reply}
+		if toolCalls != nil {
+			msg["tool_calls"] = toolCalls
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": id, "object": "chat.completion", "model": "fake",
-			"choices": []any{map[string]any{
-				"index": 0, "finish_reason": "stop",
-				"message": map[string]any{"role": "assistant", "content": reply},
-			}},
-			"usage": usage,
+			"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": msg}},
+			"usage":   usage,
 		})
 		return
 	}
@@ -189,20 +236,24 @@ func (f *Fake) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.sleep(r.Context(), ttft)
-	for i, piece := range pieces(reply) {
-		if r.Context().Err() != nil {
-			return
+	if toolCalls != nil {
+		send(chunk(map[string]any{"role": "assistant", "tool_calls": toolCalls}, nil))
+	} else {
+		for i, piece := range pieces(reply) {
+			if r.Context().Err() != nil {
+				return
+			}
+			if i > 0 {
+				f.sleep(r.Context(), time.Duration(max(1, tokens(len(piece))))*perToken)
+			}
+			delta := map[string]any{"content": piece}
+			if i == 0 {
+				delta["role"] = "assistant"
+			}
+			send(chunk(delta, nil))
 		}
-		if i > 0 {
-			f.sleep(r.Context(), time.Duration(max(1, tokens(len(piece))))*perToken)
-		}
-		delta := map[string]any{"content": piece}
-		if i == 0 {
-			delta["role"] = "assistant"
-		}
-		send(chunk(delta, nil))
 	}
-	send(chunk(map[string]any{}, "stop"))
+	send(chunk(map[string]any{}, finish))
 	if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
 		send(map[string]any{"id": id, "object": "chat.completion.chunk", "model": "fake", "choices": []any{}, "usage": usage})
 	}

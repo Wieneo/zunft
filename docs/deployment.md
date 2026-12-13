@@ -8,14 +8,14 @@ Zunft runs in Kubernetes from one Helm chart (`deploy/helm/zunft`). Try it first
 
 | Part | What it is |
 |---|---|
-| Server | `zunft serve`, 2 replicas: UI, API, MCP for laptops, the model proxy, MCP and runner API for runs |
-| Worker | `zunft work`, a StatefulSet with 2 replicas: the job queue, the git proxy and dependencies for runs (fetch sandboxes, D99), checks, the outbox. Each keeps its own repo cache |
+| Server | `zunft serve`, 2 replicas: UI, API, MCP for laptops, the model endpoint for people's harnesses, the model proxy, MCP and runner API for runs |
+| Worker | `zunft work`, a StatefulSet with 2 replicas: the job queue, the git proxy and dependencies for runs (fetch sandboxes, D99), checks, the outbox. Each keeps its own repo cache, and reads code from it for the server (D116) |
 | Migrations | A Job per release revision: `zunft migrate`. Server and worker wait for it |
 | Mem0 | The memory engine, Zunft's wrapper around Mem0 (`ghcr.io/wieneo/zunft-mem0`), 2 replicas. It calls the model through Zunft's model proxy; writes are one at a time across replicas (a Postgres advisory lock) |
 | Presidio | The personal-data check for everything outbound, 2 replicas. Each holds its language models in memory: 768 MiB requested, up to 2 GiB |
 | SearXNG | The web search behind `search_web` (D70), 2 replicas |
 | Database (`postgres.cnpg.enabled`) | Optionally a CloudNativePG cluster with pgvector; see below |
-| Network policies | Mem0, Presidio and SearXNG take requests only from the server; the internal ports of server and worker only from Mem0 and agent runs |
+| Network policies | Mem0, Presidio and SearXNG take requests only from the server; the server's internal port only from Mem0, the worker and agent runs; the worker's only from the server and agent runs |
 | Agent runs (`runs.backend: kubernetes`, the default) | The namespace `zunft-runs` with one Job per run; see below |
 
 **High availability.** Server, worker, Mem0, Presidio and SearXNG run 2 replicas each by default (`server.replicas`, `worker.replicas`, `mem0.replicas`, `presidio.replicas`, `searxng.replicas`), spread over nodes where the cluster has several, and a PodDisruptionBudget keeps one of each up while nodes are drained. None of them holds data; everything lives in Postgres. When one is down anyway, Zunft degrades rather than breaks: without Mem0, memory can't be searched or added; without Presidio, every outbound query is refused (the checks fail closed); without SearXNG, `search_web` finds nothing. Runs, reviews and approvals go on.
@@ -79,7 +79,7 @@ It ends with "OK: run pods reach only Zunft", or names what's wrong. CI runs it 
 - **Postgres** 15 or later with the **pgvector** extension available. Zunft and Mem0 share one database; Mem0 uses its own schema `mem0`. Both create the `vector` extension if it's missing; if the database user may not create extensions, a DBA runs `CREATE EXTENSION vector;` once. **Or** let the chart create the database as a CloudNativePG cluster (below).
 - **An OIDC client** at your identity provider: confidential, standard flow, redirect URI `<baseURL>/auth/oidc/callback`, scopes `openid profile email`, and a `groups` claim if groups should show.
 - **LiteLLM** (or any OpenAI-compatible gateway) with a chat model and an embedding model. Internal models only (D4). Set `llm.embeddingDims` to the size of the embedding model's vectors (e.g. 768 for `jina-embeddings-v2-base-de`); Mem0 creates its vector table with it on the first start and doesn't resize it. If it was wrong, drop `mem0.facts` and restart Mem0.
-- **An ingress** for the UI and MCP. Only the server's port 8070 goes through it; the internal port 8071 never does.
+- **An ingress** for the UI, MCP and the model endpoint for people's harnesses (`/v1`). Only the server's port 8070 goes through it; the internal port 8071 never does. Model calls stream for minutes: set the ingress's read timeout accordingly, and don't let it buffer responses.
 - **The images,** from GitHub's container registry: `ghcr.io/wieneo/zunft`, `zunft-mem0` and `zunft-runner` ([CI and images](#ci-and-images)). If you mirror them to a private registry, set `image.repository`, `mem0.image.repository` and `runs.image.repository`, and create an image pull secret in Zunft's namespace and in the runs' namespace, where the run Jobs pull the runner image:
 
   ```sh
