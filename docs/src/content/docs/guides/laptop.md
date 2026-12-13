@@ -101,7 +101,8 @@ The `models` block pins Crush to Zunft, so it never falls back to another provid
   > Zunft searched the team's memory for “retry”; read billing-api: internal/retry.go. (ref zk3v…)
   ```
 
-  Leave that line in the conversation. Your tool sends it back with the next call, and Zunft uses its reference to give the model back what it looked up. Zunft keeps that for 30 days, for you alone.
+  Leave that line in the conversation. Your tool sends it back with the next call, and Zunft uses its reference to give the model back what it looked up, and what it thought meanwhile. Zunft keeps that for 30 days, for you alone.
+- **The model gets its thinking back.** A model working through several tool calls needs the thinking that led to them. Crush sends it back as `reasoning_content`, which Ollama doesn't read; Zunft gives it to the model under the name its server reads. With gpt-oss on Ollama, this is the difference between finishing a task and writing a call out as text.
 - **A suggested case is yours to open.** When you and the model agree that something should be built, it can suggest a case and give you a link. The link opens **New case** in Zunft, filled in; you open the case, edit it first, or close the dialog. Nothing starts before you do.
 - **The internal model under its own name** (`GET /v1/models` lists it) is the same model without Zunft's tools. Calls your tool makes without tools of its own, such as a session's title, also pass through unchanged.
 - **Your calls don't wait behind Zunft's agents.** They take no slot at the [model gate](../concepts/model-proxy.md). Zunft records them like every model call: tokens and timings, never their content, and as one group, not per person.

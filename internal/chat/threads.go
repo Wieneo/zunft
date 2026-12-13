@@ -518,7 +518,9 @@ func (t *Threads) Ask(w http.ResponseWriter, r *http.Request) {
 	}
 	var kept []byte
 	if status == "done" {
-		kept, _ = json.Marshal(res.Messages)
+		// The next question comes after this answer, and a model reads only the thinking of the
+		// answer it's working on; the thinking to show is kept on its own.
+		kept, _ = json.Marshal(withoutThinking(res.Messages))
 	}
 	uses, _ := json.Marshal(res.Uses)
 	if res.Uses == nil {

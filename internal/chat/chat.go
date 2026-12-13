@@ -10,6 +10,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,9 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"zunft/internal/core"
@@ -115,6 +118,10 @@ type Result struct {
 type Engine struct {
 	Model Model
 	Log   *slog.Logger
+
+	// thinkingField is the name the model's server gives the model's thinking, once it has sent
+	// some: the name the thinking in a conversation goes back by.
+	thinkingField atomic.Pointer[string]
 }
 
 // Run answers a call. An error means it broke off (the caller hung up, the model was
@@ -178,6 +185,9 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 		if nudged {
 			conversation = append(conversation, emptyNudge)
 		}
+		if field := e.thinkingField.Load(); field != nil {
+			conversation = withThinkingAs(conversation, *field)
+		}
 		body["messages"], _ = json.Marshal(conversation)
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -190,6 +200,9 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			return res, err
 		}
 		ans := reader.done()
+		if f := ans.thinkingField; f != "" {
+			e.thinkingField.Store(&f)
+		}
 		if ans.status != http.StatusOK {
 			res.Status, res.Error = ans.status, ans.errBody
 			return res, nil
@@ -360,6 +373,78 @@ func distance(a, b string) int {
 		prev = cur
 	}
 	return prev[len(b)]
+}
+
+// thinkingFields are the names model servers give the model's thinking in a message: vLLM,
+// LiteLLM and harnesses use the first, Ollama the second.
+var thinkingFields = [2]string{"reasoning_content", "reasoning"}
+
+// withThinkingAs puts the thinking of each answer in the conversation under field, the name the
+// model's server reads it by. Harnesses send the thinking back under the name they know: Crush
+// as reasoning_content, which Ollama doesn't read, so a model working through tool calls lost the
+// thinking that led to them.
+func withThinkingAs(messages []json.RawMessage, field string) []json.RawMessage {
+	other := thinkingFields[0]
+	switch field {
+	case thinkingFields[0]:
+		other = thinkingFields[1]
+	case thinkingFields[1]:
+	default:
+		return messages
+	}
+	key := []byte(`"` + other + `"`)
+	var out []json.RawMessage
+	for i, m := range messages {
+		if !bytes.Contains(m, key) { // cheap first: most messages carry none
+			continue
+		}
+		var msg map[string]json.RawMessage
+		if json.Unmarshal(m, &msg) != nil {
+			continue
+		}
+		var role string
+		_ = json.Unmarshal(msg["role"], &role)
+		think, ok := msg[other]
+		if role != "assistant" || !ok {
+			continue
+		}
+		delete(msg, other)
+		if _, has := msg[field]; !has {
+			msg[field] = think
+		}
+		b, err := json.Marshal(msg)
+		if err != nil {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(messages)
+		}
+		out[i] = b
+	}
+	if out == nil {
+		return messages
+	}
+	return out
+}
+
+// withoutThinking leaves the model's thinking out of a conversation's answers, for answers that
+// are done: a model reads the thinking only of the answer it's working on.
+func withoutThinking(messages []json.RawMessage) []json.RawMessage {
+	out := slices.Clone(messages)
+	for i, m := range out {
+		var msg map[string]json.RawMessage
+		if json.Unmarshal(m, &msg) != nil {
+			continue
+		}
+		n := len(msg)
+		for _, f := range thinkingFields {
+			delete(msg, f)
+		}
+		if len(msg) < n {
+			out[i], _ = json.Marshal(msg)
+		}
+	}
+	return out
 }
 
 // withInstructions puts Zunft's instructions at the end of the system prompt, or in one of their

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -35,16 +36,23 @@ type answer struct {
 	errBody   []byte // its body when the status isn't 200
 	content   string
 	reasoning string
-	calls     []ToolCall
-	finish    string
-	usage     *Usage
+	// thinkingField is the name the server gave the thinking, "" when there was none.
+	thinkingField string
+	calls         []ToolCall
+	finish        string
+	usage         *Usage
 }
 
-// message is the answer as the assistant message that goes back into the conversation. The
-// model's thinking stays out: harnesses don't send it back either, and the chat templates of
-// most models drop it from earlier turns anyway.
+// message is the answer as the assistant message that goes back into the conversation, with the
+// model's thinking under the name its server sent it by, which is the name it reads it by. A
+// model working through tool calls needs the thinking that led to them: gpt-oss without it
+// writes calls as text and gets tool names wrong. Chat templates drop the thinking of answers
+// before the last question, so it costs nothing once the answer is done.
 func (a *answer) message() json.RawMessage {
 	msg := map[string]any{"role": "assistant", "content": a.content}
+	if a.reasoning != "" {
+		msg[cmp.Or(a.thinkingField, "reasoning_content")] = a.reasoning
+	}
 	if len(a.calls) > 0 {
 		calls := make([]map[string]any, len(a.calls))
 		for i, c := range a.calls {
@@ -242,5 +250,6 @@ func (r *answerReader) done() *answer {
 		}
 		r.ans.calls = append(r.ans.calls, ToolCall{ID: c.id, Name: c.name, Args: args})
 	}
+	r.ans.thinkingField = r.reasoningField
 	return &r.ans
 }

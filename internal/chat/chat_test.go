@@ -466,6 +466,52 @@ func TestAMisspelledToolIsAnswered(t *testing.T) {
 	}
 }
 
+// The model gets its thinking back with the calls it made, under the name its server sends it by:
+// Zunft's own rounds keep it, and the harness's answers get it renamed once the name is known.
+func TestTheThinkingGoesBackWithTheCalls(t *testing.T) {
+	m := &scripted{answers: []string{
+		sse("tool_calls", map[string]any{"reasoning": "Look it up."}, call(0, "c1", "zunft_echo", `{"word":"x"}`)),
+		sse("stop", text("Done.")),
+	}}
+	res, _ := run(t, m, request(`[
+		{"role":"user","content":"Go."},
+		{"role":"assistant","content":"","reasoning_content":"List them first.","tool_calls":[{"id":"h1","type":"function","function":{"name":"view","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"h1","content":"a.go"}
+	]`, "view"))
+	thinking := func(call, msg int) string {
+		t.Helper()
+		var msgs []map[string]any
+		if err := json.Unmarshal(m.requests[call]["messages"], &msgs); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%v/%v", msgs[msg]["reasoning_content"], msgs[msg]["reasoning"])
+	}
+	// The first call goes out as the harness sent it: the server's name isn't known yet.
+	if got := thinking(0, 2); got != "List them first./<nil>" {
+		t.Errorf("the first call carried %s", got)
+	}
+	if got := thinking(1, 2); got != "<nil>/List them first." {
+		t.Errorf("the harness's answer went back as %s", got)
+	}
+	if got := thinking(1, 4); got != "<nil>/Look it up." {
+		t.Errorf("Zunft's round went back as %s", got)
+	}
+	if !strings.Contains(string(res.Messages[0]), `"reasoning":"Look it up."`) {
+		t.Errorf("the round kept %s", res.Messages[0])
+	}
+}
+
+func TestWithoutThinking(t *testing.T) {
+	msgs := []json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"Go."}`),
+		json.RawMessage(`{"role":"assistant","content":"Done.","reasoning":"Hm.","reasoning_content":"Hm."}`),
+	}
+	got := withoutThinking(msgs)
+	if string(got[0]) != string(msgs[0]) || string(got[1]) != `{"content":"Done.","role":"assistant"}` {
+		t.Errorf("got %s", got)
+	}
+}
+
 // A harness with many tools gets the first of them listed, and how many more there are.
 func TestAWrongNameListsAtMostSoManyTools(t *testing.T) {
 	var names []string
