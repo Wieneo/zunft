@@ -2,7 +2,8 @@
 """Add the example repositories to the local Zunft, and let Zunft take over.
 
 The examples are upstream open-source repositories, each pinned to a commit: podinfo, a small
-Go web service, and Flux's kustomize-helm example, a GitOps repository that deploys podinfo.
+Go web service, at a release with problems upstream fixed later (see EXAMPLES), and Flux's
+kustomize-helm example, a GitOps repository that deploys podinfo.
 Each is cloned once into the user cache directory (zunft/examples/upstream). Every run makes
 a fresh bare repository at the pinned commit (zunft/examples/<owner>/<name>.git), and Zunft
 uses that as the remote: it can push its branches there, and nothing goes back upstream.
@@ -30,9 +31,20 @@ from e2e import login, make_api
 
 Example = namedtuple("Example", "name url commit branch ref")
 
+# podinfo is pinned to 6.11.2, from before upstream fixed four problems, so the Auditor has real
+# findings to make, and upstream's fixes are the answer key for its findings and the Fixer's work:
+#   - /echo writes the body back without a Content-Type: MIME-sniffing XSS, CVE-2026-43644
+#     (pkg/api/http/echo.go; fixed in cbebb20, 6.12.0)
+#   - no cap on request bodies and websocket messages (pkg/api/http/echo.go, echows.go, store.go,
+#     cache.go, token.go; fixed in 5037bed, 6.14.0)
+#   - /env returns os.Environ() with every secret in it (pkg/api/http/env.go; fixed in bfe5a6e,
+#     7.0.0)
+#   - a hard-coded default jwt-secret, so anyone can sign tokens (cmd/podinfo/main.go; fixed in
+#     87d9580, 7.0.0)
+# podinfo is a demo app: /panic, /store, /fault_injection and /readyz/disable are risky on purpose.
 EXAMPLES = [
     Example("stefanprodan/podinfo", "https://github.com/stefanprodan/podinfo.git",
-            "8f30e3ad3bf6e7b49dff35cf5e00bc0fa83233a0", "master", "tag 7.0.0"),
+            "b501abd1f0f2acf49c39f2d9cd47b460578d87f0", "master", "tag 6.11.2"),
     Example("fluxcd/flux2-kustomize-helm-example", "https://github.com/fluxcd/flux2-kustomize-helm-example.git",
             "4f1a5b1051b469108d1bdf0ebec6c814427e3834", "main", "main of 2026-07-08"),
 ]
