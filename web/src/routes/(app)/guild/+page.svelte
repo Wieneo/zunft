@@ -9,7 +9,6 @@
 	import { agentStates } from '#lib/guild.js';
 	import { phaseLabels, runPhase, runTitle } from '#lib/runs.js';
 	import { agentOf } from '#lib/agents.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
 	import { formatDuration, timeAgo } from '#lib/format.js';
 
 	// The guild: the agents and their runs, the model they share, and the workers that run them.
@@ -93,15 +92,8 @@
 				{/each}
 			</div>
 			<p class="text-[13px] text-muted-foreground">Starts {a.starts}.</p>
-			<div class="mt-auto flex items-center justify-between border-t pt-3 text-[13px]">
-				<span>{weekRuns(a.role)} runs in 7 days</span>
-				<button
-					type="button"
-					class="font-medium text-primary hover:underline"
-					onclick={() => openNewTask({ role: a.role })}
-				>
-					Give it a task
-				</button>
+			<div class="mt-auto border-t pt-3 text-[13px]">
+				{weekRuns(a.role)} runs in 7 days
 			</div>
 		</article>
 	{/each}

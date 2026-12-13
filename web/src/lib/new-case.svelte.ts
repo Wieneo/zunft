@@ -1,8 +1,9 @@
-import type { Role } from '#lib/agents.js';
-
 // The "New case" dialog lives in the app's layout, so any page can open it, filled in or not.
-export type NewTaskPreset = {
-	role?: Role;
+// A case is a change someone asks for, which then goes its way (the Architect's plan, the
+// Engineer's tasks, QA, the ack: D112), or a review of a branch by QA.
+export type NewCasePreset = {
+	/** What the case is: a change (the default), or a review of a branch. */
+	kind?: 'change' | 'review';
 	repoId?: string;
 	/** A repository by name, when the caller doesn't know its id. */
 	repoName?: string;
@@ -15,12 +16,12 @@ export type NewTaskPreset = {
 	caseTitle?: string;
 };
 
-export const newTask = $state<{ open: boolean; preset: NewTaskPreset }>({
+export const newCase = $state<{ open: boolean; preset: NewCasePreset }>({
 	open: false,
 	preset: {}
 });
 
-export function openNewTask(preset: NewTaskPreset = {}) {
-	newTask.preset = preset;
-	newTask.open = true;
+export function openNewCase(preset: NewCasePreset = {}) {
+	newCase.preset = preset;
+	newCase.open = true;
 }

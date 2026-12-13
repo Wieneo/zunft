@@ -4,7 +4,7 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import Logo from '#lib/components/Logo.svelte';
 	import TopNav from '#lib/components/TopNav.svelte';
-	import NewTaskDialog from '#lib/components/NewTaskDialog.svelte';
+	import NewCaseDialog from '#lib/components/NewCaseDialog.svelte';
 	import { meQuery } from '#lib/queries.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { connect } from '#lib/live.js';
@@ -31,7 +31,7 @@
 	<main class="w-full min-w-0 px-(--gx) pt-7 pb-16">
 		{@render children()}
 	</main>
-	<NewTaskDialog />
+	<NewCaseDialog />
 {:else if me.isError && !(me.error instanceof ApiError && me.error.status === 401)}
 	<div class="p-8 text-destructive">{me.error.message}</div>
 {:else}

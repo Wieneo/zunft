@@ -125,7 +125,7 @@ make runner-image   # Crush, git, Go, Python and language servers; a few minutes
 ```
 
 1. Open **Settings** (the gear at the top right) → **Sources** and add the repository: a name, and as remote the absolute path to the repository (e.g. `/Users/you/src/billing-api`). On a laptop, Zunft reads local repositories; in a cluster only https remotes are allowed.
-2. Click **New case**, choose **QA**, pick the repository, give it a title, and set base (`main`) and the branch to review.
+2. Click **New case**, choose **A review of a branch**, pick the repository, give it a title, and set base (`main`) and the branch to review.
 3. QA starts at once. The case's page updates by itself; the review is a section of it, and each of its runs opens the run's page, which shows each step live: what the agent was told, the commands it ran, and its calls to Zunft's tools.
 4. After a minute or two, the drafted review appears: a verdict, a summary, comments by file and line, and missing tests. **Copy as Markdown** for posting it by hand. For a pull request on GitHub, QA's review waits in **Work › Needs you** and the GitHub App posts it after an ack ([technical architecture](technical-architecture.md#pr-review-qa)).
 
@@ -139,7 +139,7 @@ Or, without the UI, `make e2e` runs the same QA review headlessly: it logs in as
 
 ## 10. Let the Engineer work on a task
 
-1. Click **New case**, keep **Engineer**, pick the repository and describe what to change. **Plan and build it** opens the case. The Architect plans it first (D112): it reads the repository and the ones related to it, and writes one task for each repository that changes. When Zunft finds every line the plan quotes, the Engineer starts on the tasks at once; otherwise the plan waits for you in **Work › Needs you**, to approve or send back.
+1. Click **New case**, pick the repository the change starts in and describe what should change. **Open the case** opens it; nobody picks an agent. The Architect plans it first (D112): it reads the repository and the ones related to it, and writes one task for each repository that changes. When Zunft finds every line the plan quotes, the Engineer starts on the tasks at once; otherwise the plan waits for you in **Work › Needs you**, to approve or send back.
 2. The case's page updates by itself; the task is a section of it, and each of its runs opens the run's page, which shows each step live. The Engineer works on its own branch `zunft/<task>-…`, commits as the bot, and submits a summary. If the task is unclear, it asks a question instead.
 3. The runner then commits anything the agent left uncommitted and uploads the new commits. Zunft checks them: they build on the starting commit and contain no secrets.
 4. The change set shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone, e.g. `git fetch cs-1cc02f02.bundle zunft/…:zunft/…`.

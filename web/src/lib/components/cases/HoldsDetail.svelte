@@ -9,7 +9,7 @@
 	import { api, unwrap } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import { followUp } from '#lib/cases.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
+	import { openNewCase } from '#lib/new-case.svelte.js';
 
 	// The Auditor checked the case's finding again once its work was on the default branch, and it
 	// still holds (D104): send it back to the Engineer with what the Auditor still sees, check
@@ -60,8 +60,7 @@
 	const sendBack = () => {
 		if (!c || !chk) return;
 		if (!next) {
-			openNewTask({
-				role: 'engineer',
+			openNewCase({
 				caseId,
 				caseTitle: c.title,
 				repoName: c.finding?.repo,

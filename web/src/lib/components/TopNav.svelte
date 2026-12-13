@@ -12,7 +12,7 @@
 	import Logo from '#lib/components/Logo.svelte';
 	import { api, type User } from '#lib/api/client.js';
 	import { navCounts } from '#lib/counts.svelte.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
+	import { openNewCase } from '#lib/new-case.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	let { me }: { me: User } = $props();
@@ -77,7 +77,7 @@
 			{/each}
 		</nav>
 		<div class="flex-1"></div>
-		<Button onclick={() => openNewTask()} class="h-[34px] rounded-[9px] px-3 text-[13px]">
+		<Button onclick={() => openNewCase()} class="h-[34px] rounded-[9px] px-3 text-[13px]">
 			<Plus strokeWidth={2.4} /> <span class="max-sm:sr-only">New case</span>
 		</Button>
 		<!-- The team's settings: they apply to everyone, so they aren't under the avatar. -->

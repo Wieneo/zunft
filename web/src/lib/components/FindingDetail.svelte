@@ -11,7 +11,7 @@
 	import Ago from '#lib/components/Ago.svelte';
 	import { api, unwrap, type Finding } from '#lib/api/client.js';
 	import { findingChoices, findingDoes, type FindingChoice } from '#lib/findings.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
+	import { openNewCase } from '#lib/new-case.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	// A finding with its decisions (D81, D109): engineers open a case for it, set it aside for
@@ -88,8 +88,7 @@
 				return e.label.includes(e.path ?? '') ? `- ${e.label}` : `- ${at}: ${e.label}`;
 			})
 			.join('\n');
-		openNewTask({
-			role: 'engineer',
+		openNewCase({
 			findingId: f.id,
 			repoName: f.repo,
 			title: f.title,

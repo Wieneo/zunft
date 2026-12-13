@@ -55,8 +55,8 @@ export const agents: Agent[] = [
 		icon: DraftingCompass,
 		bg: 'bg-agent-architect',
 		text: 'text-agent-architect',
-		does: 'Plans a change across the repositories it touches: options with the code each rests on, a recommendation, and the tasks; an engineer approves one.',
-		starts: 'when someone asks for a design'
+		does: 'Plans every change before it is built: which repositories it touches, one task for each, and the code the plan rests on. A plan whose quotes Zunft finds starts at once; another waits for a person.',
+		starts: 'with every case that changes something'
 	},
 	{
 		role: 'engineer',
@@ -64,8 +64,8 @@ export const agents: Agent[] = [
 		icon: Wrench,
 		bg: 'bg-agent-engineer',
 		text: 'text-agent-engineer',
-		does: 'Plans and changes code in a sandbox, runs the tests, then asks before anything is pushed.',
-		starts: 'for each task someone gives it'
+		does: 'Builds one task of a plan: changes the code of one repository in a sandbox and runs the tests. Nothing is pushed before a person acks it.',
+		starts: "on each task of the Architect's plan"
 	},
 	{
 		role: 'qa',
@@ -73,8 +73,8 @@ export const agents: Agent[] = [
 		icon: CheckCheck,
 		bg: 'bg-agent-qa',
 		text: 'text-agent-qa',
-		does: 'Reviews a change and drafts comments for a person to post.',
-		starts: 'when someone asks for a review'
+		does: "Reviews a case's changes before the ack, and people's branches and pull requests, with comments for a person to post.",
+		starts: "when a case's tasks are implemented, and when a review is asked for"
 	}
 ];
 

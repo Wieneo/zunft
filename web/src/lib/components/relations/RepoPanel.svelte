@@ -11,7 +11,7 @@
 	import { findingsQuery } from '#lib/queries.js';
 	import { groupOf, kindColor, shortName, verb } from '#lib/relations.js';
 	import { runTitle } from '#lib/runs.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
+	import { openNewCase } from '#lib/new-case.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	// What Zunft knows about the repository picked on the map, beside the map: what it is, what
@@ -209,10 +209,7 @@
 		</section>
 
 		<DecisionBar>
-			<Button
-				variant="outline"
-				onclick={() => openNewTask({ role: 'engineer', repoName: repo.name })}
-			>
+			<Button variant="outline" onclick={() => openNewCase({ repoName: repo.name })}>
 				New case here
 			</Button>
 			<Button href={resolve('/(app)/knowledge/repos/[id]', { id: repo.id })}>

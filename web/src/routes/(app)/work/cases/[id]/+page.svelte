@@ -24,7 +24,7 @@
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
 	import { compress, gateLabels, stageStanding, waitsForMerge, type CaseLine } from '#lib/cases.js';
 	import { agentOf } from '#lib/agents.js';
-	import { openNewTask } from '#lib/new-task.svelte.js';
+	import { openNewCase } from '#lib/new-case.svelte.js';
 	import { formatDateTime, formatDuration, formatTime, timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
@@ -210,8 +210,7 @@
 						variant="outline"
 						size="sm"
 						onclick={() =>
-							openNewTask({
-								role: 'engineer',
+							openNewCase({
 								caseId: c.id,
 								caseTitle: c.title,
 								repoName: c.repos[0]
