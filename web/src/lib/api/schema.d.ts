@@ -1996,6 +1996,8 @@ export interface components {
 			note: string;
 			/** @description The agent whose stage it is, or github */
 			role: string;
+			/** @description The stage's runs that no task or review of the case lists, newest first: the audit that last saw the finding, the Architect's on the case's plans, the Auditor's checks of the finding; only where one case is shown */
+			runs?: components['schemas']['StageRun'][];
 			/** @enum {string} */
 			state: 'done' | 'active' | 'you' | 'ci' | 'failed' | 'pending';
 		};
@@ -3383,6 +3385,45 @@ export interface components {
 			 * @description By all of the case's runs, retries included
 			 */
 			tokensUsed: number;
+		};
+		StageRun: {
+			backend: string;
+			changeSetId: string | null;
+			continuesRunId: string | null;
+			/** Format: date-time */
+			createdAt: string;
+			/** Format: date-time */
+			deadline: string;
+			designId: string | null;
+			error: string;
+			findingCheckId: string | null;
+			/** Format: date-time */
+			finishedAt: string | null;
+			harness: string;
+			id: string;
+			partId: string | null;
+			repoId: string;
+			reviewRequestId: string | null;
+			/** @enum {string} */
+			role: 'qa' | 'engineer' | 'indexer' | 'auditor' | 'compactor' | 'architect';
+			/** Format: date-time */
+			startedAt: string | null;
+			/** @enum {string} */
+			status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out';
+			/** Format: date-time */
+			submittedAt: string | null;
+			/**
+			 * Format: int64
+			 * @description The run's working time; waiting for the model is added to its deadline
+			 */
+			timeLimitSeconds: number;
+			/** Format: int64 */
+			tokenBudget: number;
+			/** Format: int64 */
+			tokensUsed: number;
+			/** @description What the run was for, to read after the agent's name; empty where that says it */
+			what: string;
+			workItemId: string | null;
 		};
 		Stats: {
 			/** Format: int64 */

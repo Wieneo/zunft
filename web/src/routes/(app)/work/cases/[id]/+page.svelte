@@ -19,6 +19,7 @@
 	import TaskSection from '#lib/components/cases/TaskSection.svelte';
 	import ReviewSection from '#lib/components/cases/ReviewSection.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
+	import RunsList from '#lib/components/RunsList.svelte';
 	import { api, unwrap, type CaseGate, type CaseStage } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
@@ -396,6 +397,19 @@
 										comes back to you.
 									{/if}
 								</p>
+							{/if}
+
+							<!-- The stage's runs that no task and no review lists: the Architect's, the
+							     Auditor's. Each line opens the run's transcript, also while it waits or works. -->
+							{#if s.runs?.length}
+								<section class="flex max-w-[46rem] flex-col gap-1.5">
+									<h3
+										class="text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+									>
+										Runs · {s.runs.length}
+									</h3>
+									<RunsList runs={s.runs} />
+								</section>
 							{/if}
 
 							{@render decisions(gatesOf(s.name))}

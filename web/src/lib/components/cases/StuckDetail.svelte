@@ -60,6 +60,14 @@
 <div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1 text-sm">
 	{#if design}
 		<DesignView {design} />
+		{#if design.latestRun}
+			<a
+				href={resolve('/(app)/guild/runs/[id]', { id: design.latestRun.id })}
+				class="self-start text-[13px] font-medium text-primary hover:underline"
+			>
+				The run and its transcript
+			</a>
+		{/if}
 	{/if}
 
 	{#each tickets as t (t.id)}

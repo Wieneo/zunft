@@ -128,6 +128,17 @@ type CaseStage struct {
 	Role  string `json:"role" doc:"The agent whose stage it is, or github"`
 	State string `json:"state" enum:"done,active,you,ci,failed,pending"`
 	Note  string `json:"note"`
+	// Runs are the stage's runs that no task and no review of the case lists: the Auditor's that
+	// last saw the finding (audit), the Architect's on each of the case's plans (design), the
+	// Auditor's checks of the finding (verify). With the tasks' and the reviews' they are every
+	// run of the case: its page is where each one's transcript is reached from (D114).
+	Runs []StageRun `json:"runs,omitempty" doc:"The stage's runs that no task or review of the case lists, newest first: the audit that last saw the finding, the Architect's on the case's plans, the Auditor's checks of the finding; only where one case is shown"`
+}
+
+// StageRun is a run of a case's stage, with what it was for where the agent's name doesn't say.
+type StageRun struct {
+	runs.Run
+	What string `json:"what" doc:"What the run was for, to read after the agent's name; empty where that says it"`
 }
 
 // CaseTicket is a ticket of the case, with where it stands.

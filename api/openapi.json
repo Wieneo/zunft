@@ -1010,6 +1010,13 @@
             "description": "The agent whose stage it is, or github",
             "type": "string"
           },
+          "runs": {
+            "description": "The stage's runs that no task or review of the case lists, newest first: the audit that last saw the finding, the Architect's on the case's plans, the Auditor's checks of the finding; only where one case is shown",
+            "items": {
+              "$ref": "#/components/schemas/StageRun"
+            },
+            "type": "array"
+          },
           "state": {
             "enum": [
               "done",
@@ -5664,6 +5671,162 @@
           "parallel",
           "createdAt",
           "finishedAt"
+        ],
+        "type": "object"
+      },
+      "StageRun": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "type": "string"
+          },
+          "changeSetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "continuesRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "designId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "findingCheckId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "partId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repoId": {
+            "type": "string"
+          },
+          "reviewRequestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "enum": [
+              "qa",
+              "engineer",
+              "indexer",
+              "auditor",
+              "compactor",
+              "architect"
+            ],
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out"
+            ],
+            "type": "string"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeLimitSeconds": {
+            "description": "The run's working time; waiting for the model is added to its deadline",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokenBudget": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokensUsed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "what": {
+            "description": "What the run was for, to read after the agent's name; empty where that says it",
+            "type": "string"
+          },
+          "workItemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "what",
+          "id",
+          "role",
+          "status",
+          "repoId",
+          "reviewRequestId",
+          "workItemId",
+          "partId",
+          "tokenBudget",
+          "tokensUsed",
+          "backend",
+          "harness",
+          "createdAt",
+          "startedAt",
+          "submittedAt",
+          "finishedAt",
+          "deadline",
+          "timeLimitSeconds",
+          "error",
+          "continuesRunId",
+          "changeSetId",
+          "designId",
+          "findingCheckId"
         ],
         "type": "object"
       },

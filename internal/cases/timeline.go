@@ -54,15 +54,41 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 	if f := c.Finding; f != nil {
 		add(CaseEvent{At: f.FirstSeen, Role: runs.RoleAuditor, Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
 	}
-	for _, d := range c.designs {
-		if err := s.designEvents(ctx, add, d); err != nil {
+	// The runs of the stages that have no task or review to list them under.
+	of := map[string][]StageRun{}
+	if f := c.Finding; f != nil && f.RunID != nil {
+		// The run may be gone with its repository; the finding is shown without it then.
+		if r, err := s.runs.Run(ctx, *f.RunID); err == nil {
+			of["audit"] = []StageRun{{Run: r, What: "audited " + f.Repo}}
+		}
+	}
+	for _, dsg := range c.designs {
+		rs, err := s.designEvents(ctx, add, dsg)
+		if err != nil {
 			return CaseDetail{}, err
+		}
+		// A case with a follow-up has more than one plan (D112): say whose run it is.
+		what := ""
+		if len(c.designs) > 1 {
+			what = "planned: " + dsg.Title
+		}
+		for _, r := range rs {
+			of["design"] = append(of["design"], StageRun{Run: r, What: what})
 		}
 	}
 	if c.verifying {
-		if err := s.checkEvents(ctx, add, c); err != nil {
+		rs, err := s.checkEvents(ctx, add, c)
+		if err != nil {
 			return CaseDetail{}, err
 		}
+		for _, r := range rs {
+			of["verify"] = append(of["verify"], StageRun{Run: r, What: "checked the finding again"})
+		}
+	}
+	for i, st := range d.Stages {
+		rs := of[st.Name]
+		slices.SortStableFunc(rs, func(a, b StageRun) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		d.Stages[i].Runs = rs
 	}
 	for i, t := range c.Tickets {
 		rs, err := s.engineer.WorkItemRuns(ctx, t.ID)
@@ -182,11 +208,12 @@ func clip(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// designEvents are what happened to the case's design (D103).
-func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d architect.Design) error {
+// designEvents are what happened to one of the case's designs (D103). It returns the Architect's
+// runs on it, newest first.
+func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d architect.Design) ([]runs.Run, error) {
 	rs, err := s.architect.DesignRuns(ctx, d.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, r := range rs {
 		runEvents(add, r, d.Repo.Name)
@@ -221,20 +248,22 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d archi
 		add(CaseEvent{At: *d.LatestRun.FinishedAt, Role: "zunft", Who: "Zunft",
 			Text: "went on without a design: the Architect's runs ended without one, so the Engineer works from the task as written"})
 	}
-	return nil
+	return rs, nil
 }
 
-// checkEvents are the Auditor's checks of the case's finding (D104).
-func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) error {
+// checkEvents are the Auditor's checks of the case's finding (D104). It returns their runs.
+func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) ([]runs.Run, error) {
 	checks, err := s.audit.FindingChecks(ctx, c.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var rs []runs.Run
 	for _, chk := range checks {
 		if chk.CreatedBy != "" {
 			add(CaseEvent{At: chk.CreatedAt, Role: "person", Who: chk.CreatedBy, Text: "asked the Auditor to check the finding again"})
 		}
 		if chk.Run != nil {
+			rs = append(rs, *chk.Run)
 			runEvents(add, *chk.Run, c.Finding.Repo)
 		}
 		if chk.FinishedAt == nil {
@@ -254,5 +283,5 @@ func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) 
 			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "couldn't check the finding again", Detail: clip(chk.Reason, 200), RunID: runID})
 		}
 	}
-	return nil
+	return rs, nil
 }

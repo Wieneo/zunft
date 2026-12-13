@@ -8,20 +8,24 @@
 	import { formatDateTime, formatDuration, shortAge } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
-	// The runs on one task or one review, newest first: which agent, how it ended, how long it
-	// took. Each line opens its run, where the transcript is; an earlier try is as near as the
-	// latest one.
-	let { runs }: { runs: Run[] } = $props();
+	// The runs on one task, one review or one stage of a case, newest first: which agent, how it
+	// ended, how long it took. Each line opens its run, where the transcript is; an earlier try is
+	// as near as the latest one, and a run that still waits or works is as near as a finished one.
+	let { runs }: { runs: (Run & { what?: string })[] } = $props();
 
-	// What a run was for, where the agent's name doesn't say it.
-	const what = (r: Run) =>
-		r.changeSetId
+	// What a run was for, where the agent's name doesn't say it: as the case says it for a run of
+	// one of its stages, else from what the run is tied to.
+	const what = (r: Run & { what?: string }) =>
+		r.what ||
+		(r.changeSetId
 			? 'reviewed the change'
 			: r.partId
 				? 'reviewed a part'
 				: r.continuesRunId
 					? 'went on after a decision'
-					: '';
+					: r.findingCheckId
+						? 'checked the finding again'
+						: '');
 </script>
 
 <ul class="flex flex-col border-t border-border/60">

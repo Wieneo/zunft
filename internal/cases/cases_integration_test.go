@@ -78,6 +78,58 @@ func (e env) only(t *testing.T) cases.Case {
 	return all[0]
 }
 
+// everyRunListed checks that the case's page can reach every run of the case: each one is listed
+// under its task, its review or its stage (D114). It returns the case as its page gets it.
+func (e env) everyRunListed(t *testing.T, id uuid.UUID) cases.CaseDetail {
+	t.Helper()
+	d, err := e.cases.Detail(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[uuid.UUID]bool{}
+	for _, s := range d.Stages {
+		for _, r := range s.Runs {
+			listed[r.ID] = true
+		}
+	}
+	for _, tk := range d.Tickets {
+		for _, r := range tk.Runs {
+			listed[r.ID] = true
+		}
+	}
+	for _, v := range d.Reviews {
+		for _, r := range v.Runs {
+			listed[r.ID] = true
+		}
+	}
+	rows, err := e.pool.Query(t.Context(), `SELECT r.id, r.role, r.status FROM runs r
+		WHERE r.design_id IN (SELECT id FROM designs WHERE case_id = $1)
+		   OR r.work_item_id IN (SELECT id FROM work_items WHERE case_id = $1)
+		   OR r.review_request_id IN (SELECT id FROM review_requests WHERE case_id = $1)
+		   OR r.finding_check_id IN (SELECT id FROM finding_checks WHERE case_id = $1)
+		   OR r.change_set_id IN (SELECT cs.id FROM change_sets cs JOIN work_items w ON w.id = cs.work_item_id WHERE w.case_id = $1)`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var run uuid.UUID
+		var role, status string
+		if err := rows.Scan(&run, &role, &status); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if !listed[run] {
+			t.Errorf("the case's page lists no way to the %s run %s (%s)", role, run, status)
+		}
+	}
+	if n == 0 {
+		t.Error("the case has no runs to list")
+	}
+	return d
+}
+
 func stage(c cases.Case, name string) cases.CaseStage {
 	for _, s := range c.Stages {
 		if s.Name == name {
@@ -140,10 +192,7 @@ func TestCaseOfTickets(t *testing.T) {
 	if c = e.only(t); len(c.Gates) != 0 || c.State != "pending" {
 		t.Errorf("answered: gates %+v, state %s", c.Gates, c.State)
 	}
-	d, err := e.cases.Detail(t.Context(), c.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := e.everyRunListed(t, c.ID)
 	var texts []string
 	for _, ev := range d.Timeline {
 		texts = append(texts, ev.Who+" "+ev.Text)
@@ -324,10 +373,7 @@ func TestTicketInReview(t *testing.T) {
 	if _, err := e.runs.Runs.Finish(t.Context(), qaRun.ID, "succeeded", ""); err != nil {
 		t.Fatal(err)
 	}
-	d, err := e.cases.Detail(t.Context(), c.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := e.everyRunListed(t, c.ID)
 	// The case's detail lists the task's runs, the Engineer's and QA's, newest first: the case's
 	// page shows them, since a task has no page of its own.
 	if rs := d.Tickets[0].Runs; len(rs) != 2 || rs[0].ID != qaRun.ID || rs[0].Role != "qa" || rs[1].ID != run.ID || rs[1].Role != "engineer" {
@@ -405,6 +451,10 @@ func TestDesignCase(t *testing.T) {
 	if c.Design == nil || c.Column != "design" || c.State != "pending" || c.Stages[0].Name != "design" || c.Stages[0].Role != "architect" || stage(c, "implement").State != "pending" {
 		t.Fatalf("drafting: column %s, state %s, stages %+v", c.Column, c.State, c.Stages)
 	}
+	// The Architect's run is reached from the case's page from the start, while it still waits.
+	if rs := stage(e.everyRunListed(t, c.ID).Case, "design").Runs; len(rs) != 1 || rs[0].ID != d.LatestRun.ID || rs[0].Status != "queued" || rs[0].What != "" {
+		t.Fatalf("the design stage's runs while the Architect waits: %+v", rs)
+	}
 	run, _, err := e.runs.Runs.Start(t.Context(), d.LatestRun.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -439,9 +489,9 @@ func TestDesignCase(t *testing.T) {
 	if len(c.Gates) != 0 || len(c.Tickets) != 1 || stage(c, "design").State != "done" || c.Column != "implement" || c.State != "pending" {
 		t.Errorf("approved: gates %+v, tickets %d, column %s, state %s, stages %+v", c.Gates, len(c.Tickets), c.Column, c.State, c.Stages)
 	}
-	det, err := e.cases.Detail(t.Context(), c.ID)
-	if err != nil {
-		t.Fatal(err)
+	det := e.everyRunListed(t, c.ID)
+	if rs := stage(det.Case, "design").Runs; len(rs) != 1 || rs[0].ID != run.ID || rs[0].Status != "succeeded" {
+		t.Errorf("the design stage's runs: %+v", rs)
 	}
 	var texts []string
 	for _, ev := range det.Timeline {
@@ -609,9 +659,10 @@ func TestFindingCaseVerified(t *testing.T) {
 	if c = e.only(t); c.Status != "done" {
 		t.Errorf("the case didn't end: %s", c.Status)
 	}
-	d, err := e.cases.Detail(ctx, c.ID)
-	if err != nil {
-		t.Fatal(err)
+	// Both checks' runs are reached from the verify stage, the newer one first.
+	d := e.everyRunListed(t, c.ID)
+	if rs := stage(d.Case, "verify").Runs; len(rs) != 2 || rs[0].ID != check2.ID || rs[1].ID != check.ID || rs[0].What != "checked the finding again" {
+		t.Errorf("the verify stage's runs: %+v", rs)
 	}
 	var texts []string
 	for _, ev := range d.Timeline {
@@ -760,10 +811,7 @@ func TestPushedBranchWaitsForItsMerge(t *testing.T) {
 	if c = e.only(t); c.Check == nil || c.Check.Status != "checking" {
 		t.Fatalf("after the merge: check %+v", c.Check)
 	}
-	d, err := e.cases.Detail(ctx, c.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := e.everyRunListed(t, c.ID)
 	seen := false
 	for _, ev := range d.Timeline {
 		seen = seen || ev.Text == "saw the change on main"
