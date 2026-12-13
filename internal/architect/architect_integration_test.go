@@ -1,12 +1,15 @@
 package architect_test
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zunft/internal/agents"
 	"zunft/internal/architect"
@@ -54,6 +57,24 @@ func TestEvidenceChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A related repository the design may name.
+	chart := t.TempDir()
+	git(t, chart, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(chart, "values.yaml"), []byte("webhook:\n  secret: old-name\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, chart, "add", "-A")
+	git(t, chart, "commit", "-q", "-m", "first")
+	platform, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "platform", Remote: chart})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Runs.WithReads(func(_ context.Context, id uuid.UUID, _ string) ([]runs.ReadRepo, error) {
+		if id != repo.ID {
+			return nil, nil
+		}
+		return []runs.ReadRepo{{ID: platform.ID, Name: "platform", Relation: "deploys it"}}, nil
+	})
 	d, err := svc.Architect.CreateDesign(ctx, u, architect.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +86,7 @@ func TestEvidenceChecked(t *testing.T) {
 	ev := []architect.DesignEvidence{
 		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 9, Quote: "func (h *Handler) Receive("},                // on line 4
 		{Repo: "billing-api", Path: "billing-api/internal/webhooks/handler.go", Line: 5, Quote: "body, _ := io.ReadAll(r.Body)"}, // the repository's name in front
+		{Repo: "billing-api", Path: "platform/values.yaml", Line: 2, Quote: "secret: old-name"},                                  // in the related repository, named in the path
 		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 5, Quote: "hmac.Equal(sig, expected)"},                 // not there
 		{Repo: "billing-api", Path: "internal/webhooks/missing.go", Line: 1, Quote: "package webhooks // missing"},               // no such file
 	}
@@ -94,7 +116,10 @@ func TestEvidenceChecked(t *testing.T) {
 	if got[1].Found == nil || !*got[1].Found || got[1].Path != "internal/webhooks/handler.go" || got[1].Line != 5 {
 		t.Errorf("the quote with the repository's name in front of its path: %+v", got[1])
 	}
-	for _, e := range got[2:] {
+	if got[2].Found == nil || !*got[2].Found || got[2].Repo != "platform" || got[2].Path != "values.yaml" {
+		t.Errorf("the quote in the related repository whose name is in front of its path: %+v", got[2])
+	}
+	for _, e := range got[3:] {
 		if e.Found == nil || *e.Found || e.Excerpt != "" {
 			t.Errorf("a quote that isn't there: %+v", e)
 		}

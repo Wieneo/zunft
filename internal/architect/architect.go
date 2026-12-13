@@ -7,6 +7,7 @@ package architect
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -63,15 +64,16 @@ func (r *Recorder) Record(ctx context.Context, run runs.Run) error {
 		c.files[path] = l
 		return l
 	}
+	names := slices.Sorted(maps.Keys(tc.Repos))
 	options := tc.Version.Options
 	for i := range options {
 		for j := range options[i].Evidence {
 			e := &options[i].Evidence[j]
 			found := false
-			for _, path := range paths(e.Repo, e.Path) {
-				ls := lines(e.Repo, path)
+			for _, at := range places(e.Repo, e.Path, names) {
+				ls := lines(at.repo, at.path)
 				if n := quote.Locate(ls, e.Line, e.Quote); n > 0 {
-					found, e.Path, e.Line, e.Excerpt = true, path, n, excerpt(ls[n-1])
+					found, e.Repo, e.Path, e.Line, e.Excerpt = true, at.repo, at.path, n, excerpt(ls[n-1])
 					break
 				}
 			}
@@ -81,13 +83,24 @@ func (r *Recorder) Record(ctx context.Context, run runs.Run) error {
 	return r.Designs.ProposeDesign(ctx, tc.Version.ID, options)
 }
 
-// paths are where to look for a quote: at the path as given, and, since agents sometimes put the
-// repository's name in front of it, without that.
-func paths(repo, path string) []string {
-	out := []string{path}
-	for _, name := range []string{repo, repo[strings.LastIndex(repo, "/")+1:]} {
-		if rest, ok := strings.CutPrefix(path, name+"/"); ok && rest != "" && !slices.Contains(out, rest) {
-			out = append(out, rest)
+// place is a file in a repository.
+type place struct{ repo, path string }
+
+// places are where to look for a quote: at the path as given; without the repository's name in
+// front of it, which agents sometimes add; and, where the path starts with the name of another
+// repository the design may name, in that repository. The first place that has the quote counts.
+func places(repo, path string, repos []string) []place {
+	out := []place{{repo, path}}
+	add := func(p place) {
+		if p.path != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, name := range append([]string{repo}, repos...) {
+		for _, prefix := range []string{name, name[strings.LastIndex(name, "/")+1:]} {
+			if rest, ok := strings.CutPrefix(path, prefix+"/"); ok {
+				add(place{name, rest})
+			}
 		}
 	}
 	return out
