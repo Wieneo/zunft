@@ -18,7 +18,9 @@ ollama pull qwen3.5:4b            # extracts facts, and answers in OpenCode and 
 ollama pull qwen3-embedding:0.6b  # embeddings for search
 ```
 
-**With Ollama on a machine with a GPU,** pull the two models there instead, and before you start Zunft, copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). Zunft's model calls then go there; OpenCode and Crush reach the model through Zunft as before.
+:::tip[Ollama on a machine with a GPU?]
+Pull the two models there instead, and before you start Zunft, copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). Zunft's model calls then go there; OpenCode and Crush reach the model through Zunft as before.
+:::
 
 Then start Zunft:
 

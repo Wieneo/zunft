@@ -43,7 +43,9 @@ You need Go 1.27, Node, Docker and [Ollama](https://ollama.com).
    ollama pull qwen3-embedding:0.6b  # embeddings for search
    ```
 
-   **Ollama on a machine with a GPU?** Pull the models there instead, and point Zunft at it before step 2: copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). A larger model there makes the agents more reliable.
+   :::tip[Ollama on a machine with a GPU?]
+   Pull the models there instead, and point Zunft at it before step 2: copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). A larger model there makes the agents more reliable.
+   :::
 
 2. **Start the services and build the run image** (the first time takes a few minutes):
 

@@ -54,7 +54,7 @@ A Mac with 16 GB runs these well; the 27B model needs more memory than that. `ZU
 
 **To use another endpoint,** such as your LiteLLM over VPN or [Ollama on another machine](#ollama-on-another-machine), put it in `deploy/dev.local.env`. The make targets read that file after `dev.env`, its values win, and it isn't in git:
 
-```sh
+```ini title="deploy/dev.local.env"
 ZUNFT_LLM_URL=https://litellm.example.com/v1
 ZUNFT_LLM_API_KEY=…
 ZUNFT_LLM_MODEL=qwen-27b
@@ -70,7 +70,7 @@ MEM0_EMBEDDING_DIMS=1024
 
 When the laptop is too small for the model you want, run Ollama on a machine with a GPU and point the development setup at it. Only Zunft's process calls the model: Mem0 and agent runs go through Zunft's model proxy, so the laptop is the only machine that needs to reach Ollama.
 
-On the GPU machine, pull the models and give Ollama these settings:
+On the GPU machine, pull the models as above and give Ollama these settings:
 
 | Setting | Why |
 |---|---|
@@ -79,13 +79,36 @@ On the GPU machine, pull the models and give Ollama these settings:
 | `OLLAMA_NUM_PARALLEL=2` | Calls it answers at once. Each needs the memory of a whole context |
 | `OLLAMA_KEEP_ALIVE=-1` | Keeps the models loaded instead of unloading them after 5 idle minutes |
 
-On Linux, `systemctl edit ollama.service` and add each under `[Service]` as `Environment="OLLAMA_HOST=0.0.0.0:11434"`, then `systemctl daemon-reload && systemctl restart ollama`. With the macOS app, `launchctl setenv OLLAMA_HOST 0.0.0.0:11434` and so on, then restart the app.
+On Linux, add them to Ollama's service with `sudo systemctl edit ollama.service`:
+
+```ini
+[Service]
+Environment="OLLAMA_HOST=0.0.0.0:11434"
+Environment="OLLAMA_CONTEXT_LENGTH=131072"
+Environment="OLLAMA_NUM_PARALLEL=2"
+Environment="OLLAMA_KEEP_ALIVE=-1"
+```
+
+Then restart it:
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+```
+
+With the macOS app, set them for the app and then quit and reopen it:
+
+```sh
+launchctl setenv OLLAMA_HOST 0.0.0.0:11434
+launchctl setenv OLLAMA_CONTEXT_LENGTH 131072
+launchctl setenv OLLAMA_NUM_PARALLEL 2
+launchctl setenv OLLAMA_KEEP_ALIVE -1
+```
 
 :::caution[No login]
 Ollama doesn't ask who calls it, and the prompts carry your code. Reach it over a VPN (WireGuard, Tailscale) or an SSH tunnel, never through an open port.
 :::
 
-With a tunnel, the endpoint stays on localhost. Stop the laptop's own Ollama first (`brew services stop ollama`), since both want port 11434:
+With a tunnel, Zunft keeps calling `http://localhost:11434/v1`, so leave `ZUNFT_LLM_URL` on localhost. Stop the laptop's own Ollama first (`brew services stop ollama`), since both want port 11434:
 
 ```sh
 ssh -N -L 11434:localhost:11434 gpu-box
