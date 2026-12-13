@@ -12,3 +12,4 @@ web/.svelte-kit/
 .idea/
 zunft_values.yaml
 __pycache__/
+/deploy/dev.local.env

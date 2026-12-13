@@ -245,6 +245,9 @@ func run(args []string) error {
 			return err
 		}
 		g.Go(func() error { gate.Run(ctx); return nil })
+		if cmd == "dev" {
+			go checkModels(ctx, cfg, log)
+		}
 		internal["/llm/"] = http.StripPrefix("/llm", p)
 		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, ag.Dependencies.DependencyRoutes)
 		checker := egressChecker(cfg, names, prints, p)
@@ -630,6 +633,28 @@ func modelProxy(cfg config.Config, pool *pgxpool.Pool, store *llm.Store, metrics
 		log.Warn("no model configured (ZUNFT_LLM_URL): the model proxy refuses calls, so memory can't be added")
 	}
 	return gate, proxy, nil
+}
+
+// checkModels tells a developer at the start when the model endpoint can't be reached or
+// lacks a model, rather than through runs that fail. Only in zunft dev: in a cluster, a
+// gateway may serve models it doesn't list.
+func checkModels(ctx context.Context, cfg config.Config, log *slog.Logger) {
+	if cfg.LLMURL == "" || cfg.LLMURL == "fake" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	host := llm.UpstreamHost(cfg.LLMURL)
+	missing, err := llm.MissingModels(ctx, cfg.LLMURL, cfg.LLMAPIKey, cfg.LLMModel, cfg.LLMEmbeddingModel)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		log.Warn("the model endpoint doesn't answer: check ZUNFT_LLM_URL, ZUNFT_LLM_API_KEY and that it's reachable from here", "host", host, "err", err)
+	case len(missing) > 0:
+		log.Warn("the model endpoint doesn't list these models: pull them there, or fix ZUNFT_LLM_MODEL or ZUNFT_LLM_EMBEDDING_MODEL", "host", host, "missing", strings.Join(missing, ", "))
+	default:
+		log.Info("model endpoint ready", "host", host, "model", cfg.LLMModel, "embedding", cfg.LLMEmbeddingModel)
+	}
 }
 
 func proxySettings(cfg config.Config) llm.Settings {

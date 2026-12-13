@@ -38,6 +38,8 @@ You need Go 1.27, Node, Docker, and Ollama or another [model](model.md). Log in 
 
 `make help` lists the rest.
 
+`deploy/dev.env` holds the development settings. For settings only your machine needs, such as [a model on another machine](model.md#ollama-on-another-machine), copy `deploy/dev.local.env.example` to `deploy/dev.local.env`: the make targets read it after `dev.env`, and it isn't in git.
+
 ## Fakes
 
 `deploy/dev.env` switches on:

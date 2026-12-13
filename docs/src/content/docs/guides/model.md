@@ -52,18 +52,52 @@ ollama pull qwen3-embedding:0.6b  # embeddings, about 0.6 GB
 
 A Mac with 16 GB runs these well; the 27B model needs more memory than that. `ZUNFT_RUN_REASONING_EFFORT=none` (set in `dev.env`) turns off the small model's thinking, which otherwise makes it several times slower and sometimes ends without an answer.
 
-**To use another endpoint,** such as your LiteLLM over VPN, set these before `make dev-api`:
+**To use another endpoint,** such as your LiteLLM over VPN or [Ollama on another machine](#ollama-on-another-machine), put it in `deploy/dev.local.env`. The make targets read that file after `dev.env`, its values win, and it isn't in git:
 
 ```sh
-export ZUNFT_LLM_URL=https://litellm.example.com/v1
-export ZUNFT_LLM_API_KEY=…
-export ZUNFT_LLM_MODEL=qwen-27b
-export ZUNFT_LLM_EMBEDDING_MODEL=qwen3-embedding
+ZUNFT_LLM_URL=https://litellm.example.com/v1
+ZUNFT_LLM_API_KEY=…
+ZUNFT_LLM_MODEL=qwen-27b
+ZUNFT_LLM_EMBEDDING_MODEL=qwen3-embedding
+MEM0_EMBEDDING_DIMS=1024
 ```
 
-With another embedding model, also set `MEM0_EMBEDDING_DIMS` before `make dev-services`.
+`make dev-api` logs `model endpoint ready` when it reaches both models, or what's wrong: an endpoint that doesn't answer, or a model it doesn't list.
 
-**Without any model,** `ZUNFT_LLM_URL=fake make dev-api` runs on the scripted fake: memory works (stored as written), agent runs don't produce anything. Run `make reset-db` when switching between the fake and a real model, since their embeddings don't mix.
+**Without any model,** `ZUNFT_LLM_URL=fake make dev-api` runs on the scripted fake: memory works (stored as written), agent runs don't produce anything. Run `make reset-db` when switching between the fake and a real model, or to another embedding model, since their embeddings don't mix.
+
+## Ollama on another machine
+
+When the laptop is too small for the model you want, run Ollama on a machine with a GPU and point the development setup at it. Only Zunft's process calls the model: Mem0 and agent runs go through Zunft's model proxy, so the laptop is the only machine that needs to reach Ollama.
+
+On the GPU machine, pull the models and give Ollama these settings:
+
+| Setting | Why |
+|---|---|
+| `OLLAMA_HOST=0.0.0.0:11434` | Ollama listens only on 127.0.0.1 otherwise. Not needed with an SSH tunnel |
+| `OLLAMA_CONTEXT_LENGTH=131072` | At least `ZUNFT_RUN_CONTEXT_WINDOW`. Zunft calls Ollama's OpenAI-compatible endpoint, which can't set the context size per call, so the server's setting applies. Its default depends on the GPU's memory and can be as small as 4k |
+| `OLLAMA_NUM_PARALLEL=2` | Calls it answers at once. Each needs the memory of a whole context |
+| `OLLAMA_KEEP_ALIVE=-1` | Keeps the models loaded instead of unloading them after 5 idle minutes |
+
+On Linux, `systemctl edit ollama.service` and add each under `[Service]` as `Environment="OLLAMA_HOST=0.0.0.0:11434"`, then `systemctl daemon-reload && systemctl restart ollama`. With the macOS app, `launchctl setenv OLLAMA_HOST 0.0.0.0:11434` and so on, then restart the app.
+
+:::caution[No login]
+Ollama doesn't ask who calls it, and the prompts carry your code. Reach it over a VPN (WireGuard, Tailscale) or an SSH tunnel, never through an open port.
+:::
+
+With a tunnel, the endpoint stays on localhost. Stop the laptop's own Ollama first (`brew services stop ollama`), since both want port 11434:
+
+```sh
+ssh -N -L 11434:localhost:11434 gpu-box
+```
+
+On the laptop, copy the example and set the host and the models in it:
+
+```sh
+cp deploy/dev.local.env.example deploy/dev.local.env
+```
+
+It holds the larger model's settings too, commented out: the context window, thinking, and how many runs and model calls go at once. Then `make dev-services` and `make dev-api` as usual. With the same embedding model as before, memory carries over; with another one, run `make reset-db`. To go back to the laptop's Ollama, delete `deploy/dev.local.env`.
 
 ## Your own tool against a local model
 

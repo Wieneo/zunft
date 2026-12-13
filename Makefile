@@ -1,5 +1,8 @@
-COMPOSE := docker compose -f deploy/docker-compose.yml
-DEV_ENV := set -a && . deploy/dev.env && set +a
+# deploy/dev.local.env, when there is one, overrides deploy/dev.env on this machine (it isn't in
+# git), e.g. for a model on another machine: see deploy/dev.local.env.example.
+DEV_LOCAL := $(wildcard deploy/dev.local.env)
+COMPOSE := docker compose -f deploy/docker-compose.yml $(addprefix --env-file ,$(DEV_LOCAL))
+DEV_ENV := set -a && . deploy/dev.env $(addprefix && . ,$(DEV_LOCAL)) && set +a
 SQLC := go tool -modfile=tools/go.mod sqlc
 
 .PHONY: help generate dev-services dev-stop dev-api dev-fresh dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
@@ -12,7 +15,7 @@ generate: ## Regenerate sqlc code, the OpenAPI spec and the TypeScript API types
 	go run ./cmd/zunft openapi > api/openapi.json
 	cd web && npm run generate:api
 
-dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama; see Choose a model in the docs)
+dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama, here or on another machine; see Choose a model in the docs)
 	$(COMPOSE) up -d --build --wait
 
 dev-stop: ## Stop the dev services and any agent runs a killed dev-api left behind; all data stays (dev-services starts them again)
