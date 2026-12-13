@@ -94,7 +94,7 @@ make dev-fresh                   # Zunft, with the two repositories to work on
 make dev-web                     # in a second terminal: http://localhost:5175, log in as lena / password
 ```
 
-No model at hand? `make kind-up` runs the whole Helm chart on a local kind cluster with a scripted model.
+No model at hand? `make kind-up` runs the whole Helm chart on a local kind cluster with a scripted model. Ollama on a bigger machine? [Point Zunft at it](https://zunft-org.github.io/zunft/guides/model/#ollama-on-another-machine).
 The [quickstart](https://zunft-org.github.io/zunft/start/quickstart/) explains what you'll see, and [Deploy to Kubernetes](https://zunft-org.github.io/zunft/guides/deploy/) how to run it for real.
 
 ## Documentation

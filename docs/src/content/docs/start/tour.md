@@ -3,9 +3,9 @@ title: A 30-minute tour
 description: Memory, OpenCode on your laptop through Zunft, a QA review, an Engineer task, the chat, the web tools and Jira, step by step on your laptop.
 ---
 
-A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let OpenCode use the team's memory through Zunft, let Zunft's agents review a change and implement a task, and ask the chat about the code. Everything runs on your laptop; nothing leaves it.
+A walkthrough of what works today, in about 30 minutes. You play two engineers, Lena and Jonas, share something the team should know, let OpenCode use the team's memory through Zunft, let Zunft's agents review a change and implement a task, and ask the chat about the code. Everything runs on your laptop, and nothing leaves it; only the model can run elsewhere, on a machine of your own.
 
-You need Go 1.27, Node, Docker and Ollama. Steps 6 to 8 also need [OpenCode](https://opencode.ai) or [Crush](https://github.com/charmbracelet/crush); the agents in steps 9 to 12 bring their own, in the run image. If you only want to watch agents at work, the [quickstart](quickstart.md) is shorter.
+You need Go 1.27, Node, Docker and Ollama, on the laptop or on a machine with a GPU. Steps 6 to 8 also need [OpenCode](https://opencode.ai) or [Crush](https://github.com/charmbracelet/crush); the agents in steps 9 to 12 bring their own, in the run image. If you only want to watch agents at work, the [quickstart](quickstart.md) is shorter.
 
 ## 1. Start Zunft
 
@@ -17,6 +17,8 @@ brew services start ollama
 ollama pull qwen3.5:4b            # extracts facts, and answers in OpenCode and the chat
 ollama pull qwen3-embedding:0.6b  # embeddings for search
 ```
+
+**With Ollama on a machine with a GPU,** pull the two models there instead, and before you start Zunft, copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). Zunft's model calls then go there; OpenCode and Crush reach the model through Zunft as before.
 
 Then start Zunft:
 
@@ -235,7 +237,7 @@ To start over with something for Zunft to work on, stop `make dev-api` and run `
 
 ## Good to know
 
-- `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. In production, Zunft's model proxy calls your internal model gateway, and your OpenCode or Crush reaches the model through Zunft.
+- `qwen3.5:4b` is enough to test the flows, not to judge answer quality or how well Mem0 extracts facts. A larger model on [another machine](../guides/model.md#ollama-on-another-machine) shows more. In production, Zunft's model proxy calls your internal model gateway, and your OpenCode or Crush reaches the model through Zunft.
 - OpenCode's `model` and Crush's `models` block pin the tool to Zunft, so it never falls back to an external provider.
 - `reasoning_effort: none` (OpenCode's `body`, Crush's `extra_body`) turns off the model's thinking; through Zunft it reaches the model unchanged. With thinking on, the 4B model is several times slower.
 - Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on a scripted fake model: memory works (stored as written), OpenCode, Crush and the chat get scripted answers. Run `make reset-db` when switching between the fake and a real model, since their embeddings don't mix.

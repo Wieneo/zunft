@@ -3,12 +3,12 @@ title: Quickstart
 description: Three ways to see Zunft running, from a look around without any model to agents at work on real code.
 ---
 
-Pick how much you want to see. All three run on your laptop, and nothing leaves it.
+Pick how much you want to see. All three run on your laptop, and nothing leaves it; only the model can run elsewhere, on a machine of your own.
 
 | | You need | You see |
 |---|---|---|
 | [**Look around**](#look-around-no-model-needed) | Docker, kind, kubectl, Helm | The UI and the whole Helm deployment, on a scripted fake model |
-| [**Watch agents work**](#watch-agents-work-on-real-code) | Go, Node, Docker, Ollama | Agents summarising, auditing and fixing two real open-source repositories |
+| [**Watch agents work**](#watch-agents-work-on-real-code) | Go, Node, Docker, Ollama (here or on a GPU machine) | Agents summarising, auditing and fixing two real open-source repositories |
 | [**Take the tour**](tour.md) | The same, plus OpenCode or Crush | Memory, your own laptop agent, a review, a change and the chat, step by step |
 
 To run Zunft in a real cluster, see [Deploy to Kubernetes](../guides/deploy.md).
@@ -43,6 +43,8 @@ You need Go 1.27, Node, Docker and [Ollama](https://ollama.com).
    ollama pull qwen3-embedding:0.6b  # embeddings for search
    ```
 
+   **Ollama on a machine with a GPU?** Pull the models there instead, and point Zunft at it before step 2: copy `deploy/dev.local.env.example` to `deploy/dev.local.env` and set the host in it ([Ollama on another machine](../guides/model.md#ollama-on-another-machine)). A larger model there makes the agents more reliable.
+
 2. **Start the services and build the run image** (the first time takes a few minutes):
 
    ```sh
@@ -64,7 +66,7 @@ Nothing else is set up, and Zunft takes it from there. Within minutes the **Inde
 Each fix is a case: the Architect plans it, the Engineer implements it, Zunft checks the commits and QA reviews them. Then the change waits for you in **Work › Needs you**, with its diff, QA's review and the checks. **Ack and push** pushes the branch, but only to a local copy: Zunft's remotes are fresh bare repositories in your cache directory, so nothing goes back upstream.
 
 :::note[A small model is enough to see the flow, not to judge it]
-With `qwen3.5:4b`, agents sometimes call tools wrongly and runs fail. Zunft is designed for a larger model, such as a 27B Qwen. To use one you already run, see [Choose a model](../guides/model.md).
+With `qwen3.5:4b`, agents sometimes call tools wrongly and runs fail. Zunft is designed for a larger model, such as a 27B Qwen. To use one you already run, see [Choose a model](../guides/model.md), or run it with [Ollama on another machine](../guides/model.md#ollama-on-another-machine).
 :::
 
 To start over, stop `make dev-fresh` and run it again. When you're done, stop `make dev-fresh` and `make dev-web`, then run `make dev-stop`: it stops the services in Docker and keeps their data for next time. Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on the scripted fake model: the UI and memory work, agent runs don't produce anything.
