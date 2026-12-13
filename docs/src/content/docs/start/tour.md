@@ -229,6 +229,8 @@ make reset-db   # deletes all local Zunft data
 
 Then restart `make dev-api`; it sets up the empty database again. Mem0 is restarted with an empty memory; Keycloak's users stay.
 
+When you're done for the day, stop `make dev-api` and `make dev-web`, then run `make dev-stop`: it stops the services in Docker and keeps all data, and `make dev-services` starts them again.
+
 To start over with something for Zunft to work on, stop `make dev-api` and run `make dev-fresh` in its place. It empties the database, starts the API and, once it's up, adds two upstream repositories as Lena, each pinned to a commit: [podinfo](https://github.com/stefanprodan/podinfo), a small Go web service, at a release with four problems upstream fixed later (listed in `scripts/examples.py`, with upstream's fixes to compare the Auditor's findings and the Fixer's work with), and [Flux's kustomize-helm example](https://github.com/fluxcd/flux2-kustomize-helm-example), which deploys it. Nothing else is set up: within minutes the Indexer summarises them, then the Auditor audits them and the Engineer takes on what it finds. The first run clones them from GitHub. Zunft's remotes are fresh copies in your cache directory (`zunft/examples`), so what it pushes stays on your laptop.
 
 ## Good to know

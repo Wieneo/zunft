@@ -25,6 +25,7 @@ You need Go 1.27, Node, Docker, and Ollama or another [model](model.md). Log in 
 | Target | What it does |
 |---|---|
 | `make dev-services` | Starts Postgres (pgvector), Keycloak, Mem0, Presidio and SearXNG in Docker |
+| `make dev-stop` | Stops them again, and any agent runs left behind; the data stays for the next `make dev-services` |
 | `make dev-api` | Runs server and worker in one process against them |
 | `make dev-fresh` | Empties the database, runs `dev-api` and adds two upstream example repositories for Zunft to take over ([quickstart](../start/quickstart.md#watch-agents-work-on-real-code)) |
 | `make dev-web` | The Vite dev server for the UI |

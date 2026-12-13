@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 DEV_ENV := set -a && . deploy/dev.env && set +a
 SQLC := go tool -modfile=tools/go.mod sqlc
 
-.PHONY: help generate dev-services dev-api dev-fresh dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
+.PHONY: help generate dev-services dev-stop dev-api dev-fresh dev-web e2e reset-db reset-all web build runner-image test test-go test-web lint clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -14,6 +14,11 @@ generate: ## Regenerate sqlc code, the OpenAPI spec and the TypeScript API types
 
 dev-services: ## Start Postgres (pgvector), Keycloak and Mem0 (needs Ollama; see Choose a model in the docs)
 	$(COMPOSE) up -d --build --wait
+
+dev-stop: ## Stop the dev services and any agent runs a killed dev-api left behind; all data stays (dev-services starts them again)
+	@ids=$$(docker ps -aq --filter label=zunft.run; docker ps -aq --filter label=zunft.fetch); \
+		[ -z "$$ids" ] || docker rm -f $$ids
+	$(COMPOSE) stop
 
 dev-api: ## Run server and worker in one process against the dev services (:8070)
 	$(DEV_ENV) && go run ./cmd/zunft dev

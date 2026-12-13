@@ -67,7 +67,7 @@ Each fix is a case: the Architect plans it, the Engineer implements it, Zunft ch
 With `qwen3.5:4b`, agents sometimes call tools wrongly and runs fail. Zunft is designed for a larger model, such as a 27B Qwen. To use one you already run, see [Choose a model](../guides/model.md).
 :::
 
-To start over, stop `make dev-fresh` and run it again. Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on the scripted fake model: the UI and memory work, agent runs don't produce anything.
+To start over, stop `make dev-fresh` and run it again. When you're done, stop `make dev-fresh` and `make dev-web`, then run `make dev-stop`: it stops the services in Docker and keeps their data for next time. Without Ollama, `ZUNFT_LLM_URL=fake make dev-api` runs Zunft on the scripted fake model: the UI and memory work, agent runs don't produce anything.
 
 ## Next
 
