@@ -16,11 +16,13 @@
 	// try it locally, and the diff.
 	// answerable: the question may be answered here (the task's latest result, nothing running).
 	// asked: show the question the run ended with; off where the question is shown beside it.
+	// summary: show the Engineer's summary; off where it stands above the view already.
 	let {
 		cs,
 		answerable = false,
-		asked = true
-	}: { cs: ChangeSet; answerable?: boolean; asked?: boolean } = $props();
+		asked = true,
+		summary = true
+	}: { cs: ChangeSet; answerable?: boolean; asked?: boolean; summary?: boolean } = $props();
 
 	const file = $derived(`cs-${cs.id.slice(0, 8)}.bundle`);
 	const fetchCommand = $derived(`git fetch ${file} ${cs.branch}:${cs.branch}`);
@@ -65,10 +67,12 @@
 		</div>
 	{/if}
 
-	<section class="flex flex-col gap-1">
-		<h3 class="font-medium text-muted-foreground">Summary</h3>
-		<p class="leading-relaxed whitespace-pre-wrap">{cs.summary}</p>
-	</section>
+	{#if summary}
+		<section class="flex flex-col gap-1">
+			<h3 class="font-medium text-muted-foreground">Summary</h3>
+			<p class="leading-relaxed whitespace-pre-wrap">{cs.summary}</p>
+		</section>
+	{/if}
 
 	{#if cs.status === 'pending'}
 		<p class="text-muted-foreground">The runner is committing, testing and uploading the change.</p>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -15,6 +16,8 @@
 	import StageRail from '#lib/components/cases/StageRail.svelte';
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
 	import MergeWait from '#lib/components/cases/MergeWait.svelte';
+	import TaskSection from '#lib/components/cases/TaskSection.svelte';
+	import ReviewSection from '#lib/components/cases/ReviewSection.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import { api, unwrap, type CaseGate, type CaseStage } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
@@ -64,19 +67,24 @@
 		);
 		if (ok) closing = false;
 	}
-	const rerun = (ticket: string) =>
-		act(
-			() => unwrap(api.POST('/api/work-items/{id}/run', { params: { path: { id: ticket } } })),
-			'The Engineer has started.'
-		);
-	const reviewAgain = (review: string) =>
-		act(
-			() =>
-				unwrap(api.POST('/api/review-requests/{id}/review', { params: { path: { id: review } } })),
-			'QA reviews it again.'
-		);
-
-	const short = (ref: string) => (/^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 8) : ref);
+	// A task and a review are sections of this page (they have no pages of their own). One opens
+	// by itself when it failed, or when it is the only one and nothing in it waits for a person:
+	// what waits is shown by its decision, and shouldn't be pushed down the page.
+	const opens = (item: { state: string }, count: number) =>
+		item.state === 'failed' || (count === 1 && item.state !== 'you');
+	// A link to one of them (…#task-<id>, …#review-<id>) opens it and brings it into view, once
+	// the case is here.
+	let jumped = false;
+	$effect(() => {
+		const part = page.url.hash.slice(1);
+		if (!c || jumped || !/^(task|review)-/.test(part)) return;
+		jumped = true;
+		void tick().then(() => {
+			const el = document.getElementById(part);
+			if (el instanceof HTMLDetailsElement) el.open = true;
+			el?.scrollIntoView({ block: 'start' });
+		});
+	});
 	const agents = ['indexer', 'auditor', 'architect', 'engineer', 'qa', 'compactor'];
 	const who = (role: string) =>
 		agents.includes(role) ? agentOf(role).name : role === 'github' ? 'GitHub' : role;
@@ -133,12 +141,6 @@
 	const findingHref = $derived(
 		`${resolve('/(app)/knowledge/findings')}?id=${c?.finding?.id ?? ''}` as ResolvedPathname
 	);
-	const itemState: Record<string, string> = {
-		you: 'font-semibold text-warning',
-		failed: 'text-destructive',
-		active: 'text-primary',
-		done: 'text-success'
-	};
 	const noteTone: Record<string, string> = {
 		you: 'font-semibold text-warning',
 		failed: 'font-semibold text-destructive',
@@ -155,9 +157,6 @@
 		comment: 'commented on',
 		request_changes: 'asks for changes in'
 	} as const;
-	const th =
-		'border-b pb-1.5 pr-3 text-left text-[11px] leading-[14px] font-semibold tracking-[0.06em] text-muted-foreground uppercase';
-	const td = 'border-b border-border/60 py-2 pr-3 align-middle';
 </script>
 
 {#snippet marker(s: CaseStage)}
@@ -330,69 +329,12 @@
 								{/if}
 							{:else if s.name === 'implement'}
 								{#if c.tickets.length}
-									<div class="overflow-x-auto">
-										<table
-											class="w-full min-w-[32rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-										>
-											<thead>
-												<tr>
-													<th scope="col" class={cn(th, 'w-[44%]')}>Task</th>
-													<th scope="col" class={cn(th, 'w-[24%]')}>Repository</th>
-													<th scope="col" class={cn(th, 'w-[12%]')}>Change</th>
-													<th scope="col" class={cn(th, 'w-[20%]')}>Where it stands</th>
-												</tr>
-											</thead>
-											<tbody>
-												{#each c.tickets as t (t.id)}
-													{@const files = [
-														...(t.changeSet?.files ?? []),
-														...(t.changeSet?.repos ?? []).flatMap((p) => p.files)
-													]}
-													<tr>
-														<th scope="row" class={cn(td, 'text-left font-normal')}>
-															<a
-																href={resolve('/(app)/work/tasks/[id]', { id: t.id })}
-																class="font-medium hover:underline"
-															>
-																{t.title}
-															</a>
-														</th>
-														<td class={cn(td, 'truncate font-mono text-xs')}>
-															{[t.repo.name, ...(t.changeSet?.repos ?? []).map((p) => p.repo)].join(
-																', '
-															)}
-														</td>
-														<td class={td}>
-															{#if files.length}
-																<span class="inline-flex gap-1.5 font-mono text-xs">
-																	<span class="text-success">
-																		+{files.reduce((n, f) => n + f.added, 0)}
-																	</span>
-																	<span class="text-destructive">
-																		−{files.reduce((n, f) => n + f.deleted, 0)}
-																	</span>
-																</span>
-															{:else}
-																<span class="text-muted-foreground">–</span>
-															{/if}
-														</td>
-														<td class={cn(td, itemState[t.state])}>{t.status}</td>
-													</tr>
-												{/each}
-											</tbody>
-										</table>
+									<div class="border-t border-border/60">
+										{#each c.tickets as t (t.id)}
+											<TaskSection {t} gates={c.gates} open={opens(t, c.tickets.length)} />
+										{/each}
 									</div>
 								{/if}
-								{#each c.tickets.filter((t) => t.state === 'failed') as t (t.id)}
-									<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] leading-5">
-										<span class="min-w-0 flex-[1_1_20rem] text-destructive">
-											{t.latestRun?.error || t.status}
-										</span>
-										<Button size="sm" variant="outline" disabled={busy} onclick={() => rerun(t.id)}>
-											Run the Engineer again
-										</Button>
-									</div>
-								{/each}
 							{:else if s.name === 'review'}
 								{#each reviewed as t (t.id)}
 									{@const r = t.changeSet.qa.review}
@@ -408,30 +350,13 @@
 										<span class="line-clamp-3">{r.summary}</span>
 									</p>
 								{/each}
-								{#each c.reviews as r (r.id)}
-									<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5">
-										<a
-											href={resolve('/(app)/work/reviews/[id]', { id: r.id })}
-											class="min-w-0 flex-[1_1_16rem] font-medium hover:underline"
-										>
-											{r.title}
-											<span class="font-mono text-xs font-normal text-muted-foreground">
-												{r.repo.name} · {short(r.base)}…{short(r.head)}
-											</span>
-										</a>
-										<span class={itemState[r.state]}>{r.status}</span>
-										{#if r.state === 'failed'}
-											<Button
-												size="sm"
-												variant="outline"
-												disabled={busy}
-												onclick={() => reviewAgain(r.id)}
-											>
-												Review again
-											</Button>
-										{/if}
+								{#if c.reviews.length}
+									<div class="border-t border-border/60">
+										{#each c.reviews as r (r.id)}
+											<ReviewSection {r} gates={c.gates} open={opens(r, c.reviews.length)} />
+										{/each}
 									</div>
-								{/each}
+								{/if}
 							{:else if s.name === 'ship' || s.name === 'post'}
 								{#each c.tickets.filter(waitsForMerge) as t (t.id)}
 									<MergeWait

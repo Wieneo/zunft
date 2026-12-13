@@ -11,7 +11,7 @@
 	import type { RunItem } from '#lib/api/client.js';
 	import { agentOf } from '#lib/agents.js';
 	import { runActive, runsQuery } from '#lib/queries.js';
-	import { runTitle } from '#lib/runs.js';
+	import { runStanding, runTitle } from '#lib/runs.js';
 	import { shortName } from '#lib/relations.js';
 	import { formatDateTime, formatDuration, formatTokens, shortAge } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
@@ -65,23 +65,6 @@
 	});
 	const items = $derived(show === 'all' ? scoped : scoped.filter(kinds[show]));
 	const filtered = $derived(!!agent || !!repo || !!search.trim() || show !== 'all');
-
-	// Where a run stands: the sign and the words.
-	function standing(r: RunItem): { state: string; words: string; tone: string } {
-		switch (r.status) {
-			case 'queued':
-				return { state: 'ci', words: 'Waits for a slot', tone: 'text-muted-foreground' };
-			case 'running':
-				return { state: 'active', words: 'At work', tone: 'font-medium text-primary' };
-			case 'succeeded':
-				return { state: 'done', words: 'Done', tone: 'text-success' };
-			case 'timed_out':
-				return { state: 'failed', words: 'Ran out of time', tone: 'text-destructive' };
-			case 'cancelled':
-				return { state: 'pending', words: 'Stopped', tone: 'text-muted-foreground' };
-		}
-		return { state: 'failed', words: 'Failed', tone: 'text-destructive' };
-	}
 
 	const runHref = (r: RunItem) => resolve('/(app)/guild/runs/[id]', { id: r.id });
 	const th =
@@ -159,7 +142,7 @@
 			</thead>
 			<tbody>
 				{#each items as r (r.id)}
-					{@const st = standing(r)}
+					{@const st = runStanding(r)}
 					<tr class="group cursor-pointer" onclick={() => goto(runHref(r))}>
 						<td class={td}><AgentBadge role={r.role} size="sm" /></td>
 						<th scope="row" class={cn(td, 'text-left font-normal')}>

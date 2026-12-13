@@ -2,8 +2,10 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import { goto } from '$app/navigation';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { toast } from 'svelte-sonner';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -13,6 +15,7 @@
 	import Ago from '#lib/components/Ago.svelte';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
+	import Verdict from '#lib/components/runs/Verdict.svelte';
 	import ChangeSetStatus from '#lib/components/runs/ChangeSetStatus.svelte';
 	import ChangeSetView from '#lib/components/runs/ChangeSetView.svelte';
 	import Transcript from '#lib/components/runs/Transcript.svelte';
@@ -173,6 +176,19 @@
 			toast.error(err instanceof Error ? err.message : String(err));
 		}
 	}
+
+	// The run's case, at the task or the review it is a run of: those are sections of the case's
+	// page.
+	const caseHref = (r: RunItem) =>
+		`${resolve('/(app)/work/cases/[id]', { id: r.caseId ?? '' })}${
+			r.workItemId
+				? `#task-${r.workItemId}`
+				: r.reviewRequestId
+					? `#review-${r.reviewRequestId}`
+					: ''
+		}` as ResolvedPathname;
+	const fold =
+		'flex w-fit list-none items-center gap-1.5 text-[13px] font-medium text-primary hover:underline [&::-webkit-details-marker]:hidden';
 </script>
 
 <svelte:head><title>{run.data ? runTitle(run.data) : 'Run'} · Zunft</title></svelte:head>
@@ -190,30 +206,12 @@
 				{#if r.startedAt}started <Ago at={r.startedAt} />{:else}not started yet{/if}
 			{/snippet}
 			{#snippet actions()}
-				<!-- What the run works for. A run about a repository alone (an audit, a summary, a
-				compaction) has no case; its repository is beside the transcript. -->
+				<!-- What the run works for: its case, at the task or the review it is a run of. A run
+				about a repository alone (an audit, a summary, a compaction) has no case; its repository
+				is beside the transcript. -->
 				{#if r.caseId}
-					<a
-						href={resolve('/(app)/work/cases/[id]', { id: r.caseId })}
-						class={buttonVariants({ variant: 'outline', size: 'sm' })}
-					>
+					<a href={caseHref(r)} class={buttonVariants({ variant: 'outline', size: 'sm' })}>
 						The case
-					</a>
-				{/if}
-				{#if r.workItemId}
-					<a
-						href={resolve('/(app)/work/tasks/[id]', { id: r.workItemId })}
-						class={buttonVariants({ variant: 'outline', size: 'sm' })}
-					>
-						The task
-					</a>
-				{/if}
-				{#if r.reviewRequestId}
-					<a
-						href={resolve('/(app)/work/reviews/[id]', { id: r.reviewRequestId })}
-						class={buttonVariants({ variant: 'outline', size: 'sm' })}
-					>
-						The review
 					</a>
 				{/if}
 				{#if active}
@@ -246,18 +244,57 @@
 					{r.error}
 				</p>
 			{/if}
+			<!-- What the run handed in, in short. The whole of it is in its case; here it opens on
+			request, since an earlier try's change is shown nowhere else. -->
 			{#if r.review}
-				<section class="flex flex-col gap-3">
-					<h2 class="text-lg leading-7 font-bold">Result</h2>
-					<ReviewView review={r.review} />
+				<section class="flex flex-col gap-2">
+					<div class="flex flex-wrap items-center gap-3">
+						<h2 class="text-lg leading-7 font-bold">Result</h2>
+						<Verdict verdict={r.review.verdict} />
+						<span class="text-[13px] text-muted-foreground">
+							{r.review.comments.length}
+							{r.review.comments.length === 1 ? 'comment' : 'comments'}
+						</span>
+					</div>
+					<p class="max-w-[46rem] text-sm leading-6 whitespace-pre-wrap">{r.review.summary}</p>
+					<details class="group/result">
+						<summary class={fold}>
+							<ChevronRight class="size-3.5 transition-transform group-open/result:rotate-90" />
+							The whole review
+						</summary>
+						<div class="pt-4"><ReviewView review={r.review} /></div>
+					</details>
 				</section>
 			{:else if r.changeSet}
-				<section class="flex flex-col gap-3">
+				{@const files = [
+					...r.changeSet.files,
+					...(r.changeSet.repos ?? []).flatMap((p) => p.files)
+				]}
+				<section class="flex flex-col gap-2">
 					<div class="flex flex-wrap items-center gap-3">
 						<h2 class="text-lg leading-7 font-bold">Result</h2>
 						<ChangeSetStatus status={r.changeSet.status} waits={!r.changeSet.qa} />
+						{#if files.length}
+							<span class="font-mono text-xs">
+								<span class="text-success">+{files.reduce((n, f) => n + f.added, 0)}</span>
+								<span class="text-destructive">−{files.reduce((n, f) => n + f.deleted, 0)}</span>
+								<span class="font-sans text-[13px] text-muted-foreground">
+									in {files.length}
+									{files.length === 1 ? 'file' : 'files'}
+								</span>
+							</span>
+						{/if}
 					</div>
-					<ChangeSetView cs={r.changeSet} />
+					<p class="max-w-[46rem] text-sm leading-6 whitespace-pre-wrap">
+						{r.changeSet.question || r.changeSet.summary}
+					</p>
+					<details class="group/result">
+						<summary class={fold}>
+							<ChevronRight class="size-3.5 transition-transform group-open/result:rotate-90" />
+							This run's change, with its checks and diff
+						</summary>
+						<div class="pt-4"><ChangeSetView cs={r.changeSet} summary={false} /></div>
+					</details>
 				</section>
 			{/if}
 			<Transcript events={events.data ?? []} {active} pending={events.isPending} />

@@ -42,3 +42,24 @@ export const outcomeLabels: Record<string, string> = {
 	cancelled: 'was stopped',
 	timed_out: 'ran out of time'
 };
+
+/** Where a run stands, for a list: the sign, the words and their colour. */
+export function runStanding(r: Pick<RunItem, 'status'>): {
+	state: string;
+	words: string;
+	tone: string;
+} {
+	switch (r.status) {
+		case 'queued':
+			return { state: 'ci', words: 'Waits for a slot', tone: 'text-muted-foreground' };
+		case 'running':
+			return { state: 'active', words: 'At work', tone: 'font-medium text-primary' };
+		case 'succeeded':
+			return { state: 'done', words: 'Done', tone: 'text-success' };
+		case 'timed_out':
+			return { state: 'failed', words: 'Ran out of time', tone: 'text-destructive' };
+		case 'cancelled':
+			return { state: 'pending', words: 'Stopped', tone: 'text-muted-foreground' };
+	}
+	return { state: 'failed', words: 'Failed', tone: 'text-destructive' };
+}
