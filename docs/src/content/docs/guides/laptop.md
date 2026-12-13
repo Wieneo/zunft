@@ -14,7 +14,7 @@ Your own coding agent can use what Zunft knows: the team's memory, every reposit
 
 ## 1. Create a token
 
-In Zunft, click the avatar at the top right, then **Your tokens**. Name it, choose when it expires (at most a year) and click **Create token**. It's shown once, together with the configuration for both ways, filled in with your Zunft's address and your model's context window.
+In Zunft, click the avatar at the top right, then **Your tokens**. Name it, choose when it expires (at most a year) and click **Create token**. It's shown once, together with the configuration for OpenCode and Crush, both ways, filled in with your Zunft's address and your model's context window.
 
 Store it as an environment variable, e.g. in your shell profile:
 
@@ -28,7 +28,44 @@ You can revoke it any time on the same page; Zunft refuses it from then on.
 
 Your tool uses the internal model through Zunft's model endpoint, `/v1`. The model has Zunft's tools in reach, and Zunft runs them: there is no MCP server to add, and everyone's tool is set up the same way.
 
-Replace the address with your Zunft's, plus `/v1`, and the context window with your model's.
+Replace the address with your Zunft's, plus `/v1`, and the context window with your model's. The token dialog in Zunft fills both in.
+
+**OpenCode** (`opencode.json` in the project, or `~/.config/opencode/opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "providers": {
+    "zunft": {
+      "name": "Zunft",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://zunft.example.com/v1",
+        "apiKey": "{env:ZUNFT_TOKEN}"
+      },
+      "models": {
+        "zunft": {
+          "modelID": "zunft",
+          "name": "Zunft",
+          "capabilities": { "tools": true },
+          "compatibility": { "reasoningField": "reasoning_content" },
+          "limit": { "context": 120000, "output": 8192 }
+        }
+      }
+    }
+  },
+  "model": "zunft/zunft"
+}
+```
+
+- `capabilities.tools` lets the model call tools; without it, OpenCode sends none, and Zunft adds none of its own either.
+- `compatibility.reasoningField` is where Zunft sends the model's thinking, and the lines that say what Zunft looks up.
+- `"share": "disabled"` keeps OpenCode from sharing a session to opencode.ai.
+
+:::note
+This follows OpenCode's current configuration (`providers` with `package` and `settings`). Older versions use `provider`, with `npm` and `options` (`baseURL`, `apiKey`) instead. It is written to OpenCode's published schema and hasn't been run against Zunft yet; the Crush configuration has (Crush v0.105).
+:::
 
 **Crush** (`crush.json` in the project, or the global config):
 
@@ -53,28 +90,7 @@ Replace the address with your Zunft's, plus `/v1`, and the context window with y
 }
 ```
 
-**OpenCode** (`opencode.json` in the project, or `~/.config/opencode/opencode.json`):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "zunft": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Zunft",
-      "options": { "baseURL": "https://zunft.example.com/v1", "apiKey": "{env:ZUNFT_TOKEN}" },
-      "models": {
-        "zunft": { "name": "Zunft", "limit": { "context": 120000, "output": 8192 } }
-      }
-    }
-  },
-  "model": "zunft/zunft"
-}
-```
-
-:::note
-The OpenCode snippet is untested: check the provider's format against your version's docs.
-:::
+The `models` block pins Crush to Zunft, so it never falls back to another provider.
 
 ### What happens then
 
@@ -95,26 +111,12 @@ The OpenCode snippet is untested: check the provider's format against your versi
 
 Your tool keeps its own model address and gets Zunft's tools over MCP, at your Zunft's address plus `/mcp`.
 
-**Crush:**
-
-```json
-{
-  "options": { "disable_metrics": true },
-  "mcp": {
-    "zunft": {
-      "type": "http",
-      "url": "https://zunft.example.com/mcp",
-      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
-    }
-  }
-}
-```
-
 **OpenCode:**
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
   "mcp": {
     "servers": {
       "zunft": {
@@ -128,7 +130,22 @@ Your tool keeps its own model address and gets Zunft's tools over MCP, at your Z
 }
 ```
 
-Older OpenCode versions put the server directly under `mcp` instead of `mcp.servers`; check your version's docs if the server doesn't show up.
+`"oauth": false` makes OpenCode send the token instead of trying to sign in. Older versions put the server directly under `mcp` instead of `mcp.servers`.
+
+**Crush**, next to your model's provider in `crush.json`:
+
+```json
+{
+  "options": { "disable_metrics": true },
+  "mcp": {
+    "zunft": {
+      "type": "http",
+      "url": "https://zunft.example.com/mcp",
+      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
+    }
+  }
+}
+```
 
 To check the token over MCP (prints `200`; `401` means wrong, expired or revoked):
 
@@ -164,5 +181,5 @@ Zunft tells the model when to use them: get the briefing before starting a task,
 
 ## Keep everything internal
 
-- **Point your tool's model at Zunft or at your internal model gateway,** never at an external provider. In Crush, pin the `models` block to that provider so it never falls back to another one.
-- **Turn off telemetry:** Crush with `"options": { "disable_metrics": true }` (or `CRUSH_DISABLE_METRICS=1`), OpenCode per its docs for your version.
+- **Point your tool's model at Zunft or at your internal model gateway,** never at an external provider. OpenCode's `model` and Crush's `models` block pin the tool to that provider.
+- **Turn off what sends data out:** in OpenCode, sharing sessions (`"share": "disabled"`); in Crush, its metrics (`"options": { "disable_metrics": true }`, or `CRUSH_DISABLE_METRICS=1`). Check your version's docs for anything else it reports.

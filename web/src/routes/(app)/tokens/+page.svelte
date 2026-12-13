@@ -69,14 +69,44 @@
 
 	// Two ways to connect a tool (D116). With the model: the tool's model address is Zunft, and
 	// the internal model comes with Zunft's tools in reach; nothing else to set up. Tools only:
-	// the tool keeps its model address and gets Zunft's tools over MCP.
+	// the tool keeps its model address and gets Zunft's tools over MCP. One tool's configuration
+	// shows at a time, OpenCode's first.
 	type Way = 'model' | 'mcp';
+	type Tool = 'opencode' | 'crush';
 	let way = $state<Way>('model');
+	let tool = $state<Tool>('opencode');
 	const modelURL = $derived(`${location.origin}/v1`);
 	const mcpURL = $derived(`${location.origin}/mcp`);
 	const context = $derived(status.data?.contextWindow || 120000);
-	const snippets = $derived<Record<Way, { crush: string; opencode: string }>>({
+	// OpenCode's configuration as its current schema has it: `providers` with `package` and
+	// `settings`, and MCP servers under `mcp.servers`. Sharing sessions is off, since it uploads
+	// them to opencode.ai.
+	const snippets = $derived<Record<Way, Record<Tool, string>>>({
 		model: {
+			opencode: `{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "providers": {
+    "zunft": {
+      "name": "Zunft",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "${modelURL}",
+        "apiKey": "{env:ZUNFT_TOKEN}"
+      },
+      "models": {
+        "zunft": {
+          "modelID": "zunft",
+          "name": "Zunft",
+          "capabilities": { "tools": true },
+          "compatibility": { "reasoningField": "reasoning_content" },
+          "limit": { "context": ${context}, "output": 8192 }
+        }
+      }
+    }
+  },
+  "model": "zunft/zunft"
+}`,
 			crush: `{
   "options": { "disable_metrics": true },
   "providers": {
@@ -94,35 +124,12 @@
     "large": { "model": "zunft", "provider": "zunft" },
     "small": { "model": "zunft", "provider": "zunft" }
   }
-}`,
-			opencode: `{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "zunft": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Zunft",
-      "options": { "baseURL": "${modelURL}", "apiKey": "{env:ZUNFT_TOKEN}" },
-      "models": {
-        "zunft": { "name": "Zunft", "limit": { "context": ${context}, "output": 8192 } }
-      }
-    }
-  },
-  "model": "zunft/zunft"
 }`
 		},
 		mcp: {
-			crush: `{
-  "options": { "disable_metrics": true },
-  "mcp": {
-    "zunft": {
-      "type": "http",
-      "url": "${mcpURL}",
-      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
-    }
-  }
-}`,
 			opencode: `{
   "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
   "mcp": {
     "servers": {
       "zunft": {
@@ -133,9 +140,20 @@
       }
     }
   }
+}`,
+			crush: `{
+  "options": { "disable_metrics": true },
+  "mcp": {
+    "zunft": {
+      "type": "http",
+      "url": "${mcpURL}",
+      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
+    }
+  }
 }`
 		}
 	});
+	const files: Record<Tool, string> = { opencode: 'opencode.json', crush: 'crush.json' };
 </script>
 
 <PageHeader
@@ -155,7 +173,7 @@
 						bind:value={name}
 						required
 						maxlength={80}
-						placeholder="Crush on my laptop"
+						placeholder="OpenCode on my laptop"
 					/>
 				</div>
 				<div class="flex flex-col gap-2">
@@ -233,16 +251,19 @@
 		if (!o) created = null;
 	}}
 >
-	<Dialog.Content class="sm:max-w-2xl">
+	<!-- The dialog never grows past the window: what's between its title and its button scrolls. -->
+	<Dialog.Content
+		class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+	>
 		{#if shownToken}
-			<Dialog.Header>
-				<Dialog.Title>Your new token</Dialog.Title>
-				<Dialog.Description>
-					This token is displayed only once. Store it in the environment variable
-					<code class="font-mono">ZUNFT_TOKEN</code>, then connect your tool.
-				</Dialog.Description>
-			</Dialog.Header>
-			<div class="flex flex-col gap-4">
+			<div class="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-6">
+				<Dialog.Header>
+					<Dialog.Title>Your new token</Dialog.Title>
+					<Dialog.Description>
+						It is displayed only once. Store it in the environment variable
+						<code class="font-mono">ZUNFT_TOKEN</code>, then connect your tool.
+					</Dialog.Description>
+				</Dialog.Header>
 				<div class="flex gap-2">
 					<code
 						class="min-w-0 flex-1 rounded-md border bg-muted px-3 py-2 font-mono text-sm break-all"
@@ -251,17 +272,29 @@
 					</code>
 					<Button variant="outline" onclick={() => copy(shownToken!.secret)}>Copy</Button>
 				</div>
-				<div class="flex flex-col gap-2">
-					<Segmented
-						label="How to connect your tool"
-						items={[
-							{ id: 'model', label: 'With the model' },
-							{ id: 'mcp', label: 'Tools only (MCP)' }
-						]}
-						value={way}
-						onchange={(id) => (way = id)}
-					/>
-					<p class="text-sm text-muted-foreground">
+
+				<section class="flex min-w-0 flex-col gap-3" aria-label="Connect your tool">
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+						<Segmented
+							label="Your tool"
+							items={[
+								{ id: 'opencode', label: 'OpenCode' },
+								{ id: 'crush', label: 'Crush' }
+							]}
+							value={tool}
+							onchange={(id) => (tool = id)}
+						/>
+						<Segmented
+							label="How to connect it"
+							items={[
+								{ id: 'model', label: 'With the model' },
+								{ id: 'mcp', label: 'Tools only (MCP)' }
+							]}
+							value={way}
+							onchange={(id) => (way = id)}
+						/>
+					</div>
+					<p class="text-sm leading-6 text-muted-foreground">
 						{#if way === 'model'}
 							Your tool uses the internal model through Zunft. The model has Zunft's tools in reach
 							(memory, repositories and their code, services, Jira, suggesting a case), and Zunft
@@ -270,33 +303,40 @@
 							Your tool keeps its own model address and gets Zunft's tools as an MCP server.
 						{/if}
 					</p>
-				</div>
-				<div class="flex flex-col gap-2">
-					<span class="text-sm font-medium">Crush: <code class="font-mono">crush.json</code></span>
-					<pre class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{snippets[
-							way
-						].crush}</pre>
-				</div>
-				<div class="flex flex-col gap-2">
-					<span class="text-sm font-medium">
-						OpenCode: <code class="font-mono">opencode.json</code>
-					</span>
-					<pre class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{snippets[
-							way
-						].opencode}</pre>
-					<p class="text-xs text-muted-foreground">
-						{#if way === 'model'}
-							Check the provider's format against your OpenCode version's docs.
-						{:else}
-							Older OpenCode versions expect the server directly under <code class="font-mono">
-								mcp
-							</code>
-							instead of <code class="font-mono">mcp.servers</code>.
-						{/if}
-					</p>
-				</div>
+					<div class="flex min-w-0 flex-col gap-1.5">
+						<div class="flex items-center gap-2">
+							<span class="text-sm font-medium">
+								<code class="font-mono">{files[tool]}</code>, in your project or your tool's global
+								configuration
+							</span>
+							<span class="flex-1"></span>
+							<Button variant="outline" size="sm" onclick={() => copy(snippets[way][tool])}>
+								Copy
+							</Button>
+						</div>
+						<pre
+							class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs leading-5">{snippets[
+								way
+							][tool]}</pre>
+						<p class="text-xs leading-5 text-muted-foreground">
+							{#if tool === 'opencode'}
+								Written for OpenCode's current configuration (<code class="font-mono">
+									providers
+								</code>, <code class="font-mono">mcp.servers</code>). Older versions use
+								<code class="font-mono">provider</code> with <code class="font-mono">npm</code> and
+								<code class="font-mono">options</code>, and put MCP servers directly under
+								<code class="font-mono">mcp</code>.
+							{:else if way === 'model'}
+								The <code class="font-mono">models</code> block pins Crush to Zunft, so it never falls
+								back to another provider.
+							{:else}
+								Add it to the <code class="font-mono">crush.json</code> that has your model's provider.
+							{/if}
+						</p>
+					</div>
+				</section>
 			</div>
-			<Dialog.Footer>
+			<Dialog.Footer class="border-t px-7 py-4">
 				<Button onclick={() => (created = null)}>Done</Button>
 			</Dialog.Footer>
 		{/if}

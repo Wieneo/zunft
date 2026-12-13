@@ -65,9 +65,37 @@ With another embedding model, also set `MEM0_EMBEDDING_DIMS` before `make dev-se
 
 **Without any model,** `ZUNFT_LLM_URL=fake make dev-api` runs on the scripted fake: memory works (stored as written), agent runs don't produce anything. Run `make reset-db` when switching between the fake and a real model, since their embeddings don't mix.
 
-## Crush against a local model
+## Your own tool against a local model
 
-The easiest way is through Zunft: point Crush's model at Zunft's model endpoint, which calls the local model and puts Zunft's tools in its reach ([Connect your laptop](laptop.md#2a-with-the-model)); the [tour](../start/tour.md) walks through it. To try Crush against Ollama directly instead, add a provider and pin Crush to it, so it never falls back to an external provider:
+The easiest way is through Zunft: point OpenCode's or Crush's model at Zunft's model endpoint, which calls the local model and puts Zunft's tools in its reach ([Connect your laptop](laptop.md#2a-with-the-model)); the [tour](../start/tour.md) walks through it.
+
+To try your tool against Ollama directly instead, add a provider and pin the tool to it, so it never falls back to an external provider. **OpenCode** (`opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "providers": {
+    "ollama": {
+      "name": "Ollama",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://localhost:11434/v1", "apiKey": "ollama" },
+      "models": {
+        "qwen3.5:4b": {
+          "modelID": "qwen3.5:4b",
+          "name": "Qwen 3.5 4B",
+          "capabilities": { "tools": true },
+          "body": { "reasoning_effort": "none" },
+          "limit": { "context": 32000, "output": 4096 }
+        }
+      }
+    }
+  },
+  "model": "ollama/qwen3.5:4b"
+}
+```
+
+**Crush** (`crush.json`):
 
 ```json
 {
@@ -92,4 +120,4 @@ The easiest way is through Zunft: point Crush's model at Zunft's model endpoint,
 }
 ```
 
-Add Zunft's MCP server to the same file to give it Zunft's tools ([Connect your laptop](laptop.md#2b-tools-only-zunft-as-an-mcp-server)). Tested with Crush v0.105.
+Add Zunft's MCP server to the same file to give it Zunft's tools ([Connect your laptop](laptop.md#2b-tools-only-zunft-as-an-mcp-server)). The Crush configuration is tested with Crush v0.105; the OpenCode one follows OpenCode's current schema.

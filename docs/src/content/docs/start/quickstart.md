@@ -9,7 +9,7 @@ Pick how much you want to see. All three run on your laptop, and nothing leaves 
 |---|---|---|
 | [**Look around**](#look-around-no-model-needed) | Docker, kind, kubectl, Helm | The UI and the whole Helm deployment, on a scripted fake model |
 | [**Watch agents work**](#watch-agents-work-on-real-code) | Go, Node, Docker, Ollama | Agents summarising, auditing and fixing two real open-source repositories |
-| [**Take the tour**](tour.md) | The same, plus Crush | Memory, your own laptop agent, a review, a change and the chat, step by step |
+| [**Take the tour**](tour.md) | The same, plus OpenCode or Crush | Memory, your own laptop agent, a review, a change and the chat, step by step |
 
 To run Zunft in a real cluster, see [Deploy to Kubernetes](../guides/deploy.md).
 
@@ -71,6 +71,6 @@ To start over, stop `make dev-fresh` and run it again. Without Ollama, `ZUNFT_LL
 
 ## Next
 
-- [A 30-minute tour](tour.md): memory, Crush on your laptop, a QA review, an Engineer task and the chat, step by step.
+- [A 30-minute tour](tour.md): memory, OpenCode on your laptop, a QA review, an Engineer task and the chat, step by step.
 - [Cases and Work](../concepts/cases-and-work.md): what you're looking at in Work.
 - [The agents](../concepts/agents.md): what each agent does, and when.

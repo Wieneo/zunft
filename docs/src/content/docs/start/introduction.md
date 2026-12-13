@@ -70,5 +70,5 @@ Zunft was written almost entirely by an AI coding agent under human direction. I
 ## Next
 
 - [Quickstart](quickstart.md): Zunft running on your laptop in a few minutes.
-- [A 30-minute tour](tour.md): memory, Crush, a review and a change, step by step.
+- [A 30-minute tour](tour.md): memory, OpenCode, a review and a change, step by step.
 - [Cases and Work](../concepts/cases-and-work.md): how work flows through Zunft.
