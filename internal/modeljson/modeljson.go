@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 )
 
@@ -64,4 +65,73 @@ func (n *LineNumber) UnmarshalJSON(b []byte) error {
 	}
 	*n = LineNumber(Line(v))
 	return nil
+}
+
+// Arguments reads an agent's answer that is a tool call written out instead of made: nothing but
+// one JSON object, bare or in one code fence. The object is the tool's arguments, or wraps them
+// the way models write calls: {"name": "submit_review", "arguments": {…}}. ok is false for
+// anything else: prose around it, several objects, a call of another tool.
+func Arguments(answer, tool string) (args map[string]any, ok bool) {
+	s := strings.TrimSpace(answer)
+	if strings.HasPrefix(s, "```") {
+		first, rest, found := strings.Cut(s, "\n")
+		if !found || strings.ContainsAny(strings.TrimPrefix(first, "```"), " {") || !strings.HasSuffix(rest, "```") {
+			return nil, false
+		}
+		s = strings.TrimSpace(strings.TrimSuffix(rest, "```"))
+	}
+	obj, ok := object(s, true)
+	if !ok {
+		return nil, false
+	}
+	// A call written out: the name, and the arguments as an object or as a JSON string.
+	if fn, isMap := obj["function"].(map[string]any); isMap && len(obj) <= 3 {
+		obj = fn
+	}
+	name := String(obj["name"], obj["tool"], obj["function"])
+	for _, key := range []string{"arguments", "input", "parameters", "args"} {
+		inner, has := obj[key]
+		if !has || name == "" {
+			continue
+		}
+		if !strings.HasSuffix(name, tool) {
+			return nil, false
+		}
+		switch v := inner.(type) {
+		case map[string]any:
+			obj = v
+		case string:
+			if obj, ok = object(v, true); !ok {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+		break
+	}
+	return obj, len(obj) > 0
+}
+
+// FirstObject is the first JSON object in a text, such as the example in a reminder.
+func FirstObject(text string) (map[string]any, bool) {
+	i := strings.Index(text, "{")
+	if i < 0 {
+		return nil, false
+	}
+	return object(text[i:], false)
+}
+
+// object reads a JSON object from the start of s; with whole, s must hold nothing else.
+func object(s string, whole bool) (map[string]any, bool) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil, false
+	}
+	if whole {
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, false
+		}
+	}
+	return obj, true
 }

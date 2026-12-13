@@ -41,6 +41,9 @@ type Briefing struct {
 	GitAuthorEmail string `json:"gitAuthorEmail,omitempty"`
 	// Reminder is what the runner tells an agent that stopped without submitting.
 	Reminder string `json:"reminder"`
+	// SubmitTool is the tool the agent hands its result in with. When its answer is that tool's
+	// arguments instead of a call, the runner makes the call with them (D115).
+	SubmitTool string `json:"submitTool"`
 	// Dependencies are the requests the runner repeats before the agent starts (D99).
 	Dependencies []DependencyReplay `json:"dependencies,omitempty"`
 	// Continue: the run continues a paused task; the runner puts the paused change's commits on
@@ -75,7 +78,7 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	b := Briefing{
 		RunID: run.ID, Role: run.Role, Repo: repo.Name, Harness: run.Harness, Model: s.cfg.Model,
 		ContextWindow: s.cfg.ContextWindow, ReasoningEffort: s.cfg.ReasoningEffort, Deadline: run.Deadline,
-		ReadOnly: !k.writes, Reminder: fmt.Sprintf(k.reminder, crushToolPrefix),
+		ReadOnly: !k.writes, Reminder: fmt.Sprintf(k.reminder, crushToolPrefix), SubmitTool: k.submit,
 	}
 	if b.Base, b.Head, err = s.change(ctx, w, run, repo); err != nil {
 		return b, err

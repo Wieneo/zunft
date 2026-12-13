@@ -66,6 +66,8 @@ type Briefing struct {
 	Deadline        time.Time `json:"deadline"`
 	ReadOnly        bool      `json:"readOnly"`
 	Reminder        string    `json:"reminder"`
+	// SubmitTool is the tool the agent hands its result in with (answer.go).
+	SubmitTool string `json:"submitTool"`
 	// Engineer runs.
 	Branch         string `json:"branch"`
 	GitAuthorName  string `json:"gitAuthorName"`
@@ -169,7 +171,7 @@ func (r *runner) run(ctx context.Context) error {
 	r.replayDependencies(ctx, dir, repo, b.Dependencies)
 	depCtx, stopDeps := context.WithCancel(ctx)
 	go r.serveDependencies(depCtx, dir, repo)
-	crushErr := r.crush(ctx, dir, repo, b.Prompt, false)
+	answer, crushErr := r.crush(ctx, dir, repo, b.Prompt, false)
 	defer stopDeps()
 	var st state
 	for i := 1; ; i++ {
@@ -183,11 +185,21 @@ func (r *runner) run(ctx context.Context) error {
 		if crushErr != nil {
 			return crushErr
 		}
+		// The agent may have written its result instead of calling its submit tool (answer.go).
+		remind := reminder
+		if submitted, problem := r.submitAnswer(ctx, b, answer); submitted {
+			if st, err = r.state(); err != nil {
+				return err
+			}
+			break
+		} else if problem != "" {
+			remind += "\n\nYour last answer was the tool's arguments as text. Zunft tried them, and the tool answered: " + tail(problem, 1000) + "\nCall the tool yourself, with that fixed."
+		}
 		if i > nudges {
 			return fmt.Errorf("the agent didn't submit its result, even after %d reminders", nudges)
 		}
 		r.note(fmt.Sprintf("The agent stopped without submitting; reminder %d of %d.", i, nudges))
-		crushErr = r.crush(ctx, dir, repo, reminder, true)
+		answer, crushErr = r.crush(ctx, dir, repo, remind, true)
 	}
 	stopDeps()
 	if st.Upload {
@@ -308,9 +320,9 @@ func (r *runner) writeCrushConfig(dir string, b Briefing) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-// crush runs the harness headless until the agent stops. With cont, it continues the last
-// session instead of starting a new one.
-func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool) error {
+// crush runs the harness headless until the agent stops, and returns the agent's last answer.
+// With cont, it continues the last session instead of starting a new one.
+func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool) (string, error) {
 	args := []string{"run", "--quiet", "--yolo", "--cwd", repo, "--data-dir", filepath.Join(dir, "crush-data")}
 	if cont {
 		args = append(args, "--continue")
@@ -322,13 +334,14 @@ func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = 10 * time.Second
 	err := cmd.Run()
-	if s := strings.TrimSpace(stdout.String()); s != "" {
-		r.note("Crush's last answer: " + tail(s, 4000))
+	answer := strings.TrimSpace(stdout.String())
+	if answer != "" {
+		r.note("Crush's last answer: " + tail(answer, 4000))
 	}
 	if err != nil {
-		return fmt.Errorf("crush: %v: %s", err, tail(strings.TrimSpace(stderr.String()), 2000))
+		return answer, fmt.Errorf("crush: %v: %s", err, tail(strings.TrimSpace(stderr.String()), 2000))
 	}
-	return nil
+	return answer, nil
 }
 
 // toolEnv is the environment of Crush and of the commands the runner runs for the agent.

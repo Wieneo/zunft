@@ -1,7 +1,10 @@
 package mcpserver
 
 import (
+	"slices"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/runs"
 )
@@ -16,5 +19,36 @@ func TestEveryKindHasResultTools(t *testing.T) {
 	}
 	if len(tools) != len(runs.Kinds()) {
 		t.Errorf("result tools for %d kinds, Zunft has %d", len(tools), len(runs.Kinds()))
+	}
+}
+
+// The submit tool the kinds table names for a kind is a tool its runs have: the runner calls it
+// by that name when an agent wrote its result out instead of calling the tool (D115).
+func TestSubmitToolsExist(t *testing.T) {
+	ctx := t.Context()
+	tools := (&runServer{}).resultTools()
+	for _, k := range runs.Kinds() {
+		srv := mcp.NewServer(&mcp.Implementation{Name: "zunft", Version: "test"}, nil)
+		tools[k](srv)
+		clientSide, serverSide := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, serverSide, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientSide, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range list.Tools {
+			names = append(names, tool.Name)
+		}
+		if !slices.Contains(names, k.SubmitTool()) {
+			t.Errorf("%s: its submit tool %q isn't among its tools %v", k, k.SubmitTool(), names)
+		}
+		_ = session.Close()
 	}
 }

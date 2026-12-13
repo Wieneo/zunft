@@ -34,6 +34,9 @@ func TestKindsAreComplete(t *testing.T) {
 		if !strings.Contains(info.reminder, "%[1]s") {
 			t.Errorf("%s: its reminder doesn't name a tool to call", k)
 		}
+		if info.submit == "" || !strings.Contains(info.reminder, "%[1]s"+info.submit) {
+			t.Errorf("%s: its reminder doesn't name its submit tool %q", k, info.submit)
+		}
 		if info.limits == nil {
 			t.Errorf("%s: no limits", k)
 		}

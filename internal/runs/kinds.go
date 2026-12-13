@@ -108,6 +108,10 @@ type kindInfo struct {
 	// prompt is the template the run's prompt is made from, in roles/. A brief may pick another
 	// (a part of a split review, its synthesis).
 	prompt string
+	// submit is the tool a run of the kind hands its result in with, as Zunft's MCP server names
+	// it. An agent that writes the tool's arguments as its answer instead of calling it has its
+	// answer taken as the call (D115).
+	submit string
 	// reminder is what the runner tells an agent that stopped without submitting: which tool to
 	// call, with an example. %[1]s is the prefix the harness gives Zunft's tools.
 	reminder string
@@ -125,42 +129,42 @@ type kindInfo struct {
 // from the package of the agent that does them (Work).
 var kinds = map[Kind]kindInfo{
 	KindSummary: {
-		role: RoleIndexer, prompt: "indexer.md",
+		role: RoleIndexer, prompt: "indexer.md", submit: "submit_summary",
 		reminder: `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
 		limits:   func(c Config) (int, time.Duration) { return c.SummaryTokenBudget, c.SummaryTimeout },
 	},
 	KindAudit: {
-		role: RoleAuditor, prompt: "auditor.md",
+		role: RoleAuditor, prompt: "auditor.md", submit: "submit_audit",
 		reminder: `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
 		limits:   func(c Config) (int, time.Duration) { return c.AuditTokenBudget, c.AuditTimeout },
 	},
 	KindFindingCheck: {
-		role: RoleAuditor, prompt: "auditor-check.md",
+		role: RoleAuditor, prompt: "auditor-check.md", submit: "submit_check",
 		reminder: `You haven't said yet whether the finding still holds. Call the %[1]ssubmit_check tool now, once. Its arguments look like this: {"holds": false, "reason": "The handler checks the signature before parsing (internal/webhooks/handler.go:44)."}, or, when it still holds: {"holds": true, "reason": "Why it still holds.", "path": "internal/webhooks/handler.go", "line": 42, "quote": "body, _ := io.ReadAll(r.Body)"}.`,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.AuditTimeout },
 	},
 	KindCompaction: {
-		role: RoleCompactor, prompt: "compactor.md",
+		role: RoleCompactor, prompt: "compactor.md", submit: "submit_compaction",
 		reminder: `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
 		limits:   func(c Config) (int, time.Duration) { return c.CompactorTokenBudget, c.CompactorTimeout },
 	},
 	KindDesign: {
-		role: RoleArchitect, prompt: "architect.md", reads: true, issues: true,
+		role: RoleArchitect, prompt: "architect.md", submit: "submit_design", reads: true, issues: true,
 		reminder: `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.ArchitectTimeout },
 	},
 	KindReview: {
-		role: RoleQA, prompt: "qa.md", reads: true, issues: true,
+		role: RoleQA, prompt: "qa.md", submit: "submit_review", reads: true, issues: true,
 		reminder: qaReminder,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
 	},
 	KindChangeReview: {
-		role: RoleQA, prompt: "qa-change.md", reads: true, issues: true,
+		role: RoleQA, prompt: "qa-change.md", submit: "submit_review", reads: true, issues: true,
 		reminder: qaReminder,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
 	},
 	KindTicket: {
-		role: RoleEngineer, prompt: "engineer.md", writes: true, reads: true, issues: true,
+		role: RoleEngineer, prompt: "engineer.md", submit: "submit_result", writes: true, reads: true, issues: true,
 		reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide." If another repository must change for your change to work, add "elsewhere": [{"repo": "its-name", "change": "What must change there."}]`,
 		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.EngineerTimeout },
 	},
@@ -175,6 +179,9 @@ func Kinds() []Kind {
 
 // Role is the agent that does runs of the kind.
 func (k Kind) Role() string { return kinds[k].role }
+
+// SubmitTool is the tool a run of the kind hands its result in with.
+func (k Kind) SubmitTool() string { return kinds[k].submit }
 
 // Work is what an agent's package does for the runs of a kind. The package registers it with
 // Handle when its service is made, so this package needs to know none of them.
