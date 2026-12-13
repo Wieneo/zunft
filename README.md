@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/src/assets/logo.svg" width="80" height="80" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/src/assets/logo-inverse.svg">
+    <img src="docs/src/assets/logo.svg" width="80" height="80" alt="">
+  </picture>
 </p>
 
 <h1 align="center">Zunft</h1>
