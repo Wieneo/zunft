@@ -63,9 +63,10 @@ func TestEvidenceChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := []architect.DesignEvidence{
-		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 9, Quote: "func (h *Handler) Receive("},  // on line 4
-		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 5, Quote: "hmac.Equal(sig, expected)"},   // not there
-		{Repo: "billing-api", Path: "internal/webhooks/missing.go", Line: 1, Quote: "package webhooks // missing"}, // no such file
+		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 9, Quote: "func (h *Handler) Receive("},                // on line 4
+		{Repo: "billing-api", Path: "billing-api/internal/webhooks/handler.go", Line: 5, Quote: "body, _ := io.ReadAll(r.Body)"}, // the repository's name in front
+		{Repo: "billing-api", Path: "internal/webhooks/handler.go", Line: 5, Quote: "hmac.Equal(sig, expected)"},                 // not there
+		{Repo: "billing-api", Path: "internal/webhooks/missing.go", Line: 1, Quote: "package webhooks // missing"},               // no such file
 	}
 	if _, err := svc.Architect.SubmitDesign(ctx, run, architect.DesignInput{
 		Summary: "Verify where they arrive.", Recommended: 0,
@@ -90,7 +91,10 @@ func TestEvidenceChecked(t *testing.T) {
 	if got[0].Found == nil || !*got[0].Found || got[0].Line != 4 || got[0].Excerpt != "func (h *Handler) Receive(w http.ResponseWriter, r *http.Request) {" {
 		t.Errorf("the quote that's there: %+v", got[0])
 	}
-	for _, e := range got[1:] {
+	if got[1].Found == nil || !*got[1].Found || got[1].Path != "internal/webhooks/handler.go" || got[1].Line != 5 {
+		t.Errorf("the quote with the repository's name in front of its path: %+v", got[1])
+	}
+	for _, e := range got[2:] {
 		if e.Found == nil || *e.Found || e.Excerpt != "" {
 			t.Errorf("a quote that isn't there: %+v", e)
 		}

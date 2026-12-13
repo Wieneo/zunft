@@ -172,18 +172,19 @@ type DependencyRequest struct {
 }
 
 type Design struct {
-	ID        uuid.UUID
-	CaseID    uuid.UUID
-	RepoID    uuid.UUID
-	Title     string
-	Ask       string
-	FindingID *uuid.UUID
-	Status    string
-	CreatedBy *uuid.UUID
-	CreatedAt time.Time
-	DecidedBy *uuid.UUID
-	DecidedAt *time.Time
-	Chosen    *int32
+	ID         uuid.UUID
+	CaseID     uuid.UUID
+	RepoID     uuid.UUID
+	Title      string
+	Ask        string
+	FindingID  *uuid.UUID
+	Status     string
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	DecidedBy  *uuid.UUID
+	DecidedAt  *time.Time
+	Chosen     *int32
+	FollowUpOf *uuid.UUID
 }
 
 type DesignVersion struct {

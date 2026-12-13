@@ -191,47 +191,52 @@ func (s *Service) CreateDesign(ctx context.Context, by core.User, in DesignCreat
 }
 
 // planFollowUp plans what a ticket needs in another repository (D112): a design of its own in
-// the ticket's case, for that repository, owned by whoever owns the ticket. It reports false, and
-// plans nothing, where the Architect doesn't run or the case has its share of plans already.
-func (s *Service) planFollowUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f engineer.FollowUp) (bool, error) {
+// the ticket's case, for that repository alone, owned by whoever owns the ticket. It plans
+// nothing where the case has work in that repository already (the plan's other task, most
+// likely), where Zunft doesn't know the repository, where the Architect doesn't run, or once the
+// case has its share of plans.
+func (s *Service) planFollowUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f engineer.FollowUp) (engineer.Planned, error) {
 	if !s.Plans() {
-		return false, nil
+		return engineer.Left, nil
+	}
+	repo, err := q.GetRepoByName(ctx, f.Repo)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && repo.ArchivedAt != nil) {
+		return engineer.Left, nil
+	}
+	if err != nil {
+		return engineer.Left, err
+	}
+	if covered, err := q.CaseCoversRepo(ctx, dbq.CaseCoversRepoParams{CaseID: f.Ticket.CaseID, RepoID: repo.ID}); err != nil || covered {
+		return engineer.Covered, err
 	}
 	if n, err := q.CountDesignsForCase(ctx, f.Ticket.CaseID); err != nil || n >= maxCasePlans {
-		return false, err
+		return engineer.Left, err
 	}
 	from, err := q.GetRepo(ctx, f.Ticket.RepoID)
 	if err != nil {
-		return false, err
+		return engineer.Left, err
 	}
-	// The repository as the Engineer named it; one Zunft doesn't know is planned from the
-	// ticket's own, where the Architect reads what is related.
-	repo, err := q.GetRepoByName(ctx, f.Repo)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && repo.ArchivedAt != nil) {
-		repo, err = from, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	title := "Follow-up in " + f.Repo + ": " + f.Ticket.Title
+	title := "Follow-up in " + repo.Name + ": " + f.Ticket.Title
 	if r := []rune(title); len(r) > 200 {
 		title = string(r[:199]) + "…"
 	}
 	ask := fmt.Sprintf("The task \"%s\" in %s needs a change in %s for its own change to work:\n\n%s\n\nPlan that change in %s. The task's own change in %s is made already and isn't part of this plan.",
-		f.Ticket.Title, from.Name, f.Repo, f.Change, f.Repo, from.Name)
-	d, err := q.InsertDesign(ctx, dbq.InsertDesignParams{CaseID: f.Ticket.CaseID, RepoID: repo.ID, Title: title, Ask: ask, FindingID: f.Ticket.FindingID, CreatedBy: f.Ticket.CreatedBy})
+		f.Ticket.Title, from.Name, repo.Name, f.Change, repo.Name, from.Name)
+	d, err := q.InsertDesign(ctx, dbq.InsertDesignParams{
+		CaseID: f.Ticket.CaseID, RepoID: repo.ID, Title: title, Ask: ask, FindingID: f.Ticket.FindingID, CreatedBy: f.Ticket.CreatedBy, FollowUpOf: &f.Ticket.ID,
+	})
 	if err != nil {
-		return false, err
+		return engineer.Left, err
 	}
 	if err := core.WriteAudit(ctx, q, planActor, "design.create", d.ID.String(), map[string]any{
 		"repo": repo.Name, "case": f.Ticket.CaseID.String(), "followUpOf": f.Ticket.ID.String(),
 	}); err != nil {
-		return false, err
+		return engineer.Left, err
 	}
 	if _, err := s.startArchitect(ctx, tx, q, f.Ticket.CreatedBy, planActor, d); err != nil {
-		return false, err
+		return engineer.Left, err
 	}
-	return true, nil
+	return engineer.Taken, nil
 }
 
 // DesignsForCase lists a case's designs, newest first: its plan, and the follow-ups for what
@@ -476,8 +481,14 @@ func (s *Service) SubmitDesign(ctx context.Context, run runs.Run, in DesignInput
 	for i := range in.Tickets {
 		in.Tickets[i].Repo = cmp.Or(strings.TrimSpace(in.Tickets[i].Repo), repo.Name)
 	}
-	if p := in.Problems(names); len(p) > 0 {
-		return DesignVersion{}, core.Invalid("Fix these and submit again: " + strings.Join(p, "; ") + ".")
+	problems := in.Problems(names)
+	// A follow-up plans what its repository needs, and nothing else: the change it follows is
+	// made already (D112).
+	if d.FollowUpOf != nil && (len(in.Tickets) != 1 || in.Tickets[0].Repo != repo.Name) {
+		problems = append(problems, "this plan is for "+repo.Name+" alone: give one ticket, in "+repo.Name)
+	}
+	if len(problems) > 0 {
+		return DesignVersion{}, core.Invalid("Fix these and submit again: " + strings.Join(problems, "; ") + ".")
 	}
 	if in.Risks == nil {
 		in.Risks = []string{}
@@ -805,6 +816,9 @@ func (s *Service) briefDesign(ctx context.Context, run runs.Run, repo runs.Repo,
 	b.Title = d.Title
 	b.Vars["Title"], b.Vars["Description"], b.Vars["DefaultBranch"] = d.Title, d.Ask, repo.DefaultBranch
 	b.Vars["MaxOptions"], b.Vars["MaxTickets"] = fmt.Sprint(maxDesignOptions), fmt.Sprint(maxDesignTickets)
+	if d.FollowUpOf != nil {
+		b.Vars["FollowUp"] = "yes"
+	}
 	if d.FindingID != nil {
 		f, err := s.q.GetFindingBrief(ctx, *d.FindingID)
 		if err == nil {

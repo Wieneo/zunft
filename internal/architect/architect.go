@@ -7,6 +7,7 @@ package architect
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"zunft/internal/quote"
@@ -67,14 +68,29 @@ func (r *Recorder) Record(ctx context.Context, run runs.Run) error {
 		for j := range options[i].Evidence {
 			e := &options[i].Evidence[j]
 			found := false
-			ls := lines(e.Repo, e.Path)
-			if n := quote.Locate(ls, e.Line, e.Quote); n > 0 {
-				found, e.Line, e.Excerpt = true, n, excerpt(ls[n-1])
+			for _, path := range paths(e.Repo, e.Path) {
+				ls := lines(e.Repo, path)
+				if n := quote.Locate(ls, e.Line, e.Quote); n > 0 {
+					found, e.Path, e.Line, e.Excerpt = true, path, n, excerpt(ls[n-1])
+					break
+				}
 			}
 			e.Found = &found
 		}
 	}
 	return r.Designs.ProposeDesign(ctx, tc.Version.ID, options)
+}
+
+// paths are where to look for a quote: at the path as given, and, since agents sometimes put the
+// repository's name in front of it, without that.
+func paths(repo, path string) []string {
+	out := []string{path}
+	for _, name := range []string{repo, repo[strings.LastIndex(repo, "/")+1:]} {
+		if rest, ok := strings.CutPrefix(path, name+"/"); ok && rest != "" && !slices.Contains(out, rest) {
+			out = append(out, rest)
+		}
+	}
+	return out
 }
 
 func excerpt(line string) string {

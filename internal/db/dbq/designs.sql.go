@@ -14,7 +14,7 @@ import (
 const approveDesign = `-- name: ApproveDesign :one
 UPDATE designs SET status = 'approved', decided_by = $1, decided_at = now(), chosen = $2
 WHERE id = $3 AND status = 'proposed'
-RETURNING id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen
+RETURNING id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen, follow_up_of
 `
 
 type ApproveDesignParams struct {
@@ -39,8 +39,29 @@ func (q *Queries) ApproveDesign(ctx context.Context, arg ApproveDesignParams) (D
 		&i.DecidedBy,
 		&i.DecidedAt,
 		&i.Chosen,
+		&i.FollowUpOf,
 	)
 	return i, err
+}
+
+const caseCoversRepo = `-- name: CaseCoversRepo :one
+SELECT (EXISTS (SELECT 1 FROM work_items wi WHERE wi.case_id = $1 AND wi.repo_id = $2)
+	OR EXISTS (SELECT 1 FROM designs d WHERE d.case_id = $1 AND d.repo_id = $2
+		AND d.status IN ('drafting', 'proposed')))::bool
+`
+
+type CaseCoversRepoParams struct {
+	CaseID uuid.UUID
+	RepoID uuid.UUID
+}
+
+// Whether a case has work in a repository already: a ticket there, or a design for it that isn't
+// through. What a ticket then says that repository needs is most likely that work.
+func (q *Queries) CaseCoversRepo(ctx context.Context, arg CaseCoversRepoParams) (bool, error) {
+	row := q.db.QueryRow(ctx, caseCoversRepo, arg.CaseID, arg.RepoID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const checkDesignVersion = `-- name: CheckDesignVersion :exec
@@ -146,7 +167,7 @@ func (q *Queries) DesignVersions(ctx context.Context, designID uuid.UUID) ([]Des
 }
 
 const designsForCase = `-- name: DesignsForCase :many
-SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen FROM designs WHERE case_id = $1 ORDER BY created_at DESC, id
+SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen, follow_up_of FROM designs WHERE case_id = $1 ORDER BY created_at DESC, id
 `
 
 // A case's designs, newest first: its plan, and the follow-ups for what another repository
@@ -173,6 +194,7 @@ func (q *Queries) DesignsForCase(ctx context.Context, caseID uuid.UUID) ([]Desig
 			&i.DecidedBy,
 			&i.DecidedAt,
 			&i.Chosen,
+			&i.FollowUpOf,
 		); err != nil {
 			return nil, err
 		}
@@ -185,7 +207,7 @@ func (q *Queries) DesignsForCase(ctx context.Context, caseID uuid.UUID) ([]Desig
 }
 
 const getDesign = `-- name: GetDesign :one
-SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen FROM designs WHERE id = $1
+SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen, follow_up_of FROM designs WHERE id = $1
 `
 
 func (q *Queries) GetDesign(ctx context.Context, id uuid.UUID) (Design, error) {
@@ -204,6 +226,7 @@ func (q *Queries) GetDesign(ctx context.Context, id uuid.UUID) (Design, error) {
 		&i.DecidedBy,
 		&i.DecidedAt,
 		&i.Chosen,
+		&i.FollowUpOf,
 	)
 	return i, err
 }
@@ -260,18 +283,19 @@ func (q *Queries) GetFindingBrief(ctx context.Context, id uuid.UUID) (GetFinding
 }
 
 const insertDesign = `-- name: InsertDesign :one
-INSERT INTO designs (case_id, repo_id, title, ask, finding_id, status, created_by)
-VALUES ($1, $2, $3, $4, $5, 'drafting', $6)
-RETURNING id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen
+INSERT INTO designs (case_id, repo_id, title, ask, finding_id, status, created_by, follow_up_of)
+VALUES ($1, $2, $3, $4, $5, 'drafting', $6, $7)
+RETURNING id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen, follow_up_of
 `
 
 type InsertDesignParams struct {
-	CaseID    uuid.UUID
-	RepoID    uuid.UUID
-	Title     string
-	Ask       string
-	FindingID *uuid.UUID
-	CreatedBy *uuid.UUID
+	CaseID     uuid.UUID
+	RepoID     uuid.UUID
+	Title      string
+	Ask        string
+	FindingID  *uuid.UUID
+	CreatedBy  *uuid.UUID
+	FollowUpOf *uuid.UUID
 }
 
 func (q *Queries) InsertDesign(ctx context.Context, arg InsertDesignParams) (Design, error) {
@@ -282,6 +306,7 @@ func (q *Queries) InsertDesign(ctx context.Context, arg InsertDesignParams) (Des
 		arg.Ask,
 		arg.FindingID,
 		arg.CreatedBy,
+		arg.FollowUpOf,
 	)
 	var i Design
 	err := row.Scan(
@@ -297,6 +322,7 @@ func (q *Queries) InsertDesign(ctx context.Context, arg InsertDesignParams) (Des
 		&i.DecidedBy,
 		&i.DecidedAt,
 		&i.Chosen,
+		&i.FollowUpOf,
 	)
 	return i, err
 }
@@ -349,7 +375,7 @@ func (q *Queries) InsertDesignVersion(ctx context.Context, arg InsertDesignVersi
 }
 
 const lockDesign = `-- name: LockDesign :one
-SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen FROM designs WHERE id = $1 FOR UPDATE
+SELECT id, case_id, repo_id, title, ask, finding_id, status, created_by, created_at, decided_by, decided_at, chosen, follow_up_of FROM designs WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockDesign(ctx context.Context, id uuid.UUID) (Design, error) {
@@ -368,6 +394,7 @@ func (q *Queries) LockDesign(ctx context.Context, id uuid.UUID) (Design, error) 
 		&i.DecidedBy,
 		&i.DecidedAt,
 		&i.Chosen,
+		&i.FollowUpOf,
 	)
 	return i, err
 }

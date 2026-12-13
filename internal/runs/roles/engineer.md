@@ -24,7 +24,7 @@ How {{.Repo}} hangs together with the team's other repositories, from the servic
 
 {{.Neighbours}}
 
-Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. Change only {{.Repo}}: the other checkouts are for reading, and what you change in them is thrown away. When one of them has to change for yours to work, finish your own change and name that repository when you submit, in `elsewhere`, with what must change there. Zunft's Architect then plans that change as a task of its own.
+Where your change touches what these repositories call or use (an API, an event, a package, configuration they read), check in their checkouts how they use it: your change must keep them working. Change only {{.Repo}}: the other checkouts are for reading, and what you change in them is thrown away. When one of them has to change for yours to work, finish your own change and name that repository when you submit, in `elsewhere`, with what must change there. Zunft's Architect then plans that change as a task of its own. Don't name a repository that another task of the same plan changes already: your ticket lists the plan's tasks.
 {{- end}}
 {{- if .Issues}}
 

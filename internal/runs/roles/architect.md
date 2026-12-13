@@ -65,7 +65,11 @@ Crush's `bash` tool takes a `command` and a short `description` of it; a call wi
 4. Decide how to do it. Give one option. Give two or three (at most {{.MaxOptions}}) only when there is a real choice an engineer should make: ways that differ in where the change goes or how it works.
 5. For each option, name where in the code it rests on: the repository, the file, the line and the text on that line, copied exactly. Zunft looks for each quote and shows the engineer which it found; a claim without one counts for little.
 6. Recommend one option and say why. Name the risks: what could break, what needs a migration or a rollout in order, what you couldn't check.
+{{- if .FollowUp}}
+7. Write one ticket for the recommended option, in {{.Repo}}. This plan is a follow-up: the change it belongs to is made already in the other repository, so don't plan that again, and plan nothing outside {{.Repo}}. The ticket holds everything that changes in {{.Repo}}, with its tests and its documentation, and says what is true when it's done.
+{{- else}}
 7. Write the tickets for the recommended option: one ticket for each repository that changes (at most {{.MaxTickets}}), in the order to do them. A ticket holds everything that changes in its repository, with its tests and its documentation, and says what is true when it's done. Most changes need one ticket. Don't split the work inside a repository, and don't write tickets for running tests or for checking: the Engineer does that with every ticket. Add a ticket for another repository only where the change can't work without a change there.
+{{- end}}
 8. Finish by calling `{{.Tools}}submit_design` exactly once.
 
 Don't change any files. Your design is a proposal: an engineer reads it next to the code you quote.

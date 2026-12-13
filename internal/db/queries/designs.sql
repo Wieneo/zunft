@@ -1,7 +1,14 @@
 -- name: InsertDesign :one
-INSERT INTO designs (case_id, repo_id, title, ask, finding_id, status, created_by)
-VALUES (@case_id, @repo_id, @title, @ask, @finding_id, 'drafting', @created_by)
+INSERT INTO designs (case_id, repo_id, title, ask, finding_id, status, created_by, follow_up_of)
+VALUES (@case_id, @repo_id, @title, @ask, @finding_id, 'drafting', @created_by, @follow_up_of)
 RETURNING *;
+
+-- name: CaseCoversRepo :one
+-- Whether a case has work in a repository already: a ticket there, or a design for it that isn't
+-- through. What a ticket then says that repository needs is most likely that work.
+SELECT (EXISTS (SELECT 1 FROM work_items wi WHERE wi.case_id = @case_id AND wi.repo_id = @repo_id)
+	OR EXISTS (SELECT 1 FROM designs d WHERE d.case_id = @case_id AND d.repo_id = @repo_id
+		AND d.status IN ('drafting', 'proposed')))::bool;
 
 -- name: GetDesign :one
 SELECT * FROM designs WHERE id = @id;

@@ -42,8 +42,21 @@ type Service struct {
 	log   *slog.Logger
 	// plan gives what a ticket needs in another repository to the Architect (PlanWith); nil: it
 	// stays a note for people.
-	plan func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error)
+	plan func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (Planned, error)
 }
+
+// Planned is what became of a need in another repository.
+type Planned int
+
+const (
+	// Left: nobody plans it. It stays with the people who review the change.
+	Left Planned = iota
+	// Covered: the case has work in that repository already, which is most likely what the
+	// ticket means. Planning it again would do it twice.
+	Covered
+	// Taken: the Architect plans it, as a follow-up in the case.
+	Taken
+)
 
 // FollowUp is a change another repository needs so that a ticket's change works: said by the
 // Engineer when it submits (ResultInput.Elsewhere), or seen by Zunft when a run changed a
@@ -58,16 +71,16 @@ type FollowUp struct {
 }
 
 // PlanWith sets who plans what a ticket needs in another repository: the Architect's package,
-// which builds on this one. f reports whether it took the follow-up on.
-func (s *Service) PlanWith(f func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error)) {
+// which builds on this one. f says what became of the need.
+func (s *Service) PlanWith(f func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (Planned, error)) {
 	s.plan = f
 }
 
 // followUp hands a need in another repository to the Architect, in the caller's transaction, and
-// reports whether it was taken on.
-func (s *Service) followUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (bool, error) {
+// says what became of it.
+func (s *Service) followUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (Planned, error) {
 	if s.plan == nil {
-		return false, nil
+		return Left, nil
 	}
 	return s.plan(ctx, tx, q, f)
 }
@@ -554,8 +567,9 @@ func (in ResultInput) Check() error {
 
 // SubmitResult records what an Engineer run did. With a change, the runner then commits,
 // bundles and uploads it; with a question, there's nothing to upload. What the run says another
-// repository needs goes to the Architect, who plans it in the ticket's case (D112); where nobody
-// plans, it is added to the summary for the people who review the change.
+// repository needs goes to the Architect, who plans it in the ticket's case (D112), unless the
+// case has work in that repository already. Where nobody plans it, it is added to the summary
+// for the people who review the change.
 func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput) (ChangeSet, error) {
 	if run.Role != runs.RoleEngineer || run.WorkItemID == nil {
 		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
@@ -568,7 +582,9 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		status = "question"
 	}
 	var out ChangeSet
+	var covered []string
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		covered = nil
 		n, err := q.MarkRunSubmitted(ctx, run.ID)
 		if err != nil {
 			return err
@@ -585,10 +601,13 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 			var left []string
 			for _, need := range in.Elsewhere {
 				f := FollowUp{Ticket: wi, Repo: strings.TrimSpace(need.Repo), Change: strings.TrimSpace(need.Change)}
-				if planned, err := s.followUp(ctx, tx, q, f); err != nil {
+				switch planned, err := s.followUp(ctx, tx, q, f); {
+				case err != nil:
 					return err
-				} else if !planned {
+				case planned == Left:
 					left = append(left, "- "+f.Repo+": "+f.Change)
+				case planned == Covered:
+					covered = append(covered, f.Repo)
 				}
 			}
 			if len(left) > 0 {
@@ -618,6 +637,11 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		out = changeSetFrom(c)
 		return core.WriteAudit(ctx, q, run.Actor(), "change_set.submit", c.ID.String(), map[string]any{"status": status})
 	})
+	if err == nil {
+		for _, name := range covered {
+			s.runs.Note(ctx, run.ID, "The result names "+name+" as needing a change. The case has work in "+name+" already, so nothing more is planned for it.")
+		}
+	}
 	return out, err
 }
 
@@ -682,8 +706,11 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 				return err
 			}
 			note := "The run also changed " + name + ". That isn't kept: a task changes one repository."
-			if planned {
+			switch planned {
+			case Taken:
 				note += " The Architect plans what " + name + " needs."
+			case Covered:
+				note += " The case has work in " + name + " already."
 			}
 			notes = append(notes, note)
 		}

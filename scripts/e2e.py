@@ -656,7 +656,6 @@ def main():
     ap.add_argument("--base", default="main", help="qa, with --repo: the branch the change starts from")
     ap.add_argument("--head", default="feature/test", help="qa, with --repo: the branch to review")
     args = ap.parse_args()
-    args.suffix = time.strftime("%m%d-%H%M%S")
 
     log("logging in as %s ..." % args.username)
     call = make_api(args.base_url, login(args.base_url, args.username, args.password))
@@ -664,6 +663,8 @@ def main():
     results = {}
     for name in names:
         log("\n=== %s ===" % name)
+        # Each scenario gets repositories of its own.
+        args.suffix = time.strftime("%m%d-%H%M%S")
         start = time.time()
         try:
             SCENARIOS[name](call, args)
