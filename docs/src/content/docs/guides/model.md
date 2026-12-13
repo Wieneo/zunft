@@ -67,7 +67,7 @@ With another embedding model, also set `MEM0_EMBEDDING_DIMS` before `make dev-se
 
 ## Crush against a local model
 
-To try your own Crush against Ollama, add a provider and pin Crush to it, so it never falls back to an external provider:
+The easiest way is through Zunft: point Crush's model at Zunft's model endpoint, which calls the local model and puts Zunft's tools in its reach ([Connect your laptop](laptop.md#2a-with-the-model)); the [tour](../start/tour.md) walks through it. To try Crush against Ollama directly instead, add a provider and pin Crush to it, so it never falls back to an external provider:
 
 ```json
 {
@@ -92,4 +92,4 @@ To try your own Crush against Ollama, add a provider and pin Crush to it, so it 
 }
 ```
 
-Add Zunft's MCP server to the same file ([Connect your laptop](laptop.md)), and the [tour](../start/tour.md) walks through using it. Tested with Crush v0.105.
+Add Zunft's MCP server to the same file to give it Zunft's tools ([Connect your laptop](laptop.md#2b-tools-only-zunft-as-an-mcp-server)). Tested with Crush v0.105.

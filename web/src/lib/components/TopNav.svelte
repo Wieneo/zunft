@@ -20,11 +20,13 @@
 	const qc = useQueryClient();
 	const count = navCounts();
 
-	// Work holds every case and what waits for people in it; Knowledge what agents know; the Guild
+	// Work holds every case and what waits for people in it; Chat is where a person asks the
+	// model, with what Zunft knows in its reach (D117); Knowledge is what agents know; the Guild
 	// the agents themselves (D101). Only Work carries a count here: what waits in Knowledge shows
 	// once, on its own row of pages.
 	const items = $derived([
 		{ label: 'Work', href: resolve('/(app)/work'), count: count.decisions },
+		{ label: 'Chat', href: resolve('/(app)/chat'), count: 0 },
 		{ label: 'Knowledge', href: resolve('/(app)/knowledge'), count: 0 },
 		{ label: 'Guild', href: resolve('/(app)/guild'), count: 0 }
 	]);

@@ -10,7 +10,7 @@ Your own coding agent can use what Zunft knows: the team's memory, every reposit
 | **Your tool's model** | The internal model, through Zunft | Your own model address, as before |
 | **Setup** | One provider: an address and a token | An MCP server added to your tool |
 | **Zunft's tools** | Zunft runs them for the model, and shows what it looked up | Your tool calls them |
-| **Extra** | Reads the code of every repository Zunft knows; suggests cases | Consults |
+| **Extra** | Reads and searches the code of every repository Zunft knows; knows their names without looking; suggests cases | Consults |
 
 ## 1. Create a token
 
@@ -78,7 +78,7 @@ The OpenCode snippet is untested: check the provider's format against your versi
 
 ### What happens then
 
-- **The model `zunft` is the internal model with Zunft's tools next to your tool's own.** When the model calls one of Zunft's, Zunft runs it and lets the model go on. A call of one of your tool's own tools (read a file, run a command) reaches your tool as always.
+- **The model `zunft` is the internal model with Zunft's tools next to your tool's own,** and with the list of repositories Zunft knows. When the model calls one of Zunft's tools, Zunft runs it and lets the model go on; when it gets a tool's name wrong, Zunft tells it the right one. A call of one of your tool's own tools (read a file, run a command) reaches your tool as always.
 - **You see what Zunft does.** While one of its tools runs, a line in the model's thinking says so (`Zunft is reading billing-api: internal/retry.go…`), if your tool shows thinking. Afterwards one line in the answer says what was looked up:
 
   ```
@@ -141,7 +141,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://zunft.example.com/mcp \
 
 ## 3. Try it
 
-Ask your agent something only the team knows, e.g. *"How do I run billing-api's integration tests?"* or *"Which repositories deploy ledger-api?"*
+Ask your agent something only the team knows, e.g. *"How do I run billing-api's integration tests?"*, *"Which repositories deploy ledger-api?"* or *"Which of our repositories still use pgx v4?"* The same questions work in Zunft's [chat](../concepts/chat.md), without any setup.
 
 ## The tools
 
@@ -153,8 +153,8 @@ With the model, the tools' names start with `zunft_`, so none is mistaken for on
 | `search_memory` | Searches your personal memory and the team's confirmed entries | ✓ | ✓ |
 | `propose_memory` | Remembers a fact: personal by default (usable at once), or proposed to the team (used once another engineer confirms it) | ✓ | ✓ |
 | `get_memory` | One entry, with where it came from and who reviewed it | | ✓ |
-| `search_repos`, `get_repo_summary` | Finds the team's repositories by what they do, and reads Zunft's summary of one | ✓ | ✓ |
-| `list_files`, `read_file`, `search_code` | Reads the code of any repository Zunft knows, at its default branch: a directory, a file's lines (400 a call), the lines that match a pattern (60 a call). For repositories you haven't cloned | ✓ | |
+| `search_repos`, `get_repo_summary` | Finds the team's repositories by what they do (through the model, all of them without words), and reads Zunft's summary of one | ✓ | ✓ |
+| `list_files`, `read_file`, `search_code` | Reads the code of any repository Zunft knows, at its default branch: a directory, a file's lines (400 a call), the lines that match a pattern (60 a call), in one repository or in all of them, limited to files by name (`go.mod`, `*.proto`). For repositories you haven't cloned | ✓ | |
 | `get_service` | One service's catalog entry | ✓ | ✓ |
 | `search_jira`, `get_jira_issue` | Finds issues in the connected Jira projects, and reads one | ✓ | ✓ |
 | `suggest_case` | Suggests a case: a change Zunft's agents would plan and implement. You get a link and open it yourself | ✓ | |

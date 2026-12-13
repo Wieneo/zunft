@@ -118,24 +118,37 @@ func TestReads(t *testing.T) {
 
 			// A search finds lines whatever their case, in a directory or everywhere, and reads
 			// what isn't a regular expression as plain text.
-			m, err := r.Search(ctx, id, "retrypayment", "")
+			m, err := r.Search(ctx, id, "retrypayment", "", "", 0)
 			if err != nil || len(m.Hits) != 3 {
 				t.Fatalf("search = %+v, %v", m, err)
 			}
-			m, err = r.Search(ctx, id, "retrypayment", "cmd")
+			m, err = r.Search(ctx, id, "retrypayment", "cmd", "", 0)
 			if err != nil || len(m.Hits) != 1 || m.Hits[0] != (coderead.Hit{Path: "cmd/api/main.go", Line: 4, Text: "retryPayment(3)"}) {
 				t.Errorf("search in cmd = %+v, %v", m, err)
 			}
-			m, err = r.Search(ctx, id, "retryPayment(3", "")
+			m, err = r.Search(ctx, id, "retryPayment(3", "", "", 0)
 			if err != nil || len(m.Hits) != 1 {
 				t.Errorf("plain text = %+v, %v", m, err)
 			}
-			m, err = r.Search(ctx, id, "line", "docs")
+			m, err = r.Search(ctx, id, "line", "docs", "", 0)
 			if err != nil || len(m.Hits) != coderead.MaxHits || !m.More {
 				t.Errorf("many = %d, more %v, %v", len(m.Hits), m.More, err)
 			}
-			if m, err = r.Search(ctx, id, "nowhere to be found", ""); err != nil || len(m.Hits) != 0 {
+			if m, err = r.Search(ctx, id, "nowhere to be found", "", "", 0); err != nil || len(m.Hits) != 0 {
 				t.Errorf("nothing = %+v, %v", m, err)
+			}
+			// Files by their name at any depth, or a glob; and fewer hits when asked.
+			m, err = r.Search(ctx, id, "package", "", "*.go", 0)
+			if err != nil || len(m.Hits) != 2 {
+				t.Errorf("in *.go = %+v, %v", m, err)
+			}
+			m, err = r.Search(ctx, id, "package", "", "retry.go", 0)
+			if err != nil || len(m.Hits) != 1 || m.Hits[0].Path != "internal/retry.go" {
+				t.Errorf("in retry.go = %+v, %v", m, err)
+			}
+			m, err = r.Search(ctx, id, "line", "", "long.txt", 3)
+			if err != nil || len(m.Hits) != 3 || !m.More {
+				t.Errorf("three of them = %d, more %v, %v", len(m.Hits), m.More, err)
 			}
 
 			// What can't be read says why, in words a model can act on.
@@ -145,7 +158,8 @@ func TestReads(t *testing.T) {
 				"binary":       func() error { _, err := r.Read(ctx, id, "logo.bin", 0, 0); return err },
 				"past the end": func() error { _, err := r.Read(ctx, id, "README.md", 9, 0); return err },
 				"missing dir":  func() error { _, err := r.List(ctx, id, "nope"); return err },
-				"no pattern":   func() error { _, err := r.Search(ctx, id, " ", ""); return err },
+				"no pattern":   func() error { _, err := r.Search(ctx, id, " ", "", "", 0); return err },
+				"odd files":    func() error { _, err := r.Search(ctx, id, "a", "", "../x", 0); return err },
 			} {
 				if _, ok := errors.AsType[*core.ValidationError](read()); !ok {
 					t.Errorf("%s: %v", what, read())

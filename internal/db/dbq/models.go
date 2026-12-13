@@ -105,6 +105,29 @@ type ChatRound struct {
 	CreatedAt time.Time
 }
 
+type ChatThread struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Title     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ChatTurn struct {
+	ID         int64
+	ThreadID   uuid.UUID
+	Question   string
+	Answer     string
+	Messages   []byte
+	Uses       []byte
+	Thinking   string
+	ThinkingMs int32
+	Status     string
+	Error      string
+	CreatedAt  time.Time
+	SeenAt     time.Time
+}
+
 type CodePrint struct {
 	RepoID    uuid.UUID
 	CommitSha string

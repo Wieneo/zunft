@@ -106,8 +106,8 @@ Everything is at **[zunft-org.github.io/zunft](https://zunft-org.github.io/zunft
 > [!WARNING]
 > **Zunft is vibe coded and has not been tested in production.** Most of its code and documentation was written by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design: read the code before you give it credentials.
 
-**Built:** the six agents, cases and Work, shared memory, the model endpoint for your editor, the model proxy, GitHub, GitLab and Jira Data Center as read-only sources, the GitHub App (draft pull requests, posted reviews, CI fixes), checked web tools, the Helm chart.
-**Next:** a chat in the UI, the SRE agent with Mimir, Loki and Alertmanager, the Architect's review mode, and writing to Jira. See the [roadmap](ROADMAP.md).
+**Built:** the six agents, cases and Work, a chat that answers from your code and knowledge, shared memory, the model endpoint for your editor, the model proxy, GitHub, GitLab and Jira Data Center as read-only sources, the GitHub App (draft pull requests, posted reviews, CI fixes), checked web tools, the Helm chart.
+**Next:** the SRE agent with Mimir, Loki and Alertmanager, the Architect's review mode, and writing to Jira. See the [roadmap](ROADMAP.md).
 
 ## Contributing
 

@@ -26,8 +26,10 @@ export default defineConfig({
 		proxy: {
 			'/api': 'http://localhost:8070',
 			'/auth': 'http://localhost:8070',
-			// The MCP server, so the URL the UI shows (this origin + /mcp) works in dev too.
-			'/mcp': 'http://localhost:8070'
+			// The MCP server and the model endpoint, so the addresses the UI shows (this origin +
+			// /mcp, + /v1) work in dev too.
+			'/mcp': 'http://localhost:8070',
+			'/v1': 'http://localhost:8070'
 		}
 	}
 });

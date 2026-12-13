@@ -41,8 +41,9 @@ type Reader interface {
 	// for as far as one read goes.
 	Read(ctx context.Context, repo uuid.UUID, file string, from, to int) (File, error)
 	// Search returns the lines that match pattern (an extended regular expression, or plain
-	// text where it isn't one), in the files under dir ("" for all).
-	Search(ctx context.Context, repo uuid.UUID, pattern, dir string) (Matches, error)
+	// text where it isn't one), in the files under dir ("" for all) whose name matches files (a
+	// file name or a glob such as *.proto, at any depth; "" for all), at most max (0: MaxHits).
+	Search(ctx context.Context, repo uuid.UUID, pattern, dir, files string, max int) (Matches, error)
 }
 
 type Listing struct {
@@ -215,13 +216,20 @@ func (l *Local) Read(ctx context.Context, repo uuid.UUID, file string, from, to 
 	return res, nil
 }
 
-func (l *Local) Search(ctx context.Context, repo uuid.UUID, pattern, dir string) (Matches, error) {
+func (l *Local) Search(ctx context.Context, repo uuid.UUID, pattern, dir, files string, max int) (Matches, error) {
 	if strings.TrimSpace(pattern) == "" || strings.ContainsAny(pattern, "\x00\n") {
 		return Matches{}, core.Invalid("Say what to search for: a word, a phrase or a regular expression, on one line.")
 	}
 	dir, err := clean(dir)
 	if err != nil {
 		return Matches{}, err
+	}
+	files = strings.Trim(strings.TrimSpace(files), "/")
+	if strings.ContainsAny(files, "\x00\n:") || strings.Contains(files, "..") {
+		return Matches{}, core.Invalid("Name the files by their name or a glob such as *.proto.")
+	}
+	if max <= 0 || max > MaxHits {
+		max = MaxHits
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -230,12 +238,13 @@ func (l *Local) Search(ctx context.Context, repo uuid.UUID, pattern, dir string)
 		return Matches{}, err
 	}
 	// As an extended regular expression first; one git can't read is searched for as plain text.
-	out, ok, err := grep(ctx, clone, commit, "-E", pattern, dir)
+	paths := pathspecs(dir, files)
+	out, ok, err := grep(ctx, clone, commit, "-E", pattern, paths)
 	if err != nil {
 		return Matches{}, err
 	}
 	if !ok {
-		if out, _, err = grep(ctx, clone, commit, "-F", pattern, dir); err != nil {
+		if out, _, err = grep(ctx, clone, commit, "-F", pattern, paths); err != nil {
 			return Matches{}, err
 		}
 	}
@@ -246,7 +255,7 @@ func (l *Local) Search(ctx context.Context, repo uuid.UUID, pattern, dir string)
 		if len(f) != 3 {
 			continue
 		}
-		if len(res.Hits) == MaxHits {
+		if len(res.Hits) == max {
 			res.More = true
 			break
 		}
@@ -260,12 +269,27 @@ func (l *Local) Search(ctx context.Context, repo uuid.UUID, pattern, dir string)
 	return res, nil
 }
 
+// pathspecs limits a search to a directory, and to files by their name at any depth.
+func pathspecs(dir, files string) []string {
+	switch {
+	case files == "" && dir == "":
+		return nil
+	case files == "":
+		return []string{dir}
+	}
+	glob := "**/" + files
+	if dir != "" {
+		glob = dir + "/" + glob
+	}
+	return []string{":(glob)" + glob}
+}
+
 // grep runs git grep at a commit. ok is false when git couldn't read the pattern; no match is no
 // error.
-func grep(ctx context.Context, clone, commit, mode, pattern, dir string) (out string, ok bool, err error) {
+func grep(ctx context.Context, clone, commit, mode, pattern string, paths []string) (out string, ok bool, err error) {
 	args := []string{"grep", "-n", "-I", "-z", "--no-color", mode, "-i", "-e", pattern, commit}
-	if dir != "" {
-		args = append(args, "--", dir)
+	if len(paths) > 0 {
+		args = append(append(args, "--"), paths...)
 	}
 	out, err = gitx.Output(ctx, clone, "", args...)
 	if err == nil {

@@ -8,6 +8,7 @@ description: Ack, case, change set, briefing, outbox and the other terms Zunft u
 | **Ack** | An engineer's approval of something an agent wants to write outside Zunft, given in Work. Nothing is written outside Zunft without one. |
 | **Briefing** | The compact context an agent gets at the start of a run: the task, the repository's summary and guidelines, related repositories, services, Jira issues and confirmed memory ([briefings](../concepts/knowledge.md#briefings)). |
 | **Case** | One piece of work from what started it to done, across agents and repositories: a change, a finding someone takes on, or a review of a pull request. It goes through stages and waits at decisions ([Cases and Work](../concepts/cases-and-work.md)). |
+| **Chat** | Where a person asks the internal model about the company in the UI (D117). The model looks things up with Zunft's tools, which only read, and each answer says what it rests on. See [The chat](../concepts/chat.md). |
 | **Change set** | The new commits an Engineer run made, as one git bundle, with a summary and Zunft's checks. Stays in Zunft until acked. |
 | **Connection** | A link the Indexer read between repositories (calls, uses as a library, deploys), with the file, line and a quote Zunft found in the file. |
 | **Consult** | A generic question from an agent for an external model. An engineer answers it directly, or approves it after automatic checks and sends it by hand ([consults](../concepts/egress.md#consults)). |

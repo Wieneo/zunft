@@ -64,6 +64,7 @@ Every ack, rejection, consult, memory review, token created or revoked, and web 
 | Run transcripts, tool calls, briefings | 90 days; the runs stay, with what they led to |
 | Model call records | 90 days |
 | What Zunft's tools looked up for a person's harness (the model's answers and the tools' results, never the person's own messages), and suggested cases nobody opened | 30 days, readable only with that person's token |
+| A person's chats in the UI: questions, answers, the model's thinking and what Zunft looked up (D117) | 90 days after a chat's last question, or until its owner deletes it; readable only by its owner |
 | Acks, rejections, consults, memory reviews | 1 year |
 | Findings and cases | Like other records |
 

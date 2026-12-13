@@ -2,6 +2,7 @@ import {
 	api,
 	unwrap,
 	type ChangeSet,
+	type ChatThread,
 	type OutboxItem,
 	type ReviewRequest,
 	type RunItem,
@@ -314,4 +315,18 @@ export const runEventsQuery = (id: string, active: boolean) => ({
 	queryFn: () =>
 		unwrap(api.GET('/api/runs/{id}/events', { params: { path: { id }, query: { limit: 1000 } } })),
 	refetchInterval: active ? 2000 : (false as const)
+});
+
+// The chat (D117). A thread whose last answer is still being made elsewhere (another window, or
+// before a reload) is read again until it's done; the answer made here streams in by itself.
+export const chatThreadsQuery = () => ({
+	queryKey: ['chat-threads'],
+	queryFn: () => unwrap(api.GET('/api/chat/threads'))
+});
+
+export const chatThreadQuery = (id: string, streaming: boolean) => ({
+	queryKey: ['chat-thread', id],
+	queryFn: () => unwrap(api.GET('/api/chat/threads/{id}', { params: { path: { id } } })),
+	refetchInterval: (q: { state: { data?: ChatThread } }) =>
+		!streaming && q.state.data?.turns.at(-1)?.status === 'running' ? 2000 : (false as const)
 });

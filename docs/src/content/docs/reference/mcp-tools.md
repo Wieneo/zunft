@@ -5,7 +5,7 @@ description: Every tool Zunft offers - to people's harnesses through the model e
 
 Zunft offers its tools in three places:
 
-- **The model endpoint** (`/v1`, personal token): the model `zunft` has Zunft's tools in reach, and Zunft runs them ([Connect your laptop](../guides/laptop.md#2a-with-the-model)). Their names start with `zunft_` there.
+- **The model endpoint** (`/v1`, personal token): the model `zunft` has Zunft's tools in reach, and Zunft runs them ([Connect your laptop](../guides/laptop.md#2a-with-the-model)). Their names start with `zunft_` there. The [chat](../concepts/chat.md) in the UI uses the same tools, except the two that write: `propose_memory`, and the link of `suggest_case` (it shows the case as a card instead).
 - **MCP for people** (`/mcp`, personal token): a harness that keeps its own model calls them itself.
 - **MCP for runs** (`/run/mcp` on the internal port, run token): each run gets its role's tools only.
 
@@ -19,9 +19,9 @@ Each tool's description tells the model when to use it.
 | `search_memory` | ✓ | ✓ | Searches memory by meaning and keywords: your personal entries and the team's confirmed ones |
 | `propose_memory` | ✓ | ✓ | Remembers a fact: personal by default, or proposed as `repo`, `team` or `global` |
 | `get_memory` | | ✓ | One entry with its provenance and review |
-| `search_repos` | ✓ | ✓ | Finds the team's repositories by what they do, searching Zunft's summaries |
+| `search_repos` | ✓ | ✓ | Finds the team's repositories by what they do, searching Zunft's summaries. Through the model, without words it lists them all, and words that find nothing list them all too |
 | `get_repo_summary` | ✓ | ✓ | Zunft's summary of a repository |
-| `list_files`, `read_file`, `search_code` | ✓ | | The code of any repository Zunft knows, at its default branch, from the worker's clones: a directory's entries, a file's lines (400 a call), the lines that match a pattern (60 a call) |
+| `list_files`, `read_file`, `search_code` | ✓ | | The code of any repository Zunft knows, at its default branch, from the worker's clones: a directory's entries, a file's lines (400 a call), the lines that match a pattern (60 a call). `search_code` without a repository searches all of them (6 lines from each), and limits to files by name or glob (`go.mod`, `*.proto`) at any depth |
 | `get_service` | ✓ | ✓ | One service's catalog entry: repositories, workloads, images, owners, dependencies, alert rules |
 | `search_jira`, `get_jira_issue` | ✓ | ✓ | Finds issues in the connected Jira projects by their words or key, and reads one. Through the model, only while a project is connected |
 | `suggest_case` | ✓ | | Suggests a case: a repository, a title and what should change. The person gets a link that opens **New case** filled in; nothing starts until they open it |

@@ -92,6 +92,7 @@ type server struct {
 	jira      *jira.Service
 	cases     *cases.Service
 	chat      *chat.Store
+	threads   *chat.Threads
 	repoSync  func(ctx context.Context, id uuid.UUID) error
 	sm        *scs.SessionManager
 	version   string
@@ -124,6 +125,9 @@ type Services struct {
 	Cases *cases.Service
 	// Chat: what the chat keeps (D116), here the cases the model suggested to people.
 	Chat *chat.Store
+	// Threads: the chat in the UI (D117). Its Ask answers a question as a stream, outside the
+	// API, for a logged-in person.
+	Threads *chat.Threads
 	// Briefings: get_briefing, for laptops' tools and the chat's. Outside the API.
 	Briefings *briefing.Builder
 	// ModelEndpoint is Zunft's model endpoint for people's harnesses at /v1/ (D116), outside the
@@ -167,7 +171,7 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
+	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, threads: svc.Threads, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)

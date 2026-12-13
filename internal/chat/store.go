@@ -29,14 +29,19 @@ type Store struct{ q *dbq.Queries }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{q: dbq.New(pool)} }
 
-// Prune deletes what is older than the retention.
-func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.q.DeleteChatRoundsBefore(ctx, before)
+// Prune deletes what is older than its retention at the given time: rounds and suggestions
+// by when they were made, threads by their last question (D117).
+func (s *Store) Prune(ctx context.Context, now time.Time) (int64, error) {
+	n, err := s.q.DeleteChatRoundsBefore(ctx, now.Add(-Retention))
 	if err != nil {
 		return 0, err
 	}
-	m, err := s.q.DeleteCaseSuggestionsBefore(ctx, before)
-	return n + m, err
+	m, err := s.q.DeleteCaseSuggestionsBefore(ctx, now.Add(-Retention))
+	if err != nil {
+		return n, err
+	}
+	k, err := s.q.DeleteChatThreadsBefore(ctx, now.Add(-ThreadRetention))
+	return n + m + k, err
 }
 
 // SuggestedCase is a case the model suggested to a person: what the case would say. Nothing
@@ -113,7 +118,7 @@ func Marker(uses []*ToolUse, ref string) string {
 		if u.Case != nil && u.Case.URL != "" {
 			d += " (open it: " + u.Case.URL + ")"
 		} else if u.Failed {
-			d = "tried: " + d
+			d = "tried " + u.Doing
 		}
 		did = append(did, d)
 	}

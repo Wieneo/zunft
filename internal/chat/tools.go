@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
@@ -45,7 +47,7 @@ type Found struct {
 	// Text is the result for the model.
 	Text string
 	// Sources are what it found, for people to look up.
-	Sources []Source
+	Sources []ChatSource
 	// Case is the case it suggested, for the person to open.
 	Case *SuggestedCase
 }
@@ -131,17 +133,18 @@ func (k *Knowledge) link(path string) string {
 	return strings.TrimRight(k.BaseURL, "/") + path
 }
 
-// Tools lists Zunft's tools as things are now: those that read, and with writes also the one
-// that notes a fact in memory. Jira's are left out while no project is connected: a tool that
+// Tools lists Zunft's tools as things are now. A harness also gets the one that notes a fact in
+// memory, and a link with a case it suggests; the chat in the UI only reads, and shows a
+// suggested case itself. Jira's tools are left out while no project is connected: a tool that
 // can't find anything is a tool a small model calls anyway.
-func (k *Knowledge) Tools(ctx context.Context, writes bool) []Tool {
+func (k *Knowledge) Tools(ctx context.Context, harness bool) []Tool {
 	var out []Tool
 	if k.Briefings != nil {
 		out = append(out, k.briefingTool())
 	}
 	if k.Memory != nil {
 		out = append(out, k.searchMemory())
-		if writes {
+		if harness {
 			out = append(out, k.proposeMemory())
 		}
 	}
@@ -160,7 +163,7 @@ func (k *Knowledge) Tools(ctx context.Context, writes bool) []Tool {
 		}
 	}
 	if k.Repos != nil && k.Cases != nil {
-		out = append(out, k.suggestCase())
+		out = append(out, k.suggestCase(harness))
 	}
 	return out
 }
@@ -182,11 +185,12 @@ func short(s string, n int) string {
 }
 
 // repo finds a repository by the name a model gives it: its full name, or its last part where
-// only one repository ends in it ("billing-api" for "example-org/billing-api").
+// only one repository ends in it ("billing-api" for "example-org/billing-api", and the other way
+// round).
 func (k *Knowledge) repo(ctx context.Context, name string) (runs.Repo, error) {
 	name = strings.Trim(strings.TrimSpace(name), "/")
 	if name == "" {
-		return runs.Repo{}, core.Invalid("Name the repository, e.g. example-org/billing-api; find it with " + Prefix + "search_repos.")
+		return runs.Repo{}, core.Invalid("Name the repository; find it with " + Prefix + "search_repos.")
 	}
 	if r, err := k.Repos.RepoByName(ctx, name); err == nil {
 		return r, nil
@@ -197,9 +201,12 @@ func (k *Knowledge) repo(ctx context.Context, name string) (runs.Repo, error) {
 	if err != nil {
 		return runs.Repo{}, err
 	}
+	// The last part alone, too: a model that guesses an organisation in front of a name it was
+	// given still means that repository. What comes back names the repository it was.
+	last := func(s string) string { return strings.ToLower(s[strings.LastIndex(s, "/")+1:]) }
 	var found []runs.Repo
 	for _, r := range all {
-		if strings.EqualFold(r.Name, name) || strings.HasSuffix(strings.ToLower(r.Name), "/"+strings.ToLower(name)) {
+		if strings.EqualFold(r.Name, name) || last(r.Name) == last(name) {
 			found = append(found, r)
 		}
 	}
@@ -216,13 +223,13 @@ func (k *Knowledge) repo(ctx context.Context, name string) (runs.Repo, error) {
 	return runs.Repo{}, core.Invalid("Several repositories end in " + name + ": " + strings.Join(names, ", ") + ". Give the full name.")
 }
 
-func (k *Knowledge) repoSource(r runs.Repo) Source {
-	return Source{Kind: "repo", Label: r.Name, URL: k.link("/knowledge/repos/" + r.ID.String())}
+func (k *Knowledge) repoSource(r runs.Repo) ChatSource {
+	return ChatSource{Kind: "repo", Label: r.Name, URL: k.link("/knowledge/repos/" + r.ID.String())}
 }
 
 type briefingArgs struct {
-	Repo    string `json:"repo,omitempty" jsonschema:"A repository, e.g. billing-api"`
-	Ticket  string `json:"ticket,omitempty" jsonschema:"A Jira issue's key, e.g. PAY-123, or a Zunft task's ID"`
+	Repo    string `json:"repo,omitempty" jsonschema:"A repository's name"`
+	Ticket  string `json:"ticket,omitempty" jsonschema:"A Jira issue's key or a Zunft task's ID, only if the person named one"`
 	Service string `json:"service,omitempty" jsonschema:"A service from the catalog"`
 }
 
@@ -241,7 +248,7 @@ func (k *Knowledge) briefingTool() Tool {
 			if err != nil {
 				return Found{}, err
 			}
-			return Found{Text: text, Sources: []Source{{Kind: "briefing", Label: "Briefing for " + first(in.Ticket, in.Repo, in.Service)}}}, nil
+			return Found{Text: text, Sources: []ChatSource{{Kind: "briefing", Label: "Briefing for " + first(in.Ticket, in.Repo, in.Service)}}}, nil
 		})
 }
 
@@ -276,14 +283,14 @@ func (k *Knowledge) searchMemory() Tool {
 				return Found{Text: "No entry matches. Try other words."}, nil
 			}
 			var b strings.Builder
-			var sources []Source
+			var sources []ChatSource
 			for _, e := range found {
 				scope := string(e.Scope)
 				if e.ScopeRef != "" {
 					scope += " " + e.ScopeRef
 				}
 				fmt.Fprintf(&b, "- %s (%s)\n", e.Content, scope)
-				sources = append(sources, Source{Kind: "memory", Label: short(e.Content, 80), URL: k.link("/knowledge/memory")})
+				sources = append(sources, ChatSource{Kind: "memory", Label: short(e.Content, 80), URL: k.link("/knowledge/memory")})
 			}
 			return Found{Text: b.String(), Sources: sources}, nil
 		})
@@ -323,21 +330,54 @@ func (k *Knowledge) proposeMemory() Tool {
 	return t
 }
 
+type reposArgs struct {
+	Query string `json:"query,omitempty" jsonschema:"What the repositories do, in a few words; leave out to list them all"`
+}
+
 func (k *Knowledge) searchRepos() Tool {
 	return newTool("search_repos",
-		"Find the company's repositories by what they do: searches the summaries Zunft keeps of every repository. Returns each match's name, kind and purpose.",
+		"Find the company's repositories by what they do, searching the summaries Zunft keeps of every repository; without words, list them all. Returns each one's name, kind and purpose.",
 		[2]string{"looking", "looked"},
-		func(in queryArgs) string { return "for repositories about " + quote(in.Query) },
-		func(ctx context.Context, _ core.User, in queryArgs) (Found, error) {
+		func(in reposArgs) string {
+			if strings.TrimSpace(in.Query) == "" {
+				return "at the list of repositories"
+			}
+			return "for repositories about " + quote(in.Query)
+		},
+		func(ctx context.Context, _ core.User, in reposArgs) (Found, error) {
+			all, err := k.Catalogue(ctx)
+			if err != nil {
+				return Found{}, err
+			}
+			listAll := func(intro string) (Found, error) {
+				if len(all) == 0 {
+					return Found{Text: "Zunft knows no repositories yet."}, nil
+				}
+				var b strings.Builder
+				b.WriteString(intro)
+				var sources []ChatSource
+				for i, r := range all {
+					if i == maxListed {
+						fmt.Fprintf(&b, "… and %d more; search with words to find one.\n", len(all)-maxListed)
+						break
+					}
+					b.WriteString(r.line())
+					sources = append(sources, k.repoSource(r.Repo))
+				}
+				return Found{Text: b.String(), Sources: sources}, nil
+			}
+			if strings.TrimSpace(in.Query) == "" {
+				return listAll(fmt.Sprintf("The company's %d repositories:\n", len(all)))
+			}
 			hits, err := k.Summaries.SearchRepos(ctx, in.Query, 8)
 			if err != nil {
 				return Found{}, err
 			}
 			if len(hits) == 0 {
-				return Found{Text: "No repository matches. Try other words."}, nil
+				return listAll("No repository's summary matches " + quote(in.Query) + ". These are all of them:\n")
 			}
 			var b strings.Builder
-			var sources []Source
+			var sources []ChatSource
 			for _, h := range hits {
 				b.WriteString("- ")
 				b.WriteString(h.Repo)
@@ -348,14 +388,92 @@ func (k *Knowledge) searchRepos() Tool {
 					fmt.Fprintf(&b, ": %s", h.Purpose)
 				}
 				b.WriteByte('\n')
-				sources = append(sources, Source{Kind: "repo", Label: h.Repo, URL: k.link("/knowledge/repos/" + h.RepoID.String())})
+				sources = append(sources, ChatSource{Kind: "repo", Label: h.Repo, URL: k.link("/knowledge/repos/" + h.RepoID.String())})
 			}
 			return Found{Text: b.String(), Sources: sources}, nil
 		})
 }
 
+// maxListed is how many repositories a list names at most.
+const maxListed = 80
+
+// CatalogueRepo is a repository with what its newest summary says it is.
+type CatalogueRepo struct {
+	runs.Repo
+	Kind      string
+	Languages []string
+	Purpose   string
+}
+
+func (r CatalogueRepo) line() string {
+	var b strings.Builder
+	b.WriteString("- " + r.Name)
+	var meta []string
+	if r.Kind != "" {
+		meta = append(meta, r.Kind)
+	}
+	meta = append(meta, r.Languages...)
+	if len(meta) > 0 {
+		b.WriteString(" (" + strings.Join(meta, ", ") + ")")
+	}
+	if r.Purpose != "" {
+		b.WriteString(": " + short(r.Purpose, 200))
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
+// Catalogue lists the active repositories with what their summaries say, by name.
+func (k *Knowledge) Catalogue(ctx context.Context) ([]CatalogueRepo, error) {
+	if k.Repos == nil {
+		return nil, nil
+	}
+	repos, err := k.Repos.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var sums map[uuid.UUID]indexer.SummaryBrief
+	if k.Summaries != nil {
+		if sums, err = k.Summaries.SummaryOverview(ctx); err != nil {
+			return nil, err
+		}
+	}
+	out := []CatalogueRepo{}
+	for _, r := range repos {
+		if r.ArchivedAt != nil {
+			continue
+		}
+		c := CatalogueRepo{Repo: r}
+		if f := sums[r.ID].Fields; f != nil {
+			c.Kind, c.Languages, c.Purpose = f.Kind, f.Languages, f.Purpose
+		}
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b CatalogueRepo) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// RepoList is the list of repositories as the model's instructions carry it: so that the first
+// question about them needs no lookup, and the model doesn't guess names.
+func (k *Knowledge) RepoList(ctx context.Context) string {
+	all, err := k.Catalogue(ctx)
+	if err != nil || len(all) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "## The company's repositories\n\nZunft knows %d. Use these names with the tools.\n", len(all))
+	for i, r := range all {
+		if i == maxListed {
+			fmt.Fprintf(&b, "… and %d more: find them with %ssearch_repos.\n", len(all)-maxListed, Prefix)
+			break
+		}
+		b.WriteString(r.line())
+	}
+	return b.String()
+}
+
 type repoArgs struct {
-	Repo string `json:"repo" jsonschema:"The repository's name, e.g. example-org/billing-api"`
+	Repo string `json:"repo" jsonschema:"The repository's name, as the person or search_repos gave it"`
 }
 
 func (k *Knowledge) repoSummary() Tool {
@@ -381,13 +499,13 @@ func (k *Knowledge) repoSummary() Tool {
 			}
 			src := k.repoSource(repo)
 			src.Label = "Summary of " + repo.Name
-			return Found{Text: text, Sources: []Source{src}}, nil
+			return Found{Text: text, Sources: []ChatSource{src}}, nil
 		})
 }
 
 type listArgs struct {
-	Repo string `json:"repo" jsonschema:"The repository's name, e.g. example-org/billing-api"`
-	Path string `json:"path,omitempty" jsonschema:"A directory in it, e.g. internal/retry; leave out for the root"`
+	Repo string `json:"repo" jsonschema:"The repository's name, as the person or search_repos gave it"`
+	Path string `json:"path,omitempty" jsonschema:"A directory in it; leave out for the root"`
 }
 
 func (k *Knowledge) listFiles() Tool {
@@ -415,13 +533,13 @@ func (k *Knowledge) listFiles() Tool {
 			if l.More > 0 {
 				fmt.Fprintf(&b, "… and %d more\n", l.More)
 			}
-			return Found{Text: b.String()}, nil
+			return Found{Text: b.String(), Sources: []ChatSource{k.repoSource(repo)}}, nil
 		})
 }
 
 type readArgs struct {
-	Repo string `json:"repo" jsonschema:"The repository's name, e.g. example-org/billing-api"`
-	Path string `json:"path" jsonschema:"The file, e.g. internal/retry/retry.go"`
+	Repo string `json:"repo" jsonschema:"The repository's name, as the person or search_repos gave it"`
+	Path string `json:"path" jsonschema:"The file's path in the repository, as a listing or a search gave it"`
 	From int    `json:"from,omitempty" jsonschema:"The first line to read; leave out to start at the top"`
 	To   int    `json:"to,omitempty" jsonschema:"The last line to read; leave out to read as far as one call goes (400 lines)"`
 }
@@ -454,44 +572,132 @@ func (k *Knowledge) readFile() Tool {
 				fmt.Fprintf(&b, "… the file goes on: read from line %d.\n", f.To+1)
 			}
 			label := fmt.Sprintf("%s: %s, lines %d–%d", repo.Name, f.Path, f.From, f.To)
-			return Found{Text: b.String(), Sources: []Source{{Kind: "file", Label: label, URL: k.link("/knowledge/repos/" + repo.ID.String())}}}, nil
+			return Found{Text: b.String(), Sources: []ChatSource{{Kind: "file", Label: label, URL: k.link("/knowledge/repos/" + repo.ID.String())}}}, nil
 		})
 }
 
 type searchCodeArgs struct {
-	Repo    string `json:"repo" jsonschema:"The repository's name, e.g. example-org/billing-api"`
 	Pattern string `json:"pattern" jsonschema:"A word, a phrase or a regular expression; case doesn't matter"`
-	Path    string `json:"path,omitempty" jsonschema:"Search only this directory or file; leave out for the whole repository"`
+	Repo    string `json:"repo,omitempty" jsonschema:"The repository's name; leave out to search all of them"`
+	Files   string `json:"files,omitempty" jsonschema:"Only files with this name or matching this glob, at any depth, such as go.mod or *.proto"`
+	Path    string `json:"path,omitempty" jsonschema:"Only this directory of the repository"`
 }
+
+// Searching every repository: how many at once, and the most lines from one.
+const (
+	searchParallel = 6
+	hitsPerRepo    = 6
+)
 
 func (k *Knowledge) searchCode() Tool {
 	return newTool("search_code",
-		"Search the files of one of the company's repositories, at its default branch, for a word, a phrase or a regular expression. Returns the matching lines with their file and line number, at most 60. For repositories other than the one you work in.",
+		"Search the code of the company's repositories at their default branch for a word, a phrase or a regular expression: one repository, or all of them when you leave the repository out. Limit it to files by name, such as go.mod, package.json or *.proto. Returns the matching lines with their repository, file and line.",
 		[2]string{"searching", "searched"},
-		func(in searchCodeArgs) string { return first(in.Repo, "a repository") + " for " + quote(in.Pattern) },
+		func(in searchCodeArgs) string {
+			where := first(in.Repo, "all repositories")
+			if in.Files != "" {
+				where += " (" + in.Files + ")"
+			}
+			return where + " for " + quote(in.Pattern)
+		},
 		func(ctx context.Context, _ core.User, in searchCodeArgs) (Found, error) {
-			repo, err := k.repo(ctx, in.Repo)
-			if err != nil {
-				return Found{}, err
+			if strings.TrimSpace(in.Repo) != "" {
+				repo, err := k.repo(ctx, in.Repo)
+				if err != nil {
+					return Found{}, err
+				}
+				m, err := k.Code.Search(ctx, repo.ID, in.Pattern, in.Path, in.Files, 0)
+				if err != nil {
+					return Found{}, err
+				}
+				if len(m.Hits) == 0 {
+					return Found{Text: "No line in " + repo.Name + " matches. Try another word, search all repositories, or list its directories."}, nil
+				}
+				var b strings.Builder
+				fmt.Fprintf(&b, "%s at %s:\n", repo.Name, shortSHA(m.Commit))
+				for _, h := range m.Hits {
+					fmt.Fprintf(&b, "%s:%d: %s\n", h.Path, h.Line, h.Text)
+				}
+				if m.More {
+					b.WriteString("… and more: search a directory, or for something rarer.\n")
+				}
+				label := fmt.Sprintf("%s: %s matching %s", repo.Name, lines(len(m.Hits)), quote(in.Pattern))
+				return Found{Text: b.String(), Sources: []ChatSource{{Kind: "file", Label: label, URL: k.link("/knowledge/repos/" + repo.ID.String())}}}, nil
 			}
-			m, err := k.Code.Search(ctx, repo.ID, in.Pattern, in.Path)
-			if err != nil {
-				return Found{}, err
-			}
-			if len(m.Hits) == 0 {
-				return Found{Text: "No line in " + repo.Name + " matches. Try another word, or list its directories."}, nil
-			}
-			var b strings.Builder
-			fmt.Fprintf(&b, "%s at %s:\n", repo.Name, shortSHA(m.Commit))
-			for _, h := range m.Hits {
-				fmt.Fprintf(&b, "%s:%d: %s\n", h.Path, h.Line, h.Text)
-			}
-			if m.More {
-				b.WriteString("… and more: search a directory, or for something rarer.\n")
-			}
-			label := fmt.Sprintf("%s: %d lines matching %s", repo.Name, len(m.Hits), quote(in.Pattern))
-			return Found{Text: b.String(), Sources: []Source{{Kind: "file", Label: label, URL: k.link("/knowledge/repos/" + repo.ID.String())}}}, nil
+			return k.searchAll(ctx, in)
 		})
+}
+
+// searchAll searches every active repository, a few at once, and keeps a few lines of each.
+func (k *Knowledge) searchAll(ctx context.Context, in searchCodeArgs) (Found, error) {
+	all, err := k.Catalogue(ctx)
+	if err != nil {
+		return Found{}, err
+	}
+	type result struct {
+		m   coderead.Matches
+		err error
+	}
+	// What every repository would refuse is refused once, here. A repository that can't be
+	// searched (not cloned yet) doesn't stop the others.
+	if strings.TrimSpace(in.Pattern) == "" || strings.ContainsAny(in.Pattern, "\x00\n") {
+		return Found{}, core.Invalid("Say what to search for: a word, a phrase or a regular expression, on one line.")
+	}
+	if strings.ContainsAny(in.Files, "\x00\n:") || strings.Contains(in.Files, "..") {
+		return Found{}, core.Invalid("Name the files by their name or a glob such as *.proto.")
+	}
+	results := make([]result, len(all))
+	var g errgroup.Group
+	g.SetLimit(searchParallel)
+	for i, r := range all {
+		g.Go(func() error {
+			m, err := k.Code.Search(ctx, r.ID, in.Pattern, "", in.Files, hitsPerRepo)
+			results[i] = result{m, err}
+			return nil
+		})
+	}
+	_ = g.Wait()
+	var b strings.Builder
+	var sources []ChatSource
+	hits, failed := 0, 0
+	for i, r := range all {
+		res := results[i]
+		if res.err != nil {
+			failed++
+			continue
+		}
+		if len(res.m.Hits) == 0 || hits >= coderead.MaxHits {
+			continue
+		}
+		fmt.Fprintf(&b, "%s at %s:\n", r.Name, shortSHA(res.m.Commit))
+		for _, h := range res.m.Hits {
+			fmt.Fprintf(&b, "  %s:%d: %s\n", h.Path, h.Line, h.Text)
+			hits++
+		}
+		if res.m.More {
+			b.WriteString("  … and more in this repository\n")
+		}
+		sources = append(sources, ChatSource{Kind: "file", Label: r.Name + ": " + lines(len(res.m.Hits)), URL: k.link("/knowledge/repos/" + r.ID.String())})
+	}
+	if failed > 0 {
+		fmt.Fprintf(&b, "(%d of %d repositories couldn't be searched.)\n", failed, len(all))
+	}
+	if hits == 0 {
+		text := fmt.Sprintf("No line in the %d repositories matches %s", len(all)-failed, quote(in.Pattern))
+		if in.Files != "" {
+			text += " in files named " + in.Files
+		}
+		return Found{Text: text + ". Try another word, or other files."}, nil
+	}
+	return Found{Text: b.String(), Sources: sources}, nil
+}
+
+// lines counts lines in words: "1 line", "3 lines".
+func lines(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
 }
 
 func shortSHA(sha string) string {
@@ -502,7 +708,7 @@ func shortSHA(sha string) string {
 }
 
 type serviceArgs struct {
-	Name string `json:"name" jsonschema:"The service's name, e.g. billing-api"`
+	Name string `json:"name" jsonschema:"The service's name"`
 }
 
 func (k *Knowledge) service() Tool {
@@ -546,7 +752,7 @@ func (k *Knowledge) service() Tool {
 				}
 				b.WriteByte('\n')
 			}
-			return Found{Text: b.String(), Sources: []Source{{Kind: "service", Label: "Service " + s.Name, URL: k.link("/knowledge/repos?view=services")}}}, nil
+			return Found{Text: b.String(), Sources: []ChatSource{{Kind: "service", Label: "Service " + s.Name, URL: k.link("/knowledge/repos?view=services")}}}, nil
 		})
 }
 
@@ -567,20 +773,20 @@ func (k *Knowledge) searchJira() Tool {
 				return Found{Text: "No issue matches. Try other words."}, nil
 			}
 			var b strings.Builder
-			var sources []Source
+			var sources []ChatSource
 			for _, h := range hits {
 				fmt.Fprintf(&b, "- %s (%s, %s): %s\n", h.Key, h.Type, h.Status, h.Summary)
 				if h.Snippet != "" {
 					fmt.Fprintf(&b, "  %s\n", short(h.Snippet, 240))
 				}
-				sources = append(sources, Source{Kind: "issue", Label: h.Key + " " + short(h.Summary, 70), URL: h.URL})
+				sources = append(sources, ChatSource{Kind: "issue", Label: h.Key + " " + short(h.Summary, 70), URL: h.URL})
 			}
 			return Found{Text: b.String(), Sources: sources}, nil
 		})
 }
 
 type issueArgs struct {
-	Key string `json:"key" jsonschema:"The issue's key, e.g. PAY-123"`
+	Key string `json:"key" jsonschema:"The issue's key, as the person or search_jira gave it"`
 }
 
 // The most of an issue one call returns, in characters: description and comments are cut to fit,
@@ -600,21 +806,28 @@ func (k *Knowledge) jiraIssue() Tool {
 			if err != nil {
 				return Found{}, err
 			}
-			return Found{Text: is.Text(issueLimit), Sources: []Source{{Kind: "issue", Label: is.Key + " " + short(is.Summary, 70), URL: is.URL}}}, nil
+			return Found{Text: is.Text(issueLimit), Sources: []ChatSource{{Kind: "issue", Label: is.Key + " " + short(is.Summary, 70), URL: is.URL}}}, nil
 		})
 }
 
 type suggestArgs struct {
-	Repo        string `json:"repo" jsonschema:"The repository the change starts in, e.g. example-org/billing-api"`
+	Repo        string `json:"repo" jsonschema:"The name of the repository the change starts in"`
 	Title       string `json:"title" jsonschema:"What should change, in one line"`
 	Description string `json:"description" jsonschema:"What should change and why, complete enough to work from without this conversation: the behaviour wanted, what you found in the code, and what is out of scope"`
 }
 
 // suggestCase lets the model propose work to Zunft's agents without starting any: it stores what
-// the case would say, and the person opens it in Zunft, as themselves, or doesn't.
-func (k *Knowledge) suggestCase() Tool {
-	return newTool("suggest_case",
-		"Suggest a case to the person: a change Zunft's agents would plan and implement in one of the company's repositories. It only suggests. Nothing starts until the person opens the case in Zunft themselves, where they can still edit it. Use it once the person and you agree that something should be built or changed, not before; give them the link it returns.",
+// the case would say, and the person opens it in Zunft, as themselves, or doesn't. In a harness
+// the person gets there by a link the model passes on; the chat in the UI shows the suggestion
+// with a button.
+func (k *Knowledge) suggestCase(link bool) Tool {
+	description := "Suggest a case to the person: a change Zunft's agents would plan and implement in one of the company's repositories. It only suggests. Nothing starts until the person opens the case in Zunft themselves, where they can still edit it. Use it once the person and you agree that something should be built or changed, not before"
+	if link {
+		description += "; give them the link it returns."
+	} else {
+		description += "."
+	}
+	return newTool("suggest_case", description,
 		[2]string{"suggesting", "suggested"},
 		func(in suggestArgs) string { return "the case " + quote(in.Title) },
 		func(ctx context.Context, u core.User, in suggestArgs) (Found, error) {
@@ -631,9 +844,12 @@ func (k *Knowledge) suggestCase() Tool {
 			}
 			sc.URL = k.link("/work?suggestion=" + sc.ID.String())
 			text := "Suggested, not opened: the case “" + sc.Title + "” in " + repo.Name + " waits for the person."
-			if sc.URL != "" {
+			switch {
+			case !link:
+				text += " They see it below your answer, with a button to open it and edit it first. Don't write out a link."
+			case sc.URL != "":
 				text += " Tell them they can open it here, and edit it first: " + sc.URL
-			} else {
+			default:
 				text += " Tell them they can open it in Zunft."
 			}
 			text += " Nothing starts before they do."

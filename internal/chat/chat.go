@@ -64,14 +64,17 @@ type ToolUse struct {
 	// Result is what the model got.
 	Result string `json:"result"`
 	// Failed: the tool refused the call or broke; Result says why, for the model.
-	Failed  bool     `json:"failed,omitempty"`
-	Sources []Source `json:"sources,omitempty"`
+	Failed  bool         `json:"failed,omitempty"`
+	Sources []ChatSource `json:"sources,omitempty"`
 	// Case is the case it suggested, for the person to open.
 	Case *SuggestedCase `json:"case,omitempty"`
+	// ThoughtAt is how much of the model's thinking came before it, in bytes: where it goes in
+	// the log of what was thought and looked up.
+	ThoughtAt int `json:"thoughtAt,omitempty"`
 }
 
-// Source is something an answer can rest on: what a tool found, for people to look up.
-type Source struct {
+// ChatSource is something an answer can rest on: what a tool found, for people to look up.
+type ChatSource struct {
 	Kind  string `json:"kind" enum:"memory,repo,file,issue,service,briefing"`
 	Label string `json:"label"`
 	URL   string `json:"url,omitempty"`
@@ -152,6 +155,9 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 
 	body := maps.Clone(req.Body)
 	body["stream"] = json.RawMessage("true")
+	// A reply with nothing in it (small models sometimes end on their thinking) is asked for
+	// once more, with a word that it was empty. The word isn't kept in the conversation.
+	nudged := false
 	for round := 0; ; round++ {
 		// Past the last round Zunft's tools are no longer on offer.
 		tools := callerTools
@@ -164,12 +170,18 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			delete(body, "tools")
 			delete(body, "tool_choice")
 		}
-		body["messages"], _ = json.Marshal(append(append([]json.RawMessage{}, messages...), res.Messages...))
+		conversation := append(append([]json.RawMessage{}, messages...), res.Messages...)
+		if nudged {
+			conversation = append(conversation, emptyNudge)
+		}
+		body["messages"], _ = json.Marshal(conversation)
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return res, err
 		}
-		reader := &answerReader{sink: sink, own: func(name string) bool { return own[name] != nil }}
+		// Only the caller's own tools go back to it. A call of anything else is Zunft's to answer:
+		// its own tools, and a name the model got wrong.
+		reader := &answerReader{sink: sink, own: func(name string) bool { return !taken[name] }}
 		if err := e.Model.Serve(ctx, req.Caller, raw, reader); err != nil {
 			return res, err
 		}
@@ -183,15 +195,20 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			res.Usage.CompletionTokens += ans.usage.CompletionTokens
 			res.Usage.TotalTokens = res.Usage.PromptTokens + res.Usage.CompletionTokens
 		}
+		if strings.TrimSpace(ans.content) == "" && len(ans.calls) == 0 && !nudged {
+			nudged = true
+			continue
+		}
+		nudged = false
 		res.Messages = append(res.Messages, ans.message())
 		res.Finish = ans.finish
 		var mine []ToolCall
 		theirs := 0
 		for _, c := range ans.calls {
-			if own[c.Name] != nil {
-				mine = append(mine, c)
-			} else {
+			if taken[c.Name] {
 				theirs++
+			} else {
+				mine = append(mine, c)
 			}
 		}
 		if len(mine) == 0 {
@@ -202,10 +219,14 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			if !json.Valid(use.Args) {
 				use.Args, _ = json.Marshal(c.Args)
 			}
-			if round < MaxRounds {
+			switch {
+			case own[c.Name] == nil:
+				// Not a tool there is: the model is told so, with the name it likely meant.
+				use.Failed, use.Result = true, unknownTool(c.Name, own, taken)
+			case round < MaxRounds:
 				e.use(ctx, req.User, own[c.Name], c, use, sink)
 				res.Uses = append(res.Uses, use)
-			} else {
+			default:
 				use.Failed, use.Result = true, "You have looked up enough for this answer. Answer now with what you have."
 			}
 			msg, _ := json.Marshal(map[string]any{"role": "tool", "tool_call_id": c.ID, "content": use.Result})
@@ -269,6 +290,55 @@ func isRefusal(err error) bool {
 	}
 	_, ok := errors.AsType[*core.ForbiddenError](err)
 	return ok
+}
+
+// emptyNudge follows a reply that had nothing in it.
+var emptyNudge, _ = json.Marshal(map[string]string{
+	"role":    "user",
+	"content": "(Zunft: your last reply was empty. Answer now, in text, with what you found so far.)",
+})
+
+// unknownTool is the result of a call of a tool there isn't, with the name the model likely
+// meant: one of the tools on offer that is at most two letters away.
+func unknownTool(name string, own map[string]*Tool, theirs map[string]bool) string {
+	best, dist := "", 3
+	try := func(n string) {
+		if d := distance(name, n); d < dist {
+			best, dist = n, d
+		}
+	}
+	for n := range own {
+		try(n)
+	}
+	for n := range theirs {
+		try(n)
+	}
+	msg := "There is no tool named " + name + "."
+	if best != "" {
+		msg += " Did you mean " + best + "? Call it by that name."
+	}
+	return msg
+}
+
+// distance is the edit distance between two names.
+func distance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // withInstructions puts Zunft's instructions at the end of the system prompt, or in one of their

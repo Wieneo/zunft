@@ -158,8 +158,8 @@ func (w *llmPruneWorker) Work(ctx context.Context, _ *river.Job[LLMPruneArgs]) e
 	return err
 }
 
-// ChatPruneArgs deletes what the chat kept longer than its retention (D116): the rounds behind
-// harnesses' answers, and case suggestions nobody opened.
+// ChatPruneArgs deletes what the chat kept longer than its retention (D116, D117): the rounds
+// behind harnesses' answers, case suggestions nobody opened, and threads nobody asked in.
 type ChatPruneArgs struct{}
 
 func (ChatPruneArgs) Kind() string { return "chat_prune" }
@@ -171,9 +171,9 @@ type chatPruneWorker struct {
 }
 
 func (w *chatPruneWorker) Work(ctx context.Context, _ *river.Job[ChatPruneArgs]) error {
-	n, err := w.store.Prune(ctx, time.Now().Add(-chat.Retention))
+	n, err := w.store.Prune(ctx, time.Now())
 	if n > 0 {
-		w.log.Info("old chat rounds and case suggestions deleted", "count", n)
+		w.log.Info("old chat rounds, case suggestions and threads deleted", "count", n)
 	}
 	return err
 }

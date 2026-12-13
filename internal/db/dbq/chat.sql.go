@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const beatChatTurn = `-- name: BeatChatTurn :exec
+UPDATE chat_turns SET seen_at = now(), answer = $1, thinking = $2
+WHERE id = $3 AND status = 'running'
+`
+
+type BeatChatTurnParams struct {
+	Answer   string
+	Thinking string
+	ID       int64
+}
+
+// A turn being answered is alive, with its answer so far.
+func (q *Queries) BeatChatTurn(ctx context.Context, arg BeatChatTurnParams) error {
+	_, err := q.db.Exec(ctx, beatChatTurn, arg.Answer, arg.Thinking, arg.ID)
+	return err
+}
+
 const chatRounds = `-- name: ChatRounds :many
 SELECT ref, messages FROM chat_rounds WHERE user_id = $1 AND ref = ANY($2::text[])
 `
@@ -47,6 +64,43 @@ func (q *Queries) ChatRounds(ctx context.Context, arg ChatRoundsParams) ([]ChatR
 	return items, nil
 }
 
+const chatTurns = `-- name: ChatTurns :many
+SELECT id, thread_id, question, answer, messages, uses, thinking, thinking_ms, status, error, created_at, seen_at FROM chat_turns WHERE thread_id = $1 ORDER BY id
+`
+
+func (q *Queries) ChatTurns(ctx context.Context, threadID uuid.UUID) ([]ChatTurn, error) {
+	rows, err := q.db.Query(ctx, chatTurns, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatTurn{}
+	for rows.Next() {
+		var i ChatTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Question,
+			&i.Answer,
+			&i.Messages,
+			&i.Uses,
+			&i.Thinking,
+			&i.ThinkingMs,
+			&i.Status,
+			&i.Error,
+			&i.CreatedAt,
+			&i.SeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteCaseSuggestionsBefore = `-- name: DeleteCaseSuggestionsBefore :execrows
 DELETE FROM case_suggestions WHERE created_at < $1
 `
@@ -69,6 +123,67 @@ func (q *Queries) DeleteChatRoundsBefore(ctx context.Context, before time.Time) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteChatThread = `-- name: DeleteChatThread :execrows
+DELETE FROM chat_threads WHERE id = $1 AND user_id = $2
+`
+
+type DeleteChatThreadParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteChatThread(ctx context.Context, arg DeleteChatThreadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteChatThread, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteChatThreadsBefore = `-- name: DeleteChatThreadsBefore :execrows
+DELETE FROM chat_threads WHERE updated_at < $1
+`
+
+func (q *Queries) DeleteChatThreadsBefore(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteChatThreadsBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishChatTurn = `-- name: FinishChatTurn :exec
+UPDATE chat_turns
+SET answer = $1, thinking = $2, thinking_ms = $3, messages = $4,
+	uses = $5, status = $6, error = $7, seen_at = now()
+WHERE id = $8
+`
+
+type FinishChatTurnParams struct {
+	Answer     string
+	Thinking   string
+	ThinkingMs int32
+	Messages   []byte
+	Uses       []byte
+	Status     string
+	Error      string
+	ID         int64
+}
+
+func (q *Queries) FinishChatTurn(ctx context.Context, arg FinishChatTurnParams) error {
+	_, err := q.db.Exec(ctx, finishChatTurn,
+		arg.Answer,
+		arg.Thinking,
+		arg.ThinkingMs,
+		arg.Messages,
+		arg.Uses,
+		arg.Status,
+		arg.Error,
+		arg.ID,
+	)
+	return err
 }
 
 const getCaseSuggestion = `-- name: GetCaseSuggestion :one
@@ -104,6 +219,28 @@ func (q *Queries) GetCaseSuggestion(ctx context.Context, arg GetCaseSuggestionPa
 		&i.Description,
 		&i.CreatedAt,
 		&i.RepoName,
+	)
+	return i, err
+}
+
+const getChatThread = `-- name: GetChatThread :one
+SELECT id, user_id, title, created_at, updated_at FROM chat_threads WHERE id = $1 AND user_id = $2
+`
+
+type GetChatThreadParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) GetChatThread(ctx context.Context, arg GetChatThreadParams) (ChatThread, error) {
+	row := q.db.QueryRow(ctx, getChatThread, arg.ID, arg.UserID)
+	var i ChatThread
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -152,5 +289,101 @@ type InsertChatRoundsParams struct {
 
 func (q *Queries) InsertChatRounds(ctx context.Context, arg InsertChatRoundsParams) error {
 	_, err := q.db.Exec(ctx, insertChatRounds, arg.Ref, arg.UserID, arg.Messages)
+	return err
+}
+
+const insertChatThread = `-- name: InsertChatThread :one
+INSERT INTO chat_threads (user_id, title) VALUES ($1, $2) RETURNING id, user_id, title, created_at, updated_at
+`
+
+type InsertChatThreadParams struct {
+	UserID uuid.UUID
+	Title  string
+}
+
+func (q *Queries) InsertChatThread(ctx context.Context, arg InsertChatThreadParams) (ChatThread, error) {
+	row := q.db.QueryRow(ctx, insertChatThread, arg.UserID, arg.Title)
+	var i ChatThread
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertChatTurn = `-- name: InsertChatTurn :one
+INSERT INTO chat_turns (thread_id, question) VALUES ($1, $2) RETURNING id, thread_id, question, answer, messages, uses, thinking, thinking_ms, status, error, created_at, seen_at
+`
+
+type InsertChatTurnParams struct {
+	ThreadID uuid.UUID
+	Question string
+}
+
+func (q *Queries) InsertChatTurn(ctx context.Context, arg InsertChatTurnParams) (ChatTurn, error) {
+	row := q.db.QueryRow(ctx, insertChatTurn, arg.ThreadID, arg.Question)
+	var i ChatTurn
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.Question,
+		&i.Answer,
+		&i.Messages,
+		&i.Uses,
+		&i.Thinking,
+		&i.ThinkingMs,
+		&i.Status,
+		&i.Error,
+		&i.CreatedAt,
+		&i.SeenAt,
+	)
+	return i, err
+}
+
+const listChatThreads = `-- name: ListChatThreads :many
+SELECT id, user_id, title, created_at, updated_at FROM chat_threads WHERE user_id = $1 ORDER BY updated_at DESC LIMIT $2
+`
+
+type ListChatThreadsParams struct {
+	UserID  uuid.UUID
+	MaxRows int32
+}
+
+// A person's threads, the one asked in last first.
+func (q *Queries) ListChatThreads(ctx context.Context, arg ListChatThreadsParams) ([]ChatThread, error) {
+	rows, err := q.db.Query(ctx, listChatThreads, arg.UserID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatThread{}
+	for rows.Next() {
+		var i ChatThread
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Title,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const touchChatThread = `-- name: TouchChatThread :exec
+UPDATE chat_threads SET updated_at = now() WHERE id = $1
+`
+
+func (q *Queries) TouchChatThread(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchChatThread, id)
 	return err
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"zunft/internal/core"
+	"zunft/internal/db/dbq"
 	"zunft/internal/llm"
 )
 
@@ -20,9 +21,11 @@ type scripted struct {
 	answers  []string
 	requests []map[string]json.RawMessage
 	callers  []llm.Caller
+	// hanging is closed when an answer that never ends has written what it has.
+	hanging chan struct{}
 }
 
-func (m *scripted) Serve(_ context.Context, caller llm.Caller, request []byte, w http.ResponseWriter) error {
+func (m *scripted) Serve(ctx context.Context, caller llm.Caller, request []byte, w http.ResponseWriter) error {
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(request, &req); err != nil {
 		return err
@@ -34,6 +37,15 @@ func (m *scripted) Serve(_ context.Context, caller llm.Caller, request []byte, w
 	}
 	next := m.answers[0]
 	m.answers = m.answers[1:]
+	// An answer that never ends: what there is of it, then nothing until the caller gives up.
+	if part, ok := strings.CutPrefix(next, "hangs after: "); ok {
+		_, _ = w.Write([]byte(part))
+		if m.hanging != nil {
+			close(m.hanging)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if status, body, ok := strings.Cut(next, " refuses: "); ok {
 		var code int
 		fmt.Sscan(status, &code)
@@ -150,7 +162,7 @@ func echo() Tool {
 			case "boom":
 				return Found{}, errors.New("the database is on fire")
 			}
-			return Found{Text: in.Word + " for " + u.DisplayName, Sources: []Source{{Kind: "memory", Label: in.Word}}}, nil
+			return Found{Text: in.Word + " for " + u.DisplayName, Sources: []ChatSource{{Kind: "memory", Label: in.Word}}}, nil
 		})
 }
 
@@ -339,11 +351,11 @@ func TestMarker(t *testing.T) {
 	ref := NewRef()
 	uses := []*ToolUse{
 		{Did: "searched the team's memory for “retry”"},
-		{Did: "read billing-api: nope.go", Failed: true},
+		{Doing: "reading billing-api: nope.go", Did: "read billing-api: nope.go", Failed: true},
 		{Did: "suggested the case “Retry with backoff”", Case: &SuggestedCase{URL: "https://zunft.example.com/work?suggestion=1"}},
 	}
 	line := Marker(uses, ref)
-	want := "> Zunft searched the team's memory for “retry”; tried: read billing-api: nope.go; suggested the case “Retry with backoff” (open it: https://zunft.example.com/work?suggestion=1). (ref " + ref + ")\n\n"
+	want := "> Zunft searched the team's memory for “retry”; tried reading billing-api: nope.go; suggested the case “Retry with backoff” (open it: https://zunft.example.com/work?suggestion=1). (ref " + ref + ")\n\n"
 	if line != want {
 		t.Errorf("marker:\n%s\nwant\n%s", line, want)
 	}
@@ -362,5 +374,130 @@ func TestMarker(t *testing.T) {
 	}
 	if got := markerRef(json.RawMessage(`"> Zunft is great. (ref nothing)"`)); got != "" {
 		t.Errorf("found a reference where there's none: %q", got)
+	}
+}
+
+// What an answer names is looked for in what the model was shown.
+func TestUnchecked(t *testing.T) {
+	shown := []string{
+		"How does retry work in billing-api?",
+		"billing-api at 0a1b2c3d4e, internal/retry/retry.go, lines 1 to 20 of 20:\n1\tpackage retry\n",
+		"cmd/api/main.go:12: retry.Payment(charge)\n",
+		"- PAY-123 (Bug, Done): Payments retried without waiting\n",
+	}
+	answer := "See `internal/retry/retry.go:5`, billing-api/internal/retry/retry.go and ./cmd/api/main.go, wired in internal/app/wire.go and other/retry.go (PAY-123, PAY-999, UTF-8). " +
+		"The docs at https://example.com/docs/retry.md say more, and README.md too; config/retry.yaml sets the wait."
+	got := unchecked(answer, shown, []string{"PAY"})
+	if want := "internal/app/wire.go other/retry.go config/retry.yaml PAY-999"; strings.Join(got, " ") != want {
+		t.Errorf("unchecked = %v, want %s", got, want)
+	}
+	if got := unchecked("Nothing named here.", shown, nil); len(got) != 0 {
+		t.Errorf("unchecked = %v", got)
+	}
+}
+
+// A conversation that outgrows half the model's context loses its oldest turns from the model's
+// view, never the question.
+func TestConversationFits(t *testing.T) {
+	th := &Threads{ContextWindow: 8000} // 16,000 characters
+	long := strings.Repeat("x", 6000)
+	answer := func(s string) []byte {
+		b, _ := json.Marshal([]map[string]string{{"role": "assistant", "content": s}})
+		return b
+	}
+	turns := []dbq.ChatTurn{
+		{Question: "one", Status: "done", Messages: answer(long)},
+		{Question: "two", Status: "done", Messages: answer(long)},
+		{Question: "unanswered", Status: "failed"},
+		{Question: "three", Status: "done", Messages: answer(long)},
+	}
+	msgs, forgotten := th.conversation(core.User{DisplayName: "Lena"}, "", turns, "four")
+	var roles []string
+	for _, m := range msgs {
+		var v struct{ Role, Content string }
+		_ = json.Unmarshal(m, &v)
+		roles = append(roles, v.Role+":"+v.Content[:min(len(v.Content), 5)])
+	}
+	if got, want := strings.Join(roles, " "), "system:You a user:two assistant:xxxxx user:three assistant:xxxxx user:four"; got != want || forgotten != 1 {
+		t.Errorf("the model reads %s (forgot %d), want %s", got, forgotten, want)
+	}
+}
+
+func TestNamesRepo(t *testing.T) {
+	names := []string{"example-org/billing-api", "ui"}
+	for answer, want := range map[string]bool{
+		"We have billing-api and more.":      true,
+		"See **example-org/billing-api**.":   true,
+		"It is billing-api.":                 true,
+		"Read billing-api.go first.":         false,
+		"billing-api-v2 is something else.":  false,
+		"The billing api is gone.":           false,
+		"A ui is too short a name to count.": false,
+		"":                                   false,
+	} {
+		if got := namesRepo(answer, names); got != want {
+			t.Errorf("%q: %v, want %v", answer, got, want)
+		}
+	}
+}
+
+// A call of a tool there isn't is answered by Zunft with the name the model likely meant, and
+// never reaches the caller; the model then goes on.
+func TestAMisspelledToolIsAnswered(t *testing.T) {
+	m := &scripted{answers: []string{
+		sse("tool_calls", call(0, "c1", "zuft_echo", `{"word":"x"}`), call(1, "c2", "veiw", `{}`), call(2, "c3", "nothing_like_it", `{}`)),
+		sse("stop", text("Done.")),
+	}}
+	res, s := run(t, m, request(`[{"role":"user","content":"Go."}]`, "view"))
+	if got := join(s.log); got != "text:Done." {
+		t.Errorf("the caller saw %s", got)
+	}
+	got := m.messages(t, 1)
+	want := []string{
+		"tool There is no tool named zuft_echo. Did you mean zunft_echo? Call it by that name.",
+		"tool There is no tool named veiw. Did you mean view? Call it by that name.",
+		"tool There is no tool named nothing_like_it.",
+	}
+	if len(got) != 6 || strings.Join(got[3:], " | ") != strings.Join(want, " | ") {
+		t.Errorf("the model read %s", join(got))
+	}
+	if res.Finish != "stop" || len(res.Uses) != 0 {
+		t.Errorf("finish %s, uses %d", res.Finish, len(res.Uses))
+	}
+}
+
+// A reply with nothing in it is asked for once more; the word that asks isn't kept.
+func TestAnEmptyReplyIsAskedForAgain(t *testing.T) {
+	m := &scripted{answers: []string{
+		sse("stop", map[string]any{"reasoning_content": "Hmm."}),
+		sse("stop", text("Here it is.")),
+	}}
+	res, s := run(t, m, request(`[{"role":"user","content":"Go."}]`))
+	if got := join(s.log); got != "think:Hmm. | text:Here it is." {
+		t.Errorf("the caller saw %s", got)
+	}
+	var msgs []struct{ Role, Content string }
+	_ = json.Unmarshal(m.requests[1]["messages"], &msgs)
+	if last := msgs[len(msgs)-1]; last.Role != "user" || !strings.Contains(last.Content, "your last reply was empty") {
+		t.Errorf("the second call ends with %+v", last)
+	}
+	if len(res.Messages) != 1 {
+		t.Errorf("kept %d messages", len(res.Messages))
+	}
+	// Twice empty: it ends there, with the empty reply.
+	m = &scripted{answers: []string{sse("stop"), sse("stop")}}
+	if res, _ = run(t, m, request(`[{"role":"user","content":"Go."}]`)); len(m.requests) != 2 || len(res.Messages) != 1 {
+		t.Errorf("twice empty: %d calls, %d messages", len(m.requests), len(res.Messages))
+	}
+}
+
+func TestDistance(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		d    int
+	}{{"zuft_read_file", "zunft_read_file", 1}, {"veiw", "view", 2}, {"", "abc", 3}, {"same", "same", 0}} {
+		if got := distance(c.a, c.b); got != c.d {
+			t.Errorf("distance(%q, %q) = %d, want %d", c.a, c.b, got, c.d)
+		}
 	}
 }

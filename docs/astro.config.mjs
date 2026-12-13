@@ -89,6 +89,7 @@ export default defineConfig({
 					label: 'Concepts',
 					items: [
 						{ label: 'Cases and Work', slug: 'concepts/cases-and-work' },
+						{ label: 'The chat', slug: 'concepts/chat' },
 						{ label: 'The agents', slug: 'concepts/agents' },
 						{ label: 'Agent runs', slug: 'concepts/runs' },
 						{ label: 'What Zunft knows', slug: 'concepts/knowledge' },

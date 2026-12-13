@@ -230,6 +230,7 @@ func run(args []string) error {
 	var consults *consult.Service
 	var briefings *briefing.Builder
 	var modelEndpoint http.Handler
+	var threads *chat.Threads
 	chatStore := chat.NewStore(pool)
 	// The repositories' code for the chat's tools (D116), read from the worker's clones: here in
 	// zunft dev, over the worker's internal port from a server.
@@ -260,13 +261,17 @@ func run(args []string) error {
 		if cmd == "serve" {
 			code = &coderead.Remote{Base: cfg.RunGitURL, Token: coderead.Token(cfg.SecretKey), Client: &http.Client{Timeout: time.Minute}}
 		}
-		modelEndpoint = (&chat.Endpoint{
-			Core: c, Proxy: p, Engine: &chat.Engine{Model: p, Log: log}, Store: chatStore, Log: log,
-			Knowledge: &chat.Knowledge{
-				Memory: mem, Repos: runSvc, Summaries: ag.Indexer, Catalog: cat, Jira: jiraSvc, Briefings: briefings,
-				Code: code, Cases: chatStore, BaseURL: cfg.BaseURL,
-			},
-		}).Handler()
+		engine := &chat.Engine{Model: p, Log: log}
+		knowledge := &chat.Knowledge{
+			Memory: mem, Repos: runSvc, Summaries: ag.Indexer, Catalog: cat, Jira: jiraSvc, Briefings: briefings,
+			Code: code, Cases: chatStore, BaseURL: cfg.BaseURL,
+		}
+		modelEndpoint = (&chat.Endpoint{Core: c, Proxy: p, Engine: engine, Knowledge: knowledge, Store: chatStore, Log: log}).Handler()
+		// The same loop for the chat in the UI (D117), with no tools but Zunft's.
+		threads = &chat.Threads{
+			Store: chatStore, Engine: engine, Knowledge: knowledge,
+			ContextWindow: cfg.RunContextWindow, ReasoningEffort: cfg.ChatReasoningEffort, Log: log,
+		}
 	}
 	if cmd == "dev" && cfg.FakeJira {
 		// A Jira Data Center with a made-up project, to try Jira without one (jiratest).
@@ -293,7 +298,7 @@ func run(args []string) error {
 	g.Go(func() error { return serveOps(ctx, cfg.OpsAddr, reg, log) })
 	if cmd == "serve" || cmd == "dev" {
 		svc := api.Services{
-			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Chat: chatStore, Briefings: briefings, ModelEndpoint: modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
+			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Chat: chatStore, Threads: threads, Briefings: briefings, ModelEndpoint: modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
 			RepoSync:      worker.RunQueue{Client: queue}.EnqueueRepoSync,
 			GitHubWebhook: &pulls.Receiver{Pool: pool, Secret: cfg.GitHubWebhookSecret, Queue: worker.RunQueue{Client: queue}, Log: log},
 		}
@@ -716,6 +721,10 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 	r.Group(func(r chi.Router) {
 		r.Use(sm.LoadAndSave, auth.Middleware(sm, c, log))
 		r.Get("/api/events", hub.ServeHTTP)
+		if svc.Threads != nil {
+			// A question to the chat, answered as a stream of events (D117).
+			r.Post("/api/chat/ask", svc.Threads.Ask)
+		}
 		oidc.Routes(r)
 		svc.Sessions = sm
 		api.Register(humachi.New(r, api.Config(version)), svc)

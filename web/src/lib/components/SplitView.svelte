@@ -13,6 +13,7 @@
 		listElement = $bindable(),
 		detailElement = $bindable(),
 		listWidth = '30rem',
+		listClass = '',
 		class: className = ''
 	}: {
 		label: string;
@@ -22,6 +23,8 @@
 		detailElement?: HTMLElement;
 		/** The list's width beside the item, as a CSS length. */
 		listWidth?: string;
+		/** Classes for the list's side, e.g. to hide it on a narrow window while an item is open. */
+		listClass?: string;
 		class?: string;
 	} = $props();
 </script>
@@ -35,7 +38,7 @@
 >
 	<nav
 		bind:this={listElement}
-		class="min-h-0 min-w-0 overflow-y-auto pb-6 max-lg:border-b lg:border-r"
+		class={cn('min-h-0 min-w-0 overflow-y-auto pb-6 max-lg:border-b lg:border-r', listClass)}
 		aria-label={label}
 	>
 		{@render list()}

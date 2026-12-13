@@ -139,6 +139,9 @@ type Config struct {
 	// What the runner tells the harness about the model.
 	RunContextWindow   int    `env:"RUN_CONTEXT_WINDOW" envDefault:"120000"`
 	RunReasoningEffort string `env:"RUN_REASONING_EFFORT"`
+	// ChatReasoningEffort goes with the chat's model calls (D117); empty sends none, so the model
+	// thinks as it does by default, and the person sees its thinking.
+	ChatReasoningEffort string `env:"CHAT_REASONING_EFFORT"`
 	// The crush binary, for the process backend.
 	RunCrush string `env:"RUN_CRUSH" envDefault:"crush"`
 	// The Docker backend: the run image, the network without internet that runs join (with

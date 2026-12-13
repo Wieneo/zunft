@@ -238,6 +238,44 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/chat/threads': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your chats, the one you asked in last first */
+		get: operations['list-chat-threads'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/chat/threads/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * One of your chats, with its questions and answers
+		 * @description Each answer says what it rests on: what Zunft looked up for it, what it looked up earlier in the chat, or the model alone. It also lists the files and Jira issues it names that Zunft never showed the model.
+		 */
+		get: operations['get-chat-thread'];
+		put?: never;
+		post?: never;
+		/** Delete one of your chats */
+		delete: operations['delete-chat-thread'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/consults': {
 		parameters: {
 			query?: never;
@@ -2170,6 +2208,12 @@ export interface components {
 			deleted: number;
 			path: string;
 		};
+		ChatSource: {
+			/** @enum {string} */
+			kind: 'memory' | 'repo' | 'file' | 'issue' | 'service' | 'briefing';
+			label: string;
+			url?: string;
+		};
 		Check: {
 			detail: string;
 			name: string;
@@ -2836,6 +2880,16 @@ export interface components {
 			to: string;
 			/** @description The reference of From's this link answers */
 			uses?: string;
+		};
+		Lookup: {
+			/** Format: int64 */
+			at: number;
+			case?: components['schemas']['SuggestedCase'];
+			did: string;
+			doing: string;
+			failed: boolean;
+			id: string;
+			sources: components['schemas']['ChatSource'][];
 		};
 		NameBodyBody: {
 			/** @description e.g. a codename, a customer or an internal host */
@@ -3584,6 +3638,21 @@ export interface components {
 				| 'issue key';
 			text: string;
 		};
+		Thread: {
+			/** Format: date-time */
+			createdAt: string;
+			id: string;
+			title: string;
+			turns: components['schemas']['Turn'][];
+			/** Format: date-time */
+			updatedAt: string;
+		};
+		ThreadSummary: {
+			id: string;
+			title: string;
+			/** Format: date-time */
+			updatedAt: string;
+		};
 		Token: {
 			/** Format: date-time */
 			createdAt: string;
@@ -3604,6 +3673,24 @@ export interface components {
 			 * @default 90
 			 */
 			validDays: number;
+		};
+		Turn: {
+			answer: string;
+			/** @enum {string} */
+			basis: 'sources' | 'nothing' | 'earlier' | 'list' | 'model';
+			/** Format: date-time */
+			createdAt: string;
+			error?: string;
+			/** Format: int64 */
+			id: number;
+			lookups: components['schemas']['Lookup'][];
+			question: string;
+			/** @enum {string} */
+			status: 'running' | 'done' | 'stopped' | 'failed';
+			thinking: string;
+			/** Format: int64 */
+			thinkingMs: number;
+			unchecked: string[];
 		};
 		UpdateJiraProjectBodyBody: {
 			/**
@@ -4089,6 +4176,95 @@ export interface operations {
 				content: {
 					'application/octet-stream': unknown;
 				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'list-chat-threads': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ThreadSummary'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'get-chat-thread': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Thread'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'delete-chat-thread': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Error */
 			default: {

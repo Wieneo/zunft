@@ -9,7 +9,7 @@ Pick how much you want to see. All three run on your laptop, and nothing leaves 
 |---|---|---|
 | [**Look around**](#look-around-no-model-needed) | Docker, kind, kubectl, Helm | The UI and the whole Helm deployment, on a scripted fake model |
 | [**Watch agents work**](#watch-agents-work-on-real-code) | Go, Node, Docker, Ollama | Agents summarising, auditing and fixing two real open-source repositories |
-| [**Take the tour**](tour.md) | The same, plus Crush | Memory, your own laptop agent, a review and a change, step by step |
+| [**Take the tour**](tour.md) | The same, plus Crush | Memory, your own laptop agent, a review, a change and the chat, step by step |
 
 To run Zunft in a real cluster, see [Deploy to Kubernetes](../guides/deploy.md).
 
@@ -59,7 +59,7 @@ You need Go 1.27, Node, Docker and [Ollama](https://ollama.com).
 
 4. **Open http://localhost:5175** and log in as `lena` with the password `password`.
 
-Nothing else is set up, and Zunft takes it from there. Within minutes the **Indexer** summarises both repositories and reads how they connect. Then the **Auditor** audits them, and when the model is free, the **Engineer** takes on what the Auditor found. Watch it under **Guild → Runs**, where each run shows its steps live, and on **Knowledge**, which opens on the map of the two repositories.
+Nothing else is set up, and Zunft takes it from there. Within minutes the **Indexer** summarises both repositories and reads how they connect. Then the **Auditor** audits them, and when the model is free, the **Engineer** takes on what the Auditor found. Watch it under **Guild → Runs**, where each run shows its steps live, and on **Knowledge**, which opens on the map of the two repositories. Meanwhile, ask the **Chat** about them, e.g. *How does podinfo get deployed?*: the model reads their code to answer, and says what each answer rests on.
 
 Each fix is a case: the Architect plans it, the Engineer implements it, Zunft checks the commits and QA reviews them. Then the change waits for you in **Work › Needs you**, with its diff, QA's review and the checks. **Ack and push** pushes the branch, but only to a local copy: Zunft's remotes are fresh bare repositories in your cache directory, so nothing goes back upstream.
 
@@ -71,6 +71,6 @@ To start over, stop `make dev-fresh` and run it again. Without Ollama, `ZUNFT_LL
 
 ## Next
 
-- [A 30-minute tour](tour.md): memory, Crush on your laptop, a QA review and an Engineer task, step by step.
+- [A 30-minute tour](tour.md): memory, Crush on your laptop, a QA review, an Engineer task and the chat, step by step.
 - [Cases and Work](../concepts/cases-and-work.md): what you're looking at in Work.
 - [The agents](../concepts/agents.md): what each agent does, and when.

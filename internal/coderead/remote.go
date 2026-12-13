@@ -41,6 +41,8 @@ type request struct {
 	From    int       `json:"from"`
 	To      int       `json:"to"`
 	Pattern string    `json:"pattern"`
+	Files   string    `json:"files"`
+	Max     int       `json:"max"`
 }
 
 // Handler serves a reader's reads under /code/v1/, for the holder of the token.
@@ -82,7 +84,7 @@ func Handler(r Reader, token string, log *slog.Logger) http.Handler {
 		return r.Read(ctx, in.Repo, in.Path, in.From, in.To)
 	})
 	serve("search", func(ctx context.Context, in request) (any, error) {
-		return r.Search(ctx, in.Repo, in.Pattern, in.Path)
+		return r.Search(ctx, in.Repo, in.Pattern, in.Path, in.Files, in.Max)
 	})
 	return mux
 }
@@ -146,6 +148,6 @@ func (c *Remote) Read(ctx context.Context, repo uuid.UUID, file string, from, to
 	return out, c.call(ctx, "read", request{Repo: repo, Path: file, From: from, To: to}, &out)
 }
 
-func (c *Remote) Search(ctx context.Context, repo uuid.UUID, pattern, dir string) (out Matches, err error) {
-	return out, c.call(ctx, "search", request{Repo: repo, Pattern: pattern, Path: dir}, &out)
+func (c *Remote) Search(ctx context.Context, repo uuid.UUID, pattern, dir, files string, max int) (out Matches, err error) {
+	return out, c.call(ctx, "search", request{Repo: repo, Pattern: pattern, Path: dir, Files: files, Max: max}, &out)
 }

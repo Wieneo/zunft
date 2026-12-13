@@ -28,6 +28,8 @@ You are connected to Zunft, the company's AI hub. The tools whose names start wi
 - At the start of a task in a repository, call ` + Prefix + `get_briefing with the repository's name.
 - When a question is about the company's own code, services, conventions or earlier decisions, look it up with these tools before you answer. What they return counts for more than what you remember.
 - A repository of the company that isn't your working directory is not on this machine: read it with ` + Prefix + `list_files, ` + Prefix + `read_file and ` + Prefix + `search_code, which read its default branch. For the files in your working directory, use your own tools.
+- For a question across repositories, call ` + Prefix + `search_code without a repository: it searches all of them, limited to files by name if you like (go.mod, package.json, *.proto).
+- When a lookup finds nothing, try another way before you give up: other words, the list of repositories, a summary, a search of all repositories.
 - When you learn something worth keeping (a convention, a gotcha, how a service behaves), call ` + Prefix + `propose_memory with one short fact. Never secrets, credentials or personal data.
 - When the person and you agree that something should be built or changed in one of the company's repositories and they want Zunft's agents to do it, call ` + Prefix + `suggest_case and give them the link. It only suggests; they open the case themselves.
 - Say what an answer rests on: the file and its lines, the issue's key, or the team's memory.`
@@ -75,6 +77,15 @@ func (e *Endpoint) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/chat/completions", e.chat)
 	return mux
+}
+
+// instructions are what the model in a harness is told about Zunft, with the list of
+// repositories, so that it knows their names without looking.
+func (e *Endpoint) instructions(ctx context.Context) string {
+	if list := e.Knowledge.RepoList(ctx); list != "" {
+		return HarnessInstructions + "\n\n" + list
+	}
+	return HarnessInstructions
 }
 
 func apiError(w http.ResponseWriter, status int, msg string) {
@@ -163,7 +174,7 @@ func (e *Endpoint) chat(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(body["stream_options"], &opts)
 	sink := &harnessSink{w: w, stream: stream, usage: opts.IncludeUsage, ref: NewRef(), id: "chatcmpl-" + NewRef(), created: time.Now().Unix()}
 	res, err := e.Engine.Run(r.Context(), Request{
-		User: u, Caller: caller, Body: body, Tools: e.Knowledge.Tools(r.Context(), true), Instructions: HarnessInstructions,
+		User: u, Caller: caller, Body: body, Tools: e.Knowledge.Tools(r.Context(), true), Instructions: e.instructions(r.Context()),
 	}, sink)
 	if len(res.Uses) > 0 {
 		// Kept even when the harness hung up meanwhile: what was looked up is still true when it

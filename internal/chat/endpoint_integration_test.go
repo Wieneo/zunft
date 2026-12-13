@@ -300,7 +300,7 @@ func TestAHarnessConversation(t *testing.T) {
 	}
 
 	// Old rounds go.
-	if n, err := h.store.Prune(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 1 {
+	if n, err := h.store.Prune(t.Context(), time.Now().Add(Retention+time.Minute)); err != nil || n != 1 {
 		t.Errorf("pruned %d, %v", n, err)
 	}
 }
