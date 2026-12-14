@@ -101,6 +101,31 @@ func TestChangesReachTheBrowser(t *testing.T) {
 		t.Errorf("a run that ended: %s", data)
 	}
 
+	// The gate's slots are announced when one is created, granted or freed (00059): the work
+	// band's "model slots" stays current. The liveness touch (seen_at) announces nothing.
+	var slotID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO llm_slots (priority, owner) VALUES (0, 'test') RETURNING id`).Scan(&slotID); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); !strings.Contains(data, `"llm_slots"`) {
+		t.Errorf("a slot that waits: %s", data)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE llm_slots SET granted_at = now() WHERE id = $1`, slotID); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); !strings.Contains(data, `"llm_slots"`) {
+		t.Errorf("a slot that was granted: %s", data)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM llm_slots WHERE id = $1`, slotID); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); !strings.Contains(data, `"llm_slots"`) {
+		t.Errorf("a slot that was freed: %s", data)
+	}
+
 	// The server shuts down: the stream ends.
 	hub.Close()
 	for range lines {

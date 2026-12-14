@@ -105,6 +105,7 @@ export const keysByTable: Record<string, string[][]> = {
 	name_kinds: [['internal-names']],
 	audit_log: [['audit']],
 	worker_heartbeats: [['status']],
+	llm_slots: [['capacity']],
 	api_tokens: [['tokens']]
 };
 
