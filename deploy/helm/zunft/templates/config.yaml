@@ -14,6 +14,7 @@ data:
   ZUNFT_LLM_URL: {{ required "llm.url is required" .Values.llm.url | quote }}
   ZUNFT_LLM_MODEL: {{ required "llm.model is required" .Values.llm.model | quote }}
   ZUNFT_LLM_EMBEDDING_MODEL: {{ required "llm.embeddingModel is required" .Values.llm.embeddingModel | quote }}
+  ZUNFT_LLM_EMBEDDING_URL: {{ .Values.llm.embeddingURL | quote }}
   ZUNFT_LLM_MAX_CONCURRENT: {{ .Values.llm.maxConcurrent | quote }}
   ZUNFT_LLM_MAX_CONCURRENT_NIGHT: {{ .Values.llm.maxConcurrentNight | quote }}
   ZUNFT_NIGHT: {{ .Values.llm.night | quote }}

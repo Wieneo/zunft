@@ -121,7 +121,12 @@ type ProxyConfig struct {
 	APIKey         string
 	Model          string
 	EmbeddingModel string
-	FakeScript     string
+	// EmbeddingUpstream sends embedding calls to a second endpoint, e.g. a provider that
+	// serves an embedding model but no chat model. Empty: embeddings go to Upstream too,
+	// with APIKey.
+	EmbeddingUpstream string
+	EmbeddingAPIKey   string
+	FakeScript        string
 	// A chat call is slow when its first token takes longer than TargetTTFT, or it takes
 	// longer than TargetTTFT plus its output at TargetRate tokens per second.
 	TargetTTFT time.Duration
@@ -159,7 +164,11 @@ type Proxy struct {
 	rec  Recorder
 	runs RunHooks // nil: no runs
 	log  *slog.Logger
-	rp   *httputil.ReverseProxy // nil without a model
+
+	// rp forwards to Upstream; embRP to EmbeddingUpstream when it differs, and is nil then
+	// forwarding falls back to rp. Nil rp: no model.
+	rp    *httputil.ReverseProxy
+	embRP *httputil.ReverseProxy
 
 	// thinkingField is the name the model's server gives the model's thinking, once an answer has
 	// carried some: the name the thinking in a conversation goes back under (D118).
@@ -176,35 +185,60 @@ const maxRequestBody = 16 << 20
 
 func NewProxy(cfg ProxyConfig, gate Limiter, auth Authenticate, rec Recorder, log *slog.Logger) (*Proxy, error) {
 	p := &Proxy{cfg: cfg, gate: gate, auth: auth, rec: rec, log: log}
-	if cfg.Upstream == "" {
+	if cfg.Upstream == "" && cfg.EmbeddingUpstream == "" {
 		return p, nil
 	}
-	target, transport := (*url.URL)(nil), http.RoundTripper(http.DefaultTransport)
-	if cfg.Upstream == "fake" {
-		fake, err := NewFake(cfg.FakeScript)
-		if err != nil {
-			return nil, err
+	if cfg.Upstream != "" {
+		target, transport := (*url.URL)(nil), http.RoundTripper(http.DefaultTransport)
+		if cfg.Upstream == "fake" {
+			fake, err := NewFake(cfg.FakeScript)
+			if err != nil {
+				return nil, err
+			}
+			target, transport = &url.URL{Scheme: "http", Host: "fake-model", Path: "/v1"}, handlerTransport{fake}
+		} else {
+			u, err := url.Parse(cfg.Upstream)
+			if err != nil {
+				return nil, err
+			}
+			target = u
 		}
-		target, transport = &url.URL{Scheme: "http", Host: "fake-model", Path: "/v1"}, handlerTransport{fake}
-	} else {
-		u, err := url.Parse(cfg.Upstream)
-		if err != nil {
-			return nil, err
-		}
-		target = u
+		p.rp = newReverseProxy(target, transport, cfg.APIKey, p)
 	}
-	p.rp = &httputil.ReverseProxy{
+	if cfg.EmbeddingUpstream != "" && cfg.EmbeddingUpstream != cfg.Upstream {
+		eu, err := url.Parse(cfg.EmbeddingUpstream)
+		if err != nil {
+			return nil, err
+		}
+		key := cfg.EmbeddingAPIKey
+		if key == "" {
+			key = cfg.APIKey
+		}
+		p.embRP = newReverseProxy(eu, nil, key, p)
+	}
+	return p, nil
+}
+
+// newReverseProxy builds the forwarding half of the proxy: it rewrites the request onto
+// target, sends Zunft's key, and observes the answer for the call's measurements and
+// record. proxy only carries the log and the thinking field.
+func newReverseProxy(target *url.URL, transport http.RoundTripper, apiKey string, p *Proxy) *httputil.ReverseProxy {
+	t := http.RoundTripper(http.DefaultTransport)
+	if transport != nil {
+		t = transport
+	}
+	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Header = http.Header{"Content-Type": {"application/json"}}
 			if pr.In.Header.Get("Accept") != "" {
 				pr.Out.Header.Set("Accept", pr.In.Header.Get("Accept"))
 			}
-			if cfg.APIKey != "" {
-				pr.Out.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+			if apiKey != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+apiKey)
 			}
 		},
-		Transport:     transport,
+		Transport:     t,
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
 			c := callFrom(res.Request.Context())
@@ -222,7 +256,7 @@ func NewProxy(cfg ProxyConfig, gate Limiter, auth Authenticate, rec Recorder, lo
 			}
 		},
 	}
-	return p, nil
+	return rp
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -256,7 +290,11 @@ func (p *Proxy) models(w http.ResponseWriter) {
 }
 
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, endpoint string) {
-	if p.rp == nil {
+	rp := p.rp
+	if endpoint == "embeddings" && p.embRP != nil {
+		rp = p.embRP
+	}
+	if rp == nil {
 		apiError(w, http.StatusServiceUnavailable, "No model is configured (ZUNFT_LLM_URL).")
 		return
 	}
@@ -316,6 +354,9 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, e
 	out.URL.RawPath = ""
 	out.Body = io.NopCloser(bytes.NewReader(body.json))
 	out.ContentLength = int64(len(body.json))
+	// The endpoint's own proxy: embeddings may go to a second upstream (EmbeddingUpstream),
+	// and its Key/ModifyResponse only observe, so the selection is safe in the defer below.
+	serve := rp
 	// Deferred: when the client hangs up mid-stream, ReverseProxy aborts with a panic
 	// (http.ErrAbortHandler) that the server recovers. The slot must be released and the call
 	// recorded all the same, or the leaked slot blocks every later call.
@@ -334,7 +375,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, caller Caller, e
 			panic(aborted)
 		}
 	}()
-	p.rp.ServeHTTP(w, out)
+	serve.ServeHTTP(w, out)
 }
 
 // afterRunCall charges the call's tokens to the run and adds it to the run's transcript.

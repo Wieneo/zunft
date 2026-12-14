@@ -51,6 +51,9 @@ llm:
   model: qwen-27b
   embeddingModel: qwen3-embedding
   embeddingDims: 1024
+  # When the chat gateway serves no embedding model, send embeddings to a second one:
+  # embeddingURL: https://embeddings.example.com/v1
+  # embeddingAPIKey: <its key>          # only when it differs from the litellm one
 existingSecret: zunft      # see below
 ingress:
   enabled: true
@@ -75,6 +78,7 @@ Either let the chart create the Secret from `secrets.*` in the values, or create
 | `ZUNFT_DATABASE_URL` | `postgres://user:password@host:5432/zunft` |
 | `ZUNFT_OIDC_CLIENT_SECRET` | The OIDC client's secret |
 | `ZUNFT_LLM_API_KEY` | The LiteLLM key |
+| `ZUNFT_LLM_EMBEDDING_API_KEY` | Optional: the second gateway's key, when `llm.embeddingURL` is set with its own key |
 | `ZUNFT_MEM0_TOKEN` | Between Zunft and Mem0; any long random string |
 | `ZUNFT_LLM_MEM0_TOKEN` | Mem0's token for Zunft's model proxy; any long random string |
 | `SEARXNG_SECRET` | SearXNG's secret key; any long random string |

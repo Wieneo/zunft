@@ -61,6 +61,8 @@ All model calls from runs and Mem0 go through Zunft's model proxy in the server 
 | `ZUNFT_LLM_API_KEY` | | Zunft's key for that endpoint |
 | `ZUNFT_LLM_MODEL` | | The chat model; the proxy sets it on every call. Required with a URL |
 | `ZUNFT_LLM_EMBEDDING_MODEL` | the chat model | The embedding model |
+| `ZUNFT_LLM_EMBEDDING_URL` | `ZUNFT_LLM_URL` | OpenAI-compatible base URL for embeddings when the chat endpoint serves no embedding model; embeddings then use `ZUNFT_LLM_EMBEDDING_API_KEY` |
+| `ZUNFT_LLM_EMBEDDING_API_KEY` | Zunft's LLM key | The second endpoint's key, when its embedding endpoint differs from the chat one |
 | `ZUNFT_LLM_MEM0_TOKEN` | | Token Mem0 uses to call the proxy (`MEM0_LLM_API_KEY` there) |
 | `ZUNFT_LLM_FAKE_SCRIPT` | | JSON file with scripted replies for the fake model, and tool calls to make before a reply (see `internal/llm/fake.go`) |
 | `ZUNFT_LLM_START_CONCURRENT` | `2` | Model calls at once when the gate is first set up; the limit then adapts, and is kept across restarts |

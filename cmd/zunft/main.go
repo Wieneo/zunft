@@ -623,6 +623,7 @@ func modelProxy(cfg config.Config, pool *pgxpool.Pool, store *llm.Store, metrics
 	gate := llm.NewSharedGate(pool, fmt.Sprintf("%s-%d", host, os.Getpid()), cfg.LLMStartConcurrent, schedule, metrics, log)
 	proxy, err := llm.NewProxy(llm.ProxyConfig{
 		Upstream: cfg.LLMURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel, EmbeddingModel: cfg.LLMEmbeddingModel,
+		EmbeddingUpstream: cfg.LLMEmbeddingURL, EmbeddingAPIKey: cfg.LLMEmbeddingKey,
 		FakeScript: cfg.LLMFakeScript, TargetTTFT: cfg.LLMTargetTTFT, TargetRate: cfg.LLMTargetTokensPerSecond,
 	}, gate, modelAuth(cfg, runSvc), store, log)
 	if err != nil {
@@ -645,13 +646,32 @@ func checkModels(ctx context.Context, cfg config.Config, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	host := llm.UpstreamHost(cfg.LLMURL)
-	missing, err := llm.MissingModels(ctx, cfg.LLMURL, cfg.LLMAPIKey, cfg.LLMModel, cfg.LLMEmbeddingModel)
+	var missing []string
+	chatWants := []string{cfg.LLMModel}
+	if cfg.LLMEmbeddingURL == "" {
+		chatWants = append(chatWants, cfg.LLMEmbeddingModel)
+	}
+	missing, err := llm.MissingModels(ctx, cfg.LLMURL, cfg.LLMAPIKey, chatWants...)
+	if cfg.LLMEmbeddingURL != "" {
+		// The embedding model lives on its own endpoint; the chat one wouldn't list it (and
+		// ZUNFT_LLM_EMBEDDING_MODEL may be a model the chat provider doesn't serve at all).
+		embKey := cfg.LLMEmbeddingKey
+		if embKey == "" {
+			embKey = cfg.LLMAPIKey
+		}
+		m, err2 := llm.MissingModels(ctx, cfg.LLMEmbeddingURL, embKey, cfg.LLMEmbeddingModel)
+		if err == nil && err2 != nil {
+			err = err2
+		} else if err2 == nil {
+			missing = append(missing, m...)
+		}
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 	case err != nil:
-		log.Warn("the model endpoint doesn't answer: check ZUNFT_LLM_URL, ZUNFT_LLM_API_KEY and that it's reachable from here", "host", host, "err", err)
+		log.Warn("a model endpoint doesn't answer: check ZUNFT_LLM_URL, ZUNFT_LLM_EMBEDDING_URL, the API keys and that it's reachable from here", "host", host, "err", err)
 	case len(missing) > 0:
-		log.Warn("the model endpoint doesn't list these models: pull them there, or fix ZUNFT_LLM_MODEL or ZUNFT_LLM_EMBEDDING_MODEL", "host", host, "missing", strings.Join(missing, ", "))
+		log.Warn("a model endpoint doesn't list these models: pull them there, or fix ZUNFT_LLM_MODEL or ZUNFT_LLM_EMBEDDING_MODEL", "host", host, "missing", strings.Join(missing, ", "))
 	default:
 		log.Info("model endpoint ready", "host", host, "model", cfg.LLMModel, "embedding", cfg.LLMEmbeddingModel)
 	}

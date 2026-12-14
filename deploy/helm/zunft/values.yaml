@@ -27,10 +27,15 @@ oidc:
   groupsClaim: groups
 
 # The internal model gateway (LiteLLM), OpenAI-compatible. Internal models only (D4).
+# Embeddings go to the same gateway by default; when that gateway serves no embedding
+# model, embeddingURL sends them to a second one, with embeddingAPIKey when its key
+# differs from the one in the Secret.
 llm:
   url: ""
   model: ""
   embeddingModel: ""
+  embeddingURL: ""
+  embeddingAPIKey: ""
   # The size of the embedding model's vectors, for Mem0's vector table: it must match what the model
   # returns (Qwen3-Embedding 0.6B: 1024, jina-embeddings-v2-base-de: 768). Mem0 creates the table
   # at its first start and never resizes it: after changing this, drop mem0.facts (with its
@@ -177,6 +182,7 @@ secrets:
   databaseURL: ""
   oidcClientSecret: ""
   llmAPIKey: ""
+  llmEmbeddingAPIKey: ""
   mem0Token: ""
   llmMem0Token: ""
   braveAPIKey: ""

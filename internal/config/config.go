@@ -55,6 +55,11 @@ type Config struct {
 	LLMAPIKey         string `env:"LLM_API_KEY"`
 	LLMModel          string `env:"LLM_MODEL"`
 	LLMEmbeddingModel string `env:"LLM_EMBEDDING_MODEL"`
+	// Embeddings go to a second endpoint when the provider of LLM_URL serves no embedding
+	// model: an OpenAI-compatible base URL, with its own key when it differs from Zunft's.
+	// Empty: embeddings use LLM_URL too (and LLM_API_KEY).
+	LLMEmbeddingURL string `env:"LLM_EMBEDDING_URL"`
+	LLMEmbeddingKey string `env:"LLM_EMBEDDING_API_KEY"`
 	// The token Mem0 uses to call the model proxy (MEM0_LLM_API_KEY on Mem0's side).
 	LLMMem0Token string `env:"LLM_MEM0_TOKEN"`
 	// Scripted replies for the fake model (JSON, see internal/llm/fake.go). Optional.
@@ -249,6 +254,15 @@ func Load() (Config, error) {
 		}
 	}
 	cfg.LLMURL = strings.TrimRight(cfg.LLMURL, "/")
+	cfg.LLMEmbeddingURL = strings.TrimRight(cfg.LLMEmbeddingURL, "/")
+	if cfg.LLMEmbeddingURL != "" {
+		if u, err := url.Parse(cfg.LLMEmbeddingURL); err != nil || u.Scheme == "" || u.Host == "" {
+			return cfg, fmt.Errorf("invalid ZUNFT_LLM_EMBEDDING_URL %q: expected something like https://litellm.example.com/v1", cfg.LLMEmbeddingURL)
+		}
+		if cfg.LLMEmbeddingModel == "" {
+			return cfg, errors.New("ZUNFT_LLM_EMBEDDING_MODEL is required with ZUNFT_LLM_EMBEDDING_URL")
+		}
+	}
 	if cfg.LLMStartConcurrent < 1 || cfg.LLMMaxConcurrent < 1 || cfg.LLMMaxConcurrentNight < 1 {
 		return cfg, errors.New("ZUNFT_LLM_START_CONCURRENT, ZUNFT_LLM_MAX_CONCURRENT and ZUNFT_LLM_MAX_CONCURRENT_NIGHT must be at least 1")
 	}

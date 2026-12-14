@@ -628,3 +628,49 @@ func TestFakeModelCallsATool(t *testing.T) {
 		t.Errorf("without the tool: %s", plain)
 	}
 }
+
+// The embeddings go to their own upstream with their own key when EmbeddingUpstream is
+// set, and chat stays on Upstream: a provider that serves an embedding model but no chat
+// model, or the other way around.
+func TestProxySplitsEmbeddingsToTheirOwnUpstream(t *testing.T) {
+	var chatKey, embKey string
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"}}]}`))
+		chatKey = r.Header.Get("Authorization")
+	}))
+	defer chat.Close()
+	emb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[0.1,0.2]}]}`))
+		embKey = r.Header.Get("Authorization")
+	}))
+	defer emb.Close()
+
+	rec := make(calls, 2)
+	p, err := NewProxy(ProxyConfig{
+		Upstream: chat.URL, APIKey: "chat-key", Model: "qwen-27b",
+		EmbeddingUpstream: emb.URL, EmbeddingAPIKey: "emb-key", EmbeddingModel: "jina-emb",
+		TargetTTFT: 10 * time.Second, TargetRate: 15,
+	}, testLimiter{samples: make(chan Sample, 2)}, ServiceTokens(mem0Token, ""), rec, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.StripPrefix("/llm", p))
+	defer srv.Close()
+
+	res := post(t, srv.URL+"/llm/v1/chat/completions", mem0Token, `{"messages":[{"role":"user","content":"hi"}]}`)
+	_ = res.Body.Close()
+	if want := "Bearer chat-key"; chatKey != want {
+		t.Errorf("chat went to %q, upstream saw %q", srv.URL, chatKey)
+	}
+	res = post(t, srv.URL+"/llm/v1/embeddings", mem0Token, `{"input":["hi"]}`)
+	_ = res.Body.Close()
+	if want := "Bearer emb-key"; embKey != want {
+		t.Errorf("embedding went to %q, upstream saw %q", emb.URL, embKey)
+	}
+	<-rec
+	if c := <-rec; c.Endpoint != "embeddings" {
+		t.Errorf("recorded %+v", c)
+	}
+}
