@@ -365,6 +365,7 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 		byExt[r.ExternalID] = r
 	}
 	listed := map[string]Remote{}
+	failed := map[string]bool{}
 	var res Result
 	var fetch []uuid.UUID
 	host := hostOf(src.Url)
@@ -387,7 +388,7 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 			// Two servers can have the same path: the second gets its server's name in front.
 			if taken, err := s.q.RepoNameTaken(ctx, name); err != nil {
 				return res, err
-			} else if taken && !(known && cur.Name == host+"/"+rm.Path) {
+			} else if taken {
 				name = host + "/" + rm.Path
 			}
 		}
@@ -405,6 +406,8 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 		case cur.Name != name || cur.Remote != rm.CloneURL || cur.DefaultBranch != branch || cur.ArchivedAt != nil:
 			if err := s.q.UpdateSourceRepo(ctx, dbq.UpdateSourceRepoParams{ID: cur.ID, Name: name, Remote: rm.CloneURL, DefaultBranch: branch}); err != nil {
 				s.log.Warn("source: update repository", "repo", name, "err", err)
+				// A listed repository whose update failed stays as it is; the next listing tries again.
+				failed[rm.ExternalID] = true
 				continue
 			}
 			res.Updated++
@@ -412,9 +415,10 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 		}
 		delete(byExt, rm.ExternalID)
 	}
-	// What's left wasn't listed, or is archived or filtered out now.
+	// What's left wasn't listed, or is archived or filtered out now; a repository whose update
+	// failed just now is none of those and waits for the next listing.
 	for ext, r := range byExt {
-		if r.ArchivedAt != nil {
+		if r.ArchivedAt != nil || failed[ext] {
 			continue
 		}
 		reason := "It's no longer in " + src.Scope + "."

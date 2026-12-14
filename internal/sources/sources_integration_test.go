@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -265,5 +266,65 @@ func TestSources(t *testing.T) {
 	plain := sources.New(pool, sources.Config{Box: nokey, Queue: qu, AllowHTTP: true}, slog.Default())
 	if _, err := plain.Add(ctx, lena, sources.Input{Kind: "gitlab", URL: glSrv.URL, Scope: "other", Token: "glpat-good"}); err == nil || !strings.Contains(err.Error(), "ZUNFT_SECRET_KEY") {
 		t.Errorf("without a key: %v", err)
+	}
+}
+
+// TestSourceReaddedWithKeptNames: a repository whose name outlives its removed source keeps the
+// name (archived). A source added again for the same organisation must not try to rename its
+// repositories into those kept names and, failing, archive them all; the repositories keep their
+// server-prefixed names instead (zunft on ci-dev once listed every repository as archived).
+func TestSourceReaddedWithKeptNames(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	q := dbq.New(pool)
+
+	// The name the source will report is already taken, by a repository whose source is gone.
+	twin, err := q.InsertRepo(ctx, dbq.InsertRepoParams{Name: "example-org/billing-api", Remote: "https://github.example.com/example-org/billing-api.git", DefaultBranch: "main", CreatedBy: &lena.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.ArchiveRepo(ctx, dbq.ArchiveRepoParams{ID: twin.ID, ArchivedReason: "Its source was removed."}); err != nil {
+		t.Fatal(err)
+	}
+
+	gh := &fakeGitHub{repos: []ghRepo{
+		{ID: 1, FullName: "example-org/billing-api", CloneURL: "https://github.example.com/example-org/billing-api.git", DefaultBranch: "main"},
+	}}
+	ghSrv := httptest.NewServer(gh)
+	defer ghSrv.Close()
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{Box: box, Queue: qu, AllowHTTP: true}, slog.Default())
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := svc.Sync(ctx, src.ID); err != nil || res != (sources.Result{Added: 1}) {
+		t.Fatalf("first sync: %+v, %v", res, err)
+	}
+	u, _ := url.Parse(ghSrv.URL)
+	prefixed := u.Hostname() + "/example-org/billing-api"
+	got := repos(t, q)
+	if r := got[prefixed]; r.ArchivedAt != nil {
+		t.Fatalf("the new repository must not be archived on its first listing: %+v", r)
+	}
+	if r := got["example-org/billing-api"]; r.ArchivedAt == nil || r.ID != twin.ID {
+		t.Fatalf("the twin must stay, archived: %+v", r)
+	}
+
+	// The next listing must not rename the repository into the taken name, fail and archive it.
+	if res, err := svc.Sync(ctx, src.ID); err != nil || res != (sources.Result{}) {
+		t.Fatalf("second sync: %+v, %v", res, err)
+	}
+	got = repos(t, q)
+	if r := got[prefixed]; r.ArchivedAt != nil {
+		t.Fatalf("a listed repository must survive a listing with taken names: %+v", r)
+	}
+	list, _ := svc.List(ctx)
+	if len(list) != 1 || list[0].Repos != 1 || list[0].Archived != 0 {
+		t.Errorf("sources: %+v", list)
 	}
 }
