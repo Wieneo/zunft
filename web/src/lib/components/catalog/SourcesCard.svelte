@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import type { ResolvedPathname } from '$app/types';
 	import { toast } from 'svelte-sonner';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -16,6 +19,20 @@
 	// with a read-only token. The worker lists them and keeps the repositories in step.
 	const qc = useQueryClient();
 	const sources = createQuery(() => sourcesQuery());
+
+	// The first-run dialog's "Add a git server" opens this dialog through `?add=1`: it opens at
+	// once, and the ask leaves the address, so it doesn't open again when the page re-renders.
+	$effect(() => {
+		if (page.url.searchParams.get('add') !== '1' || adding) return;
+		adding = true;
+		const q = new URLSearchParams(page.url.search);
+		q.delete('add');
+		const qs = q.toString();
+		void goto(`${page.url.pathname}${qs ? `?${qs}` : ''}` as ResolvedPathname, {
+			replace: true,
+			reset: false
+		});
+	});
 
 	const kinds = { github: 'GitHub', gitlab: 'GitLab' } as const;
 	const host = (u: string) => {

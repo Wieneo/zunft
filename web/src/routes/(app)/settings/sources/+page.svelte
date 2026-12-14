@@ -188,7 +188,7 @@
 		{/if}
 	</div>
 
-	<Card.Root class="max-w-xl">
+	<Card.Root id="add-repo" class="max-w-xl scroll-mt-24">
 		<Card.Header>
 			<Card.Title>Add a repository by hand</Card.Title>
 			<Card.Description>
