@@ -51,13 +51,14 @@ It ends with "OK: run pods reach only Zunft", or names what's wrong. CI runs it 
 
 ## Limits, budgets and retries
 
-`runs.timeLimits` sets each kind of run's working time (Indexer 30m, Auditor 45m, Compactor 45m, Architect 45m, QA 60m, Engineer 90m); time its model calls wait for a slot is added, up to three times the limit (D84). `runs.tokenBudgets` sets the model tokens a run may use (2,000,000 each; 10,000,000 for all runs of a review in parts together); a run is charged each answer and the new part of each prompt (D85). `runs.retry` starts failed runs again on their own: an hour after they ended, at most three times in a row (D86). The same settings in `env` win over these.
+`runs.timeLimits` sets each kind of run's working time (Indexer 30m, Auditor 45m, Compactor 45m, Architect 45m, QA 60m, Engineer 90m); time its model calls wait for a slot is added, up to three times the limit (D84). `runs.tokenBudgets` sets the model tokens a run may use (2,000,000 each; 10,000,000 for all runs of a review in parts together); a run is charged each answer and the new part of each prompt (D85). `runs.contextWindow` tells the harness the model's context window, in tokens, for when it compacts a run's history (120,000 by default); set it to the server's real context length. `runs.retry` starts failed runs again on their own: an hour after they ended, at most three times in a row (D86). The same settings in `env` win over these.
 
 ```yaml
 runs:
   timeLimits: { indexer: 60m, auditor: 90m }
   tokenBudgets: { auditor: 3000000 }
   retry: { after: 30m, times: 5 }
+  contextWindow: 131072
 ```
 
 ## Without Kubernetes Jobs

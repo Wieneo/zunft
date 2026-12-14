@@ -31,7 +31,7 @@ data:
   ZUNFT_RUN_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
   ZUNFT_SERVER_URL: "http://{{ $name }}.{{ .Release.Namespace }}.svc:8071"
   ZUNFT_RUN_GIT_URL: "http://{{ $name }}-worker.{{ .Release.Namespace }}.svc:8071"
-  {{- /* Runs' time limits, token budgets, retries and fetches; the same setting in env wins. */}}
+  {{- /* Runs' time limits, token budgets, retries, fetches and the model's context window; the same setting in env wins. */}}
   {{- $limits := .Values.runs.timeLimits }}
   {{- $budgets := .Values.runs.tokenBudgets }}
   {{- $retry := .Values.runs.retry }}
@@ -44,6 +44,7 @@ data:
       "ZUNFT_RUN_ENGINEER_TIMEOUT" ($limits.engineer | toString)
       "ZUNFT_RUN_ARCHITECT_TIMEOUT" ($limits.architect | toString)
       "ZUNFT_QA_BEFORE_ACK" (.Values.runs.qaBeforeAck | toString)
+      "ZUNFT_RUN_CONTEXT_WINDOW" (.Values.runs.contextWindow | int64 | toString)
       "ZUNFT_RUN_TOKEN_BUDGET" ($budgets.run | int64 | toString)
       "ZUNFT_SUMMARY_TOKEN_BUDGET" ($budgets.indexer | int64 | toString)
       "ZUNFT_AUDIT_TOKEN_BUDGET" ($budgets.auditor | int64 | toString)

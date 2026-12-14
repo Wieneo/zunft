@@ -24,3 +24,6 @@ runs:
   image: { repository: zunft-runner, tag: dev }
   cpus: 1
   memoryMB: 2048
+  # The model's context window, as the runner tells the harness: the deepseek-v4-flash of the
+  # local Crush configuration.
+  contextWindow: 1048576
