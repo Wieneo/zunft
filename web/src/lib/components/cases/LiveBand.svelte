@@ -10,9 +10,11 @@
 	import { cn } from '#lib/utils.js';
 
 	// What the agents do right now, on a dark band above the cases that is always one line tall:
-	// how busy the model is, then every run that is on, with its agent, the repository and for
-	// how long; what it works on shows when pointed at, and a run that doesn't fit is cut short
-	// rather than wrapped. Not the command an agent runs: that is the run's page.
+	// how many of them are at work against the model's capacity, then every run that is on, with
+	// its agent, the repository and for how long; what it works on shows when pointed at, and a
+	// run that doesn't fit is cut short rather than wrapped. Not the command an agent runs: that
+	// is the run's page. The meter counts the runs shown, not the model's momentary calls; the
+	// capacity page holds the call-level view.
 	const runs = createQuery(() => runsQuery());
 	const capacity = createQuery(() => capacityQuery());
 	const on = $derived((runs.data ?? []).filter((r) => runActive(r.status)));
@@ -47,12 +49,12 @@
 		>
 			<span class="flex gap-[3px]" aria-hidden="true">
 				{#each { length: gate.limit }, i (i)}
-					<span class={cn('h-1 w-3.5 rounded-full', i < gate.inFlight ? 'bg-primary' : 'bg-input')}
+					<span class={cn('h-1 w-3.5 rounded-full', i < on.length ? 'bg-primary' : 'bg-input')}
 					></span>
 				{/each}
 			</span>
-			{gate.inFlight} of {gate.limit}
-			<span class="max-sm:hidden">model slots{gate.queued ? `, ${gate.queued} waiting` : ''}</span>
+			{Math.min(on.length, gate.limit)} of {gate.limit}
+			<span class="max-sm:hidden">model slots</span>
 		</a>
 	{/if}
 	{#each on.slice(0, shown) as r (r.id)}
