@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -70,9 +71,25 @@ func (w *repoSyncWorker) Work(ctx context.Context, job *river.Job[RepoSyncArgs])
 		if rerr := w.runs.RecordSync(ctx, r.ID, head, err); rerr != nil {
 			return rerr
 		}
-		if err == nil && w.after != nil {
-			w.after(ctx, r, head)
+		if err == nil {
+			if w.after != nil {
+				w.after(ctx, r, head)
+			}
+			w.summarySoon(ctx)
 		}
 	}
 	return nil
+}
+
+// summarySoon starts the summary sweep now, so a repository that was just fetched and has no
+// summary yet gets its first one at once instead of at the next five-minute sweep (D77). The
+// sweep is unique, so fetches that end close together collapse into one.
+func (w *repoSyncWorker) summarySoon(ctx context.Context) {
+	c, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return // outside a River job (a test): the periodic sweep does it
+	}
+	if _, err := c.Insert(ctx, SummarySweepArgs{}, nil); err != nil {
+		w.log.Warn("repo sync: start the summary sweep", "err", err)
+	}
 }
