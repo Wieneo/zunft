@@ -402,8 +402,8 @@ func withFiles(environ []string) (map[string]string, error) {
 // DefaultDependencyCommands are the commands that install what a repository's dependency files
 // name, for the toolchains the runner image has (Go, Node, Python), in the words agents mostly
 // ask for them. Each takes nothing from the agent but the files, so with unchanged files nothing
-// leaves that isn't merged code. The image has no pip of its own: there, the virtual environment
-// is the one that works.
+// leaves that isn't merged code. pip installs into the agent's home there, or into a virtual
+// environment in the checkout.
 var DefaultDependencyCommands = []string{
 	"go mod download",
 	"npm ci",
