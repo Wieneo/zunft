@@ -89,7 +89,7 @@ func (s *Service) Review(ctx context.Context, id uuid.UUID) (qa.Review, error) {
 // EditReview changes QA's draft before it's posted, while it waits for an ack (D31).
 func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in qa.ReviewInput) (qa.Review, error) {
 	in.Normalize()
-	if problems := in.Problems(); len(problems) > 0 {
+	if problems := in.Problems(qa.PersonLimits); len(problems) > 0 {
 		return qa.Review{}, core.Invalid("Fix these: " + strings.Join(problems, "; ") + ".")
 	}
 	comments, _ := json.Marshal(in.Comments)

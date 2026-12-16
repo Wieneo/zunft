@@ -35,7 +35,7 @@ type submitAuditIn struct {
 func (s *runServer) addAuditTools(srv *mcp.Server) {
 	addTool(srv, &mcp.Tool{
 		Name:        "report_finding",
-		Description: "Report one problem you found, with the file and line that shows it. Call it once per problem, as soon as you're sure; at most 20, the most important first. Errors say what to fix.",
+		Description: "Report one problem you found, with the file and line that shows it. Call it once per problem, as soon as you're sure; at most 20, the most important first. Errors say what to fix." + shownAsMarkdown,
 	}, s.reportFinding)
 	addTool(srv, &mcp.Tool{
 		Name:        "resolve_finding",

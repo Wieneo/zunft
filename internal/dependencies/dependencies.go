@@ -48,7 +48,10 @@ const FetchTokenPrefix = "zft_"
 const (
 	maxDependencyCommand = 1000
 	maxDependencyReason  = 2000
-	maxDependencyPaths   = 20
+	// maxAgentReason is what a person sees of an agent's reason without unfolding it in the UI
+	// (D121); a person's reason for a decision keeps maxDependencyReason.
+	maxAgentReason     = 300
+	maxDependencyPaths = 20
 	// MaxDependencyBytes is the most a request's files may hold together.
 	MaxDependencyBytes = 4 << 20
 )
@@ -307,8 +310,8 @@ func (s *Service) RequestDependencies(ctx context.Context, run runs.Run, in Depe
 		return DependencyRequest{}, err
 	}
 	reason := strings.TrimSpace(in.Reason)
-	if len(reason) > maxDependencyReason {
-		return DependencyRequest{}, core.Invalid(fmt.Sprintf("The reason must be at most %d characters.", maxDependencyReason))
+	if long, ok := core.TooLong("The reason", reason, maxAgentReason); ok {
+		return DependencyRequest{}, core.Invalid(long + ".")
 	}
 	if open, err := s.q.OpenDependencyRequest(ctx, dbq.OpenDependencyRequestParams{RunID: run.ID, Command: command, Paths: paths}); err == nil {
 		return dependencyRequestFrom(open), nil

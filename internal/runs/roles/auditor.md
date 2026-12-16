@@ -63,6 +63,8 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
    - `explanation`: why it matters, with the evidence,
    - `fix`: what to change,
    - `path` and `line`: the file and the line that shows it.
+
+   People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks.
 6. Finish by calling `{{.Tools}}submit_audit` exactly once, with a `note`: what you looked at, and what you didn't get to.
 
 Read files; don't build, test or run anything, and don't change any files. Zunft checks each finding's file and line at this commit and leaves out the ones it can't find.

@@ -34,7 +34,7 @@ var requestDependenciesSchema = json.RawMessage(`{
 	"properties": {
 		"command": {"type": "string", "description": "The command that installs the dependencies, run in the repository's root, e.g. go mod download, npm ci, uv sync --no-install-project, pip install -r requirements.txt."},
 		"files": {"type": ["array", "string"], "items": {"type": "string"}, "description": "The dependency files the command reads, relative to the repository's root, e.g. [\"go.mod\", \"go.sum\"] or [\"package.json\", \"package-lock.json\"]. Only these go to the sandbox that runs it."},
-		"reason": {"type": "string", "description": "What you need them for, for the engineer who may have to approve it."}
+		"reason": {"type": "string", "description": "What you need them for, for the engineer who may have to approve it, in at most 300 characters."}
 	}
 }`)
 
@@ -77,7 +77,8 @@ func dependencyToolDescription(everywhere []string) string {
 		text += "Engineers approve commands for a repository. "
 	}
 	return text + "Use an approved command, exactly as written, when it installs what you need: " +
-		"any other command, and changed files, need an engineer's approval, which can take hours, and the tool says what to do meanwhile."
+		"any other command, and changed files, need an engineer's approval, which can take hours, and the tool says what to do meanwhile." +
+		shownAsMarkdown
 }
 
 func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRequest, in requestDepsIn) (*mcp.CallToolResult, requestDepsOut, error) {

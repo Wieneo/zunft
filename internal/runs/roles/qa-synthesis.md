@@ -50,8 +50,10 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
 2. Drop duplicate comments, and where parts contradict each other, look at the code and keep what's right.
 3. Finish by calling `{{.Tools}}submit_review` exactly once, for the whole change:
    - `verdict`: `approve`, `comment` or `request_changes`,
-   - `summary`: what the change does and the main points, across the parts, in a few sentences,
-   - `comments`: at most 15, most important first: the parts' comments you keep (keep their path and line), and yours about how the parts fit together; each with `path`, `line`, `severity` (`blocker`, `major`, `minor`, `nit`) and what to change and why,
+   - `summary`: what the change does and the main points, across the parts, in a few sentences, at most 400 characters,
+   - `comments`: at most 15, most important first: the parts' comments you keep (keep their path and line), and yours about how the parts fit together; each with `path`, `line`, `severity` (`blocker`, `major`, `minor`, `nit`) and what to change and why, in at most 400 characters (shorten a part's comment that is longer),
    - `missingTests`: behaviour that should have a test and doesn't.
+
+People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks.
 
 Don't change any files and don't commit.
