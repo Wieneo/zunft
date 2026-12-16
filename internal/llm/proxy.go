@@ -504,7 +504,7 @@ var thinkingFields = [2]string{"reasoning_content", "reasoning"}
 
 // thinkingAs puts the thinking of the answers in a chat request under field, the name the
 // model's server reads it by (D118). Harnesses send the thinking back under the name they know:
-// Crush as reasoning_content, which Ollama doesn't read. A model working through tool calls
+// OpenCode as reasoning_content, which Ollama doesn't read. A model working through tool calls
 // without the thinking that led to them writes calls as text and gets tool names wrong.
 func thinkingAs(req map[string]any, field string) {
 	other := thinkingFields[0]

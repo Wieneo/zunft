@@ -69,21 +69,18 @@
 
 	// Two ways to connect a tool (D116). With the model: the tool's model address is Zunft, and
 	// the internal model comes with Zunft's tools in reach; nothing else to set up. Tools only:
-	// the tool keeps its model address and gets Zunft's tools over MCP. One tool's configuration
-	// shows at a time, OpenCode's first.
+	// the tool keeps its model address and gets Zunft's tools over MCP. OpenCode is the harness.
 	type Way = 'model' | 'mcp';
-	type Tool = 'opencode' | 'crush';
 	let way = $state<Way>('model');
-	let tool = $state<Tool>('opencode');
 	const modelURL = $derived(`${location.origin}/v1`);
 	const mcpURL = $derived(`${location.origin}/mcp`);
 	const context = $derived(status.data?.contextWindow || 120000);
+	const opencode = 'opencode.json';
 	// OpenCode's configuration as its current schema has it: `providers` with `package` and
 	// `settings`, and MCP servers under `mcp.servers`. Sharing sessions is off, since it uploads
 	// them to opencode.ai.
-	const snippets = $derived<Record<Way, Record<Tool, string>>>({
-		model: {
-			opencode: `{
+	const snippets = $derived<Record<Way, string>>({
+		model: `{
   "$schema": "https://opencode.ai/config.json",
   "share": "disabled",
   "providers": {
@@ -107,27 +104,7 @@
   },
   "model": "zunft/zunft"
 }`,
-			crush: `{
-  "options": { "disable_metrics": true },
-  "providers": {
-    "zunft": {
-      "name": "Zunft",
-      "type": "openai-compat",
-      "base_url": "${modelURL}",
-      "api_key": "$ZUNFT_TOKEN",
-      "models": [
-        { "id": "zunft", "name": "Zunft", "context_window": ${context}, "default_max_tokens": 8192 }
-      ]
-    }
-  },
-  "models": {
-    "large": { "model": "zunft", "provider": "zunft" },
-    "small": { "model": "zunft", "provider": "zunft" }
-  }
-}`
-		},
-		mcp: {
-			opencode: `{
+		mcp: `{
   "$schema": "https://opencode.ai/config.json",
   "share": "disabled",
   "mcp": {
@@ -140,25 +117,13 @@
       }
     }
   }
-}`,
-			crush: `{
-  "options": { "disable_metrics": true },
-  "mcp": {
-    "zunft": {
-      "type": "http",
-      "url": "${mcpURL}",
-      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
-    }
-  }
 }`
-		}
 	});
-	const files: Record<Tool, string> = { opencode: 'opencode.json', crush: 'crush.json' };
 </script>
 
 <PageHeader
 	title="Your tokens"
-	description="Your personal tokens: they let your OpenCode or Crush use the internal model through Zunft, or reach Zunft's MCP server, as you. A token is displayed once, at creation. Revoke tokens that are no longer in use."
+	description="Your personal tokens: they let your OpenCode use the internal model through Zunft, or reach Zunft's MCP server, as you. A token is displayed once, at creation. Revoke tokens that are no longer in use."
 />
 
 <div class="flex flex-wrap items-start gap-5">
@@ -276,15 +241,6 @@
 				<section class="flex min-w-0 flex-col gap-3" aria-label="Connect your tool">
 					<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 						<Segmented
-							label="Your tool"
-							items={[
-								{ id: 'opencode', label: 'OpenCode' },
-								{ id: 'crush', label: 'Crush' }
-							]}
-							value={tool}
-							onchange={(id) => (tool = id)}
-						/>
-						<Segmented
 							label="How to connect it"
 							items={[
 								{ id: 'model', label: 'With the model' },
@@ -306,32 +262,24 @@
 					<div class="flex min-w-0 flex-col gap-1.5">
 						<div class="flex items-center gap-2">
 							<span class="text-sm font-medium">
-								<code class="font-mono">{files[tool]}</code>, in your project or your tool's global
+								<code class="font-mono">{opencode}</code>, in your project or your tool's global
 								configuration
 							</span>
 							<span class="flex-1"></span>
-							<Button variant="outline" size="sm" onclick={() => copy(snippets[way][tool])}>
-								Copy
-							</Button>
+							<Button variant="outline" size="sm" onclick={() => copy(snippets[way])}>Copy</Button>
 						</div>
 						<pre
 							class="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs leading-5">{snippets[
 								way
-							][tool]}</pre>
+							]}</pre>
 						<p class="text-xs leading-5 text-muted-foreground">
-							{#if tool === 'opencode'}
-								Written for OpenCode's current configuration (<code class="font-mono">
-									providers
-								</code>, <code class="font-mono">mcp.servers</code>). Older versions use
-								<code class="font-mono">provider</code> with <code class="font-mono">npm</code> and
-								<code class="font-mono">options</code>, and put MCP servers directly under
-								<code class="font-mono">mcp</code>.
-							{:else if way === 'model'}
-								The <code class="font-mono">models</code> block pins Crush to Zunft, so it never falls
-								back to another provider.
-							{:else}
-								Add it to the <code class="font-mono">crush.json</code> that has your model's provider.
-							{/if}
+							Written for OpenCode's current configuration (<code class="font-mono">
+								providers
+							</code>,
+							<code class="font-mono">mcp.servers</code>). Older versions use
+							<code class="font-mono">provider</code> with <code class="font-mono">npm</code> and
+							<code class="font-mono">options</code>, and put MCP servers directly under
+							<code class="font-mono">mcp</code>.
 						</p>
 					</div>
 				</section>

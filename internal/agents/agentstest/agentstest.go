@@ -87,7 +87,7 @@ func SetupWith(t *testing.T, budget int, change func(*runs.Config)) *Env {
 	}
 	q := &Queue{}
 	cfg := runs.Config{
-		Backend: "process", Harness: "crush", TokenBudget: budget, QATimeout: 15 * time.Minute,
+		Backend: "process", Harness: "opencode", TokenBudget: budget, QATimeout: 15 * time.Minute,
 		EngineerTimeout: 30 * time.Minute, MaxChangeSetBytes: 1 << 20, GitAuthorName: "Zunft", GitAuthorEmail: "zunft@localhost",
 		AllowLocalRepos: true, Model: "qwen", ContextWindow: 32000,
 	}

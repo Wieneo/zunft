@@ -43,7 +43,7 @@ func TestBriefingJiraIssues(t *testing.T) {
 	if _, err := js.Sync(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := e.Runs.Briefing(ctx, run); !strings.Contains(b.Prompt, "mcp__zunft__search_jira") || strings.Contains(b.Prompt, "## Jira issues it mentions") {
+	if b, _ := e.Runs.Briefing(ctx, run); !strings.Contains(b.Prompt, "zunft_search_jira") || strings.Contains(b.Prompt, "## Jira issues it mentions") {
 		t.Errorf("connected, nothing mentioned:\n%s", b.Prompt)
 	}
 	// The change mentions two issues in its description, one Zunft doesn't have.

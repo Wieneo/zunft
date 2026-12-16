@@ -32,7 +32,7 @@ const gateLockKey int64 = 0x7a756e66746c6c6d // "zunftllm"
 //
 // A waiting call moves up one priority class every AgingStep, so a call of the lowest class
 // waits behind the others for at most a few minutes: harnesses give up on a call that gets no
-// first token for 5 minutes (Crush), which failed whole sweep runs on a busy model.
+// first token for 5 minutes (OpenCode), which failed whole sweep runs on a busy model.
 type SharedGate struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries

@@ -46,7 +46,7 @@ type requestDepsOut struct {
 const (
 	// How long the tool waits for the worker's comparison with the base commit.
 	dependencyCheckWait = 2 * time.Minute
-	// How long it waits for a fetch that needs no person (the runner gives Crush a little longer).
+	// How long it waits for a fetch that needs no person (the runner gives OpenCode a little longer).
 	dependencyFetchWait = 40 * time.Minute
 )
 

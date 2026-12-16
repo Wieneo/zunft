@@ -15,7 +15,7 @@ import (
 	"zunft/internal/db/dbq"
 )
 
-// Token is a personal access token, e.g. for OpenCode or Crush to use Zunft's MCP server.
+// Token is a personal access token, e.g. for OpenCode to use Zunft's MCP server.
 // The secret is shown once at creation and never stored.
 type Token struct {
 	ID         uuid.UUID  `json:"id"`

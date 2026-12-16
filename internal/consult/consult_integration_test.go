@@ -49,8 +49,8 @@ func TestConsultFlow(t *testing.T) {
 
 	// Lena's agent drafts a generic question; it waits, and Lena approves it: her agent wrote it,
 	// she is the engineer who checks it (D73).
-	q, err := svc.Draft(ctx, lena, consult.DraftInput{Question: good, Context: "For the billing rework.", Source: "crush"})
-	if err != nil || q.Status != "waiting" || !q.Checks.OK || !q.Mine || q.Source != "crush" {
+	q, err := svc.Draft(ctx, lena, consult.DraftInput{Question: good, Context: "For the billing rework.", Source: "opencode"})
+	if err != nil || q.Status != "waiting" || !q.Checks.OK || !q.Mine || q.Source != "opencode" {
 		t.Fatalf("draft: %+v, %v", q, err)
 	}
 	if q, err = svc.Approve(ctx, lena, q.ID); err != nil || q.Status != "approved" || q.ApprovedBy != "Lena" {
@@ -64,7 +64,7 @@ func TestConsultFlow(t *testing.T) {
 	}
 
 	// An internal name blocks it; nobody can approve it until an edit passes the checks.
-	b, err := svc.Draft(ctx, lena, consult.DraftInput{Question: "How should the Billing API limit requests per customer in Go?", Source: "crush"})
+	b, err := svc.Draft(ctx, lena, consult.DraftInput{Question: "How should the Billing API limit requests per customer in Go?", Source: "opencode"})
 	if err != nil || b.Status != "blocked" || b.Checks.OK {
 		t.Fatalf("blocked draft: %+v, %v", b, err)
 	}
@@ -83,7 +83,7 @@ func TestConsultFlow(t *testing.T) {
 	}
 
 	// The checks run again at approval: a name added since blocks it.
-	r, _ := svc.Draft(ctx, lena, consult.DraftInput{Question: "What are the pitfalls of sliding-window rate limits with Redis in Go?", Source: "crush"})
+	r, _ := svc.Draft(ctx, lena, consult.DraftInput{Question: "What are the pitfalls of sliding-window rate limits with Redis in Go?", Source: "opencode"})
 	n.mu.Lock()
 	n.terms = append(n.terms, egress.Term{Text: "sliding window", Source: "manual"})
 	n.mu.Unlock()
@@ -94,7 +94,7 @@ func TestConsultFlow(t *testing.T) {
 		t.Errorf("status after the recheck: %s", r.Status)
 	}
 	// A new draft replaces the blocked one.
-	r2, err := svc.Draft(ctx, lena, consult.DraftInput{Question: "What are the pitfalls of rate limits kept in Redis, for a Go service?", Source: "crush", Replaces: &r.ID})
+	r2, err := svc.Draft(ctx, lena, consult.DraftInput{Question: "What are the pitfalls of rate limits kept in Redis, for a Go service?", Source: "opencode", Replaces: &r.ID})
 	if err != nil || r2.Status != "waiting" {
 		t.Fatalf("replacement: %+v, %v", r2, err)
 	}
@@ -114,7 +114,7 @@ func TestConsultFlow(t *testing.T) {
 	if _, err := svc.Approve(ctx, jonas, r2.ID); err != nil {
 		t.Fatal(err)
 	}
-	l, _ := svc.Draft(ctx, lena, consult.DraftInput{Question: "How do token buckets behave under bursty traffic in a Go service?", Source: "crush"})
+	l, _ := svc.Draft(ctx, lena, consult.DraftInput{Question: "How do token buckets behave under bursty traffic in a Go service?", Source: "opencode"})
 	if _, err := svc.Approve(ctx, jonas, l.ID); err == nil || !strings.Contains(err.Error(), "limit") {
 		t.Errorf("over the daily limit: %v", err)
 	}

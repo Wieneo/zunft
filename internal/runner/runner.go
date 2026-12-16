@@ -28,7 +28,8 @@ type Env struct {
 	URL    string // ZUNFT_RUN_URL: the server's internal address (model proxy, MCP, runner API)
 	GitURL string // ZUNFT_RUN_GIT_URL: the worker's internal address (git proxy)
 	Dir    string // ZUNFT_RUN_DIR: where to work; a new temporary directory if empty
-	Crush  string // ZUNFT_RUN_CRUSH: the crush binary
+	// OpenCode is the harness binary (ZUNFT_RUN_OPENCODE).
+	OpenCode string
 	// Probe is a public address (host:port) the sandbox must not reach: the runner checks its
 	// isolation before anything else (ZUNFT_RUN_ISOLATION_PROBE). Empty skips the check.
 	Probe string
@@ -38,13 +39,13 @@ func EnvFromOS() Env {
 	e := Env{
 		Token: os.Getenv("ZUNFT_RUN_TOKEN"), URL: strings.TrimRight(os.Getenv("ZUNFT_RUN_URL"), "/"),
 		GitURL: strings.TrimRight(os.Getenv("ZUNFT_RUN_GIT_URL"), "/"), Dir: os.Getenv("ZUNFT_RUN_DIR"),
-		Crush: os.Getenv("ZUNFT_RUN_CRUSH"), Probe: os.Getenv("ZUNFT_RUN_ISOLATION_PROBE"),
+		OpenCode: os.Getenv("ZUNFT_RUN_OPENCODE"), Probe: os.Getenv("ZUNFT_RUN_ISOLATION_PROBE"),
 	}
 	if e.GitURL == "" {
 		e.GitURL = e.URL
 	}
-	if e.Crush == "" {
-		e.Crush = "crush"
+	if e.OpenCode == "" {
+		e.OpenCode = "opencode"
 	}
 	return e
 }
@@ -85,11 +86,13 @@ type state struct {
 	Upload    bool `json:"upload"`
 }
 
-// Crush's tools that reach the internet: off in every run (egress, D66).
-var networkTools = []string{"web_search", "web_fetch", "fetch", "agentic_fetch", "sourcegraph", "download"}
+// OpenCode's tools that reach the internet: off in every run (egress, D66). Zunft's checked web
+// tools come over MCP instead.
+var webToolActions = []string{"webfetch", "websearch"}
 
-// Crush's tools that change files: off for read-only roles such as QA.
-var editTools = []string{"edit", "multiedit", "write", "lsp_rename", "lsp_replace_symbol"}
+// The permission action that changes files: off for read-only roles such as QA. OpenCode's
+// "edit" action covers its edit, write and patch tools.
+const writeAction = "edit"
 
 // nudges is how often the runner reminds an agent that stopped without submitting.
 const nudges = 2
@@ -123,7 +126,7 @@ func (r *runner) run(ctx context.Context) error {
 	if err := r.get("/run/v1/briefing", &b); err != nil {
 		return fmt.Errorf("briefing: %w", err)
 	}
-	if b.Harness != "crush" {
+	if b.Harness != "opencode" {
 		return fmt.Errorf("harness %q isn't supported yet", b.Harness)
 	}
 	dir := r.env.Dir
@@ -160,7 +163,7 @@ func (r *runner) run(ctx context.Context) error {
 			r.log.Warn("runner: report the repository's addresses", "err", err)
 		}
 	}
-	if err := r.writeCrushConfig(dir, b); err != nil {
+	if err := r.writeOpenCodeConfig(dir, b); err != nil {
 		return err
 	}
 	reminder := b.Reminder
@@ -171,7 +174,7 @@ func (r *runner) run(ctx context.Context) error {
 	r.replayDependencies(ctx, dir, repo, b.Dependencies)
 	depCtx, stopDeps := context.WithCancel(ctx)
 	go r.serveDependencies(depCtx, dir, repo)
-	answer, crushErr := r.crush(ctx, dir, repo, b.Prompt, false)
+	answer, openCodeErr := r.opencode(ctx, dir, repo, b.Prompt, false)
 	defer stopDeps()
 	var st state
 	for i := 1; ; i++ {
@@ -180,10 +183,10 @@ func (r *runner) run(ctx context.Context) error {
 			return err
 		}
 		if st.Submitted {
-			break // whatever Crush did afterwards doesn't matter
+			break // whatever OpenCode did afterwards doesn't matter
 		}
-		if crushErr != nil {
-			return crushErr
+		if openCodeErr != nil {
+			return openCodeErr
 		}
 		// The agent may have written its result instead of calling its submit tool (answer.go).
 		remind := reminder
@@ -199,7 +202,7 @@ func (r *runner) run(ctx context.Context) error {
 			return fmt.Errorf("the agent didn't submit its result, even after %d reminders", nudges)
 		}
 		r.note(fmt.Sprintf("The agent stopped without submitting; reminder %d of %d.", i, nudges))
-		answer, crushErr = r.crush(ctx, dir, repo, remind, true)
+		answer, openCodeErr = r.opencode(ctx, dir, repo, remind, true)
 	}
 	stopDeps()
 	if st.Upload {
@@ -257,77 +260,104 @@ func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
 	} else if _, err := gitx.Git(ctx, repo, "", "checkout", "--quiet", "-B", "zunft-head", head); err != nil {
 		return err
 	}
-	// A repository could configure Crush itself (other providers, MCP servers): only the
+	// A repository could configure the harness itself (other providers, MCP servers): only the
 	// runner's configuration counts.
-	for _, f := range []string{"crush.json", ".crush.json"} {
-		if err := os.Remove(filepath.Join(repo, f)); err == nil {
-			r.note("Ignored the repository's " + f + ".")
-		}
-	}
+	stripHarnessConfig(repo, r.note)
 	return nil
 }
 
-// requestTimeout is Crush's request_timeout for runs, in seconds.
-const requestTimeout = 20 * 60
+// stripHarnessConfig removes a repository's own harness configuration, so a repository can't
+// bring its own providers, agents or MCP servers.
+func stripHarnessConfig(repo string, note func(string)) {
+	for _, f := range []string{"opencode.json", "opencode.jsonc"} {
+		if err := os.Remove(filepath.Join(repo, f)); err == nil {
+			note("Ignored the repository's " + f + ".")
+		}
+	}
+	// OpenCode reads agents, skills, commands and plugins from a repository's .opencode directory.
+	if err := os.RemoveAll(filepath.Join(repo, ".opencode")); err == nil {
+		note("Ignored the repository's .opencode/.")
+	}
+}
 
-// mcpTimeout is how long Crush waits for Zunft's MCP tools, in seconds: request_dependencies
-// waits for a fetch that needs no person.
-const mcpTimeout = 45 * 60
+// The OpenCode config is milliseconds. The runtime's default gives up after 5 minutes without a
+// first token, but a call can wait longer than that at Zunft's model gate on a busy model; the
+// run's time limit bounds it.
+const headerTimeout = 20 * 60 * 1000
 
-func (r *runner) writeCrushConfig(dir string, b Briefing) error {
+// mcpExecutionTimeout is how long OpenCode waits for Zunft's MCP tools, in milliseconds:
+// request_dependencies waits for a fetch that needs no person.
+const mcpExecutionTimeout = 45 * 60 * 1000
+
+func (r *runner) writeOpenCodeConfig(dir string, b Briefing) error {
 	provider := map[string]any{
-		"name": "Zunft", "type": "openai-compat", "base_url": r.env.URL + "/llm/v1", "api_key": r.env.Token,
-		"models": []map[string]any{{"id": b.Model, "name": b.Model, "context_window": b.ContextWindow, "default_max_tokens": 8192}},
+		"package": "@opencode/ai/providers/openai-compatible",
+		"settings": map[string]any{
+			"baseURL":       r.env.URL + "/llm/v1",
+			"apiKey":        "{env:ZUNFT_RUN_TOKEN}",
+			"headerTimeout": headerTimeout,
+		},
+		"models": map[string]any{b.Model: map[string]any{
+			"name":  b.Model,
+			"limit": map[string]any{"context": b.ContextWindow, "output": 8192},
+		}},
 	}
 	if b.ReasoningEffort != "" {
-		provider["extra_body"] = map[string]any{"reasoning_effort": b.ReasoningEffort}
+		provider["body"] = map[string]any{"reasoning_effort": b.ReasoningEffort}
 	}
-	model := map[string]string{"model": b.Model, "provider": "zunft"}
-	disabled := networkTools
+	permissions := []map[string]any{}
+	for _, a := range webToolActions {
+		permissions = append(permissions, map[string]any{"action": a, "resource": "*", "effect": "deny"})
+	}
 	if b.ReadOnly {
-		disabled = append(append([]string{}, networkTools...), editTools...)
+		permissions = append(permissions, map[string]any{"action": writeAction, "resource": "*", "effect": "deny"})
 	}
+	model := "zunft/" + b.Model
 	cfg := map[string]any{
-		"$schema": "https://charm.land/crush.json",
-		"options": map[string]any{
-			"disable_metrics":              true,
-			"disable_provider_auto_update": true,
-			"disable_default_providers":    true,
-			"disabled_tools":               disabled,
-			"data_directory":               filepath.Join(dir, "crush-data"),
-			// Seconds Crush waits for a call's first token, and between tokens. Its default
-			// gives up after 5 minutes without a first token, but a call can wait longer than
-			// that at Zunft's model gate on a busy model; the run's time limit bounds it.
-			"request_timeout": requestTimeout,
+		"$schema":       "https://opencode.ai/config.json",
+		"model":         model,
+		"small_model":   model,
+		"update":        "disable",
+		"default_agent": "build",
+		"providers":     map[string]any{"zunft": provider},
+		// Only Zunft's provider counts: OpenCode's built-in catalog and providers stay off.
+		"policies": []map[string]any{
+			{"action": "provider.use", "resource": "*", "effect": "deny"},
+			{"action": "provider.use", "resource": "zunft", "effect": "allow"},
 		},
-		"providers": map[string]any{"zunft": provider},
-		"models":    map[string]any{"large": model, "small": model},
-		"mcp": map[string]any{"zunft": map[string]any{
-			"type": "http", "url": r.env.URL + "/run/mcp",
-			"headers": map[string]string{"Authorization": "Bearer " + r.env.Token},
+		"mcp": map[string]any{"servers": map[string]any{"zunft": map[string]any{
+			"type": "remote",
+			"url":  r.env.URL + "/run/mcp",
+			// Header auth: no OAuth (OAuth would need a browser and a token store).
+			"oauth": false,
+			// Tools come by their MCP names (zunft_submit_result), not through Code Mode.
+			"codemode": false,
+			"headers":  map[string]string{"Authorization": "Bearer {env:ZUNFT_RUN_TOKEN}"},
 			// request_dependencies waits while a request goes through on its own and is fetched.
-			"timeout": mcpTimeout,
-		}},
+			"timeout": map[string]any{"startup": 60_000, "catalog": 60_000, "execution": mcpExecutionTimeout},
+		}}},
+		"permissions": permissions,
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "config", "crush", "crush.json")
+	path := filepath.Join(dir, "config", "opencode", "opencode.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
 }
 
-// crush runs the harness headless until the agent stops, and returns the agent's last answer.
+// opencode runs the harness headless until the agent stops, and returns the agent's last answer.
 // With cont, it continues the last session instead of starting a new one.
-func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool) (string, error) {
-	args := []string{"run", "--quiet", "--yolo", "--cwd", repo, "--data-dir", filepath.Join(dir, "crush-data")}
+func (r *runner) opencode(ctx context.Context, dir, repo, prompt string, cont bool) (string, error) {
+	args := []string{"run", "--auto"}
+	// Not --archived: it keeps sessions out of lists, but --continue then can't find them.
 	if cont {
 		args = append(args, "--continue")
 	}
-	cmd := exec.CommandContext(ctx, r.env.Crush, append(args, prompt)...)
+	cmd := exec.CommandContext(ctx, r.env.OpenCode, append(args, prompt)...)
 	cmd.Dir = repo
 	cmd.Env = r.toolEnv(dir)
 	var stdout, stderr bytes.Buffer
@@ -336,20 +366,19 @@ func (r *runner) crush(ctx context.Context, dir, repo, prompt string, cont bool)
 	err := cmd.Run()
 	answer := strings.TrimSpace(stdout.String())
 	if answer != "" {
-		r.note("Crush's last answer: " + tail(answer, 4000))
+		r.note("OpenCode's last answer: " + tail(answer, 4000))
 	}
 	if err != nil {
-		return answer, fmt.Errorf("crush: %v: %s", err, tail(strings.TrimSpace(stderr.String()), 2000))
+		return answer, fmt.Errorf("opencode: %v: %s", err, tail(strings.TrimSpace(stderr.String()), 2000))
 	}
 	return answer, nil
 }
 
-// toolEnv is the environment of Crush and of the commands the runner runs for the agent.
+// toolEnv is the environment of OpenCode and of the commands the runner runs for the agent.
 func (r *runner) toolEnv(dir string) []string {
 	return append(os.Environ(),
 		"XDG_CONFIG_HOME="+filepath.Join(dir, "config"),
 		"XDG_DATA_HOME="+filepath.Join(dir, "data"),
-		"CRUSH_DISABLE_METRICS=1",
 	)
 }
 

@@ -94,13 +94,13 @@ func setup(t *testing.T) *hub {
 	t.Cleanup(srv.Close)
 	h.url = srv.URL
 	var err error
-	if _, h.lena, err = c.CreateToken(t.Context(), env.User, "Crush", 24*time.Hour); err != nil {
+	if _, h.lena, err = c.CreateToken(t.Context(), env.User, "OpenCode", 24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if h.jonas, err = c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "jonas", DisplayName: "Jonas"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, h.jonasT, err = c.CreateToken(t.Context(), h.jonas, "Crush", 24*time.Hour); err != nil {
+	if _, h.jonasT, err = c.CreateToken(t.Context(), h.jonas, "OpenCode", 24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	return h

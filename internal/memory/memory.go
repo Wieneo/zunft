@@ -58,7 +58,7 @@ type Entry struct {
 	Scope       Scope      `json:"scope" enum:"personal,repo,team,global"`
 	ScopeRef    string     `json:"scopeRef" doc:"The repo or service, for scope repo"`
 	Status      string     `json:"status" enum:"proposed,confirmed,rejected,expired"`
-	Source      string     `json:"source" doc:"Where it came from, e.g. “MCP (crush)”"`
+	Source      string     `json:"source" doc:"Where it came from, e.g. “MCP (opencode)”"`
 	SourceLinks []string   `json:"sourceLinks"`
 	ProposedBy  Proposer   `json:"proposedBy"`
 	Mine        bool       `json:"mine" doc:"A personal entry of the viewer, or proposed by them"`

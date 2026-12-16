@@ -25,7 +25,7 @@ description: Ack, case, change set, briefing, outbox and the other terms Zunft u
 | **Map** | Knowledge's picture of every repository and how they call, use and deploy each other ([how repositories relate](../concepts/knowledge.md#how-repositories-relate)). |
 | **Model proxy** | Zunft's OpenAI-compatible endpoint in front of your model: a priority queue, an adaptive limit, token budgets ([Model capacity](../concepts/model-proxy.md)). |
 | **Outbox** | Holds every write meant for GitHub until it is acked, then carries it out as the bot. The only part of Zunft that writes to other systems. |
-| **Run** | One agent working on one thing in a sandbox: Crush, headless, with Zunft's tools and model ([Agent runs](../concepts/runs.md)). |
+| **Run** | One agent working on one thing in a sandbox: OpenCode, headless, with Zunft's tools and model ([Agent runs](../concepts/runs.md)). |
 | **Run token** | A run's credential: valid only while the run is active and only on Zunft's internal ports. It can read, never write. |
 | **Scope** | Who sees a memory entry: `personal`, `repo`, `team` or `global`. Shared scopes need a second engineer's confirmation. |
 | **Service catalog** | The team's services, with their repositories, workloads, images, owners and dependencies. |

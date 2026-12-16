@@ -1863,7 +1863,7 @@
             "type": "string"
           },
           "source": {
-            "description": "The agent that drafted it, e.g. “crush”",
+            "description": "The agent that drafted it, e.g. “opencode”",
             "type": "string"
           },
           "status": {
@@ -2545,7 +2545,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where it came from, e.g. “MCP (crush)”",
+            "description": "Where it came from, e.g. “MCP (opencode)”",
             "type": "string"
           },
           "sourceLinks": {
@@ -6448,7 +6448,7 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "E.g. “Crush on my laptop”",
+            "description": "E.g. “OpenCode on my laptop”",
             "maxLength": 80,
             "minLength": 1,
             "type": "string"
@@ -11750,7 +11750,7 @@
         ]
       },
       "post": {
-        "description": "Authenticates OpenCode or Crush against Zunft's MCP server on behalf of the user.",
+        "description": "Authenticates OpenCode against Zunft's MCP server on behalf of the user.",
         "operationId": "create-token",
         "requestBody": {
           "content": {

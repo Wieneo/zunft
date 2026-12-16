@@ -41,7 +41,7 @@ func TestBriefingOverMCP(t *testing.T) {
 	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: cat, Findings: findings.New(pool), Memory: mem}
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: cat, Briefings: b}, "test", slog.Default()))
 	t.Cleanup(srv.Close)
-	_, secret, err := c.CreateToken(t.Context(), lena, "Crush on my laptop", 24*time.Hour)
+	_, secret, err := c.CreateToken(t.Context(), lena, "OpenCode on my laptop", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

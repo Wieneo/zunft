@@ -503,7 +503,7 @@ func TestAWrongNameListsAtMostSoManyTools(t *testing.T) {
 	for i := range maxNamed + 5 {
 		names = append(names, fmt.Sprintf("tool%03d", i))
 	}
-	got := unknownTool("crush-config", names)
+	got := unknownTool("opencode-config", names)
 	if !strings.Contains(got, "tool079 and 5 more.") || strings.Contains(got, "tool080") {
 		t.Errorf("got %s", got)
 	}

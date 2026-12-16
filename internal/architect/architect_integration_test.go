@@ -52,7 +52,7 @@ func TestEvidenceChecked(t *testing.T) {
 	git(t, remote, "add", "-A")
 	git(t, remote, "commit", "-q", "-m", "first")
 
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, queue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, queue{}, slog.Default())
 	repo, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "billing-api", Remote: remote})
 	if err != nil {
 		t.Fatal(err)

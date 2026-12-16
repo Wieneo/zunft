@@ -81,7 +81,7 @@ type Config struct {
 	// Agent runs: where they execute (kubernetes: a Job per run in its own namespace; docker: a
 	// container per run without internet; process: the runner on this machine, only for working
 	// on the runner; none: runs are off), their token budget and time limits. The harness is
-	// Crush (D68).
+	// OpenCode.
 	RunBackend     string        `env:"RUN_BACKEND" envDefault:"docker"`
 	RunTokenBudget int           `env:"RUN_TOKEN_BUDGET" envDefault:"2000000"`
 	RunQATimeout   time.Duration `env:"RUN_QA_TIMEOUT" envDefault:"60m"`
@@ -147,8 +147,8 @@ type Config struct {
 	// ChatReasoningEffort goes with the chat's model calls (D117); empty sends none, so the model
 	// thinks as it does by default, and the person sees its thinking.
 	ChatReasoningEffort string `env:"CHAT_REASONING_EFFORT"`
-	// The crush binary, for the process backend.
-	RunCrush string `env:"RUN_CRUSH" envDefault:"crush"`
+	// The opencode binary, for the process backend.
+	RunOpenCode string `env:"RUN_OPENCODE" envDefault:"opencode"`
 	// The Docker backend: the run image, the network without internet that runs join (with
 	// the gateway to Zunft's internal port on it), and each run's limits.
 	RunImage         string  `env:"RUN_IMAGE" envDefault:"zunft-runner:dev"`

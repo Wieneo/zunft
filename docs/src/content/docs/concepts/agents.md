@@ -3,7 +3,7 @@ title: The agents
 description: What each of Zunft's agents does, when it runs, what it reads, and what a person decides.
 ---
 
-Zunft has six agents. Each is a role: a prompt, a set of tools, a briefing and limits, run by the same harness ([Crush](https://github.com/charmbracelet/crush), headless) in the same kind of sandbox. The prompts are in [`internal/runs/roles`](../../../../../internal/runs/roles).
+Zunft has six agents. Each is a role: a prompt, a set of tools, a briefing and limits, run by the same harness ([OpenCode](https://opencode.ai), headless) in the same kind of sandbox. The prompts are in [`internal/runs/roles`](../../../../../internal/runs/roles).
 
 | Agent | Does | Starts when |
 |---|---|---|

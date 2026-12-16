@@ -48,8 +48,8 @@ Zunft uses a conventional Go and SvelteKit stack, so there's little new to learn
 
 | Part | Choice |
 |---|---|
-| Harness | Crush, headless (`crush run`); only Crush for now (D68) |
-| Run image | Debian with git, Crush, the `zunft` binary, Go, Python and the language servers (`images/runner`) |
+| Harness | OpenCode, headless (`opencode run`) |
+| Run image | Debian with git, OpenCode, the `zunft` binary, Go, Python and the language servers (`images/runner`) |
 | Isolation | A Kubernetes Job in `zunft-runs`, or a Docker container on a network without internet; a gVisor or Kata RuntimeClass if the cluster has one; default-deny network policy |
 
 ## Frontend

@@ -35,7 +35,7 @@ const TokenPrefix = "zrt_"
 // from here.
 type Config struct {
 	Backend         string        // where runs execute: "process" (the runner on this machine)
-	Harness         string        // "crush"
+	Harness         string        // "opencode"
 	TokenBudget     int           // model tokens per run
 	QATimeout       time.Duration // time limit of a QA run
 	EngineerTimeout time.Duration // time limit of an Engineer run

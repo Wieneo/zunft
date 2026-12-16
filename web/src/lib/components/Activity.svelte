@@ -7,7 +7,7 @@
 	import type { ChatLookup } from '#lib/api/client.js';
 	import { cn } from '#lib/utils.js';
 
-	// What happened on the way to an answer, as Crush shows it: one line that says what goes on
+	// What happened on the way to an answer, as OpenCode shows it: one line that says what goes on
 	// now, and under it a log of a fixed height in the order it happened, the model's thoughts
 	// and Zunft's lookups after one another. While the model works, the log shows its newest
 	// lines; once the answer is being written, it folds to the one line, which opens it again.

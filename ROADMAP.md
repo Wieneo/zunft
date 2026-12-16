@@ -9,13 +9,13 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 ## Build steps
 
 - [x] **1. Skeleton:** one binary with roles (`serve`, `work`, `dev`, `migrate`), Postgres and migrations, SSO with Keycloak, the append-only audit log, the River worker with its heartbeat, and the first UI shell.
-- [x] **2a. Memory:** the memory service, personal memory, shared entries confirmed by a second engineer in the Inbox, expiry, personal tokens, the MCP server (`search_memory`, `propose_memory`, `get_memory`), setup for OpenCode and Crush.
-- [x] **2b. Mem0:** Mem0 as the only memory engine, in a small service around the pinned `mem0ai` library (Zunft's Postgres, no graph store, no telemetry), tested against Ollama on a laptop (`qwen3.5:4b`, `qwen3-embedding:0.6b`), and a [walkthrough](https://zunft-org.github.io/zunft/start/tour/) with Crush.
+- [x] **2a. Memory:** the memory service, personal memory, shared entries confirmed by a second engineer in the Inbox, expiry, personal tokens, the MCP server (`search_memory`, `propose_memory`, `get_memory`), setup for OpenCode.
+- [x] **2b. Mem0:** Mem0 as the only memory engine, in a small service around the pinned `mem0ai` library (Zunft's Postgres, no graph store, no telemetry), tested against Ollama on a laptop (`qwen3.5:4b`, `qwen3-embedding:0.6b`), and a [walkthrough](https://zunft-org.github.io/zunft/start/tour/) with OpenCode.
 - [x] **3. Model proxy:** the OpenAI-compatible proxy in every server replica, sharing one gate in Postgres: priority queue with an adaptive limit below the hard cap, call records and Prometheus metrics, the scripted fake model, the capacity page. Mem0 calls the model through it.
 - [x] **4. Runs**, in four parts:
-  - [x] **4a. First run, a QA review:** repositories and review requests in the UI, run tokens, the read-only git proxy, the runner (`zunft run`) with the Crush adapter, the process backend, MCP tools for runs (briefing, memory, `submit_review`), run identity, budgets and transcripts in the model proxy, and the runs and review pages.
-  - [x] **4b. The sandbox:** the Docker backend with no internet, also the default for development (the process backend becomes an opt-in for working on the runner), the runner image (Crush, git, Go, Python, gopls, basedpyright, bash-language-server, shellcheck), and Go modules through Zunft's module proxy (D65, replaced by dependencies on request, D99).
-  - [x] **4c. The Engineer:** work items created in the UI, Engineer runs that end in a change set (git bundle, test output). Crush only (D68).
+  - [x] **4a. First run, a QA review:** repositories and review requests in the UI, run tokens, the read-only git proxy, the runner (`zunft run`) with the OpenCode adapter, the process backend, MCP tools for runs (briefing, memory, `submit_review`), run identity, budgets and transcripts in the model proxy, and the runs and review pages.
+  - [x] **4b. The sandbox:** the Docker backend with no internet, also the default for development (the process backend becomes an opt-in for working on the runner), the runner image (OpenCode, git, Go, Python, gopls, basedpyright, bash-language-server, shellcheck), and Go modules through Zunft's module proxy (D65, replaced by dependencies on request, D99).
+  - [x] **4c. The Engineer:** work items created in the UI, Engineer runs that end in a change set (git bundle, test output). OpenCode only (D119).
   - [x] **4d. Web tools** (D66), with the egress checks they share with consults.
   - [x] **4e. Dependencies on request** (D99): `request_dependencies` runs a command in a fetch sandbox with internet and only the named dependency files, and puts what it wrote into the run; a new command or changed files wait for a person in the Inbox, and a paused Engineer task continues in a new run once they decided. Replaces the module proxy.
   - [x] **4f. Answers to the Engineer's questions** (D100): a run that can't go on submits a question and keeps its commits; an engineer answers in the task or Work, and a new run continues from those commits with the answer.
@@ -139,7 +139,7 @@ Zunft works without any of these; they switch on the real integrations.
 - [ ] A GitHub App with the permissions in [accounts](https://zunft-org.github.io/zunft/concepts/security/#accounts).
 - [ ] One ingress for the UI, the MCP endpoints and the GitHub webhook path, secured by the team.
 - [ ] Internal names seeded by hand (customers, codenames, internal domains) before web tools and consults are switched on ([egress review](https://zunft-org.github.io/zunft/guides/go-live/#checklist)).
-- [ ] A check that your model handles long tool-call chains in Crush and OpenCode.
+- [ ] A check that your model handles long tool-call chains in OpenCode.
 
 ## A suggested rollout
 
@@ -149,7 +149,7 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 
 - A guidelines repository (`AGENTS.md` plus skills): the team's standards, written down.
 - Memory over MCP with Mem0 underneath, with SSO, scopes and review by engineers. Check that extraction quality holds on your own content with your model.
-- Reference configurations for OpenCode and Crush against your model gateway, with telemetry off.
+- A reference configuration for OpenCode against your model gateway, with telemetry off.
 - **Exit:** engineers use it every day, and memory has entries that people have confirmed.
 
 ### Phase 2: Context layer and UI
@@ -189,7 +189,7 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 - Search Mem0 only within the scopes the viewer may see (filter by group), instead of fetching more hits and filtering them in Zunft. Matters once memory holds many personal entries.
 - Show the original text next to what Mem0 extracted, in Knowledge › To review, so reviewers can check the extraction.
 - Capacity chart: zoom to the last hour. On a 24-hour axis, a burst of a few minutes is under a pixel wide.
-- Runs: use more of Crush's local features. Its LSP tools (definition, references, rename, diagnostics, call hierarchy) need language servers in the runner image and the repository's dependencies, which runs get on request (D99). With the dependencies in the sandbox (Go module cache, Python virtualenv), agents read upstream type definitions and source offline, at exactly the versions the repository uses. Its sub-agents (up to 5 at once in their own context windows) help with large repositories inside one run; a per-run cap on parallel model calls keeps one run from taking every slot. Vetted local (stdio) MCP servers could join, offline, in the runner image. Crush's own network tools stay off.
+- Runs: use more of OpenCode's local features. Its LSP tools need language servers in the runner image and the repository's dependencies, which runs get on request (D99). With the dependencies in the sandbox (Go module cache, Python virtualenv), agents read upstream type definitions and source offline, at exactly the versions the repository uses. Its sub-agents help with large repositories inside one run; a per-run cap on parallel model calls keeps one run from taking every slot. Vetted local (stdio) MCP servers could join, offline, in the runner image. OpenCode's own network tools stay off.
 - The same web tools for engineers' laptops, over their personal token.
 - From the UI mockups (D82), not built yet: a ⌘K palette to jump to pages, repositories, tasks and runs; the task page as one timeline from the Jira issue through plan, change, review and tests to the ack; the run page's counts of tool calls, files read and findings so far, from the transcript.
 - Show the CI status of a pushed `zunft/` branch on its task, for git servers where CI runs on branches rather than only on pull requests.
@@ -198,7 +198,6 @@ For a team adopting Zunft, one agent at a time. The team sets the threshold for 
 - A Delivery/PM agent for Jira hygiene, and a Docs agent that keeps runbooks in sync with the code.
 - Object storage for change sets and transcripts, if they outgrow Postgres.
 - An access log and rate limiting for the HTTP server.
-- OpenCode as a second harness for runs (runs use only Crush, D68).
 - Adding a repository by hand: read the remote's default branch instead of assuming `main` (repositories from git servers get theirs from the server).
 - A guard that ends a run after repeated identical failing tool calls, so a stuck agent doesn't use up its whole token budget (one 4B run spent 2M tokens in under 7 minutes).
 - Findings with the whole context, next steps: if engineers accept almost all of the Compactor's proposals, dismiss low-severity ones on their own; if the other agents need it, the same read access for them (each its own decision).

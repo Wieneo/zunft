@@ -177,7 +177,7 @@ func TestProxyStreamsAndMeasures(t *testing.T) {
 }
 
 // The thinking a harness sends back goes to the model under the name the model's server streams
-// it by, once an answer has shown that name (D118): Crush sends reasoning_content, Ollama reads
+// it by, once an answer has shown that name (D118): OpenCode sends reasoning_content, Ollama reads
 // reasoning.
 func TestProxyGivesTheThinkingBackUnderTheServersName(t *testing.T) {
 	var sent []map[string]any

@@ -3,14 +3,14 @@ title: Model capacity
 description: How Zunft shares your model with your engineers - one priority queue, a concurrency limit that adapts to latency, and token budgets per run.
 ---
 
-Zunft is designed for a mid-size open-weight model that the team's engineers use too, from their own OpenCode and Crush, and that may never have been load-tested. Long-context runs use a lot of GPU memory for cached context: one GPU may serve only a few near-full-context requests at once. So Zunft **starts conservatively, measures, and backs off** as soon as the model slows down. Engineers come first.
+Zunft is designed for a mid-size open-weight model that the team's engineers use too, from their own OpenCode, and that may never have been load-tested. Long-context runs use a lot of GPU memory for cached context: one GPU may serve only a few near-full-context requests at once. So Zunft **starts conservatively, measures, and backs off** as soon as the model slows down. Engineers come first.
 
 Every model call from an agent run, from Mem0 and from Zunft's own work goes through the **model proxy** in the server: an OpenAI-compatible endpoint (`/llm/v1`) on the internal port, which the ingress never routes to. It holds the only model credentials.
 
 ## What happens to a call
 
 ```
-Crush in a run, or Mem0
+OpenCode in a run, or Mem0
    │  POST /llm/v1/chat/completions   (API key = run token or service token)
    ▼
 Zunft's model proxy (any server replica)
@@ -26,7 +26,7 @@ Zunft's model proxy (any server replica)
 
 - **Cancelling a run stops its model use at once:** the proxy refuses calls from runs that ended.
 - **Callers can't pick another model:** the proxy sets the configured one on every call.
-- **The model gets its thinking back.** Crush sends the model's thinking back with each answer as `reasoning_content`, which Ollama doesn't read. The proxy puts it under the name the model's server sends it by (`reasoning` for Ollama), learned from the first answer with thinking in it. gpt-oss without its thinking writes tool calls as text and gets tool names wrong (D118).
+- **The model gets its thinking back.** OpenCode sends the model's thinking back with each answer as `reasoning_content`, which Ollama doesn't read. The proxy puts it under the name the model's server sends it by (`reasoning` for Ollama), learned from the first answer with thinking in it. gpt-oss without its thinking writes tool calls as text and gets tool names wrong (D118).
 - **A looping agent can't burn the GPUs:** each run has a token budget, counted from the usage figures. A run is charged each answer and the new part of each prompt, not the history it resends.
 - **Embeddings don't queue:** they're short and run on their own model.
 - **People's calls don't queue either.** An engineer's harness can use the model through Zunft's model endpoint ([Connect your laptop](../guides/laptop.md#2a-with-the-model)). Those calls take no slot at the gate and don't move the limit, so engineers never wait behind the agents; when the model slows down, the agents still back off. They're recorded like every call, as one group (`person/harness`), never per person.

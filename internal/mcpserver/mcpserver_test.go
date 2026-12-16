@@ -28,7 +28,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func connect(t *testing.T, url, token string) (*mcp.ClientSession, error) {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "crush", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "opencode", Version: "test"}, nil)
 	return client.Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint: url, HTTPClient: &http.Client{Transport: bearer{token}}, MaxRetries: -1,
 	}, nil)
@@ -59,7 +59,7 @@ func TestMemoryOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secret, err := c.CreateToken(t.Context(), lena, "Crush on my laptop", 24*time.Hour)
+	_, secret, err := c.CreateToken(t.Context(), lena, "OpenCode on my laptop", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestMemoryOverMCP(t *testing.T) {
 	}
 	id := entries[0].(map[string]any)["id"].(string)
 	out, isErr = call(t, s, "get_memory", map[string]any{"id": id})
-	if isErr || out["proposedBy"] != "Lena Hoffmann" || out["source"] != "MCP (crush)" {
+	if isErr || out["proposedBy"] != "Lena Hoffmann" || out["source"] != "MCP (opencode)" {
 		t.Errorf("get_memory = %v", out)
 	}
 

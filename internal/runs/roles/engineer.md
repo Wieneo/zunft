@@ -51,7 +51,7 @@ Fix what makes these checks fail, with new commits on the branch. Change nothing
 
 ## How to work
 
-Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
 1. Read the code the ticket concerns. If the repo has guidelines (AGENTS.md, CONTRIBUTING.md or similar), follow them.{{if .Neighbours}} Where the change touches what related repositories (above) call or use, check in their checkouts how they use it.{{end}}
 2. Call `{{.Tools}}search_memory` with a few words about the ticket, to learn the team's conventions for this code.{{if .Jira}} Call `{{.Tools}}search_jira` with a few words too, to learn what was decided or tried before in Jira issues.{{end}}

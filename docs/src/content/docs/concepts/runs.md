@@ -7,23 +7,23 @@ An agent run is one agent working on one thing: a QA review, an Engineer task, a
 
 ```mermaid
 flowchart LR
-  crush["<b>The sandbox</b><br/>Crush, headless<br/>no internet"]
-  crush -- "model calls" --> proxy["Zunft's model proxy"] --> model["Your model"]
-  crush -- "tool calls" --> mcp["Zunft's MCP tools<br/>briefing, memory, web, submit"]
-  crush -- "clone, fetch" --> git["Zunft's read-only git proxy"] --> remote["GitHub, GitLab"]
+  oc["<b>The sandbox</b><br/>OpenCode, headless<br/>no internet"]
+  oc -- "model calls" --> proxy["Zunft's model proxy"] --> model["Your model"]
+  oc -- "tool calls" --> mcp["Zunft's MCP tools<br/>briefing, memory, web, submit"]
+  oc -- "clone, fetch" --> git["Zunft's read-only git proxy"] --> remote["GitHub, GitLab"]
 ```
 
 ## How a run works
 
 1. **The worker starts it** in the configured sandbox: a Kubernetes Job in its own namespace, or a Docker container on a network without internet. The run gets a **run token**, valid only while it runs and only on Zunft's internal ports. Cancelling or ending the run makes the token worthless at once.
 2. **The runner sets up.** Before anything else it checks that it can't reach the internet, and refuses to run if it can. Then it fetches its briefing, clones the repository through Zunft's read-only git proxy (the token travels in a header, never in the clone's config) and checks out the commit to work on, with related repositories next to it where the agent reads them.
-3. **It configures Crush,** outside the repository:
-   - Zunft's model proxy as the only model provider, authenticated with the run token;
+3. **It configures OpenCode,** outside the repository:
+   - Zunft's model proxy as the only model provider (OpenCode's built-in catalog and other providers are off), authenticated with the run token;
    - Zunft's MCP server as the only MCP server, with only the role's tools;
-   - the role's prompt as instructions; Crush reads the repository's `AGENTS.md` itself;
-   - Crush's own web tools off (Zunft's checked web tools come over MCP instead), and a `crush.json` in the repository removed, so a repository can't bring its own providers or servers;
+   - the role's prompt as instructions; OpenCode reads the repository's `AGENTS.md` itself;
+   - OpenCode's own web tools off (Zunft's checked web tools come over MCP instead), and an `opencode.json`/`.opencode/` in the repository removed, so a repository can't bring its own providers, agents or servers;
    - for QA, the file-editing tools off too.
-4. **The agent works** with Crush's own tools (read, edit, shell, language servers, sub-agents) and calls Zunft's tools for context and for the web. Every model call and tool call goes into the run's transcript, which its page shows live.
+4. **The agent works** with OpenCode's own tools (read, edit, shell, language servers, sub-agents) and calls Zunft's tools for context and for the web. Every model call and tool call goes into the run's transcript, which its page shows live.
 5. **It submits** by calling its role's submit tool (`submit_review`, `submit_result`, `submit_design`, …). The tool accepts common slips of models and sends every other problem back to fix. If the agent stops without submitting, the runner reminds it up to twice; if its answer is nothing but the submit tool's arguments, the runner makes the call for it.
 6. **For code changes,** the runner commits what the agent left uncommitted and uploads the new commits as one git bundle: a **change set**.
 7. **The sandbox is removed,** and what follows the run (checking what it reported, moving its case on) runs as a job of its own, so it happens even if a worker dies right after.

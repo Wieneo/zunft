@@ -28,7 +28,7 @@ func TestProcessKeepsZunftsSecretsAway(t *testing.T) {
 	t.Setenv("ZUNFT_MEM0_TOKEN", "mem0-secret")
 	t.Setenv("ZUNFT_OIDC_CLIENT_SECRET", "oidc-secret")
 	out := filepath.Join(t.TempDir(), "env")
-	p := sandbox.Process{Exe: script(t, "env > "+out+"\n"), Crush: "crush"}
+	p := sandbox.Process{Exe: script(t, "env > "+out+"\n"), OpenCode: "opencode"}
 	if _, err := p.Run(t.Context(), sandbox.Spec{RunID: uuid.New(), Token: "zrt_x", URL: "http://zunft:8071", GitURL: "http://zunft:8071"}); err != nil {
 		t.Fatal(err)
 	}

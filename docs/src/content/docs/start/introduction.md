@@ -25,14 +25,14 @@ It's built for teams whose code must stay on internal models: a mid-size open-we
 
 **It remembers.** Engineers keep personal notes and propose team knowledge, which a second engineer confirms.
 
-**It works inside your own tools.** Point your OpenCode or Crush at Zunft's model endpoint, with one address and a token. You get the internal model with Zunft's tools in reach: memory, briefings, every repository's summary and code, the service catalog and Jira. Zunft runs them, shows what it looked up, and the model can suggest a case for you to open. Or keep your own model address and add Zunft as an MCP server. See [Connect your laptop](../guides/laptop.md).
+**It works inside your own tools.** Point your OpenCode at Zunft's model endpoint, with one address and a token. You get the internal model with Zunft's tools in reach: memory, briefings, every repository's summary and code, the service catalog and Jira. Zunft runs them, shows what it looked up, and the model can suggest a case for you to open. Or keep your own model address and add Zunft as an MCP server. See [Connect your laptop](../guides/laptop.md).
 
 ## How it fits together
 
 ```mermaid
 flowchart TB
-  people(["Engineers<br/>UI · OpenCode · Crush"])
-  runs["<b>Agent runs</b><br/>Crush in a sandbox<br/>no internet"]
+  people(["Engineers<br/>UI · OpenCode"])
+  runs["<b>Agent runs</b><br/>OpenCode in a sandbox<br/>no internet"]
   server["<b>Zunft server</b><br/>UI · API · MCP · model proxy"]
   worker["<b>Zunft worker</b><br/>jobs · git proxy · outbox"]
   model["Your model"]
@@ -54,7 +54,7 @@ A run reaches nothing but Zunft: the model goes through Zunft's model proxy, cod
 4. **Evidence decides, the LLM explains.** Zunft checks what agents claim against the code before anyone sees it.
 5. **Context beats model size.** A good briefing matters more than a bigger model.
 6. **Split big work, never squeeze it.**
-7. **Reuse before build.** Crush runs the agents, Mem0 keeps memory, Presidio and gitleaks check what leaves, River queues the jobs; Zunft is the glue.
+7. **Reuse before build.** OpenCode runs the agents, Mem0 keeps memory, Presidio and gitleaks check what leaves, River queues the jobs; Zunft is the glue.
 8. **Everything is auditable.**
 
 ## What works today, and what doesn't yet

@@ -1,6 +1,6 @@
 ---
 title: Connect your laptop
-description: Give your OpenCode or Crush the team's memory, every repository's summary and code, briefings and Jira - through Zunft's model endpoint, or as an MCP server.
+description: Give your OpenCode the team's memory, every repository's summary and code, briefings and Jira - through Zunft's model endpoint, or as an MCP server.
 ---
 
 Your own coding agent can use what Zunft knows: the team's memory, every repository's summary and code, the service catalog, briefings for a task, and Jira. There are two ways to connect it, both with a personal token:
@@ -14,7 +14,7 @@ Your own coding agent can use what Zunft knows: the team's memory, every reposit
 
 ## 1. Create a token
 
-In Zunft, click the avatar at the top right, then **Your tokens**. Name it, choose when it expires (at most a year) and click **Create token**. It's shown once, together with the configuration for OpenCode and Crush, both ways, filled in with your Zunft's address and your model's context window.
+In Zunft, click the avatar at the top right, then **Your tokens**. Name it, choose when it expires (at most a year) and click **Create token**. It's shown once, together with the configuration, both ways, filled in with your Zunft's address and your model's context window.
 
 Store it as an environment variable, e.g. in your shell profile:
 
@@ -30,7 +30,7 @@ Your tool uses the internal model through Zunft's model endpoint, `/v1`. The mod
 
 Replace the address with your Zunft's, plus `/v1`, and the context window with your model's. The token dialog in Zunft fills both in.
 
-**OpenCode** (`opencode.json` in the project, or `~/.config/opencode/opencode.json`):
+(`opencode.json` in the project, or `~/.config/opencode/opencode.json`):
 
 ```json
 {
@@ -64,33 +64,8 @@ Replace the address with your Zunft's, plus `/v1`, and the context window with y
 - `"share": "disabled"` keeps OpenCode from sharing a session to opencode.ai.
 
 :::note
-This follows OpenCode's current configuration (`providers` with `package` and `settings`). Older versions use `provider`, with `npm` and `options` (`baseURL`, `apiKey`) instead. It is written to OpenCode's published schema and hasn't been run against Zunft yet; the Crush configuration has (Crush v0.105).
+This follows OpenCode's current configuration (`providers` with `package` and `settings`). Older versions use `provider`, with `npm` and `options` (`baseURL`, `apiKey`) instead.
 :::
-
-**Crush** (`crush.json` in the project, or the global config):
-
-```json
-{
-  "options": { "disable_metrics": true },
-  "providers": {
-    "zunft": {
-      "name": "Zunft",
-      "type": "openai-compat",
-      "base_url": "https://zunft.example.com/v1",
-      "api_key": "$ZUNFT_TOKEN",
-      "models": [
-        { "id": "zunft", "name": "Zunft", "context_window": 120000, "default_max_tokens": 8192 }
-      ]
-    }
-  },
-  "models": {
-    "large": { "model": "zunft", "provider": "zunft" },
-    "small": { "model": "zunft", "provider": "zunft" }
-  }
-}
-```
-
-The `models` block pins Crush to Zunft, so it never falls back to another provider.
 
 ### What happens then
 
@@ -102,7 +77,7 @@ The `models` block pins Crush to Zunft, so it never falls back to another provid
   ```
 
   Leave that line in the conversation. Your tool sends it back with the next call, and Zunft uses its reference to give the model back what it looked up, and what it thought meanwhile. Zunft keeps that for 30 days, for you alone.
-- **The model gets its thinking back.** A model working through several tool calls needs the thinking that led to them. Crush sends it back as `reasoning_content`, which Ollama doesn't read; Zunft gives it to the model under the name its server reads. With gpt-oss on Ollama, this is the difference between finishing a task and writing a call out as text.
+- **The model gets its thinking back.** A model working through several tool calls needs the thinking that led to them. OpenCode sends it back as `reasoning_content`, which Ollama doesn't read; Zunft gives it to the model under the name its server reads. With gpt-oss on Ollama, this is the difference between finishing a task and writing a call out as text.
 - **A suggested case is yours to open.** When you and the model agree that something should be built, it can suggest a case and give you a link. The link opens **New case** in Zunft, filled in; you open the case, edit it first, or close the dialog. Nothing starts before you do.
 - **The internal model under its own name** (`GET /v1/models` lists it) is the same model without Zunft's tools. Calls your tool makes without tools of its own, such as a session's title, also pass through unchanged.
 - **Your calls don't wait behind Zunft's agents.** They take no slot at the [model gate](../concepts/model-proxy.md). Zunft records them like every model call: tokens and timings, never their content, and as one group, not per person.
@@ -110,9 +85,7 @@ The `models` block pins Crush to Zunft, so it never falls back to another provid
 
 ## 2b. Tools only: Zunft as an MCP server
 
-Your tool keeps its own model address and gets Zunft's tools over MCP, at your Zunft's address plus `/mcp`.
-
-**OpenCode:**
+Your tool keeps its own model address and gets Zunft's tools over MCP, at your Zunft's address plus `/mcp`:
 
 ```json
 {
@@ -132,21 +105,6 @@ Your tool keeps its own model address and gets Zunft's tools over MCP, at your Z
 ```
 
 `"oauth": false` makes OpenCode send the token instead of trying to sign in. Older versions put the server directly under `mcp` instead of `mcp.servers`.
-
-**Crush**, next to your model's provider in `crush.json`:
-
-```json
-{
-  "options": { "disable_metrics": true },
-  "mcp": {
-    "zunft": {
-      "type": "http",
-      "url": "https://zunft.example.com/mcp",
-      "headers": { "Authorization": "Bearer $ZUNFT_TOKEN" }
-    }
-  }
-}
-```
 
 To check the token over MCP (prints `200`; `401` means wrong, expired or revoked):
 
@@ -182,5 +140,5 @@ Zunft tells the model when to use them: get the briefing before starting a task,
 
 ## Keep everything internal
 
-- **Point your tool's model at Zunft or at your internal model gateway,** never at an external provider. OpenCode's `model` and Crush's `models` block pin the tool to that provider.
-- **Turn off what sends data out:** in OpenCode, sharing sessions (`"share": "disabled"`); in Crush, its metrics (`"options": { "disable_metrics": true }`, or `CRUSH_DISABLE_METRICS=1`). Check your version's docs for anything else it reports.
+- **Point your tool's model at Zunft or at your internal model gateway,** never at an external provider. OpenCode's `model` block pins the tool to that provider.
+- **Turn off what sends data out:** in OpenCode, sharing sessions (`"share": "disabled"`). Check your version's docs for anything else it reports.

@@ -3,7 +3,7 @@ title: Memory
 description: Personal notes and team knowledge, confirmed by a second engineer and shared by agents and engineers' own tools.
 ---
 
-Zunft's memory holds what the team has learned and hasn't written down yet: "billing-api's integration tests need the ledger stub running", "every user-visible change goes behind a feature flag". Agents use it in their briefings, and engineers' OpenCode and Crush reach it over MCP, so people and agents start from the same knowledge.
+Zunft's memory holds what the team has learned and hasn't written down yet: "billing-api's integration tests need the ledger stub running", "every user-visible change goes behind a feature flag". Agents use it in their briefings, and engineers' OpenCode reaches it over MCP, so people and agents start from the same knowledge.
 
 ## Scopes
 
@@ -33,7 +33,7 @@ flowchart TB
   confirmed -- "not confirmed again within 180 days" --> expired(["Expired"])
 ```
 
-- **Provenance is kept:** who or what proposed it, from which source (the UI, `MCP (crush)`, a Jira issue), and who confirmed it.
+- **Provenance is kept:** who or what proposed it, from which source (the UI, `MCP (opencode)`, a Jira issue), and who confirmed it.
 - **Shared entries expire** after `ZUNFT_MEMORY_EXPIRY` (180 days) unless someone confirms them again. Personal entries stay until their owner deletes them.
 - **What you type into Zunft is stored as you wrote it.** Text from tools and agents goes through Mem0's extraction, which may split it into several facts, rephrase it, or keep none. The reviewer sees the extracted facts, not the raw text.
 - **New text is compared only with facts of the same scope,** so a team proposal is never dropped because of someone's private note.
@@ -41,7 +41,7 @@ flowchart TB
 
 ## From your tools
 
-Engineers connect OpenCode or Crush with a personal token ([Connect your laptop](../guides/laptop.md)). The memory tools:
+Engineers connect OpenCode with a personal token ([Connect your laptop](../guides/laptop.md)). The memory tools:
 
 | Tool | What it does |
 |---|---|
@@ -68,7 +68,7 @@ In the pinned version, adding only adds: the model never updates or deletes exis
 | **Strengths** | Simple; review and scopes are just columns | Turns conversations into facts automatically; ready-made API | Answers questions about relationships |
 | **Costs** | Extraction and deduplication would be Zunft's job | A Python service in a Go stack; a model call on every write | A graph database to run; a model call on every write |
 
-An early test of Mem0 with Crush against a Qwen model worked well, and writes are rare compared with agent runs. Graphiti is worth revisiting if questions about relationships between memories become the limit. The 4B laptop model sometimes keeps only one of several facts, or words facts as "User's …": check extraction quality on your own content with your model before rolling it out.
+An early test of Mem0 against a Qwen model worked well, and writes are rare compared with agent runs. Graphiti is worth revisiting if questions about relationships between memories become the limit. The 4B laptop model sometimes keeps only one of several facts, or words facts as "User's …": check extraction quality on your own content with your model before rolling it out.
 
 </details>
 

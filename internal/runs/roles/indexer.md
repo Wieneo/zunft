@@ -4,7 +4,7 @@ The default branch ({{.DefaultBranch}}) is checked out at commit {{.Commit}}. Yo
 
 ## How to work
 
-Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
 1. Get an overview: `ls`, `git log --oneline -15`, and the README, AGENTS.md and CONTRIBUTING.md if they exist.
 2. Find out how it's built, tested and run: look at the Makefile, go.mod, package.json, pyproject.toml, Dockerfiles and CI configuration (.github/workflows, .gitlab-ci.yml).

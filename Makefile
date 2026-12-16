@@ -55,7 +55,7 @@ web: ## Build the SvelteKit app and stage it for embedding (internal/webui/dist)
 build: web ## Build the single binary into bin/zunft
 	go build -trimpath -ldflags "-s -w" -o bin/zunft ./cmd/zunft
 
-runner-image: ## Build the image agent runs use (Crush, git, Go, Python, language servers)
+runner-image: ## Build the image agent runs use (OpenCode, git, Go, Python, language servers)
 	docker build -f images/runner/Dockerfile -t zunft-runner:dev .
 
 image: ## Build Zunft's image (server and worker, UI embedded)

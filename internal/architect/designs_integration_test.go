@@ -63,7 +63,7 @@ func TestArchitectDesign(t *testing.T) {
 	if !b.ReadOnly || b.Base != "main" || len(b.Reads) != 1 {
 		t.Errorf("briefing: read-only %v, base %s, reads %v", b.ReadOnly, b.Base, b.Reads)
 	}
-	for _, want := range []string{"Verify webhook signatures", "Unsigned webhooks are accepted.", "`mcp__zunft__submit_design`", "at most 3", "one ticket for each repository"} {
+	for _, want := range []string{"Verify webhook signatures", "Unsigned webhooks are accepted.", "`zunft_submit_design`", "at most 3", "one ticket for each repository"} {
 		if !strings.Contains(b.Prompt, want) {
 			t.Errorf("the Architect's prompt lacks %q", want)
 		}

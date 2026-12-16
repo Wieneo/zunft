@@ -61,7 +61,7 @@ func TestAudit(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	remote := t.TempDir()
 	git(t, remote, "init", "-q", "-b", "main")
 	git(t, remote, "config", "user.email", "t@example.com")
@@ -251,7 +251,7 @@ func TestFirstAuditWaitsForASummary(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	cfg := runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, AuditParallel: 4}
+	cfg := runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, AuditParallel: 4}
 	svc := agents.New(pool, cfg, noQueue{}, slog.Default())
 	limits := audit.AuditLimits{Refresh: 24 * time.Hour, Retry: runs.Retry{After: time.Hour, Times: 2}}
 	head := strings.Repeat("a", 40)

@@ -21,7 +21,7 @@
 			value: 'personal',
 			label: 'Personal',
 			noun: 'personal memory',
-			hint: 'Visible only to you, including in your OpenCode and Crush sessions. Not available to agents.'
+			hint: 'Visible only to you, including in your OpenCode sessions. Not available to agents.'
 		},
 		{
 			value: 'repo',
@@ -81,7 +81,7 @@
 	>
 		{#snippet actions()}
 			<a href={resolve('/(app)/tokens')} class={buttonVariants({ variant: 'outline', size: 'sm' })}>
-				Connect OpenCode or Crush
+				Connect OpenCode
 			</a>
 		{/snippet}
 	</PageHeader>

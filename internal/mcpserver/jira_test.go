@@ -41,7 +41,7 @@ func TestJiraOverMCP(t *testing.T) {
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Jira: js}, "test", slog.Default()))
 	t.Cleanup(srv.Close)
-	_, secret, _ := c.CreateToken(ctx, lena, "Crush", 24*time.Hour)
+	_, secret, _ := c.CreateToken(ctx, lena, "OpenCode", 24*time.Hour)
 	s, err := connect(t, srv.URL, secret)
 	if err != nil {
 		t.Fatal(err)

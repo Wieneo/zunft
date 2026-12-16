@@ -31,7 +31,7 @@ var casePlan = organizer.Plan{
 func startCase(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 	t.Helper()
 	svc := agents.New(e.Pool, runs.Config{
-		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: 15 * time.Minute,
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: 15 * time.Minute,
 		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2,
 	}, e.Queue, slog.Default())
 	rr, err := svc.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})

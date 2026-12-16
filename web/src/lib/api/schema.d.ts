@@ -1652,7 +1652,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Create a personal token
-		 * @description Authenticates OpenCode or Crush against Zunft's MCP server on behalf of the user.
+		 * @description Authenticates OpenCode against Zunft's MCP server on behalf of the user.
 		 */
 		post: operations['create-token'];
 		delete?: never;
@@ -2306,7 +2306,7 @@ export interface components {
 			question: string;
 			/** @description Why it was rejected or withdrawn */
 			reason: string;
-			/** @description The agent that drafted it, e.g. “crush” */
+			/** @description The agent that drafted it, e.g. “opencode” */
 			source: string;
 			/** @enum {string} */
 			status: 'blocked' | 'waiting' | 'approved' | 'answered' | 'rejected' | 'withdrawn';
@@ -2503,7 +2503,7 @@ export interface components {
 			/** @description The repo or service, for scope repo */
 			scopeRef: string;
 			sharedFrom?: string;
-			/** @description Where it came from, e.g. “MCP (crush)” */
+			/** @description Where it came from, e.g. “MCP (opencode)” */
 			source: string;
 			sourceLinks: string[];
 			/** @enum {string} */
@@ -3666,7 +3666,7 @@ export interface components {
 			prefix: string;
 		};
 		TokenCreateBody: {
-			/** @description E.g. “Crush on my laptop” */
+			/** @description E.g. “OpenCode on my laptop” */
 			name: string;
 			/**
 			 * Format: int64

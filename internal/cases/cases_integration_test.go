@@ -46,7 +46,7 @@ func setup(t *testing.T) env {
 		t.Fatal(err)
 	}
 	svc := agents.New(pool, runs.Config{
-		Backend: "process", Harness: "crush", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
 		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true, ArchitectTimeout: time.Hour,
 	}, queue{}, slog.Default())
 	svc.Dependencies.Enable(queue{})
@@ -526,7 +526,7 @@ func TestOpenCase(t *testing.T) {
 
 	// Without the Architect: the Engineer at once.
 	alone := agents.New(e.pool, runs.Config{
-		Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer},
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer},
 	}, queue{}, slog.Default())
 	direct := cases.New(e.pool, alone, outbox.New(e.pool, alone, queue{}, nil, slog.Default()), e.findings, slog.Default())
 	d, err := direct.Open(ctx, e.user, cases.OpenInput{RepoID: e.repo.ID, Title: "Rotate the secret"})
@@ -598,7 +598,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Webhooks are accepted unsigned", "internal/webhooks/handler.go:42", "body, _ := io.ReadAll(r.Body)", "Verify webhook signatures", "`mcp__zunft__submit_check`"} {
+	for _, want := range []string{"Webhooks are accepted unsigned", "internal/webhooks/handler.go:42", "body, _ := io.ReadAll(r.Body)", "Verify webhook signatures", "`zunft_submit_check`"} {
 		if !strings.Contains(b.Prompt, want) {
 			t.Errorf("the check's prompt lacks %q", want)
 		}

@@ -55,7 +55,7 @@ A change to what this repository offers (an API, an event, a package, configurat
 
 ## How to work
 
-Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
 1. Look at the change: `git log --oneline zunft-base..HEAD` and `git diff zunft-base...HEAD`.
 2. Read the code around the change where you need context. If the repo has guidelines (AGENTS.md, CONTRIBUTING.md or similar), check the change against them.{{if .Neighbours}} Where the change touches what related repositories (above) call or use, check in their checkouts how they use it before you judge it.{{end}}

@@ -26,7 +26,7 @@ Zunft has not been tested in production. Start with a test cluster, test reposit
 **The model**
 
 - [ ] Your gateway has no external models configured.
-- [ ] Your model handles long chains of tool calls in Crush.
+- [ ] Your model handles long chains of tool calls in OpenCode.
 - [ ] Mem0's extraction holds up on your own content with your model.
 
 **Before you switch on the web tools and consults**
@@ -40,7 +40,7 @@ Zunft has not been tested in production. Start with a test cluster, test reposit
 
 One agent at a time, each with an exit criterion whose threshold the team sets.
 
-**1. Guidelines and memory.** Write the team's standards down (`AGENTS.md` in each repository). Connect engineers' OpenCode and Crush to Zunft's memory, against your model gateway with telemetry off. *Exit:* engineers use it every day, and memory has entries people confirmed.
+**1. Guidelines and memory.** Write the team's standards down (`AGENTS.md` in each repository). Connect engineers' OpenCode to Zunft's memory, against your model gateway with telemetry off. *Exit:* engineers use it every day, and memory has entries people confirmed.
 
 **2. Knowledge.** Connect the git servers and Jira. Let the Indexer summarise and map the repositories and the Auditor report findings; record why findings are dismissed. *Exit:* the team finds the findings worth reading: the dismissal rate is below the agreed threshold.
 

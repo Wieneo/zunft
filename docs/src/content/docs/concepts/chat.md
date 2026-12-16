@@ -19,7 +19,7 @@ The model is told to try another way when a lookup finds nothing (other words, t
 
 ## What an answer shows
 
-While the model works, one line says what goes on (thinking, a lookup, reading what it found), and under it a log of a fixed height lists its thoughts and Zunft's lookups in the order they happened, as Crush shows them. Switching between thinking and looking something up doesn't move the page. Once the answer is being written, the log folds to one line ("Thought for 9 s · looked 3 things up"), which opens it again.
+While the model works, one line says what goes on (thinking, a lookup, reading what it found), and under it a log of a fixed height lists its thoughts and Zunft's lookups in the order they happened, as OpenCode shows them. Switching between thinking and looking something up doesn't move the page. Once the answer is being written, the log folds to one line ("Thought for 9 s · looked 3 things up"), which opens it again.
 
 Under each answer is what it rests on:
 
@@ -56,5 +56,5 @@ The model's thinking is shown as it comes and kept with the answer. A model thin
 
 ## Related
 
-- [Connect your laptop](../guides/laptop.md): the same tools in OpenCode or Crush.
+- [Connect your laptop](../guides/laptop.md): the same tools in OpenCode.
 - [Architecture: the model through Zunft](../project/architecture.md#the-model-through-zunft): how the loop works.

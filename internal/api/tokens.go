@@ -11,7 +11,7 @@ import (
 )
 
 type TokenCreateBody struct {
-	Name      string `json:"name" minLength:"1" maxLength:"80" doc:"E.g. “Crush on my laptop”"`
+	Name      string `json:"name" minLength:"1" maxLength:"80" doc:"E.g. “OpenCode on my laptop”"`
 	ValidDays int    `json:"validDays" minimum:"1" maximum:"365" default:"90"`
 }
 
@@ -36,7 +36,7 @@ func registerTokens(a huma.API, s *server) {
 
 	register(a, huma.Operation{
 		OperationID: "create-token", Method: http.MethodPost, Path: "/api/tokens",
-		Summary: "Create a personal token", Description: "Authenticates OpenCode or Crush against Zunft's MCP server on behalf of the user.",
+		Summary: "Create a personal token", Description: "Authenticates OpenCode against Zunft's MCP server on behalf of the user.",
 		Tags: tags, Security: sessionOnly, DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *struct{ Body TokenCreateBody }) (*Out[CreatedToken], error) {
 		u, err := requireUser(ctx)

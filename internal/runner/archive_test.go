@@ -85,7 +85,7 @@ func TestChangesTravel(t *testing.T) {
 	runDir := filepath.Join(runHome, "run")
 	runRepo := filepath.Join(runDir, "repo")
 	write(t, filepath.Join(runRepo, "go.mod"), "module demo\n")
-	write(t, filepath.Join(runDir, "config", "crush", "crush.json"), "{}")
+	write(t, filepath.Join(runDir, "config", "opencode", "opencode.json"), "{}")
 	u, err := unpack(bytes.NewReader(buf.Bytes()), runHome, runRepo, []string{runDir})
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestUnpackRefuses(t *testing.T) {
 		"absolute":            {{name: "/etc/passwd", body: "x"}},
 		"another root":        {{name: "etc/passwd", body: "x"}},
 		"the checkout's .git": {{name: "repo/.git/hooks/pre-commit", body: "x"}},
-		"Zunft's config":      {{name: "home/run/config/crush/crush.json", body: "{}"}},
+		"Zunft's config":      {{name: "home/run/config/opencode/opencode.json", body: "{}"}},
 		"the run directory":   {{name: "home/run/", typ: tar.TypeDir}},
 	}
 	for name, entries := range cases {

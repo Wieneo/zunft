@@ -46,7 +46,7 @@
 
 🧠 **Remembers what your team learns.** Personal notes, and team knowledge a second engineer confirms, in every agent's briefing.
 
-💻 **Works in your own editor.** Point OpenCode or Crush at Zunft with one address and a token. The model can then read every repository, search memory and Jira, and suggest a case for you to open.
+💻 **Works in your own editor.** Point OpenCode at Zunft with one address and a token. The model can then read every repository, search memory and Jira, and suggest a case for you to open.
 
 <br>
 
@@ -76,7 +76,7 @@
 | 🟠 | **Auditor** | Finds what's wrong, and checks again once a fix is merged |
 | 🔵 | **Compactor** | Drops findings that a neighbouring repository already handles, once you agree |
 
-Each one is [Crush](https://github.com/charmbracelet/crush), headless, in a Kubernetes Job or Docker container that can reach nothing but Zunft.
+Each one is [OpenCode](https://opencode.ai), headless, in a Kubernetes Job or Docker container that can reach nothing but Zunft.
 
 <img src="docs/src/assets/screenshots/map.png" alt="Zunft's map of how repositories relate, with a side panel for the k8s-agents repository: the Indexer's summary, the services it runs as, what deploys and uses it, and its open findings">
 

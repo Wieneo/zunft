@@ -12,7 +12,7 @@ func TestArguments(t *testing.T) {
 		"bare":          `{"verdict": "approve", "summary": "Renames hello to greet."}`,
 		"fenced":        "```json\n{\"verdict\": \"approve\", \"summary\": \"Renames hello to greet.\"}\n```",
 		"plain fence":   "```\n{\"verdict\": \"approve\", \"summary\": \"Renames hello to greet.\"}\n```\n",
-		"as a call":     `{"name": "mcp__zunft__submit_review", "arguments": {"verdict": "approve", "summary": "Renames hello to greet."}}`,
+		"as a call":     `{"name": "zunft_submit_review", "arguments": {"verdict": "approve", "summary": "Renames hello to greet."}}`,
 		"string inside": `{"tool": "submit_review", "input": "{\"verdict\": \"approve\", \"summary\": \"Renames hello to greet.\"}"}`,
 		"function":      `{"type": "function", "function": {"name": "submit_review", "arguments": {"verdict": "approve", "summary": "Renames hello to greet."}}}`,
 	} {

@@ -42,13 +42,13 @@ func TestEngineerRun(t *testing.T) {
 	if b.Branch != branch || b.ReadOnly || b.GitAuthorName != "Zunft" || b.Title != wi.Title {
 		t.Errorf("briefing = %+v", b)
 	}
-	// Zunft's tools are named as Crush shows them.
-	for _, want := range []string{"Add Median to stats!", "Median of a slice.", branch, "`mcp__zunft__submit_result`", "`mcp__zunft__search_memory`"} {
+	// Zunft's tools are named as OpenCode shows them.
+	for _, want := range []string{"Add Median to stats!", "Median of a slice.", branch, "`zunft_submit_result`", "`zunft_search_memory`"} {
 		if !strings.Contains(b.Prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
 	}
-	if !strings.Contains(b.Reminder, "mcp__zunft__submit_result tool") {
+	if !strings.Contains(b.Reminder, "zunft_submit_result tool") {
 		t.Errorf("reminder = %q", b.Reminder)
 	}
 

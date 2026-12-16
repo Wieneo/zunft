@@ -76,7 +76,7 @@ func TestChangesReachTheBrowser(t *testing.T) {
 	// A run is announced when its status changes, not with each model call's tokens.
 	var runID string
 	if err := pool.QueryRow(ctx, `INSERT INTO runs (role, status, repo_id, token_budget, backend, harness, deadline)
-		SELECT 'qa', 'running', id, 1000, 'process', 'crush', now() + interval '1 hour' FROM repos RETURNING id`).Scan(&runID); err != nil {
+		SELECT 'qa', 'running', id, 1000, 'process', 'opencode', now() + interval '1 hour' FROM repos RETURNING id`).Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
 	waitLine(t, lines, "event: change")

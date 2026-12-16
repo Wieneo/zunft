@@ -47,8 +47,8 @@ type Resumable interface {
 // Process runs `zunft run` as a child process on this machine. Only for development: there
 // is no isolation from the machine or the network.
 type Process struct {
-	Exe   string // the zunft binary
-	Crush string // the crush binary
+	Exe      string // the zunft binary
+	OpenCode string // the opencode binary
 }
 
 func (Process) Name() string { return "process" }
@@ -61,7 +61,7 @@ func (p Process) Run(ctx context.Context, s Spec) (string, error) {
 	cmd := exec.Command(p.Exe, "run")
 	env := []string{
 		"ZUNFT_RUN_TOKEN=" + s.Token, "ZUNFT_RUN_URL=" + s.URL, "ZUNFT_RUN_GIT_URL=" + s.GitURL,
-		"ZUNFT_RUN_CRUSH=" + p.Crush,
+		"ZUNFT_RUN_OPENCODE=" + p.OpenCode,
 	}
 	for _, k := range passEnv {
 		if v, ok := os.LookupEnv(k); ok {

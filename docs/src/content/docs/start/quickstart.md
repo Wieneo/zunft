@@ -9,7 +9,7 @@ Pick how much you want to see. All three run on your laptop, and nothing leaves 
 |---|---|---|
 | [**Look around**](#look-around-no-model-needed) | Docker, kind, kubectl, Helm | The UI and the whole Helm deployment, on a scripted fake model |
 | [**Watch agents work**](#watch-agents-work-on-real-code) | Go, Node, Docker, Ollama (here or on a GPU machine) | Agents summarising, auditing and fixing two real open-source repositories |
-| [**Take the tour**](tour.md) | The same, plus OpenCode or Crush | Memory, your own laptop agent, a review, a change and the chat, step by step |
+| [**Take the tour**](tour.md) | The same, plus OpenCode | Memory, your own laptop agent, a review, a change and the chat, step by step |
 
 To run Zunft in a real cluster, see [Deploy to Kubernetes](../guides/deploy.md).
 
@@ -51,7 +51,7 @@ You need Go 1.27, Node, Docker and [Ollama](https://ollama.com).
 
    ```sh
    make dev-services   # Postgres, Keycloak, Mem0, Presidio and SearXNG in Docker
-   make runner-image   # what agent runs execute in: Crush, git, Go, Python, language servers
+   make runner-image   # what agent runs execute in: OpenCode, git, Go, Python, language servers
    ```
 
 3. **Start Zunft with the example repositories**, in two terminals:

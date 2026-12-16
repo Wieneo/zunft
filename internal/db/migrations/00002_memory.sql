@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Personal access tokens, e.g. for OpenCode and Crush to use Zunft's MCP server as their owner.
+-- Personal access tokens, e.g. for OpenCode to use Zunft's MCP server as their owner.
 -- Only a SHA-256 hash of the token is stored; the token itself is shown once, at creation.
 CREATE TABLE api_tokens (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),

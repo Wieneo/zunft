@@ -318,7 +318,7 @@ func TestRunRoles(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{"compactor"}}, &agentstest.Queue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{"compactor"}}, &agentstest.Queue{}, slog.Default())
 	repo, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "demo", Remote: agentstest.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)

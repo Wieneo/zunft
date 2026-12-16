@@ -273,7 +273,7 @@ func TestRoleTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// An argument the tool doesn't use, as models add from Crush's bash tool, is ignored.
+	// An argument the tool doesn't use, as models add from OpenCode's shell tool, is ignored.
 	if _, isErr := call(t, s, "search_memory", map[string]any{"query": "median", "description": "Search the team's memory"}); isErr {
 		t.Error("an unknown argument must be ignored, not refused")
 	}
@@ -319,7 +319,7 @@ func TestRunMCPThroughGateway(t *testing.T) {
 	srv := httptest.NewServer(mcpserver.RunHandler(svc, mem, nil, nil, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "crush", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "opencode", Version: "test"}, nil)
 	s, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint: srv.URL, HTTPClient: &http.Client{Transport: hostHeader{host: "run-gateway:8071", token: token}}, MaxRetries: -1,
 	}, nil)

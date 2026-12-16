@@ -32,7 +32,7 @@ Agents often need public documentation and upstream source: a library's types, t
 | `search_code` | Searches public code on Sourcegraph |
 | `fetch_page` | Loads one page as text: the main content as Markdown, long pages in parts |
 
-Zunft makes each request itself; the sandbox still has no internet. Crush's own web tools stay off. The tools are on only when Presidio is configured.
+Zunft makes each request itself; the sandbox still has no internet. OpenCode's own web tools stay off. The tools are on only when Presidio is configured.
 
 **What goes out is checked.** Each query passes these checks, cheapest first, and is refused at the first that fails:
 
@@ -93,6 +93,6 @@ At most `ZUNFT_CONSULT_DAILY_LIMIT` (20) consults are approved in 24 hours, and 
 
 - **Network:** no Zunft component can reach a model provider. Only the worker reaches GitHub (which already hosts the code). Runs reach only Zunft; the web tools go out from the server, through an egress proxy in a cluster.
 - **Every tool that reaches the internet is egress:** search, page fetches, package registries. Agents reach none of them directly.
-- **Laptops:** OpenCode and Crush run against Zunft's model endpoint or your internal model gateway only, with session sharing and telemetry off.
+- **Laptops:** OpenCode runs against Zunft's model endpoint or your internal model gateway only, with session sharing and telemetry off.
 
 For the security team: [the egress review](../project/egress-review.md) lists every check, the bypasses tried and the residual risks.

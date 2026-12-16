@@ -27,7 +27,7 @@ Zunft was designed for one kind of environment: an internal open-weight model (Q
                      │  Consults ──► an engineer answers, or: checks ──► approval ──► a model      │
                      │  Web UI: Work · Knowledge · Guild · Settings                                │
                      └─────────────────────────────────────────────────────────────────────────────┘
- Engineers' laptops (OpenCode, Crush → internal LiteLLM) ──MCP──► memory · summaries · briefings
+ Engineers' laptops (OpenCode → internal LiteLLM) ──MCP──► memory · summaries · briefings
 ```
 
 | Component | Job | Status |
@@ -38,7 +38,7 @@ Zunft was designed for one kind of environment: an internal open-weight model (Q
 | **Orchestrator** | Turn triggers into runs, build briefings, check sizes, collect proposals. Plain code, not an LLM | Built for every trigger that exists |
 | **Work organizer** | Split work too big for one context window | Large reviews built; the rest planned ([below](#the-work-organizer)) |
 | **Job queue** | Priorities, limits per kind, retries | Built on River |
-| **Agent runtime** | Crush, headless, in a sandbox, with Zunft's tools over MCP | Built ([Agent runs](../concepts/runs.md)) |
+| **Agent runtime** | OpenCode, headless, in a sandbox, with Zunft's tools over MCP | Built ([Agent runs](../concepts/runs.md)) |
 | **Memory** | Shared memory with scopes and review, on Mem0 | Built ([Memory](../concepts/memory.md)) |
 | **Guidelines repo** | The team's standards, `AGENTS.md`, skills; the one source of truth | The team's; Zunft reads `AGENTS.md` per repository |
 | **Outbox** | Holds every write for GitHub or Jira until a person acks it | Built for GitHub; Jira planned |

@@ -31,9 +31,9 @@ type Consult struct {
 	Status   string    `json:"status" enum:"blocked,waiting,approved,answered,rejected,withdrawn"`
 	// Checks are the automatic checks' result for the current question.
 	Checks egress.Result `json:"checks"`
-	// DraftedBy is the engineer whose agent drafted it; Source names the agent, e.g. "crush".
+	// DraftedBy is the engineer whose agent drafted it; Source names the agent, e.g. "opencode".
 	DraftedBy string `json:"draftedBy"`
-	Source    string `json:"source" doc:"The agent that drafted it, e.g. “crush”"`
+	Source    string `json:"source" doc:"The agent that drafted it, e.g. “opencode”"`
 	// Mine: drafted by the viewer's agent; the viewer can withdraw it.
 	Mine        bool       `json:"mine"`
 	ApprovedBy  string     `json:"approvedBy"`

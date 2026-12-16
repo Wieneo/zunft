@@ -1,4 +1,4 @@
-// Package mcpserver is Zunft's MCP server. Engineers connect OpenCode or Crush with a personal
+// Package mcpserver is Zunft's MCP server. Engineers connect OpenCode with a personal
 // token; the tools act as that person. Agent runs get their own, role-scoped tool sets later.
 package mcpserver
 
@@ -77,7 +77,7 @@ func userOf(req *mcp.CallToolRequest) (core.User, error) {
 	return core.User{}, errors.New("not authenticated")
 }
 
-// clientName is the MCP client's name, e.g. "crush" or "opencode".
+// clientName is the MCP client's name, e.g. "opencode".
 func clientName(req *mcp.CallToolRequest) string {
 	if req.Session != nil {
 		if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name != "" {

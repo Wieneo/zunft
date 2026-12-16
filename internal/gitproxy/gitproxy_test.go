@@ -122,7 +122,7 @@ func TestGitProxyCompactor(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	repo := func(name string) runs.Repo {
 		r, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: name, Remote: repoWithCommit(t, name+".txt")})
 		if err != nil {

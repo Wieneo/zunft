@@ -71,7 +71,7 @@ func TestAnswerIsSubmitted(t *testing.T) {
 	r := &runner{env: Env{Token: "zrt_x", URL: srv.URL}, http: &http.Client{Timeout: 5 * time.Second}, log: slog.Default()}
 	b := Briefing{
 		SubmitTool: "submit_review",
-		Reminder:   `You haven't submitted your review yet. Call the mcp__zunft__submit_review tool now, once. Its arguments look like this: {"verdict": "comment", "summary": "What the change does."}.`,
+		Reminder:   `You haven't submitted your review yet. Call the zunft_submit_review tool now, once. Its arguments look like this: {"verdict": "comment", "summary": "What the change does."}.`,
 	}
 	ctx := t.Context()
 

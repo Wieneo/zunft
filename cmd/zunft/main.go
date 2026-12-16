@@ -158,7 +158,7 @@ func run(args []string) error {
 		return err
 	}
 	ag := agents.New(pool, runs.Config{
-		Backend: cfg.RunBackend, Harness: "crush", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck, ArchitectTimeout: cfg.RunArchitectTimeout,
+		Backend: cfg.RunBackend, Harness: "opencode", TokenBudget: cfg.RunTokenBudget, QATimeout: cfg.RunQATimeout, QABeforeAck: cfg.QABeforeAck, ArchitectTimeout: cfg.RunArchitectTimeout,
 		EngineerTimeout: cfg.RunEngineerTimeout, MaxChangeSetBytes: cfg.ChangeSetMaxMB << 20,
 		GitAuthorName: cfg.GitAuthorName, GitAuthorEmail: cfg.GitAuthorEmail,
 		AllowLocalRepos: cfg.AllowLocalRepos, Model: cfg.LLMModel, ContextWindow: cfg.RunContextWindow,
@@ -530,7 +530,7 @@ func runBackend(cfg config.Config) (sandbox.Backend, error) {
 		if err != nil {
 			return nil, err
 		}
-		return sandbox.Process{Exe: exe, Crush: cfg.RunCrush}, nil
+		return sandbox.Process{Exe: exe, OpenCode: cfg.RunOpenCode}, nil
 	case "kubernetes":
 		return sandbox.NewKubernetes(sandbox.KubernetesConfig{
 			Namespace: cfg.RunNamespace, Image: cfg.RunImage, ServiceAccount: cfg.RunServiceAccount,

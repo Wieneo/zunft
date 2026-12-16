@@ -152,7 +152,7 @@ func TestNeedsElsewhere(t *testing.T) {
 	}
 
 	// Where the Architect doesn't run, every need is left to people.
-	alone := agents.New(e.Pool, runs.Config{Backend: "process", Harness: "crush", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
+	alone := agents.New(e.Pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
 		Roles: []string{runs.RoleEngineer}}, e.Queue, slog.Default())
 	lone, err := alone.Engineer.CreateWorkItem(ctx, e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "Tidy up", Start: true})
 	if err != nil {

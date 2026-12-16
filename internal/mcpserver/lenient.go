@@ -17,7 +17,7 @@ var lenientTypes = map[reflect.Type]*jsonschema.Schema{
 }
 
 // addTool adds a tool whose input schema accepts arguments the tool doesn't use. Models carry
-// habits from one tool to the next (Crush's bash tool requires a "description", and models
+// habits from one tool to the next (OpenCode's shell tool takes a "command", and models
 // then add one to every call); an unknown argument is ignored, never an error. The SDK decodes
 // arguments with encoding/json, which drops unknown fields.
 func addTool[In, Out any](srv *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {

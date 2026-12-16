@@ -57,7 +57,7 @@ The last run ended without a design an engineer could decide on. Try again.
 
 ## How to work
 
-Crush's `bash` tool takes a `command` and a short `description` of it; a call without the description fails, so always give both.
+The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
 1. Read the code the change concerns, in {{.Repo}}{{if .Neighbours}} and in the related repositories{{end}}. `rg` finds names fast. If a repository has guidelines or decision records (AGENTS.md, CONTRIBUTING.md, docs/adr, docs/decisions or similar), follow them.
 2. Call `{{.Tools}}search_memory` with a few words about the change, to learn the team's conventions and earlier decisions.{{if .Jira}} Call `{{.Tools}}search_jira` with a few words too, to learn what was decided or tried before.{{end}} `{{.Tools}}get_repo_summary` gives a repository's overview.

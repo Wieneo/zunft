@@ -46,4 +46,4 @@ Every run gets the memory tools (`search_memory`, `get_memory`, `propose_memory`
 | `submit_check` | Auditor, checking a finding again | Says whether the finding still holds, and where |
 | `judge_finding`, `submit_compaction` | Compactor | Judges one finding against related repositories, ends the run |
 
-The web tools are on only when Presidio is configured. In a run, Crush names Zunft's tools `mcp__zunft__<tool>`.
+The web tools are on only when Presidio is configured. In a run, OpenCode names Zunft's tools `zunft_<tool>`.
