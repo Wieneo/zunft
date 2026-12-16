@@ -44,18 +44,21 @@ type Item struct {
 	ChecksFix *ChecksFix `json:"checksFix,omitempty"`
 	// ApprovedOnGitHub: Zunft acked the fix itself, because this person approved the pull request
 	// on GitHub (D98).
-	ApprovedOnGitHub string     `json:"approvedOnGitHub,omitempty" doc:"GitHub login of the person whose approval let Zunft push without an ack (D98)"`
-	FindingID        *uuid.UUID `json:"findingId,omitempty" doc:"The finding the task is made from: acking acknowledges it"`
-	Automatic        bool       `json:"automatic" doc:"Zunft made the task from the finding on its own (D95)"`
-	RunID            *uuid.UUID `json:"runId"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	DecidedBy        string     `json:"decidedBy" doc:"Who acked or rejected it"`
-	DecidedAt        *time.Time `json:"decidedAt"`
-	Reason           string     `json:"reason" doc:"Why it was rejected"`
-	Result           string     `json:"result"`
-	Error            string     `json:"error"`
-	Attempts         int        `json:"attempts"`
-	FinishedAt       *time.Time `json:"finishedAt"`
+	ApprovedOnGitHub string `json:"approvedOnGitHub,omitempty" doc:"GitHub login of the person whose approval let Zunft push without an ack (D98)"`
+	// OpenPullURL: the change is pushed and waits for a person to open its pull request there, so
+	// that they are its author (D124).
+	OpenPullURL string     `json:"openPullUrl,omitempty" doc:"Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open"`
+	FindingID   *uuid.UUID `json:"findingId,omitempty" doc:"The finding the task is made from: acking acknowledges it"`
+	Automatic   bool       `json:"automatic" doc:"Zunft made the task from the finding on its own (D95)"`
+	RunID       *uuid.UUID `json:"runId"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	DecidedBy   string     `json:"decidedBy" doc:"Who acked or rejected it"`
+	DecidedAt   *time.Time `json:"decidedAt"`
+	Reason      string     `json:"reason" doc:"Why it was rejected"`
+	Result      string     `json:"result"`
+	Error       string     `json:"error"`
+	Attempts    int        `json:"attempts"`
+	FinishedAt  *time.Time `json:"finishedAt"`
 }
 
 // ChecksFix is the pull request whose failing checks a change fixes, and which failed.
@@ -86,14 +89,18 @@ type Service struct {
 	push     Pusher
 	log      *slog.Logger
 	// github is the App, for repositories on GitHub; baseURL links back to Zunft (step 5b).
-	github  *githubapp.App
-	baseURL string
+	// appOpens: the App opens the pull requests itself, as its bot (D124).
+	github   *githubapp.App
+	baseURL  string
+	appOpens bool
 }
 
-// WithGitHub opens a draft pull request after each push to a repository the App is installed
-// on, linking back to Zunft at baseURL.
-func (s *Service) WithGitHub(app *githubapp.App, baseURL string) {
-	s.github, s.baseURL = app, strings.TrimRight(baseURL, "/")
+// WithGitHub has each push to a repository the App is installed on followed by its pull request,
+// which links back to Zunft at baseURL. A person opens it, from a form Zunft fills in, so they
+// are its author and the repository's review rules ask someone else to review it; with appOpens
+// the App opens a draft itself, as its bot (D124).
+func (s *Service) WithGitHub(app *githubapp.App, baseURL string, appOpens bool) {
+	s.github, s.baseURL, s.appOpens = app, strings.TrimRight(baseURL, "/"), appOpens
 }
 
 func New(pool *pgxpool.Pool, ag agents.Set, queue Enqueuer, push Pusher, log *slog.Logger) *Service {
@@ -111,7 +118,7 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 			it.DecidedBy = u.DisplayName
 		}
 	}
-	it.ReviewID, it.ReviewRequestID, it.ApprovedOnGitHub = o.ReviewID, o.ReviewRequestID, o.ApprovedOnGithub
+	it.ReviewID, it.ReviewRequestID, it.ApprovedOnGitHub, it.OpenPullURL = o.ReviewID, o.ReviewRequestID, o.ApprovedOnGithub, o.OpenPullUrl
 	if o.ReviewRequestID != nil {
 		if rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID); err == nil {
 			it.Subject = rr.Title
@@ -412,17 +419,17 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	if err != nil {
 		return err
 	}
-	result, err := s.perform(ctx, o)
+	result, openPull, err := s.perform(ctx, o)
 	if err != nil && !lastAttempt {
 		s.log.Warn("outbox: attempt failed, retrying", "item", id, "err", err)
 		return err
 	}
 	status, msg := "done", ""
 	if err != nil {
-		status, msg = "failed", err.Error()
+		status, msg, openPull = "failed", err.Error(), ""
 	}
 	bg := context.WithoutCancel(ctx)
-	if _, ferr := s.q.FinishOutboxItem(bg, dbq.FinishOutboxItemParams{ID: id, Status: status, Result: result, Error: msg}); ferr != nil {
+	if _, ferr := s.q.FinishOutboxItem(bg, dbq.FinishOutboxItemParams{ID: id, Status: status, Result: result, Error: msg, OpenPullUrl: openPull}); ferr != nil {
 		return ferr
 	}
 	if werr := core.WriteAudit(bg, s.q, core.SystemActor(), "outbox."+status, id.String(), map[string]any{"result": result, "error": msg}); werr != nil {
@@ -431,18 +438,20 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	return nil
 }
 
-func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error) {
+// perform carries an item out and says what it did; openPull is where a person opens the pull
+// request for a change it pushed, if that is theirs to do (D124).
+func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPull string, err error) {
 	switch o.Kind {
 	case "push_change_set":
 		if o.ChangeSetID == nil {
-			return "", errors.New("the item has no change set")
+			return "", "", errors.New("the item has no change set")
 		}
 		tc, err := s.engineer.ChangeSetToCheck(ctx, *o.ChangeSetID)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if tc.ChangeSet.Status != "ready" {
-			return "", fmt.Errorf("the change set is %s, not ready", tc.ChangeSet.Status)
+			return "", "", fmt.Errorf("the change set is %s, not ready", tc.ChangeSet.Status)
 		}
 		// A follow-up fix for failing checks goes on top of the commit that failed, and only
 		// while the branch is still there (D97, D98).
@@ -450,69 +459,85 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (string, error)
 		if c, err := s.q.CheckForRun(ctx, &tc.ChangeSet.RunID); err == nil {
 			lease = c.HeadSha
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", "", err
 		}
 		if len(tc.Bundle) == 0 {
-			return "", nil
+			return "", "", nil
 		}
 		// A retry pushes the same commits again.
 		result, err := s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, lease)
 		if err != nil {
-			return result, err
+			return result, "", err
 		}
-		pr, err := s.pullFor(ctx, o, tc)
+		pr, openPull, err := s.pullFor(ctx, o, tc)
 		if err != nil {
-			return "", fmt.Errorf("pushed to %s, but the pull request: %w", tc.Repo.Name, err)
+			return "", "", fmt.Errorf("pushed to %s, but the pull request: %w", tc.Repo.Name, err)
 		}
 		if pr != "" {
 			result += " " + pr
 		}
-		return result, nil
+		return result, openPull, nil
 	case "post_review":
-		return s.postReview(ctx, o)
+		result, err := s.postReview(ctx, o)
+		return result, "", err
 	}
-	return "", fmt.Errorf("unknown kind %q", o.Kind)
+	return "", "", fmt.Errorf("unknown kind %q", o.Kind)
 }
 
 var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
-// pullFor opens or updates the pull request for a pushed change in a repository the GitHub App
-// covers; nothing for others.
-func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck) (string, error) {
+// pullFor sees to the pull request for a pushed change in a repository the GitHub App covers;
+// nothing for others. It says what it did, and where a person opens the pull request if that is
+// left to them.
+func (s *Service) pullFor(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck) (result, openPull string, err error) {
 	if s.github == nil {
-		return "", nil
+		return "", "", nil
 	}
 	r, ok := s.github.Covers(tc.Repo.Remote)
 	if !ok {
-		return "", nil
+		return "", "", nil
 	}
-	pr, err := s.openPull(ctx, o, tc, r)
+	result, openPull, err = s.openPull(ctx, o, tc, r)
 	if errors.Is(err, githubapp.ErrNotInstalled) {
-		return "", nil
+		return "", "", nil
 	}
-	return pr, err
+	return result, openPull, err
 }
 
-// openPull opens a draft pull request for a pushed change set, naming the engineer who acked it
-// (D34), or tells the open one what changed.
-func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, r githubapp.Repo) (string, error) {
+// openPull sees to the pull request for a pushed change set. The open one from its branch is
+// told what changed. Where there is none, a person opens it, from GitHub's form filled in with
+// the task and what the Engineer did: its address is returned, and the task waits for them
+// (D124). With appOpens, the App opens a draft itself, naming the engineer who acked it (D34).
+func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.ToCheck, r githubapp.Repo) (result, openPull string, err error) {
 	it := s.itemFrom(ctx, o)
 	wi, err := s.engineer.WorkItem(ctx, tc.ChangeSet.WorkItemID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	others, err := s.caseRepos(ctx, wi)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	base := wi.Base
 	if commitLike.MatchString(base) {
 		base = tc.Repo.DefaultBranch
 	}
 	cs := tc.ChangeSet
-	pr, created, err := s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, others))
-	if err != nil {
-		return "", err
+	var pr githubapp.PullRequest
+	created := false
+	if s.appOpens {
+		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, others, 6000, 4000)); err != nil {
+			return "", "", err
+		}
+	} else {
+		open, err := s.github.OpenFrom(ctx, r, cs.Branch)
+		if err != nil {
+			return "", "", err
+		}
+		if open == nil {
+			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, it.DecidedBy, others), nil
+		}
+		pr = *open
 	}
 	if !created {
 		msg := fmt.Sprintf("Zunft pushed a new version of this change (%s); %s approved it in Zunft.", short(cs.HeadSHA), it.DecidedBy)
@@ -533,7 +558,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 			msg += "\n\n" + quote(cs.Summary)
 		}
 		if err := s.github.Comment(ctx, r, pr.Number, msg); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	state := "open"
@@ -544,26 +569,42 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		RepoID: tc.Repo.ID, Number: int32(pr.Number), Url: pr.URL, Title: pr.Title, HeadBranch: pr.Head, BaseBranch: pr.Base,
 		HeadSha: cs.HeadSHA, State: state, Draft: pr.Draft, Author: pr.Author, WorkItemID: &wi.ID,
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if created {
-		return fmt.Sprintf("Opened draft pull request #%d: %s", pr.Number, pr.URL), nil
+		return fmt.Sprintf("Opened draft pull request #%d: %s", pr.Number, pr.URL), "", nil
 	}
-	return fmt.Sprintf("Updated pull request #%d: %s", pr.Number, pr.URL), nil
+	return fmt.Sprintf("Updated pull request #%d: %s", pr.Number, pr.URL), "", nil
+}
+
+// pullForm is where a person opens the pull request for a pushed change set: GitHub's form with
+// the task's title and the body Zunft would have written. An address holds less than a pull
+// request's body, so the task's description and the Engineer's summary are cut until it fits;
+// the line that says where the change comes from always stays.
+func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, by string, others []string) string {
+	var u string
+	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}, {0, 0}} {
+		u = s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, others, room[0], room[1]))
+		if len(u) <= githubapp.MaxPullURL {
+			break
+		}
+	}
+	return u
 }
 
 // pullBody describes Zunft's change for the people on GitHub: the task, what the Engineer did,
-// its tests, and who approved pushing it.
-func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by string, others []string) string {
+// its tests, and who approved pushing it. The task's description and the Engineer's summary get
+// at most describe and summary bytes; with 0, they're left out.
+func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by string, others []string, describe, summary int) string {
 	var b strings.Builder
-	if d := strings.TrimSpace(wi.Description); d != "" {
-		b.WriteString(clip(d, 6000) + "\n\n")
+	if d := strings.TrimSpace(wi.Description); d != "" && describe > 0 {
+		b.WriteString(clip(d, describe) + "\n\n")
 	}
 	if len(others) > 0 {
 		fmt.Fprintf(&b, "This change belongs to a piece of work that also changes %s: Zunft planned them together, each as a task of its own, and they belong merged together.\n\n", strings.Join(others, ", "))
 	}
-	if cs.Summary != "" {
-		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, 4000) + "\n\n")
+	if cs.Summary != "" && summary > 0 {
+		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, summary) + "\n\n")
 	}
 	if cs.TestCommand != "" && cs.TestExit != nil {
 		fmt.Fprintf(&b, "Tests: `%s` exited with %d in Zunft's sandbox.\n\n", cs.TestCommand, *cs.TestExit)

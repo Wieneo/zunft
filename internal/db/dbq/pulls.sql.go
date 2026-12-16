@@ -322,6 +322,37 @@ func (q *Queries) OwnPullRequestsAtHead(ctx context.Context, arg OwnPullRequests
 	return items, nil
 }
 
+const ownPushedBranch = `-- name: OwnPushedBranch :one
+SELECT cs.work_item_id, cs.head_sha,
+	EXISTS (SELECT 1 FROM reviews rv WHERE rv.change_set_id = cs.id) AS reviewed
+FROM outbox_items o
+JOIN change_sets cs ON cs.id = o.change_set_id
+JOIN work_items wi ON wi.id = cs.work_item_id
+WHERE o.kind = 'push_change_set' AND o.status = 'done' AND wi.repo_id = $1 AND cs.branch = $2
+ORDER BY o.finished_at DESC LIMIT 1
+`
+
+type OwnPushedBranchParams struct {
+	RepoID uuid.UUID
+	Branch string
+}
+
+type OwnPushedBranchRow struct {
+	WorkItemID uuid.UUID
+	HeadSha    string
+	Reviewed   bool
+}
+
+// The task whose change Zunft pushed as this branch of the repository, at its latest push: the
+// commit, and whether QA reviewed that change before the ack. A pull request a person opens from
+// the branch carries the task's change (D124).
+func (q *Queries) OwnPushedBranch(ctx context.Context, arg OwnPushedBranchParams) (OwnPushedBranchRow, error) {
+	row := q.db.QueryRow(ctx, ownPushedBranch, arg.RepoID, arg.Branch)
+	var i OwnPushedBranchRow
+	err := row.Scan(&i.WorkItemID, &i.HeadSha, &i.Reviewed)
+	return i, err
+}
+
 const pullRequestByNumber = `-- name: PullRequestByNumber :one
 SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes FROM pull_requests WHERE repo_id = $1 AND number = $2
 `

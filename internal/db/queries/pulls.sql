@@ -83,6 +83,18 @@ SELECT cs.head_sha FROM outbox_items o JOIN change_sets cs ON cs.id = o.change_s
 WHERE o.work_item_id = @work_item_id AND o.kind = 'push_change_set' AND o.status = 'done'
 ORDER BY o.finished_at DESC LIMIT 1;
 
+-- name: OwnPushedBranch :one
+-- The task whose change Zunft pushed as this branch of the repository, at its latest push: the
+-- commit, and whether QA reviewed that change before the ack. A pull request a person opens from
+-- the branch carries the task's change (D124).
+SELECT cs.work_item_id, cs.head_sha,
+	EXISTS (SELECT 1 FROM reviews rv WHERE rv.change_set_id = cs.id) AS reviewed
+FROM outbox_items o
+JOIN change_sets cs ON cs.id = o.change_set_id
+JOIN work_items wi ON wi.id = cs.work_item_id
+WHERE o.kind = 'push_change_set' AND o.status = 'done' AND wi.repo_id = @repo_id AND cs.branch = @branch
+ORDER BY o.finished_at DESC LIMIT 1;
+
 -- name: SetPullRequestApproval :exec
 -- A person approved (by set) or their approval went (by empty, only if it was theirs).
 UPDATE pull_requests SET

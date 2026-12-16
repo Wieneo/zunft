@@ -27,10 +27,17 @@ const (
 	waiting = "pending"
 )
 
-// ticketGates are the decisions a ticket waits for.
-func ticketGates(wi engineer.WorkItem, p pending) []CaseGate {
+// ticketGates are the decisions a ticket waits for. ob is the outbox item of its latest change,
+// and awaitsMerge as for deriveTicket.
+func ticketGates(wi engineer.WorkItem, ob *outbox.Item, p pending, awaitsMerge bool) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
+	// The change is pushed and a person opens its pull request, so that they are its author
+	// (D124). Zunft hears of it from GitHub and the task has its pull request then; a branch
+	// someone merged without one is done too.
+	if awaitsPull(wi, ob) && awaitsMerge {
+		out = append(out, CaseGate{Kind: "pull", ID: ob.ID, TicketID: &id, Title: "Open the pull request in " + wi.Repo.Name, Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: *ob.FinishedAt})
+	}
 	for _, it := range p.pushes[wi.ID] {
 		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
@@ -80,6 +87,16 @@ func hasKind(gates []CaseGate, kinds ...string) bool {
 	return false
 }
 
+// awaitsPull says whether a ticket's pushed change still waits for a person to open its pull
+// request: the push left that to them, neither a pull request nor a merge came since, and the
+// Engineer didn't start on the ticket again.
+func awaitsPull(wi engineer.WorkItem, ob *outbox.Item) bool {
+	cs, run := wi.ChangeSet, wi.LatestRun
+	return ob != nil && ob.Status == "done" && ob.OpenPullURL != "" && ob.FinishedAt != nil &&
+		cs != nil && cs.ID == derefID(ob.ChangeSetID) && cs.MergedAt == nil && run != nil && cs.RunID == run.ID &&
+		wi.PullRequest == nil && len(wi.PullRequests) == 0
+}
+
 // deriveTicket says at which stage a ticket is, its state there, and its status in a few words.
 // A change pushed as a branch, without a pull request, waits for its merge into the default
 // branch (D111) while awaitsMerge: in a case that is open and whose finding, if it has one, is.
@@ -97,6 +114,8 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "ship", you, "A fix for failing checks waits for your ack"
 	case hasKind(gates, "ack"):
 		return "ship", you, "The change waits for your ack"
+	case hasKind(gates, "pull"):
+		return "ship", you, "Pushed: open the pull request"
 	case run == nil:
 		return "implement", waiting, "Not started"
 	case run.Status == "queued":

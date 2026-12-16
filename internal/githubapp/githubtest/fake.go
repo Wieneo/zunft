@@ -79,6 +79,8 @@ type Pull struct {
 	Reviews                 []*Review
 	Comments                []Comment
 	CreatedAt               time.Time
+	// Fork: its head branch is in a fork of the repository, not in the repository itself.
+	Fork bool
 }
 
 type Review struct {
@@ -281,6 +283,16 @@ func (s *Server) head(owner, name, branch string) string {
 
 // OpenPull opens a pull request from head into base as user, like a person on GitHub.
 func (s *Server) OpenPull(owner, name, head, base, title, body, user string, draft bool) (*Pull, error) {
+	return s.openPull(owner, name, head, base, title, body, user, draft, false)
+}
+
+// OpenForkPull opens a pull request as user from a branch of their fork: GitHub names the fork as
+// its head's repository. The fake has no forks, so the branch is one of the repository.
+func (s *Server) OpenForkPull(owner, name, head, base, title, body, user string) (*Pull, error) {
+	return s.openPull(owner, name, head, base, title, body, user, false, true)
+}
+
+func (s *Server) openPull(owner, name, head, base, title, body, user string, draft, fork bool) (*Pull, error) {
 	sha := s.head(owner, name, head)
 	if sha == "" {
 		return nil, fmt.Errorf("no branch %s", head)
@@ -293,7 +305,7 @@ func (s *Server) OpenPull(owner, name, head, base, title, body, user string, dra
 	}
 	p := &Pull{
 		Number: len(r.Pulls) + 1, Title: title, Body: body, Head: head, Base: base, HeadSHA: sha, User: user,
-		Draft: draft, State: "open", CreatedAt: time.Now(),
+		Draft: draft, State: "open", CreatedAt: time.Now(), Fork: fork,
 	}
 	r.Pulls = append(r.Pulls, p)
 	ev := s.pullEvent(r, p, "opened", user)
@@ -543,11 +555,15 @@ func (s *Server) repoJSON(r *Repo) *github.Repository {
 }
 
 func (s *Server) pullJSON(r *Repo, p *Pull) *github.PullRequest {
+	head := s.repoJSON(r)
+	if p.Fork {
+		head.ID, head.FullName, head.Owner = new(r.ID+1_000_000), new(p.User+"/"+r.Name), user2(p.User)
+	}
 	return &github.PullRequest{
 		Number: new(p.Number), Title: new(p.Title), Body: new(p.Body), State: new(p.State),
 		Draft: new(p.Draft), Merged: new(p.Merged), User: user2(p.User),
 		HTMLURL:   new(fmt.Sprintf("%s/%s/%s/pull/%d", s.BaseURL, r.Owner, r.Name, p.Number)),
-		Head:      &github.PullRequestBranch{Ref: new(p.Head), SHA: new(p.HeadSHA), Repo: s.repoJSON(r)},
+		Head:      &github.PullRequestBranch{Ref: new(p.Head), SHA: new(p.HeadSHA), Repo: head},
 		Base:      &github.PullRequestBranch{Ref: new(p.Base), Repo: s.repoJSON(r)},
 		CreatedAt: &github.Timestamp{Time: p.CreatedAt},
 	}
@@ -601,6 +617,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/actions/jobs/{id}/logs", s.jobLogs)
 	m.HandleFunc("GET /_fake/logs/{id}", s.rawLog)
 	m.HandleFunc("GET /{$}", s.page)
+	m.HandleFunc("GET /{owner}/{repo}/compare/{branches...}", s.compare)
 	m.HandleFunc("POST /_fake/{action}", s.act)
 	m.HandleFunc("/{owner}/{repo}/{rest...}", s.gitHTTP)
 	s.mux = m
@@ -805,7 +822,7 @@ func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	out := []*github.PullRequest{}
 	for _, p := range repo.Pulls {
-		if (state == "all" || p.State == state) && (head == "" || strings.EqualFold(head, repo.Owner+":"+p.Head)) {
+		if (state == "all" || p.State == state) && (head == "" || !p.Fork && strings.EqualFold(head, repo.Owner+":"+p.Head)) {
 			out = append(out, s.pullJSON(repo, p))
 		}
 	}

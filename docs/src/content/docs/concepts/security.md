@@ -26,13 +26,14 @@ Zunft lets a model read a team's code, tickets and knowledge, and act on them. I
 |---|---|---|---|---|
 | **Agent runs** | Read, through the git proxy | Read, through Zunft's tools | Read, propose | None |
 | **The worker** | Read (read-only tokens); receives webhooks | Read | | |
-| **The outbox** | Acked items only: push `zunft/` branches, open draft pull requests, post reviews | Nothing yet (writing to Jira is planned) | | |
+| **The outbox** | Acked items only: push `zunft/` branches, comment on their pull requests, post reviews | Nothing yet (writing to Jira is planned) | | |
 | **Engineers** | Their own access; ack the outbox's items | Their own access | Read, propose, confirm others' entries | Answer consults; approve and send them from their own account |
 
 - **Any engineer on the team** can ack, approve consults and confirm memory. Permissions are flat today.
 - **Every engineer reads every repository Zunft knows,** in the UI and through the model's tools: Zunft has no permissions per repository.
 - **Branch protection:** the bot can't approve or merge, and human review is required.
 - **The bot:** writes appear as the GitHub App's bot (`zunft[bot]`), naming the engineer who acked.
+- **Pull requests:** a person opens the pull request for a change Zunft pushed and is its author (D124). Review rules count the author out, so the engineer who asked for a change and acked it can't also be its only reviewer. A pull request the bot opened would let them.
 - **Branches:** the outbox pushes only to `zunft/` branches. Default branches are protected.
 
 ## Accounts

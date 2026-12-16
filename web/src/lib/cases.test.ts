@@ -66,7 +66,16 @@ describe('stageColor', () => {
 
 describe('blocksAgent', () => {
 	it('tells decisions an agent waits for from work that waits to leave', () => {
-		const kinds = ['design', 'question', 'dependencies', 'holds', 'ack', 'fix', 'post'] as const;
+		const kinds = [
+			'design',
+			'question',
+			'dependencies',
+			'holds',
+			'ack',
+			'fix',
+			'pull',
+			'post'
+		] as const;
 		expect(kinds.filter((kind) => blocksAgent({ kind }))).toEqual([
 			'design',
 			'question',
@@ -202,6 +211,12 @@ describe('waitsForMerge', () => {
 	it('is not a pull request that waits for CI or its merge: GitHub says when', () => {
 		expect(t({ pullRequest: { number: 4 } })).toBe(false);
 		expect(t({ pullRequests: [{ number: 4 }] })).toBe(false);
+	});
+
+	it('is not a pushed change whose pull request a person still opens: that is a decision', () => {
+		expect(
+			t({ state: 'you', outbox: { status: 'done', openPullUrl: 'https://github.com/x' } })
+		).toBe(false);
 	});
 
 	it('is not a task that is still being pushed, or done', () => {

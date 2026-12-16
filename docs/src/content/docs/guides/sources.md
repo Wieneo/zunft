@@ -32,7 +32,7 @@ Zunft authenticates to each repository with that repository's own credential; th
 
 ## The GitHub App
 
-With the App, Zunft opens draft pull requests for its changes, reviews your team's pull requests as they open, and sees CI results on its own pull requests. Without it, reviews are started in Zunft, stay there (ready to copy as Markdown), and changes are pushed as branches with the repository's own token.
+With the App, Zunft pushes its changes and hands you their pull requests to open, reviews your team's pull requests as they open, and sees CI results on the pull requests of its changes. Without it, reviews are started in Zunft, stay there (ready to copy as Markdown), and changes are pushed as branches with the repository's own token.
 
 1. **Create a GitHub App** in your organisation's settings:
    - **Repository permissions:** Contents and Pull requests: read and write; Metadata, Checks, Commit statuses and Actions: read.
@@ -50,6 +50,19 @@ With the App, Zunft opens draft pull requests for its changes, reviews your team
    ```
 
    Or set `github.privateKey` and `github.webhookSecret` and the chart creates the Secret. Only the worker mounts the key; only the server gets the webhook secret.
+
+### Who opens the pull request
+
+After the ack, Zunft pushes the branch as the App's bot and opens nothing. The case shows a decision, **Open the pull request**: it leads to GitHub's form, filled in with the task's title, what the Engineer did and who acked the push. Whoever submits it is the pull request's author, and Zunft links it to the task when GitHub tells of it. CI failures on it reach the Engineer as before.
+
+The reason is your review rule. GitHub's required approvals and Prow's `/lgtm` both count the author out, so a change needs a second person. If the bot were the author, the engineer who asked for the change and acked it would be just another reviewer and could approve it alone.
+
+Teams without such a rule can let the App open a draft pull request itself, as it did before:
+
+```yaml
+github:
+  pullAuthor: app   # default: person
+```
 
 The App needs the [ingress](deploy.md#install) to route `/webhooks/github` to Zunft. Every delivery is checked against the secret; unsigned requests are refused. What the App does is described under [The agents](../concepts/agents.md#qa) and [Cases and Work](../concepts/cases-and-work.md#decisions).
 

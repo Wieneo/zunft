@@ -869,3 +869,54 @@ func TestPushedBranchWithoutSeeingTheMerge(t *testing.T) {
 		t.Errorf("the case didn't end: %s", c.Status)
 	}
 }
+
+// Where a person opens the pull requests, a pushed change waits for one of them to do that
+// (D124): a decision of its own, until GitHub tells of the pull request or the branch is merged
+// without one.
+func TestPushedChangeWaitsForItsPullRequest(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Round cents", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := e.pushed(t, wi, strings.Repeat("ef", 20))
+	form := "https://github.example.com/example-org/billing-api/compare/main...zunft/fix?quick_pull=1"
+	var item uuid.UUID
+	if err := e.pool.QueryRow(ctx, `UPDATE outbox_items SET open_pull_url = $2 WHERE change_set_id = $1 RETURNING id`, cs, form).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if tk := c.Tickets[0]; tk.Stage != "ship" || tk.State != "you" || tk.Status != "Pushed: open the pull request" || tk.Outbox == nil || tk.Outbox.OpenPullURL != form {
+		t.Fatalf("pushed: %s, %s, %q, %+v", tk.Stage, tk.State, tk.Status, tk.Outbox)
+	}
+	if len(c.Gates) != 1 || c.Gates[0].Kind != "pull" || c.Gates[0].ID != item || *c.Gates[0].TicketID != wi.ID || c.Gates[0].Title != "Open the pull request in "+e.repo.Name {
+		t.Fatalf("gates: %+v", c.Gates)
+	}
+	if c.State != "you" || c.Column != "ship" {
+		t.Fatalf("the case: state %s, column %s", c.State, c.Column)
+	}
+
+	// Someone opened it: the task has its pull request, and nothing waits for a person.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO pull_requests (repo_id, number, url, title, head_branch, base_branch, head_sha, state, author, work_item_id)
+		VALUES ($1, 7, 'https://github.example.com/example-org/billing-api/pull/7', 'Round cents', 'zunft/fix', 'main', $2, 'open', 'lena', $3)`,
+		e.repo.ID, strings.Repeat("ef", 20), wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if tk := c.Tickets[0]; tk.State != "ci" || tk.Status != "#7 waits for CI" || len(c.Gates) != 0 {
+		t.Fatalf("with its pull request: %s, %q, gates %+v", tk.State, tk.Status, c.Gates)
+	}
+
+	// Merged without a pull request: that ends the wait as well.
+	if _, err := e.pool.Exec(ctx, `DELETE FROM pull_requests WHERE work_item_id = $1`, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.MarkMerged(ctx, e.user, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if tk := c.Tickets[0]; tk.State != "done" || tk.Status != "Merged into main" || len(c.Gates) != 0 {
+		t.Fatalf("merged without one: %s, %q, gates %+v", tk.State, tk.Status, c.Gates)
+	}
+}

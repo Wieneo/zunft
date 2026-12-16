@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,19 +34,37 @@ func pullFrom(p *github.PullRequest) PullRequest {
 	}
 }
 
-// OpenDraft opens a draft pull request from head into base, or returns the open one from head;
-// created says which. Only the outbox calls it, after an ack.
-func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body string) (PullRequest, bool, error) {
-	gh, err := a.Client(ctx, r, true)
+// OpenFrom is the open pull request from a branch of the repository, nil if there's none; read
+// with a read-only token.
+func (a *App) OpenFrom(ctx context.Context, r Repo, head string) (*PullRequest, error) {
+	gh, err := a.Client(ctx, r, false)
 	if err != nil {
-		return PullRequest{}, false, err
+		return nil, err
 	}
 	open, _, err := gh.PullRequests.List(ctx, r.Owner, r.Name, &github.PullRequestListOptions{State: "open", Head: r.Owner + ":" + head})
 	if err != nil {
-		return PullRequest{}, false, fmt.Errorf("listing pull requests: %w", err)
+		return nil, fmt.Errorf("listing pull requests: %w", err)
 	}
-	if len(open) > 0 {
-		return pullFrom(open[0]), false, nil
+	if len(open) == 0 {
+		return nil, nil
+	}
+	p := pullFrom(open[0])
+	return &p, nil
+}
+
+// OpenDraft opens a draft pull request from head into base, or returns the open one from head;
+// created says which. Only the outbox calls it, after an ack.
+func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body string) (PullRequest, bool, error) {
+	open, err := a.OpenFrom(ctx, r, head)
+	if err != nil {
+		return PullRequest{}, false, err
+	}
+	if open != nil {
+		return *open, false, nil
+	}
+	gh, err := a.Client(ctx, r, true)
+	if err != nil {
+		return PullRequest{}, false, err
 	}
 	p, _, err := gh.PullRequests.Create(ctx, r.Owner, r.Name, github.CreatePullRequest{
 		Title: new(title), Head: head, Base: base, Body: new(body), Draft: new(true),
@@ -54,6 +73,27 @@ func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body str
 		return PullRequest{}, false, fmt.Errorf("opening a pull request: %w", err)
 	}
 	return pullFrom(p), true, nil
+}
+
+// MaxPullURL is how long the address of GitHub's form may get: well under what its servers take
+// in a request line (they answer 414 beyond some 8000 bytes).
+const MaxPullURL = 6000
+
+// NewPullURL is where a person opens a pull request from head into base on GitHub: the compare
+// page with its form open and filled in with a title and a body, both of which they can still
+// change. Whoever calls it keeps the body short enough for MaxPullURL.
+func (a *App) NewPullURL(r Repo, head, base, title, body string) string {
+	return fmt.Sprintf("%s/%s/%s/compare/%s...%s?", a.server.String(), url.PathEscape(r.Owner), url.PathEscape(r.Name), refPath(base), refPath(head)) +
+		url.Values{"quick_pull": {"1"}, "title": {title}, "body": {body}}.Encode()
+}
+
+// refPath is a branch name in a path: its slashes stay.
+func refPath(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
 
 // Comment posts a comment on a pull request. Only the outbox calls it.

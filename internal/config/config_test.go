@@ -77,3 +77,19 @@ func TestDependencyCommandList(t *testing.T) {
 		t.Errorf("a list = %q, want %q", got, want)
 	}
 }
+
+// A person opens the pull requests for Zunft's changes unless the App is told to (D124).
+func TestGitHubPullAuthor(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.GitHubPullAuthor != "person" {
+		t.Fatalf("unset = %q, %v; want person", cfg.GitHubPullAuthor, err)
+	}
+	t.Setenv("ZUNFT_GITHUB_PULL_AUTHOR", "app")
+	if cfg, err := Load(); err != nil || cfg.GitHubPullAuthor != "app" {
+		t.Errorf("app = %q, %v", cfg.GitHubPullAuthor, err)
+	}
+	t.Setenv("ZUNFT_GITHUB_PULL_AUTHOR", "bot")
+	if _, err := Load(); err == nil {
+		t.Error("a value other than person or app must be rejected")
+	}
+}

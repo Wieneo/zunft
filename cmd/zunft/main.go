@@ -211,7 +211,7 @@ func run(args []string) error {
 	outboxSvc := outbox.New(pool, ag, worker.RunQueue{Client: queue}, &outbox.GitPusher{Lookup: gitAuth, Cache: cache, GitHub: app}, log)
 	casesSvc := cases.New(pool, ag, outboxSvc, findingStore, log)
 	if app != nil {
-		outboxSvc.WithGitHub(app, cfg.BaseURL)
+		outboxSvc.WithGitHub(app, cfg.BaseURL, cfg.GitHubPullAuthor == "app")
 	}
 
 	g, ctx := errgroup.WithContext(ctx)

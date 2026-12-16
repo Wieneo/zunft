@@ -839,10 +839,12 @@
             "type": "string"
           },
           "kind": {
+            "description": "pull: the change is pushed and a person opens its pull request",
             "enum": [
               "design",
               "ack",
               "fix",
+              "pull",
               "post",
               "question",
               "dependencies",
@@ -3390,6 +3392,10 @@
               "push_change_set",
               "post_review"
             ],
+            "type": "string"
+          },
+          "openPullUrl": {
+            "description": "Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open",
             "type": "string"
           },
           "reason": {

@@ -19,7 +19,7 @@ It's built for teams whose code must stay on internal models: a mid-size open-we
 
 **It finds what's wrong, and fixes it.** The **Auditor** reports problems in each repository, each with a file and line that Zunft checks before showing it. The **Compactor** checks findings against related repositories and proposes dismissing what another repository already handles. When the model has nothing else to do, the Engineer takes on high- and medium-severity findings by itself.
 
-**It builds what you ask for.** Click **New case**, pick a repository and describe the change. The **Architect** plans it: options, the evidence in the code each rests on, and one task per repository that changes. The **Engineer** implements each task in a sandbox, **QA** reviews the changes, and you ack the push. Zunft opens a draft pull request through its GitHub App, and if CI fails there, the Engineer tries a fix.
+**It builds what you ask for.** Click **New case**, pick a repository and describe the change. The **Architect** plans it: options, the evidence in the code each rests on, and one task per repository that changes. The **Engineer** implements each task in a sandbox, **QA** reviews the changes, and you ack the push. Zunft pushes the branch through its GitHub App and hands you the pull request to open, filled in: you are its author, so your team's review rules still ask someone else to review it. If CI fails there, the Engineer tries a fix.
 
 **It reviews your team's pull requests.** When someone opens a pull request, GitHub tells Zunft within seconds, and QA drafts a review. You edit it, ack it, and Zunft posts it. Large changes are split across several runs and merged into one review.
 
@@ -63,7 +63,7 @@ A run reaches nothing but Zunft: the model goes through Zunft's model proxy, cod
 Zunft was written almost entirely by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a local kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design.
 :::
 
-**Built:** the Architect (plan mode), Engineer, QA, Indexer, Auditor and Compactor; cases and Work; a [chat](../concepts/chat.md) that answers from the company's code and knowledge; the shared memory; the model endpoint for engineers' own tools; the model proxy; git servers and Jira Data Center as read-only sources; the outbox with the GitHub App (draft pull requests, posted reviews, fixes for failing CI); the agents' web tools and their egress checks; consults from engineers' laptop agents; the Helm chart and the kind cluster.
+**Built:** the Architect (plan mode), Engineer, QA, Indexer, Auditor and Compactor; cases and Work; a [chat](../concepts/chat.md) that answers from the company's code and knowledge; the shared memory; the model endpoint for engineers' own tools; the model proxy; git servers and Jira Data Center as read-only sources; the outbox with the GitHub App (pushes, pull requests for a person to open, posted reviews, fixes for failing CI); the agents' web tools and their egress checks; consults from engineers' laptop agents; the Helm chart and the kind cluster.
 
 **Designed, not built yet:** the SRE agent and ingestion from Mimir, Loki, Alertmanager and Kubernetes; the Architect's review mode; writing to Jira; the rest of the work organizer (explorations, design discussions). [The full design](../project/design.md) describes them, and the [roadmap](../../../../../ROADMAP.md) tracks them.
 

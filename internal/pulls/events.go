@@ -116,7 +116,9 @@ func (s *Service) repoFor(ctx context.Context, r *github.Repository) (dbq.Repo, 
 
 // pullRequest keeps Zunft's record of a pull request, and has QA review a person's pull request
 // when it's opened, reopened or marked ready for review: drafts wait until they're ready, and
-// new pushes are reviewed again when someone asks in Zunft (decided 2026-12-11).
+// new pushes are reviewed again when someone asks in Zunft (decided 2026-12-11). A pull request
+// that carries a task's change as QA reviewed it before the ack isn't reviewed a second time,
+// whoever opened it (D124).
 func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (string, error) {
 	repo, err := s.repoFor(ctx, e.GetRepo())
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -136,6 +138,17 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 		return fmt.Sprintf("#%d %s", row.Number, action), nil
 	case row.State != "open":
 		return fmt.Sprintf("#%d is %s", row.Number, row.State), nil
+	}
+	if row.WorkItemID != nil {
+		own, err := s.q.OwnPushedBranch(ctx, dbq.OwnPushedBranchParams{RepoID: repo.ID, Branch: row.HeadBranch})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		if err == nil && own.Reviewed && own.HeadSha == row.HeadSha {
+			return fmt.Sprintf("#%d %s: it carries a task's change, which QA reviewed before the ack", row.Number, action), nil
+		}
+	}
+	switch {
 	case row.Draft:
 		return fmt.Sprintf("#%d is a draft: QA reviews it once it's ready", row.Number), nil
 	case !s.runs.RoleOn(runs.RoleQA):
@@ -200,7 +213,10 @@ func (s *Service) review(ctx context.Context, e *github.PullRequestReviewEvent) 
 	return fmt.Sprintf("#%d approved by %s", row.Number, login), nil
 }
 
-// record stores a pull request as GitHub describes it.
+// record stores a pull request as GitHub describes it. One from a branch Zunft pushed for a task
+// carries that task's change, whoever opened it: where a person opens the pull requests (D124),
+// this is how the task gets its own. Only a branch of the repository itself counts: a fork can
+// have a branch of any name.
 func (s *Service) record(ctx context.Context, repoID uuid.UUID, p *github.PullRequest) (dbq.PullRequest, error) {
 	state := "open"
 	if p.GetState() == "closed" {
@@ -209,10 +225,20 @@ func (s *Service) record(ctx context.Context, repoID uuid.UUID, p *github.PullRe
 			state = "merged"
 		}
 	}
+	var task *uuid.UUID
+	if head, base := p.GetHead().GetRepo(), p.GetBase().GetRepo(); head != nil && base != nil && head.GetID() == base.GetID() {
+		own, err := s.q.OwnPushedBranch(ctx, dbq.OwnPushedBranchParams{RepoID: repoID, Branch: p.GetHead().GetRef()})
+		switch {
+		case err == nil:
+			task = &own.WorkItemID
+		case !errors.Is(err, pgx.ErrNoRows):
+			return dbq.PullRequest{}, err
+		}
+	}
 	return s.q.UpsertPullRequest(ctx, dbq.UpsertPullRequestParams{
 		RepoID: repoID, Number: int32(p.GetNumber()), Url: p.GetHTMLURL(), Title: p.GetTitle(),
 		HeadBranch: p.GetHead().GetRef(), BaseBranch: p.GetBase().GetRef(), HeadSha: p.GetHead().GetSHA(),
-		State: state, Draft: p.GetDraft(), Author: p.GetUser().GetLogin(),
+		State: state, Draft: p.GetDraft(), Author: p.GetUser().GetLogin(), WorkItemID: task,
 	})
 }
 

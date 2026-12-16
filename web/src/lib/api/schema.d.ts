@@ -2062,8 +2062,11 @@ export interface components {
 			/** Format: date-time */
 			createdAt: string;
 			id: string;
-			/** @enum {string} */
-			kind: 'design' | 'ack' | 'fix' | 'post' | 'question' | 'dependencies' | 'holds';
+			/**
+			 * @description pull: the change is pushed and a person opens its pull request
+			 * @enum {string}
+			 */
+			kind: 'design' | 'ack' | 'fix' | 'pull' | 'post' | 'question' | 'dependencies' | 'holds';
 			repo: string;
 			reviewId: string | null;
 			/** @description The agent that asks */
@@ -2825,6 +2828,8 @@ export interface components {
 			id: string;
 			/** @enum {string} */
 			kind: 'push_change_set' | 'post_review';
+			/** @description Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open */
+			openPullUrl?: string;
 			/** @description Why it was rejected */
 			reason: string;
 			result: string;

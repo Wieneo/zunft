@@ -36,7 +36,8 @@ WHERE id = @id AND status IN ('acked', 'running')
 RETURNING *;
 
 -- name: FinishOutboxItem :one
-UPDATE outbox_items SET status = @status, result = @result, error = @error, finished_at = now()
+-- open_pull_url: where a person opens the pull request for what the item pushed (D124).
+UPDATE outbox_items SET status = @status, result = @result, error = @error, open_pull_url = @open_pull_url, finished_at = now()
 WHERE id = @id AND status = 'running'
 RETURNING *;
 

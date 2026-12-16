@@ -3,6 +3,7 @@ package githubapp_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,6 +116,9 @@ func TestTokensAndDraftPull(t *testing.T) {
 	}
 
 	// A draft pull request, once: the second call finds it.
+	if none, err := app.OpenFrom(ctx, repo, "zunft/abc-fix"); err != nil || none != nil {
+		t.Fatalf("OpenFrom before a pull request: %+v, %v", none, err)
+	}
 	p, created, err := app.OpenDraft(ctx, repo, "zunft/abc-fix", "main", "Fix it", "Body")
 	if err != nil || !created || p.Number != 1 || !p.Draft || p.URL == "" {
 		t.Fatalf("OpenDraft: %v %v %+v", err, created, p)
@@ -123,11 +127,39 @@ func TestTokensAndDraftPull(t *testing.T) {
 	if err != nil || created || again.Number != 1 {
 		t.Fatalf("OpenDraft again: %v %v %+v", err, created, again)
 	}
+	if open, err := app.OpenFrom(ctx, repo, "zunft/abc-fix"); err != nil || open == nil || open.Number != 1 {
+		t.Fatalf("OpenFrom: %+v, %v", open, err)
+	}
 	if err := app.Comment(ctx, repo, 1, "Pushed again"); err != nil {
 		t.Fatal(err)
 	}
 	if fp := gh.Pull("example-org", "payments-api", 1); fp.User != githubtest.Bot || len(fp.Comments) != 1 || fp.HeadSHA == "" {
 		t.Errorf("pull on the fake: %+v", fp)
+	}
+}
+
+// The form a person opens a pull request with: GitHub's compare page, filled in (D124).
+func TestNewPullURL(t *testing.T) {
+	gh, app := fake(t)
+	got := app.NewPullURL(githubapp.Repo{Owner: "example-org", Name: "payments-api"}, "zunft/7f3a-fix-rounding", "release/1.2", "Fix rounding & more", "Line one\n\n[task](https://zunft.example.com/x)")
+	want := gh.BaseURL + "/example-org/payments-api/compare/release/1.2...zunft/7f3a-fix-rounding?" +
+		"body=Line+one%0A%0A%5Btask%5D%28https%3A%2F%2Fzunft.example.com%2Fx%29&quick_pull=1&title=Fix+rounding+%26+more"
+	if got != want {
+		t.Errorf("NewPullURL:\n got %s\nwant %s", got, want)
+	}
+
+	// The fake has that page, for trying it in development: the form comes filled in.
+	if _, err := gh.Commit("example-org", "payments-api", "zunft/7f3a-fix-rounding", "refs/heads/main", map[string]string{"fix.txt": "fixed\n"}, "Fix"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Get(app.NewPullURL(githubapp.Repo{Owner: "example-org", Name: "payments-api"}, "zunft/7f3a-fix-rounding", "main", "Fix rounding & more", "Line one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	page, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(page), `value="Fix rounding &amp; more"`) || !strings.Contains(string(page), ">Line one</textarea>") {
+		t.Errorf("the fake's form: %d\n%s", res.StatusCode, page)
 	}
 }
 

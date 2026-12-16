@@ -22,7 +22,7 @@ flowchart TB
   design --> impl["<b>Implement</b><br/>The Engineer works on each task in a sandbox"]
   impl --> review["<b>Review</b><br/>QA reviews the case's changes together"]
   review -- "asks for changes" --> impl
-  review --> ship["<b>Ship</b><br/>You ack; Zunft pushes and opens a draft pull request; it's merged"]
+  review --> ship["<b>Ship</b><br/>You ack; Zunft pushes; you open the pull request; it's merged"]
   ship -- "a finding's case" --> verify["<b>Verify</b><br/>The Auditor checks the finding again"]
 ```
 
@@ -31,7 +31,7 @@ These are the five lanes of Work's **Pipeline**, and the stage rail on each case
 1. **Design.** The [Architect](agents.md#architect) reads the repository and the ones related to it, and writes a plan: one option, or up to three where there's a real choice, each with the places in the code it rests on, and one task for each repository that changes. Zunft looks for every quote in the plan in its file. When it finds them all, the tasks start at once; when it misses one, the plan waits for an engineer to approve it or ask for changes.
 2. **Implement.** The [Engineer](agents.md#engineer) works on each task in a sandbox, on its own branch, and hands in the new commits as a **change set**. Zunft checks them: they build on the commit the run started from, contain only the run's branch, and add no secrets. If the task is unclear, the Engineer asks a question instead and keeps its commits.
 3. **Review.** Once every task of the case is implemented, [QA](agents.md#qa) reviews the changes. When QA asks for changes, a new Engineer run revises the change with QA's review in its briefing, at most twice.
-4. **Ship.** The change waits for an engineer's ack, with QA's review beside it. The ack pushes a `zunft/` branch and, where the GitHub App is installed, opens a draft pull request. A task counts as shipped once its change is on the default branch: the pull request was merged, or Zunft sees the commit there, or a person says it was merged.
+4. **Ship.** The change waits for an engineer's ack, with QA's review beside it. The ack pushes a `zunft/` branch. Where the GitHub App is installed, the case then asks for its pull request: a person opens it, from a form Zunft fills in, and is its author, so your team's review rules ask someone else to review the change ([why](../guides/sources.md#who-opens-the-pull-request)). A task counts as shipped once its change is on the default branch: the pull request was merged, or Zunft sees the commit there, or a person says it was merged.
 5. **Verify.** For a case that started from a finding, a narrow Auditor run checks that one finding again on the default branch. When it's gone, the finding is resolved and the case ends. When it still holds, the case waits for a person.
 
 A review of a pull request has two stages: QA reviews it, then an engineer acks posting the review.
@@ -45,7 +45,8 @@ Everything that waits for a person is a decision inside its case. Each shows exa
 | Decision | What it's about | What deciding does |
 |---|---|---|
 | **Approve a design** | A plan where Zunft didn't find every quote, or one an engineer asked to change | Its tasks start, the Engineer on each; or a new Architect run revises it |
-| **Ack a push** | A change that passed Zunft's checks and QA | Zunft pushes the branch and opens a draft pull request |
+| **Ack a push** | A change that passed Zunft's checks and QA | Zunft pushes the branch |
+| **Open a pull request** | A change Zunft pushed to a repository on GitHub | GitHub's form opens, filled in with the task and what the Engineer did. You open the pull request and are its author; Zunft links it to the task |
 | **Ack a fix for failing checks** | The Engineer's fix for CI that failed on Zunft's pull request | Zunft pushes it onto the same pull request |
 | **Post a review** | QA's review of a person's pull request | Zunft posts it on GitHub as a review that only comments |
 | **Answer a question** | The Engineer couldn't go on without a decision | A new run continues from its commits, with the answer |

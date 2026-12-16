@@ -20,6 +20,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
+	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
@@ -59,6 +60,8 @@ type env struct {
 	user   core.User
 	remote string
 	wi     engineer.WorkItem
+	// app is the GitHub App, in the tests with a fake GitHub.
+	app *githubapp.App
 }
 
 func setup(t *testing.T) *env {

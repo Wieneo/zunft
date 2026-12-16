@@ -45,7 +45,7 @@ You need Go 1.27, Node, Docker, and Ollama or another [model](model.md). Log in 
 `deploy/dev.env` switches on:
 
 - **a fake Jira Data Center** (`ZUNFT_FAKE_JIRA`) with a made-up project `PAY` at `http://localhost:8071/fake-jira`;
-- **a fake GitHub** (`ZUNFT_FAKE_GITHUB`) with the App installed on a sample repository `example-org/payments-api`. Its page opens pull requests as a person, approves them and fails their checks, so the whole pull request flow works offline;
+- **a fake GitHub** (`ZUNFT_FAKE_GITHUB`) with the App installed on a sample repository `example-org/payments-api`. Its pages open pull requests as a person, also the one for a change Zunft pushed, approve them and fail their checks, so the whole pull request flow works offline;
 - **local repositories** (`ZUNFT_ALLOW_LOCAL_REPOS`): an absolute path works as a remote.
 
 `ZUNFT_LLM_URL=fake` adds the scripted fake model: chat answers from a script, Mem0's input stored as one fact, embeddings computed from words. UI work and CI need no model at all.

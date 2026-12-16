@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -51,12 +52,13 @@ func setupGitHub(t *testing.T) (*env, *githubtest.Server) {
 		t.Fatal(err)
 	}
 	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
-	ob.WithGitHub(app, "https://zunft.example.com")
-	return &env{pool: pool, svc: svc, outbox: ob, queue: q, user: u, remote: remote, wi: wi}, gh
+	ob.WithGitHub(app, "https://zunft.example.com", true)
+	return &env{pool: pool, svc: svc, outbox: ob, queue: q, user: u, remote: remote, wi: wi, app: app}, gh
 }
 
-// After the ack, the outbox pushes with the App's token that can write and opens a draft pull
-// request naming the engineer (D34); a newer change of the same ticket updates it.
+// Where the App opens the pull requests: after the ack, the outbox pushes with the App's token
+// that can write and opens a draft pull request naming the engineer (D34); a newer change of the
+// same ticket updates it.
 func TestPushOpensDraftPullRequest(t *testing.T) {
 	e, gh := setupGitHub(t)
 	ctx := t.Context()
@@ -117,5 +119,107 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 	p = gh.Pull("example-org", "stats", 1)
 	if len(gh.Pulls("example-org", "stats")) != 1 || p.HeadSHA != cs2.HeadSHA || len(p.Comments) != 1 || !strings.Contains(p.Comments[0].Body, "Lena Hoffmann approved it") {
 		t.Fatalf("after the second push: %+v", p)
+	}
+}
+
+// Where a person opens the pull requests (D124), the outbox pushes the branch with the App's
+// token and opens nothing: the item says where to open it, GitHub's form filled in with the task
+// and what the Engineer did. Once someone opened it, the task's next change is told to that pull
+// request like to any of Zunft's own.
+func TestPushLeavesPullRequestToPerson(t *testing.T) {
+	e, gh := setupGitHub(t)
+	e.outbox.WithGitHub(e.app, "https://zunft.example.com", false)
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = e.outbox.Get(ctx, it.ID)
+	if it.Status != "done" || !strings.Contains(it.Result, "Pushed "+cs.Branch) || !strings.Contains(it.Result, "waits for a person to open the pull request") {
+		t.Fatalf("after the push: %+v", it)
+	}
+	if n := len(gh.Pulls("example-org", "stats")); n != 0 {
+		t.Fatalf("Zunft opened %d pull requests itself", n)
+	}
+	form, err := url.Parse(it.OpenPullURL)
+	if err != nil || !strings.HasPrefix(it.OpenPullURL, gh.BaseURL+"/example-org/stats/compare/main..."+cs.Branch+"?") {
+		t.Fatalf("where to open it: %q, %v", it.OpenPullURL, err)
+	}
+	q := form.Query()
+	if q.Get("quick_pull") != "1" || q.Get("title") != "Add Median" {
+		t.Errorf("the form: %v", q)
+	}
+	for _, want := range []string{"Median of a slice", "Added median.go", "Lena Hoffmann approved pushing it", "https://zunft.example.com/work/tasks/" + e.wi.ID.String()} {
+		if !strings.Contains(q.Get("body"), want) {
+			t.Errorf("the form's body lacks %q:\n%s", want, q.Get("body"))
+		}
+	}
+	if wi, err := e.svc.Engineer.WorkItem(ctx, e.wi.ID); err != nil || wi.PullRequest != nil {
+		t.Fatalf("the ticket has a pull request nobody opened: %+v, %v", wi.PullRequest, err)
+	}
+
+	// Lena opens it; the ticket's next change replaces the branch, and her pull request hears of it.
+	if _, err := gh.OpenPull("example-org", "stats", cs.Branch, "main", q.Get("title"), q.Get("body"), "lena", false); err != nil {
+		t.Fatal(err)
+	}
+	cs2 := e.changeSet(t, "mean.go")
+	it2, err := e.outbox.ProposeChangeSet(ctx, cs2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it2.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it2, _ = e.outbox.Get(ctx, it2.ID)
+	if it2.Status != "done" || !strings.Contains(it2.Result, "Updated pull request #1") || it2.OpenPullURL != "" {
+		t.Fatalf("second push: %+v", it2)
+	}
+	p := gh.Pull("example-org", "stats", 1)
+	if len(gh.Pulls("example-org", "stats")) != 1 || p.User != "lena" || p.HeadSHA != cs2.HeadSHA || len(p.Comments) != 1 || !strings.Contains(p.Comments[0].Body, "Lena Hoffmann approved it") {
+		t.Fatalf("after the second push: %+v", p)
+	}
+	wi, err := e.svc.Engineer.WorkItem(ctx, e.wi.ID)
+	if err != nil || wi.PullRequest == nil || wi.PullRequest.Number != 1 || wi.PullRequest.Author != "lena" {
+		t.Fatalf("the ticket's pull request: %+v, %v", wi.PullRequest, err)
+	}
+}
+
+// A long task and a long summary are cut until GitHub takes the form's address; the line that
+// says where the change comes from stays.
+func TestPullFormFitsAnAddress(t *testing.T) {
+	e, _ := setupGitHub(t)
+	e.outbox.WithGitHub(e.app, "https://zunft.example.com", false)
+	ctx := t.Context()
+	if _, err := e.pool.Exec(ctx, `UPDATE work_items SET description = $2 WHERE id = $1`, e.wi.ID, strings.Repeat("Ünïcödé needs three bytes each in an address.\n", 200)); err != nil {
+		t.Fatal(err)
+	}
+	cs := e.changeSet(t, "median.go")
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = e.outbox.Get(ctx, it.ID)
+	form, err := url.Parse(it.OpenPullURL)
+	if err != nil || it.OpenPullURL == "" || len(it.OpenPullURL) > githubapp.MaxPullURL {
+		t.Fatalf("the form's address is %d bytes: %v", len(it.OpenPullURL), err)
+	}
+	if body := form.Query().Get("body"); !strings.Contains(body, "Ünïcödé") || !strings.Contains(body, "Lena Hoffmann approved pushing it") {
+		t.Errorf("the body: %s", body)
 	}
 }

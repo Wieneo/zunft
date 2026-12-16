@@ -174,9 +174,10 @@ type CaseDesign struct {
 }
 
 // CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
-// fix, post), the change set (question) or the dependency request (dependencies).
+// fix, post, and pull: the push whose pull request a person opens), the change set (question) or
+// the dependency request (dependencies).
 type CaseGate struct {
-	Kind      string     `json:"kind" enum:"design,ack,fix,post,question,dependencies,holds"`
+	Kind      string     `json:"kind" enum:"design,ack,fix,pull,post,question,dependencies,holds" doc:"pull: the change is pushed and a person opens its pull request"`
 	ID        uuid.UUID  `json:"id"`
 	TicketID  *uuid.UUID `json:"ticketId"`
 	ReviewID  *uuid.UUID `json:"reviewId"`
@@ -336,7 +337,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 				return c, err
 			}
 		}
-		gates := ticketGates(wi, p)
+		gates := ticketGates(wi, t.Outbox, p, awaitsMerge)
 		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates, awaitsMerge)
 		c.Gates = append(c.Gates, gates...)
 		c.Tickets = append(c.Tickets, t)

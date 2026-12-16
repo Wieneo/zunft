@@ -178,6 +178,11 @@ type Config struct {
 	GitHubAppKey     string `env:"GITHUB_APP_KEY"`
 	GitHubAppKeyFile string `env:"GITHUB_APP_KEY_FILE"`
 	GitHubURL        string `env:"GITHUB_URL" envDefault:"https://github.com"`
+	// Who opens the pull request for a change Zunft pushed (D124). person: Zunft pushes the branch
+	// and a person opens the pull request from a form Zunft fills in, so they are its author and
+	// can't be its only reviewer; app: the App opens a draft pull request as its bot, which anyone
+	// who may approve can then approve alone.
+	GitHubPullAuthor string `env:"GITHUB_PULL_AUTHOR" envDefault:"person"`
 	// The secret GitHub signs its webhooks with (D36), server only. Empty: webhooks are refused.
 	GitHubWebhookSecret string `env:"GITHUB_WEBHOOK_SECRET"`
 	// A fake GitHub on the internal port (/fake-github), with the App installed on a sample
@@ -294,6 +299,9 @@ func Load() (Config, error) {
 	}
 	if cfg.GitHubAppID != 0 && cfg.GitHubAppKey == "" && cfg.GitHubAppKeyFile == "" {
 		return cfg, errors.New("ZUNFT_GITHUB_APP_ID is set without the App's key: set ZUNFT_GITHUB_APP_KEY or ZUNFT_GITHUB_APP_KEY_FILE")
+	}
+	if cfg.GitHubPullAuthor != "person" && cfg.GitHubPullAuthor != "app" {
+		return cfg, fmt.Errorf("invalid ZUNFT_GITHUB_PULL_AUTHOR %q: expected person or app", cfg.GitHubPullAuthor)
 	}
 	if cfg.CookieSecure == nil {
 		secure := strings.HasPrefix(cfg.BaseURL, "https://")

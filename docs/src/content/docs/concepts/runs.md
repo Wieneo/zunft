@@ -82,7 +82,7 @@ The Engineer commits on its branch `zunft/<task>-<words of its title>`, as the b
 - it contains exactly the run's branch,
 - gitleaks finds no secrets in the lines it adds.
 
-The case shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone: `git fetch cs-42.bundle zunft/…:zunft/…`. After QA and an engineer's ack, the outbox pushes the branch from the worker's repository cache and, with the GitHub App, opens a draft pull request naming the engineer who acked it. It pushes only `zunft/` branches, and only while the branch is still at the commit Zunft checked.
+The case shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone: `git fetch cs-42.bundle zunft/…:zunft/…`. After QA and an engineer's ack, the outbox pushes the branch from the worker's repository cache. With the GitHub App, the case then asks you to open the pull request, from GitHub's form filled in with the task and what the Engineer did. It pushes only `zunft/` branches, and only while the branch is still at the commit Zunft checked.
 
 **One repository per task.** Related repositories are checked out next to the run's own, for reading. If the agent changes one anyway, or says another repository needs a change, Zunft doesn't keep that change: the Architect plans it as a task of its own, in the same case.
 

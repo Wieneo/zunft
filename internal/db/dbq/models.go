@@ -450,6 +450,7 @@ type OutboxItem struct {
 	ReviewID         *uuid.UUID
 	ReviewRequestID  *uuid.UUID
 	ApprovedOnGithub string
+	OpenPullUrl      string
 }
 
 type PullRequest struct {
