@@ -5,6 +5,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import BookCheck from '@lucide/svelte/icons/book-check';
 	import SplitView from '#lib/components/SplitView.svelte';
+	import CappedList from '#lib/components/CappedList.svelte';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import MemoryProposal from '#lib/components/MemoryProposal.svelte';
 	import FactApproval from '#lib/components/catalog/FactApproval.svelte';
@@ -137,34 +138,42 @@
 					Agents use it once a second engineer agrees
 				</span>
 			</h2>
-			{#each entries as e (e.kind + e.id)}
-				<button
-					type="button"
-					data-item={e.id}
-					class={rowClass(current?.id === e.id)}
-					aria-current={current?.id === e.id}
-					onclick={() => select(e.id)}
-				>
-					<span class="flex items-center gap-3">
-						{#if e.role}
-							<AgentBadge role={e.role} size="sm" />
-						{:else}
-							<span class="size-7 shrink-0 rounded-lg bg-muted" aria-hidden="true"></span>
-						{/if}
-						<span class="flex min-w-0 flex-1 flex-col">
-							<span class="truncate text-sm leading-5 font-medium">{e.title}</span>
-							<span class="truncate text-xs leading-4 text-muted-foreground">{e.sub}</span>
-						</span>
-						<time
-							datetime={e.at}
-							title={formatDateTime(e.at)}
-							class="text-[13px] text-muted-foreground tabular-nums"
+			<CappedList
+				items={entries}
+				selectedIndex={current ? entries.indexOf(current) : -1}
+				buttonClass="py-2 pr-5 pl-(--gx)"
+			>
+				{#snippet rows(visible)}
+					{#each visible as e (e.kind + e.id)}
+						<button
+							type="button"
+							data-item={e.id}
+							class={rowClass(current?.id === e.id)}
+							aria-current={current?.id === e.id}
+							onclick={() => select(e.id)}
 						>
-							{shortAge(e.at)}
-						</time>
-					</span>
-				</button>
-			{/each}
+							<span class="flex items-center gap-3">
+								{#if e.role}
+									<AgentBadge role={e.role} size="sm" />
+								{:else}
+									<span class="size-7 shrink-0 rounded-lg bg-muted" aria-hidden="true"></span>
+								{/if}
+								<span class="flex min-w-0 flex-1 flex-col">
+									<span class="truncate text-sm leading-5 font-medium">{e.title}</span>
+									<span class="truncate text-xs leading-4 text-muted-foreground">{e.sub}</span>
+								</span>
+								<time
+									datetime={e.at}
+									title={formatDateTime(e.at)}
+									class="text-[13px] text-muted-foreground tabular-nums"
+								>
+									{shortAge(e.at)}
+								</time>
+							</span>
+						</button>
+					{/each}
+				{/snippet}
+			</CappedList>
 		{/snippet}
 		{#snippet detail()}
 			{#if current}

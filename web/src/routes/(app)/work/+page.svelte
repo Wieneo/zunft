@@ -22,6 +22,7 @@
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
+	import CappedList from '#lib/components/CappedList.svelte';
 	import type { Case, CaseGate, Consult, Finding } from '#lib/api/client.js';
 	import {
 		casesQuery,
@@ -297,9 +298,8 @@
 	}
 
 	// The pipeline: every open case in the lane of its earliest unfinished stage. A long lane
-	// shows its first cases and how many more.
+	// shows its first cases and how many more (each lane's CappedList owns that state).
 	const shown = 6;
-	let unfolded = $state<Record<string, boolean>>({});
 	const board = $derived.by(() => {
 		const urgency = (c: Case) => (c.gates.length ? 0 : c.state === 'failed' ? 1 : 2);
 		return columns.map((col) => ({
@@ -432,53 +432,63 @@
 							<span class={groupCount}>{blocking.length}</span>
 							<span class={groupNote}>A run is paused until someone decides</span>
 						</h2>
-						<div class="overflow-x-auto">
-							<table
-								class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-							>
-								<thead>
-									<tr>
-										<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
-										<th scope="col" class={cn(th, 'w-[42%]')}>Decision</th>
-										<th scope="col" class={cn(th, 'w-[38%]')}>What it needs</th>
-										<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each blocking as p (p.gate.id)}
-										<tr
-											data-item={p.gate.id}
-											data-sel={currentId === p.gate.id}
-											class="group cursor-pointer"
-											onclick={() => choose(p)}
-										>
-											<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
-											<th scope="row" class={cn(td, 'text-left font-normal')}>
-												<button
-													type="button"
-													aria-current={currentId === p.gate.id}
-													class="block w-full text-left"
+						<CappedList
+							items={blocking}
+							selectedIndex={blocking.findIndex((p) => pickId(p) === currentId)}
+							buttonClass="py-2 pr-5 pl-(--gx)"
+						>
+							{#snippet rows(visible)}
+								<div class="overflow-x-auto">
+									<table
+										class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+									>
+										<thead>
+											<tr>
+												<th scope="col" class={cn(th, 'w-[9%]')}>
+													<span class="sr-only">Agent</span>
+												</th>
+												<th scope="col" class={cn(th, 'w-[42%]')}>Decision</th>
+												<th scope="col" class={cn(th, 'w-[38%]')}>What it needs</th>
+												<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
+											</tr>
+										</thead>
+										<tbody>
+											{#each visible as p (p.gate.id)}
+												<tr
+													data-item={p.gate.id}
+													data-sel={currentId === p.gate.id}
+													class="group cursor-pointer"
+													onclick={() => choose(p)}
 												>
-													<span
-														class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
-													>
-														{p.c.title}
-													</span>
-													<span class="block truncate text-xs leading-4 text-muted-foreground">
-														<span class="font-semibold text-warning">
-															{gateLabels[p.gate.kind]}
-														</span>
-														· {p.gate.repo}
-													</span>
-												</button>
-											</th>
-											<td class={cn(td, 'truncate')}>{needsText(p) || p.gate.title}</td>
-											<td class={td}>{@render age(p.gate.createdAt)}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
+													<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
+													<th scope="row" class={cn(td, 'text-left font-normal')}>
+														<button
+															type="button"
+															aria-current={currentId === p.gate.id}
+															class="block w-full text-left"
+														>
+															<span
+																class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+															>
+																{p.c.title}
+															</span>
+															<span class="block truncate text-xs leading-4 text-muted-foreground">
+																<span class="font-semibold text-warning">
+																	{gateLabels[p.gate.kind]}
+																</span>
+																· {p.gate.repo}
+															</span>
+														</button>
+													</th>
+													<td class={cn(td, 'truncate')}>{needsText(p) || p.gate.title}</td>
+													<td class={td}>{@render age(p.gate.createdAt)}</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								</div>
+							{/snippet}
+						</CappedList>
 					{/if}
 
 					{#if ready.length}
@@ -487,80 +497,90 @@
 							<span class={groupCount}>{ready.length}</span>
 							<span class={groupNote}>Finished work that leaves Zunft with your ack</span>
 						</h2>
-						<div class="overflow-x-auto">
-							<table
-								class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-							>
-								<thead>
-									<tr>
-										<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
-										<th scope="col" class={cn(th, 'w-[40%]')}>Decision</th>
-										<th scope="col" class={cn(th, 'w-[13%]')}>Severity</th>
-										<th scope="col" class={cn(th, 'w-[13%]')}>Change</th>
-										<th scope="col" class={cn(th, 'w-[14%]')}>QA</th>
-										<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each ready as p (p.gate.id)}
-										<tr
-											data-item={p.gate.id}
-											data-sel={currentId === p.gate.id}
-											class="group cursor-pointer"
-											onclick={() => choose(p)}
-										>
-											<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
-											<th scope="row" class={cn(td, 'text-left font-normal')}>
-												<button
-													type="button"
-													aria-current={currentId === p.gate.id}
-													class="block w-full text-left"
+						<CappedList
+							items={ready}
+							selectedIndex={ready.findIndex((p) => pickId(p) === currentId)}
+							buttonClass="py-2 pr-5 pl-(--gx)"
+						>
+							{#snippet rows(visible)}
+								<div class="overflow-x-auto">
+									<table
+										class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+									>
+										<thead>
+											<tr>
+												<th scope="col" class={cn(th, 'w-[9%]')}>
+													<span class="sr-only">Agent</span>
+												</th>
+												<th scope="col" class={cn(th, 'w-[40%]')}>Decision</th>
+												<th scope="col" class={cn(th, 'w-[13%]')}>Severity</th>
+												<th scope="col" class={cn(th, 'w-[13%]')}>Change</th>
+												<th scope="col" class={cn(th, 'w-[14%]')}>QA</th>
+												<th scope="col" class={cn(th, 'w-[11%]')}>Waiting</th>
+											</tr>
+										</thead>
+										<tbody>
+											{#each visible as p (p.gate.id)}
+												<tr
+													data-item={p.gate.id}
+													data-sel={currentId === p.gate.id}
+													class="group cursor-pointer"
+													onclick={() => choose(p)}
 												>
-													<span
-														class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+													<td class={td}><AgentBadge role={p.gate.role} size="sm" /></td>
+													<th scope="row" class={cn(td, 'text-left font-normal')}>
+														<button
+															type="button"
+															aria-current={currentId === p.gate.id}
+															class="block w-full text-left"
+														>
+															<span
+																class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+															>
+																{p.c.title}
+															</span>
+															<span class="block truncate text-xs leading-4 text-muted-foreground">
+																{gateLabels[p.gate.kind]} · {p.c.repos.join(', ') || p.gate.repo}
+															</span>
+														</button>
+													</th>
+													<td class={td}>{@render severity(p.facts.severity)}</td>
+													<td class={td}>
+														{#if p.facts.comments !== null}
+															<span class="text-xs">
+																{p.facts.comments}
+																{p.facts.comments === 1 ? 'comment' : 'comments'}
+															</span>
+														{:else if p.facts.files}
+															<span class="inline-flex gap-1.5 font-mono text-xs">
+																<span class="text-success">+{p.facts.added}</span>
+																<span class="text-destructive">−{p.facts.deleted}</span>
+															</span>
+														{:else}
+															<span class="text-muted-foreground">–</span>
+														{/if}
+													</td>
+													<td
+														class={cn(
+															td,
+															'truncate font-medium',
+															p.facts.verdict && verdicts[p.facts.verdict].tone
+														)}
 													>
-														{p.c.title}
-													</span>
-													<span class="block truncate text-xs leading-4 text-muted-foreground">
-														{gateLabels[p.gate.kind]} · {p.c.repos.join(', ') || p.gate.repo}
-													</span>
-												</button>
-											</th>
-											<td class={td}>{@render severity(p.facts.severity)}</td>
-											<td class={td}>
-												{#if p.facts.comments !== null}
-													<span class="text-xs">
-														{p.facts.comments}
-														{p.facts.comments === 1 ? 'comment' : 'comments'}
-													</span>
-												{:else if p.facts.files}
-													<span class="inline-flex gap-1.5 font-mono text-xs">
-														<span class="text-success">+{p.facts.added}</span>
-														<span class="text-destructive">−{p.facts.deleted}</span>
-													</span>
-												{:else}
-													<span class="text-muted-foreground">–</span>
-												{/if}
-											</td>
-											<td
-												class={cn(
-													td,
-													'truncate font-medium',
-													p.facts.verdict && verdicts[p.facts.verdict].tone
-												)}
-											>
-												{#if p.facts.verdict}
-													{verdicts[p.facts.verdict].label}
-												{:else}
-													<span class="font-normal text-muted-foreground">–</span>
-												{/if}
-											</td>
-											<td class={td}>{@render age(p.gate.createdAt)}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
+														{#if p.facts.verdict}
+															{verdicts[p.facts.verdict].label}
+														{:else}
+															<span class="font-normal text-muted-foreground">–</span>
+														{/if}
+													</td>
+													<td class={td}>{@render age(p.gate.createdAt)}</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								</div>
+							{/snippet}
+						</CappedList>
 					{/if}
 
 					{#if looseConsults.length}
@@ -569,34 +589,44 @@
 							<span class={groupCount}>{looseConsults.length}</span>
 							<span class={groupNote}>From agents on engineers' laptops</span>
 						</h2>
-						<ul class="text-[13px] leading-[18px]">
-							{#each looseConsults as q (q.id)}
-								<li>
-									<button
-										type="button"
-										data-item={q.id}
-										data-sel={currentId === q.id}
-										aria-current={currentId === q.id}
-										onclick={() => choose({ kind: 'consult', consult: q })}
-										class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
-									>
-										<span
-											class="grid size-7 shrink-0 place-items-center rounded-lg bg-foreground text-background"
-										>
-											<MessageSquare class="size-4" />
-										</span>
-										<span class="flex min-w-0 flex-1 flex-col">
-											<span class="truncate text-sm leading-5 font-medium">{q.question}</span>
-											<span class="truncate text-xs leading-4 text-muted-foreground">
-												<span class="font-semibold text-warning">{consultAsk[q.status]}</span>
-												· {draftedBy(q)}, in no case
-											</span>
-										</span>
-										{@render age(q.createdAt)}
-									</button>
-								</li>
-							{/each}
-						</ul>
+						<CappedList
+							items={looseConsults}
+							selectedIndex={current?.kind === 'consult'
+								? looseConsults.indexOf(current.consult)
+								: -1}
+							buttonClass="py-2 pr-5 pl-(--gx)"
+						>
+							{#snippet rows(visible)}
+								<ul class="text-[13px] leading-[18px]">
+									{#each visible as q (q.id)}
+										<li>
+											<button
+												type="button"
+												data-item={q.id}
+												data-sel={currentId === q.id}
+												aria-current={currentId === q.id}
+												onclick={() => choose({ kind: 'consult', consult: q })}
+												class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
+											>
+												<span
+													class="grid size-7 shrink-0 place-items-center rounded-lg bg-foreground text-background"
+												>
+													<MessageSquare class="size-4" />
+												</span>
+												<span class="flex min-w-0 flex-1 flex-col">
+													<span class="truncate text-sm leading-5 font-medium">{q.question}</span>
+													<span class="truncate text-xs leading-4 text-muted-foreground">
+														<span class="font-semibold text-warning">{consultAsk[q.status]}</span>
+														· {draftedBy(q)}, in no case
+													</span>
+												</span>
+												{@render age(q.createdAt)}
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/snippet}
+						</CappedList>
 					{/if}
 				</nav>
 
@@ -679,54 +709,64 @@
 						<span class={groupCount}>{stuck.length}</span>
 						<span class={groupNote}>Run it again, add a task or close the case</span>
 					</h2>
-					<div class="overflow-x-auto">
-						<table
-							class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-						>
-							<thead>
-								<tr>
-									<th scope="col" class={cn(th, 'w-[9%]')}><span class="sr-only">Agent</span></th>
-									<th scope="col" class={cn(th, 'w-[62%]')}>Case</th>
-									<th scope="col" class={cn(th, 'w-[18%]')}>Stuck in</th>
-									<th scope="col" class={cn(th, 'w-[11%]')}>Since</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each stuck as c (c.id)}
-									{@const where = c.stages.find((s) => s.state === 'failed')}
-									<tr
-										data-item={c.id}
-										data-sel={stuckCase?.id === c.id}
-										class="group cursor-pointer"
-										onclick={() => selectStuck(c)}
-									>
-										<td class={td}>
-											<StageMark role={where?.role ?? 'github'} />
-										</td>
-										<th scope="row" class={cn(td, 'text-left font-normal')}>
-											<button
-												type="button"
-												aria-current={stuckCase?.id === c.id}
-												class="block w-full text-left"
+					<CappedList
+						items={stuck}
+						selectedIndex={stuck.indexOf(stuckCase)}
+						buttonClass="py-2 pr-5 pl-(--gx)"
+					>
+						{#snippet rows(visible)}
+							<div class="overflow-x-auto">
+								<table
+									class="w-full min-w-[35rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+								>
+									<thead>
+										<tr>
+											<th scope="col" class={cn(th, 'w-[9%]')}>
+												<span class="sr-only">Agent</span>
+											</th>
+											<th scope="col" class={cn(th, 'w-[62%]')}>Case</th>
+											<th scope="col" class={cn(th, 'w-[18%]')}>Stuck in</th>
+											<th scope="col" class={cn(th, 'w-[11%]')}>Since</th>
+										</tr>
+									</thead>
+									<tbody>
+										{#each visible as c (c.id)}
+											{@const where = c.stages.find((s) => s.state === 'failed')}
+											<tr
+												data-item={c.id}
+												data-sel={stuckCase?.id === c.id}
+												class="group cursor-pointer"
+												onclick={() => selectStuck(c)}
 											>
-												<span
-													class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
-												>
-													{c.title}
-												</span>
-												<span class="block truncate text-xs leading-4 text-muted-foreground">
-													<span class="font-semibold text-destructive">{c.summary}</span>
-													· {c.repos.map(shortName).join(', ') || 'no repository yet'}
-												</span>
-											</button>
-										</th>
-										<td class={td}>{where?.label ?? '–'}</td>
-										<td class={td}>{@render age(c.updatedAt)}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+												<td class={td}>
+													<StageMark role={where?.role ?? 'github'} />
+												</td>
+												<th scope="row" class={cn(td, 'text-left font-normal')}>
+													<button
+														type="button"
+														aria-current={stuckCase?.id === c.id}
+														class="block w-full text-left"
+													>
+														<span
+															class="block truncate text-sm leading-5 font-medium group-data-[sel=true]:font-semibold"
+														>
+															{c.title}
+														</span>
+														<span class="block truncate text-xs leading-4 text-muted-foreground">
+															<span class="font-semibold text-destructive">{c.summary}</span>
+															· {c.repos.map(shortName).join(', ') || 'no repository yet'}
+														</span>
+													</button>
+												</th>
+												<td class={td}>{where?.label ?? '–'}</td>
+												<td class={td}>{@render age(c.updatedAt)}</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+						{/snippet}
+					</CappedList>
 				</nav>
 
 				<section
@@ -801,35 +841,43 @@
 						<span class={groupCount}>{triage.length}</span>
 						<span class={groupNote}>Open a case, or dismiss with a reason</span>
 					</h2>
-					<ul class="text-[13px] leading-[18px]">
-						{#each triage as f (f.id)}
-							<li>
-								<button
-									type="button"
-									data-item={f.id}
-									data-sel={finding?.id === f.id}
-									aria-current={finding?.id === f.id}
-									onclick={() => chooseFinding(f)}
-									class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
-								>
-									<AgentBadge
-										role={f.judgement?.status === 'pending' ? 'compactor' : 'auditor'}
-										size="sm"
-									/>
-									<span class="flex min-w-0 flex-1 flex-col">
-										<span class="truncate text-sm leading-5 font-medium">{f.title}</span>
-										<span class="truncate text-xs leading-4 text-muted-foreground">
-											{f.repo} · {f.domain}{f.judgement?.status === 'pending'
-												? ' · handled elsewhere?'
-												: ''}
-										</span>
-									</span>
-									{@render severity(f.severity)}
-									{@render age(f.firstSeen)}
-								</button>
-							</li>
-						{/each}
-					</ul>
+					<CappedList
+						items={triage}
+						selectedIndex={triage.indexOf(finding)}
+						buttonClass="py-2 pr-5 pl-(--gx)"
+					>
+						{#snippet rows(visible)}
+							<ul class="text-[13px] leading-[18px]">
+								{#each visible as f (f.id)}
+									<li>
+										<button
+											type="button"
+											data-item={f.id}
+											data-sel={finding?.id === f.id}
+											aria-current={finding?.id === f.id}
+											onclick={() => chooseFinding(f)}
+											class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
+										>
+											<AgentBadge
+												role={f.judgement?.status === 'pending' ? 'compactor' : 'auditor'}
+												size="sm"
+											/>
+											<span class="flex min-w-0 flex-1 flex-col">
+												<span class="truncate text-sm leading-5 font-medium">{f.title}</span>
+												<span class="truncate text-xs leading-4 text-muted-foreground">
+													{f.repo} · {f.domain}{f.judgement?.status === 'pending'
+														? ' · handled elsewhere?'
+														: ''}
+												</span>
+											</span>
+											{@render severity(f.severity)}
+											{@render age(f.firstSeen)}
+										</button>
+									</li>
+								{/each}
+							</ul>
+						{/snippet}
+					</CappedList>
 					<a
 						href={resolve('/(app)/knowledge/findings')}
 						class="mt-3 block px-(--gx) text-[13px] font-medium text-primary hover:underline"
@@ -863,7 +911,6 @@
 			</p>
 			<div class="grid min-w-[60rem] grid-cols-[repeat(5,minmax(0,1fr))] items-start gap-3">
 				{#each board as col (col.id)}
-					{@const all = unfolded[col.id]}
 					<section
 						aria-label={col.label}
 						class="flex min-w-0 flex-col gap-2 rounded-xl bg-muted p-2.5"
@@ -883,45 +930,42 @@
 								{col.cases.length}
 							</span>
 						</header>
-						{#each col.cases.slice(0, all ? undefined : shown) as c (c.id)}
-							<a
-								href={caseHref(c)}
-								class="flex flex-col gap-1 rounded-lg border bg-background px-3 py-2.5 transition-colors hover:border-primary/60"
-							>
-								<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">{c.title}</span>
-								<span class="truncate text-xs leading-4 text-muted-foreground">
-									{c.repos.map(shortName).join(', ') || 'no repository yet'}
-								</span>
-								<span
-									class={cn(
-										'flex items-start gap-1.5 text-xs leading-4 font-semibold',
-										c.gates.length
-											? 'text-warning'
-											: (stateTone[c.state] ?? 'text-muted-foreground')
-									)}
-								>
-									<span
-										class={cn(
-											'mt-[5px] size-1.5 shrink-0 rounded-full',
-											stateDot[c.gates.length ? 'you' : c.state] ?? 'bg-muted-foreground/40'
-										)}
-										aria-hidden="true"
-									></span>
-									<span class="line-clamp-2 capitalize-first">{standing(c)}</span>
-								</span>
-							</a>
-						{:else}
-							<span class="px-1 py-2 text-xs text-muted-foreground">No case here.</span>
-						{/each}
-						{#if col.cases.length > shown}
-							<button
-								type="button"
-								onclick={() => (unfolded[col.id] = !all)}
-								class="rounded-lg px-1 py-1.5 text-left text-xs font-semibold text-primary hover:underline"
-							>
-								{all ? 'Show fewer' : `${col.cases.length - shown} more`}
-							</button>
-						{/if}
+						<CappedList items={col.cases} {shown} buttonClass="rounded-lg p-1">
+							{#snippet rows(visible)}
+								{#each visible as c (c.id)}
+									<a
+										href={caseHref(c)}
+										class="flex flex-col gap-1 rounded-lg border bg-background px-3 py-2.5 transition-colors hover:border-primary/60"
+									>
+										<span class="line-clamp-2 text-[13px] leading-[18px] font-medium">
+											{c.title}
+										</span>
+										<span class="truncate text-xs leading-4 text-muted-foreground">
+											{c.repos.map(shortName).join(', ') || 'no repository yet'}
+										</span>
+										<span
+											class={cn(
+												'flex items-start gap-1.5 text-xs leading-4 font-semibold',
+												c.gates.length
+													? 'text-warning'
+													: (stateTone[c.state] ?? 'text-muted-foreground')
+											)}
+										>
+											<span
+												class={cn(
+													'mt-[5px] size-1.5 shrink-0 rounded-full',
+													stateDot[c.gates.length ? 'you' : c.state] ?? 'bg-muted-foreground/40'
+												)}
+												aria-hidden="true"
+											></span>
+											<span class="line-clamp-2 capitalize-first">{standing(c)}</span>
+										</span>
+									</a>
+								{:else}
+									<span class="px-1 py-2 text-xs text-muted-foreground">No case here.</span>
+								{/each}
+							{/snippet}
+						</CappedList>
 					</section>
 				{/each}
 			</div>
@@ -931,37 +975,43 @@
 			{#if ended.length === 0}
 				<p class="px-(--gx) py-6 text-sm text-muted-foreground">Nothing ended this week yet.</p>
 			{:else}
-				<div class="overflow-x-auto">
-					<table
-						class="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
-					>
-						<thead>
-							<tr>
-								<th scope="col" class={cn(th, 'w-[52%] pt-4')}>Case</th>
-								<th scope="col" class={cn(th, 'w-[16%] pt-4')}>Stages</th>
-								<th scope="col" class={cn(th, 'w-[20%] pt-4')}>How it ended</th>
-								<th scope="col" class={cn(th, 'w-[12%] pt-4')}>Ended</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each ended as c (c.id)}
-								<tr class="group cursor-pointer" onclick={() => goto(caseHref(c))}>
-									<th scope="row" class={cn(td, 'text-left font-normal')}>
-										<a href={caseHref(c)} class="block">
-											<span class="block truncate text-sm leading-5 font-medium">{c.title}</span>
-											<span class="block truncate text-xs leading-4 text-muted-foreground">
-												{c.repos.join(', ') || 'no repository yet'} · {caseOrigin(c)}
-											</span>
-										</a>
-									</th>
-									<td class={td}><StageStrip stages={c.stages} /></td>
-									<td class={cn(td, 'truncate')}>{c.summary}</td>
-									<td class={td}>{@render age(c.endedAt ?? c.updatedAt)}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				<CappedList items={ended} buttonClass="py-2 pr-5 pl-(--gx)">
+					{#snippet rows(visible)}
+						<div class="overflow-x-auto">
+							<table
+								class="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-[13px] leading-[18px]"
+							>
+								<thead>
+									<tr>
+										<th scope="col" class={cn(th, 'w-[52%] pt-4')}>Case</th>
+										<th scope="col" class={cn(th, 'w-[16%] pt-4')}>Stages</th>
+										<th scope="col" class={cn(th, 'w-[20%] pt-4')}>How it ended</th>
+										<th scope="col" class={cn(th, 'w-[12%] pt-4')}>Ended</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each visible as c (c.id)}
+										<tr class="group cursor-pointer" onclick={() => goto(caseHref(c))}>
+											<th scope="row" class={cn(td, 'text-left font-normal')}>
+												<a href={caseHref(c)} class="block">
+													<span class="block truncate text-sm leading-5 font-medium">
+														{c.title}
+													</span>
+													<span class="block truncate text-xs leading-4 text-muted-foreground">
+														{c.repos.join(', ') || 'no repository yet'} · {caseOrigin(c)}
+													</span>
+												</a>
+											</th>
+											<td class={td}><StageStrip stages={c.stages} /></td>
+											<td class={cn(td, 'truncate')}>{c.summary}</td>
+											<td class={td}>{@render age(c.endedAt ?? c.updatedAt)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/snippet}
+				</CappedList>
 			{/if}
 		</div>
 	{/if}

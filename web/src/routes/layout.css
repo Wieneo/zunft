@@ -213,6 +213,17 @@
 	}
 }
 
+/* On a window-filling page the document must not scroll at all: a list or pane that overflows
+   its box still contributes its content to the document's scroll height (the row count of a long
+   queue showed up as that much page scroll), and the page would gain a scrollbar that runs into
+   empty space. The panes scroll on their own, so the window's scroll is simply withheld. */
+@media (width >= 64rem) {
+	html:has(.fill-window),
+	body:has(.fill-window) {
+		overflow: hidden;
+	}
+}
+
 /* On the map: the mark of an agent at work in a repository sends out a ring. */
 @keyframes map-pulse {
 	from {
