@@ -142,6 +142,12 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "implement", active, "The Engineer is at work"
 	}
 	if cs == nil || cs.RunID != run.ID {
+		// A run on top of a pushed change that was stopped, by a person or by Zunft because the
+		// checks it was to fix don't fail any more (D127), leaves the change as it is on GitHub:
+		// its pull request says where the task stands.
+		if prOpen && run.Status == "cancelled" {
+			return shipState(pr)
+		}
 		switch run.Status {
 		case "cancelled":
 			return "implement", failed, "Stopped"
@@ -245,14 +251,30 @@ func shipState(pr *runs.PullRequest) (string, string, string) {
 		return done, done, fmt.Sprintf("#%d closed without merging", pr.Number)
 	}
 	switch {
-	// What CI said about an earlier commit says nothing about the head: until its own checks are
-	// done, which a commit status that stays pending can hold off for long (D126).
+	// What CI said about an earlier commit says nothing about the head, whose own checks Zunft
+	// hasn't seen done yet (D126).
 	case pr.Checks == nil || pr.Checks.HeadSHA != pr.HeadSHA:
 		return "ship", ci, fmt.Sprintf("#%d waits for CI", pr.Number)
 	case pr.Checks.Status == "failed":
 		return "ship", failed, fmt.Sprintf("Checks failed on #%d", pr.Number)
+	// Nothing failed, and commit statuses haven't reported: the task says which, since one may
+	// wait for a review and not for CI (D127).
+	case pr.Checks.Status == "pending":
+		return "ship", ci, fmt.Sprintf("#%d waits for %s", pr.Number, named(pr.Checks.Pending))
 	}
 	return "ship", ci, fmt.Sprintf("#%d waits for a merge", pr.Number)
+}
+
+// named lists up to two checks by name, and counts the rest.
+func named(checks []string) string {
+	switch n := len(checks); {
+	case n == 0:
+		return "CI"
+	case n <= 2:
+		return strings.Join(checks, " and ")
+	default:
+		return fmt.Sprintf("%s, %s and %d more checks", checks[0], checks[1], n-2)
+	}
 }
 
 // deriveReview says where a review of a person's pull request stands.

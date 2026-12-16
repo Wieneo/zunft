@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import Check from '@lucide/svelte/icons/check';
+	import Clock from '@lucide/svelte/icons/clock';
 	import X from '@lucide/svelte/icons/x';
 	import type { Schemas } from '#lib/api/client.js';
 
 	// The pull request for a task's change on GitHub (step 5b): where it stands, who approved
-	// it, and what CI said last, with the end of each failed check's log. A check is a check run
-	// or a commit status, which has no log, only a line and a page elsewhere (D126).
+	// it, and what CI says, as of Zunft's last look, with the end of each failed check's log. A
+	// check is a check run or a commit status, which has no log, only a line and a page elsewhere
+	// (D126). Zunft keeps looking while the pull request is open, so this changes when a check is
+	// run again (D127).
 	let { pr }: { pr: Schemas['PullRequest'] } = $props();
 
 	// What CI said is about one commit: the pull request may have a newer one since.
@@ -47,15 +50,31 @@
 	{/if}
 	{#if pr.checks}
 		{@const ck = pr.checks}
+		{@const sha = ck.headSha.slice(0, 8)}
+		<!-- What failed before the checks were run again: a check that fails now and then. -->
+		{@const before = ck.failures.map((f) => f.name).join(', ')}
 		{#if ck.status === 'passed'}
 			<p class="flex items-center gap-1.5 text-success">
 				<Check class="size-4" />Checks passed at
-				<span class="font-mono text-xs">{ck.headSha.slice(0, 8)}</span>
+				<span class="font-mono text-xs">{sha}</span>
 			</p>
+			{#if before}
+				<p class="text-muted-foreground">{before} failed there first, and passed when run again.</p>
+			{/if}
+		{:else if ck.status === 'pending'}
+			<!-- A commit status can stay pending for as long as it waits for people (D126). -->
+			<p class="flex flex-wrap items-center gap-x-1.5">
+				<Clock class="size-4 text-muted-foreground" />No check failed at
+				<span class="font-mono text-xs">{sha}</span>
+				<span class="text-muted-foreground">Still pending: {ck.pending.join(', ')}.</span>
+			</p>
+			{#if before}
+				<p class="text-muted-foreground">{before} failed there first, and was run again.</p>
+			{/if}
 		{:else}
 			<p class="flex items-center gap-1.5 text-destructive">
 				<X class="size-4" />Checks failed at
-				<span class="font-mono text-xs">{ck.headSha.slice(0, 8)}</span>
+				<span class="font-mono text-xs">{sha}</span>
 			</p>
 			<ul class="flex flex-col border-t border-border/60">
 				{#each ck.failures as f, i (i)}
@@ -87,10 +106,7 @@
 				{/each}
 			</ul>
 			{#if ck.pending.length}
-				<!-- A commit status can stay pending for as long as it waits for people. -->
-				<p class="text-muted-foreground">
-					Not finished when Zunft recorded this: {ck.pending.join(', ')}.
-				</p>
+				<p class="text-muted-foreground">Still pending: {ck.pending.join(', ')}.</p>
 			{/if}
 			{#if ck.runId}
 				<p class="text-muted-foreground">

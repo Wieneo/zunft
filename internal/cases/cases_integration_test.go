@@ -917,6 +917,40 @@ func TestPushedChangeWaitsForItsPullRequest(t *testing.T) {
 	if tk := e.only(t).Tickets[0]; tk.State != "failed" || tk.Status != "Checks failed on #7" {
 		t.Fatalf("after CI failed: %s, %q", tk.State, tk.Status)
 	}
+	// The check is run again and passes, and what is left is a status that waits for a review:
+	// the task says what it waits for, by name (D127).
+	for pending, want := range map[string]string{
+		"{tide}":                            "#7 waits for tide",
+		"{ci/e2e,tide}":                     "#7 waits for ci/e2e and tide",
+		"{ci/e2e,ci/lint,tide,license/cla}": "#7 waits for ci/e2e, ci/lint and 2 more checks",
+	} {
+		if _, err := e.pool.Exec(ctx, `UPDATE pull_request_checks SET status = 'pending', pending = $2::text[]
+			WHERE pull_request_id = (SELECT id FROM pull_requests WHERE work_item_id = $1)`, wi.ID, pending); err != nil {
+			t.Fatal(err)
+		}
+		if tk := e.only(t).Tickets[0]; tk.State != "ci" || tk.Status != want {
+			t.Fatalf("with %s pending: %s, %q", pending, tk.State, tk.Status)
+		}
+	}
+	// A fix that was started and stopped, because the checks didn't fail any more, leaves the
+	// task where its pull request is.
+	fix, err := e.runs.Engineer.StartEngineer(ctx, e.user, wi.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Cancel(ctx, e.user, fix.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tk := e.only(t).Tickets[0]; tk.Stage != "ship" || tk.State != "ci" || !strings.HasPrefix(tk.Status, "#7 waits for ") {
+		t.Fatalf("after its fix was stopped: %s, %s, %q", tk.Stage, tk.State, tk.Status)
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM runs WHERE id = $1`, fix.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE pull_request_checks SET status = 'failed', pending = '{}'
+		WHERE pull_request_id = (SELECT id FROM pull_requests WHERE work_item_id = $1)`, wi.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.pool.Exec(ctx, `UPDATE pull_requests SET head_sha = $2 WHERE work_item_id = $1`, wi.ID, strings.Repeat("12", 20)); err != nil {
 		t.Fatal(err)
 	}

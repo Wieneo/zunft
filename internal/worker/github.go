@@ -59,8 +59,8 @@ func (w *gitHubPruneWorker) Work(ctx context.Context, _ *river.Job[GitHubPruneAr
 	return err
 }
 
-// PullChecksArgs looks at the checks of one of Zunft's pull requests at a commit, a minute after
-// one finished, and again while it waits for others, for up to three hours (step 5b).
+// PullChecksArgs looks at the checks of a task's pull request at a commit: a minute after GitHub
+// reported that one finished, and whenever the sweep finds it due (step 5b, D127).
 type PullChecksArgs struct {
 	PullID uuid.UUID `json:"pullId"`
 	SHA    string    `json:"sha"`
@@ -88,10 +88,36 @@ type pullChecksWorker struct {
 func (w *pullChecksWorker) Timeout(*river.Job[PullChecksArgs]) time.Duration { return 5 * time.Minute }
 
 func (w *pullChecksWorker) Work(ctx context.Context, job *river.Job[PullChecksArgs]) error {
-	waited := time.Since(job.CreatedAt)
-	again, err := w.pulls.Checks(ctx, job.Args.PullID, job.Args.SHA, waited)
-	if err != nil || again == 0 || waited > 3*time.Hour {
-		return err // done, failed, or CI took too long to finish
+	return w.pulls.Checks(ctx, job.Args.PullID, job.Args.SHA)
+}
+
+// PullChecksSweepArgs has the checks looked at of every open pull request of a task that is due:
+// often on a fresh commit, seldom on one that has been quiet for long (D127).
+type PullChecksSweepArgs struct{}
+
+func (PullChecksSweepArgs) Kind() string { return "pull_checks_sweep" }
+
+type pullChecksSweepWorker struct {
+	river.WorkerDefaults[PullChecksSweepArgs]
+	pulls *pulls.Service
+}
+
+func (w *pullChecksSweepWorker) Work(ctx context.Context, _ *river.Job[PullChecksSweepArgs]) error {
+	due, err := w.pulls.Due(ctx, time.Now())
+	if err != nil {
+		return err
 	}
-	return river.JobSnooze(again)
+	if len(due) == 0 {
+		return nil
+	}
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range due {
+		if _, err := client.Insert(ctx, PullChecksArgs{PullID: l.PullID, SHA: l.SHA}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }

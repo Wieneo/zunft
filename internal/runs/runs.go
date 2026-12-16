@@ -337,6 +337,21 @@ func (s *Service) Cancel(ctx context.Context, by core.User, id uuid.UUID) (Run, 
 	return out, err
 }
 
+// Stop cancels a run that is queued or running because what it was started for is gone, in the
+// caller's transaction: why is shown as the run's error. false: the run had ended already.
+func (s *Service) Stop(ctx context.Context, tx pgx.Tx, actor core.Actor, id uuid.UUID, why string) (bool, error) {
+	q := s.q.WithTx(tx)
+	if _, err := q.CancelRun(ctx, dbq.CancelRunParams{ID: id, Error: why}); errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "run.cancel", id.String(), map[string]any{"why": why}); err != nil {
+		return false, err
+	}
+	return true, s.queue.EnqueueRunEnded(ctx, tx, id)
+}
+
 // errNoKind: the run isn't attached to anything Zunft knows how to work on.
 var errNoKind = errors.New("run without a review request, ticket or other work")
 

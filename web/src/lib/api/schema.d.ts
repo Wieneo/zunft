@@ -2288,18 +2288,29 @@ export interface components {
 		Checks: {
 			/** Format: date-time */
 			createdAt: string;
+			/** @description What failed; when the status isn't failed, what had failed before the checks were run again */
 			failures: components['schemas']['CheckFailure'][];
 			headSha: string;
 			id: string;
 			note: string;
-			/** @description Commit statuses that hadn't reported when the failure was recorded */
+			/** @description Commit statuses that haven't reported */
 			pending: string[];
 			runId: string | null;
-			/** @enum {string} */
-			status: 'passed' | 'failed';
+			/**
+			 * @description failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed
+			 * @enum {string}
+			 */
+			status: 'passed' | 'failed' | 'pending';
+			/**
+			 * Format: date-time
+			 * @description When the checks last changed, as far as Zunft saw
+			 */
+			updatedAt: string;
 		};
 		ChecksFix: {
 			checks: string[];
+			/** @description The checks were run again since and don't fail any more */
+			noLongerFails: boolean;
 			/** Format: int64 */
 			number: number;
 			pullId: string;

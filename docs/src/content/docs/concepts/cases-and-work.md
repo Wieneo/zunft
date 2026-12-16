@@ -58,7 +58,7 @@ The rules:
 - **Any engineer on the team** can decide, including whoever started the case.
 - **One ack covers one bundle:** a whole change, or a whole review.
 - **Rejecting asks for a short reason,** which stays with the item.
-- After a person approved Zunft's pull request on GitHub, Zunft may push up to 3 fixes for failing checks on it without a second ack, each named in a comment on the pull request.
+- After a person approved Zunft's pull request on GitHub, Zunft may push up to 3 fixes for failing checks on it without a second ack, each named in a comment on the pull request. Not a fix whose checks pass again since they were run again: that one waits for an ack.
 
 ## Work
 

@@ -88,16 +88,9 @@ func (e *env) push(t *testing.T, cs engineer.ChangeSet) string {
 	return it.Result
 }
 
-// looked hands the queued looks at checks to the service, as the job would, a minute after the
-// check finished; wait says whether any wants to look again.
-func (e *env) looked(t *testing.T) (wait bool) {
-	t.Helper()
-	return e.lookedAfter(t, time.Minute) > 0
-}
-
-// lookedAfter is looked for a look that has waited so long already; it says when the look wants
-// to look again, 0 for not at all.
-func (e *env) lookedAfter(t *testing.T, waited time.Duration) (again time.Duration) {
+// looked hands the queued looks at checks to the service, as the job would a minute after GitHub
+// reported that a check finished.
+func (e *env) looked(t *testing.T) {
 	t.Helper()
 	e.q.mu.Lock()
 	looks := e.q.checks
@@ -105,13 +98,36 @@ func (e *env) lookedAfter(t *testing.T, waited time.Duration) (again time.Durati
 	e.q.mu.Unlock()
 	for _, l := range looks {
 		id, sha, _ := strings.Cut(l, " ")
-		a, err := e.svc.Checks(t.Context(), uuid.MustParse(id), sha, waited)
-		if err != nil {
+		if err := e.svc.Checks(t.Context(), uuid.MustParse(id), sha); err != nil {
 			t.Fatal(err)
 		}
-		again = max(again, a)
 	}
-	return again
+}
+
+// swept looks at the checks of every pull request that is due at a time, as the worker's sweep
+// does every minute; it says how many were.
+func (e *env) swept(t *testing.T, at time.Time) int {
+	t.Helper()
+	due, err := e.svc.Due(t.Context(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range due {
+		if err := e.svc.Checks(t.Context(), l.PullID, l.SHA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return len(due)
+}
+
+// checks is what Zunft knows of the checks of a task's pull request, nil if nothing yet.
+func (e *env) checks(t *testing.T, wi engineer.WorkItem) *runs.Checks {
+	t.Helper()
+	w, err := e.runs.Engineer.WorkItem(t.Context(), wi.ID)
+	if err != nil || w.PullRequest == nil {
+		t.Fatalf("the task's pull request: %+v, %v", w.PullRequest, err)
+	}
+	return w.PullRequest.Checks
 }
 
 // When CI fails on the commit Zunft pushed, the task shows the failing check with its log, and
@@ -142,8 +158,9 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if !e.looked(t) {
-		t.Fatal("a running check must make Zunft wait")
+	e.looked(t)
+	if ck := e.checks(t, wi); ck != nil {
+		t.Fatalf("a running check run must make Zunft wait: %+v", ck)
 	}
 	// Now all are done: lint passed, test failed.
 	e.gh.Repo("example-org", "payments-api").Checks[0].Status, e.gh.Repo("example-org", "payments-api").Checks[0].Conclusion = "completed", "success"
@@ -151,9 +168,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if e.looked(t) {
-		t.Fatal("all checks are done")
-	}
+	e.looked(t)
 	w, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
 	if err != nil || w.PullRequest == nil || w.PullRequest.Checks == nil {
 		t.Fatalf("the task's pull request: %+v, %v", w.PullRequest, err)

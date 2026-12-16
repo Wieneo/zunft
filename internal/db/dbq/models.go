@@ -484,6 +484,14 @@ type PullRequestCheck struct {
 	Note          string
 	CreatedAt     time.Time
 	Pending       []string
+	UpdatedAt     time.Time
+}
+
+type PullRequestCheckLook struct {
+	PullRequestID uuid.UUID
+	HeadSha       string
+	LookedAt      time.Time
+	ChangedAt     time.Time
 }
 
 type Repo struct {

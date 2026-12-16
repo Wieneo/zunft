@@ -182,6 +182,13 @@
 							pull request #{item.checksFix.number}
 						</a>. Acking pushes this fix onto the same pull request.
 					</p>
+					{#if item.checksFix.noLongerFails}
+						<!-- A check that was run again and passed: the fix may not be needed (D127). -->
+						<p class="max-w-[46rem] border-l-2 border-warning pl-4 text-sm leading-6">
+							These checks were run again since and don’t fail any more. The fix may not be needed:
+							ack it only if the change is still wanted.
+						</p>
+					{/if}
 				{/if}
 				{#if finding}
 					<Prose text={finding.explanation} lines={2} />

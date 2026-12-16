@@ -1609,6 +1609,7 @@
             "type": "string"
           },
           "failures": {
+            "description": "What failed; when the status isn't failed, what had failed before the checks were run again",
             "items": {
               "$ref": "#/components/schemas/CheckFailure"
             },
@@ -1624,7 +1625,7 @@
             "type": "string"
           },
           "pending": {
-            "description": "Commit statuses that hadn't reported when the failure was recorded",
+            "description": "Commit statuses that haven't reported",
             "items": {
               "type": "string"
             },
@@ -1637,10 +1638,17 @@
             ]
           },
           "status": {
+            "description": "failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed",
             "enum": [
               "passed",
-              "failed"
+              "failed",
+              "pending"
             ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the checks last changed, as far as Zunft saw",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -1652,7 +1660,8 @@
           "pending",
           "runId",
           "note",
-          "createdAt"
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -1664,6 +1673,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "noLongerFails": {
+            "description": "The checks were run again since and don't fail any more",
+            "type": "boolean"
           },
           "number": {
             "format": "int64",
@@ -1680,7 +1693,8 @@
           "pullId",
           "number",
           "url",
-          "checks"
+          "checks",
+          "noLongerFails"
         ],
         "type": "object"
       },

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,7 +20,7 @@ import (
 // Engineer's follow-up fix when they failed on the commit Zunft pushed.
 
 func checksFrom(c dbq.PullRequestCheck) runs.Checks {
-	out := runs.Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, Failures: []runs.CheckFailure{}, Pending: c.Pending}
+	out := runs.Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, Failures: []runs.CheckFailure{}, Pending: c.Pending}
 	_ = json.Unmarshal(c.Failures, &out.Failures)
 	if out.Pending == nil {
 		out.Pending = []string{}
@@ -27,28 +28,126 @@ func checksFrom(c dbq.PullRequestCheck) runs.Checks {
 	return out
 }
 
-// RecordChecks stores what CI said about a pull request at a commit, once per commit; the second
-// call returns the first record and false. pending names the commit statuses a failure was
-// recorded without.
-func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, pending []string, note string) (runs.Checks, bool, error) {
-	status := "passed"
-	if len(failures) > 0 {
-		status = "failed"
+// ChecksAt is what Zunft knows of a pull request's checks at a commit, nil if nothing yet.
+func (s *Service) ChecksAt(ctx context.Context, pullID uuid.UUID, sha string) (*runs.Checks, error) {
+	c, err := s.q.PullRequestCheckAt(ctx, dbq.PullRequestCheckAtParams{PullRequestID: pullID, HeadSha: sha})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	if failures == nil {
-		failures = []runs.CheckFailure{}
+	if err != nil {
+		return nil, err
+	}
+	out := checksFrom(c)
+	return &out, nil
+}
+
+// RecordChecks stores what CI says about a pull request at a commit now, over what it said
+// before (D127): failed with what failed, pending while none failed and the named commit
+// statuses haven't reported, else passed. What failed before stays in the record when nothing
+// fails any more. It returns the record and what it was before, nil for a first one; when
+// nothing changed, nothing is written.
+//
+// When a failure is gone, because its check was run again, so is the reason for the Engineer's
+// fix: a run of it that hasn't ended is stopped, and the commit may get a new fix if it fails
+// again. A fix that is finished stays, for a person to decide on.
+func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, pending []string) (runs.Checks, *runs.Checks, error) {
+	status := "passed"
+	switch {
+	case len(failures) > 0:
+		status = "failed"
+	case len(pending) > 0:
+		status = "pending"
 	}
 	if pending == nil {
 		pending = []string{}
 	}
-	raw, _ := json.Marshal(failures)
-	c, err := s.q.InsertPullRequestCheck(ctx, dbq.InsertPullRequestCheckParams{
-		PullRequestID: pullID, HeadSha: sha, Status: status, Failures: raw, Pending: pending, Note: note,
+	var now runs.Checks
+	var before *runs.Checks
+	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+		prev, err := q.PullRequestCheckAt(ctx, dbq.PullRequestCheckAtParams{PullRequestID: pullID, HeadSha: sha})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			p := checksFrom(prev)
+			before = &p
+			// What failed before the checks were run again stays to be seen.
+			if status != "failed" {
+				failures = p.Failures
+			}
+			if p.Status == status && slices.Equal(p.Pending, pending) && slices.Equal(p.Failures, failures) {
+				now = p
+				return nil
+			}
+		}
+		if failures == nil {
+			failures = []runs.CheckFailure{}
+		}
+		raw, _ := json.Marshal(failures)
+		c, err := q.UpsertPullRequestCheck(ctx, dbq.UpsertPullRequestCheckParams{PullRequestID: pullID, HeadSha: sha, Status: status, Failures: raw, Pending: pending})
+		if err != nil {
+			return err
+		}
+		now = checksFrom(c)
+		if before == nil || before.Status != "failed" || status == "failed" {
+			return nil
+		}
+		stopped, err := s.stopChecksFix(ctx, tx, q, c)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			now.RunID = nil
+		}
+		now.Note = ""
+		return q.ClearPullRequestCheckFix(ctx, dbq.ClearPullRequestCheckFixParams{ID: c.ID, KeepRun: !stopped})
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return runs.Checks{}, false, nil
+	return now, before, err
+}
+
+// stopChecksFix stops the Engineer's fix for checks that don't fail any more, if its run hasn't
+// ended: the run the failure started, or one that continues it (after QA asked for changes, or
+// an engineer answered its question). true: the fix is gone, with nothing of it left to push.
+func (s *Service) stopChecksFix(ctx context.Context, tx pgx.Tx, q *dbq.Queries, c dbq.PullRequestCheck) (bool, error) {
+	if c.RunID == nil {
+		return false, nil
 	}
-	return checksFrom(c), err == nil, err
+	pr, err := q.GetPullRequest(ctx, c.PullRequestID)
+	if err != nil || pr.WorkItemID == nil {
+		return false, err
+	}
+	latest, err := q.RunsForWorkItem(ctx, pr.WorkItemID)
+	if err != nil || len(latest) == 0 || (latest[0].Status != "queued" && latest[0].Status != "running") {
+		return false, err
+	}
+	// Is the run that is going part of this fix?
+	byID := map[uuid.UUID]dbq.Run{}
+	for _, r := range latest {
+		byID[r.ID] = r
+	}
+	part := false
+	for r, ok := latest[0], true; ok && !part; {
+		part = r.ID == *c.RunID
+		if r.ContinuesRunID == nil {
+			break
+		}
+		r, ok = byID[*r.ContinuesRunID]
+	}
+	if !part {
+		return false, nil
+	}
+	why := fmt.Sprintf("Stopped: the checks of pull request #%d that it was to fix don't fail any more.", pr.Number)
+	if _, err := s.runs.Stop(ctx, tx, core.GitHubActor(), latest[0].ID, why); err != nil {
+		return false, err
+	}
+	// Only a fix whose first run was stopped left nothing: one that continues has a change.
+	return latest[0].ID == *c.RunID, nil
+}
+
+// NoteChecks says on a failed record why no fix starts for it.
+func (s *Service) NoteChecks(ctx context.Context, checksID uuid.UUID, note string) error {
+	return s.q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: checksID, Note: note})
 }
 
 // StartChecksFix starts the Engineer on the ticket of a pull request whose checks failed, on top

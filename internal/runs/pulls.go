@@ -41,19 +41,26 @@ func PullRequestFrom(p dbq.PullRequest) PullRequest {
 	}
 }
 
-// Checks is what CI said about a pull request at a commit.
+// Checks is what CI says about a pull request at a commit, as of Zunft's last look: it looks
+// again and again while the pull request is open, so a check that is run again or fails late
+// shows (D127).
 type Checks struct {
-	ID       uuid.UUID      `json:"id"`
-	HeadSHA  string         `json:"headSha"`
-	Status   string         `json:"status" enum:"passed,failed"`
-	Failures []CheckFailure `json:"failures"`
-	// Pending names the commit statuses that hadn't reported when Zunft recorded the failure: one
-	// can stay pending for as long as it waits for people (D126).
-	Pending []string `json:"pending" doc:"Commit statuses that hadn't reported when the failure was recorded"`
+	ID      uuid.UUID `json:"id"`
+	HeadSHA string    `json:"headSha"`
+	// Status: failed, some check failed; pending, none failed and some commit statuses haven't
+	// reported; passed, all are in and none failed.
+	Status string `json:"status" enum:"passed,failed,pending" doc:"failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed"`
+	// Failures is what failed; with another status, what had failed before the checks were run
+	// again.
+	Failures []CheckFailure `json:"failures" doc:"What failed; when the status isn't failed, what had failed before the checks were run again"`
+	// Pending names the commit statuses that haven't reported: one can stay pending for as long
+	// as it waits for people (D126), so nothing waits for them.
+	Pending []string `json:"pending" doc:"Commit statuses that haven't reported"`
 	// RunID is the Engineer's follow-up fix, if one started; Note says why none did.
 	RunID     *uuid.UUID `json:"runId"`
 	Note      string     `json:"note"`
 	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt" doc:"When the checks last changed, as far as Zunft saw"`
 }
 
 // CheckFailure is a failed check: its name, how it ended, where to see it, and the end of its log

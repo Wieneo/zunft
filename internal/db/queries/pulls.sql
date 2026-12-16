@@ -56,11 +56,38 @@ SELECT * FROM pull_requests WHERE id = @id FOR UPDATE;
 SELECT * FROM pull_requests
 WHERE repo_id = @repo_id AND head_sha = @head_sha AND state = 'open' AND work_item_id IS NOT NULL;
 
--- name: InsertPullRequestCheck :one
-INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, pending, note)
-VALUES (@pull_request_id, @head_sha, @status, @failures, @pending, @note)
-ON CONFLICT (pull_request_id, head_sha) DO NOTHING
+-- name: PullRequestCheckAt :one
+-- What Zunft knows of a pull request's checks at a commit, locked for the look that updates it.
+SELECT * FROM pull_request_checks WHERE pull_request_id = @pull_request_id AND head_sha = @head_sha FOR UPDATE;
+
+-- name: UpsertPullRequestCheck :one
+-- What CI says about a pull request at a commit now, over what it said before (D127). The fix's
+-- run and the note stay.
+INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, pending)
+VALUES (@pull_request_id, @head_sha, @status, @failures, @pending)
+ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET
+	status = EXCLUDED.status, failures = EXCLUDED.failures, pending = EXCLUDED.pending, updated_at = now()
 RETURNING *;
+
+-- name: ClearPullRequestCheckFix :exec
+-- The failure is gone: so is the note on why no fix started, and a fix that was stopped.
+UPDATE pull_request_checks SET note = '', run_id = CASE WHEN @keep_run::bool THEN run_id ELSE NULL END WHERE id = @id;
+
+-- name: MarkChecksLooked :exec
+-- Zunft looked at a pull request's checks. changed: they aren't as they were, or check runs
+-- still run; a new head commit counts as a change too.
+INSERT INTO pull_request_check_looks (pull_request_id, head_sha) VALUES (@pull_request_id, @head_sha)
+ON CONFLICT (pull_request_id) DO UPDATE SET
+	looked_at = now(), head_sha = EXCLUDED.head_sha,
+	changed_at = CASE WHEN @changed::bool OR pull_request_check_looks.head_sha <> EXCLUDED.head_sha THEN now() ELSE pull_request_check_looks.changed_at END;
+
+-- name: PullRequestsToLookAt :many
+-- The open pull requests of tasks, with when Zunft last looked at the checks of their head commit
+-- and since when those are as they are; never looked at: no times.
+SELECT p.id, p.head_sha, l.looked_at, l.changed_at
+FROM pull_requests p LEFT JOIN pull_request_check_looks l ON l.pull_request_id = p.id AND l.head_sha = p.head_sha
+WHERE p.state = 'open' AND p.work_item_id IS NOT NULL AND p.head_sha <> ''
+ORDER BY l.looked_at NULLS FIRST;
 
 -- name: LockPullRequestCheck :one
 SELECT * FROM pull_request_checks WHERE id = @id FOR UPDATE;
@@ -75,7 +102,7 @@ UPDATE pull_request_checks SET note = @note WHERE id = @id;
 SELECT * FROM pull_request_checks WHERE run_id = @run_id;
 
 -- name: LatestPullRequestCheck :one
-SELECT * FROM pull_request_checks WHERE pull_request_id = @pull_request_id ORDER BY created_at DESC LIMIT 1;
+SELECT * FROM pull_request_checks WHERE pull_request_id = @pull_request_id ORDER BY updated_at DESC LIMIT 1;
 
 -- name: LastPushedHead :one
 -- The commit of the ticket's change Zunft pushed last.

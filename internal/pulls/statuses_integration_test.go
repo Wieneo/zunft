@@ -4,16 +4,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"zunft/internal/engineer"
-	"zunft/internal/pulls"
 )
 
 // A CI system outside GitHub reports commit statuses, not check runs (D126). One that failed
-// reaches the task like a failed check run, without a log, and the Engineer tries a fix. A
-// status that stays pending, as a merge bot's does while it waits for a review, holds the
-// failure back for a while only; while nothing failed, nothing is recorded with one pending.
+// reaches the task like a failed check run, without a log, and the Engineer tries a fix. Nothing
+// waits for a status that is pending, as a merge bot's is while it waits for a review: the task
+// names it (D127).
 func TestCommitStatusesAreChecks(t *testing.T) {
 	const owner, name = "example-org", "payments-api"
 	e := setup(t)
@@ -54,29 +52,19 @@ func TestCommitStatusesAreChecks(t *testing.T) {
 		t.Fatalf("pending statuses: %d stored, looks %v", n, e.q.checks)
 	}
 
-	// The linter passes: Zunft looks, and has nothing to record while others are pending.
+	// The linter passes: nothing failed so far, and the task names what is pending.
 	status(cs.HeadSHA, "ci/lint", "success", "Job succeeded.")
 	if n := stored(); n != 1 {
 		t.Fatalf("a finished status: %d stored", n)
 	}
-	if again := e.lookedAfter(t, time.Minute); again != pulls.LookAgainPending {
-		t.Fatalf("with nothing failed and two pending: look again in %s", again)
+	e.looked(t)
+	if ck := e.checks(t, wi); ck == nil || ck.Status != "pending" || !slices.Equal(ck.Pending, []string{"merge-bot", "ci/unit"}) || len(ck.Failures) != 0 || ck.RunID != nil {
+		t.Fatalf("with nothing failed and two pending: %+v", ck)
 	}
-	// The tests fail: Zunft waits for the rest, for a while.
+	// The tests fail: that is a failure at once, whatever is still pending.
 	status(cs.HeadSHA, "ci/unit", "failure", "Job failed.")
-	if again := e.lookedAfter(t, time.Minute); again != pulls.LookAgain {
-		t.Fatalf("with a failure and one pending: look again in %s", again)
-	}
-	w, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
-	if err != nil || w.PullRequest == nil || w.PullRequest.Checks != nil {
-		t.Fatalf("recorded too early: %+v, %v", w.PullRequest, err)
-	}
-	// The merge bot's status doesn't come: the failure is recorded without it.
-	if again, err := e.svc.Checks(ctx, w.PullRequest.ID, cs.HeadSHA, pulls.StatusPatience); err != nil || again != 0 {
-		t.Fatalf("after waiting: look again in %s, %v", again, err)
-	}
-	w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID)
-	ck := w.PullRequest.Checks
+	e.looked(t)
+	ck := e.checks(t, wi)
 	if ck == nil || ck.Status != "failed" || ck.HeadSHA != cs.HeadSHA || ck.RunID == nil || !slices.Equal(ck.Pending, []string{"merge-bot"}) {
 		t.Fatalf("checks: %+v", ck)
 	}
@@ -102,8 +90,8 @@ func TestCommitStatusesAreChecks(t *testing.T) {
 		}
 	}
 
-	// The fix is pushed and its tests pass. The merge bot still waits, so the commit is pending
-	// on GitHub and Zunft says nothing about it; the failure stays the earlier commit's.
+	// The fix is pushed and its tests pass, while the merge bot still waits: nothing failed on
+	// the new commit, and the task says what it waits for.
 	fixCS := e.engineer(t, fix, wi, "cents_fix.go")
 	if res := e.push(t, fixCS); !strings.Contains(res, "Updated pull request #1") {
 		t.Fatalf("pushing the fix: %s", res)
@@ -111,59 +99,40 @@ func TestCommitStatusesAreChecks(t *testing.T) {
 	e.q.handled(t, e.svc)
 	status(fixCS.HeadSHA, "merge-bot", "pending", "Needs a review.")
 	status(fixCS.HeadSHA, "ci/unit", "success", "Job succeeded.")
-	if again := e.lookedAfter(t, 2*pulls.StatusPatience); again != pulls.LookAgainPending {
-		t.Fatalf("with nothing failed and one pending: look again in %s", again)
-	}
-	w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID)
-	if p := w.PullRequest; p.HeadSHA != fixCS.HeadSHA || p.Checks == nil || p.Checks.HeadSHA != cs.HeadSHA {
-		t.Fatalf("after the fix: %+v", p)
+	e.looked(t)
+	if ck := e.checks(t, wi); ck.Status != "pending" || ck.HeadSHA != fixCS.HeadSHA || !slices.Equal(ck.Pending, []string{"merge-bot"}) || len(ck.Failures) != 0 {
+		t.Fatalf("after the fix: %+v", ck)
 	}
 	// Someone reviews it, and the merge bot is content: the checks passed.
 	status(fixCS.HeadSHA, "merge-bot", "success", "Ready to merge.")
-	if e.looked(t) {
-		t.Fatal("all statuses are in")
-	}
-	w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID)
-	if ck := w.PullRequest.Checks; ck.Status != "passed" || ck.HeadSHA != fixCS.HeadSHA || len(ck.Pending) != 0 || len(ck.Failures) != 0 {
+	e.looked(t)
+	if ck := e.checks(t, wi); ck.Status != "passed" || ck.HeadSHA != fixCS.HeadSHA || len(ck.Pending) != 0 || len(ck.Failures) != 0 {
 		t.Fatalf("checks after the review: %+v", ck)
 	}
 }
 
-// A check run is always waited for, also when a commit status failed meanwhile; and a status that
-// errored failed.
+// A check run is waited for, also when a commit status failed meanwhile: check runs end. And a
+// status that errored failed.
 func TestCheckRunsAndStatusesTogether(t *testing.T) {
 	const owner, name = "example-org", "payments-api"
 	e := setup(t)
-	ctx := t.Context()
-	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := e.runs.Engineer.StartEngineer(ctx, e.user, wi.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cs := e.engineer(t, run, wi, "cents.go")
-	e.push(t, cs)
-	e.q.handled(t, e.svc)
+	wi, cs := e.openPull(t, "Show cents")
 
 	e.gh.StartCheck(owner, name, cs.HeadSHA, "build")
 	if err := e.gh.SetStatus(owner, name, cs.HeadSHA, "ci/deploy-preview", "error", "The runner is gone."); err != nil {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if again := e.lookedAfter(t, 2*pulls.StatusPatience); again != pulls.LookAgain {
-		t.Fatalf("a running check run: look again in %s", again)
+	e.looked(t)
+	if ck := e.checks(t, wi); ck != nil {
+		t.Fatalf("with a check run still running: %+v", ck)
 	}
 	if err := e.gh.FinishChecks(owner, name, cs.HeadSHA, map[string]string{"build": "", "test": "--- FAIL: TestCents"}); err != nil {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if e.looked(t) {
-		t.Fatal("all checks are done")
-	}
-	w, _ := e.runs.Engineer.WorkItem(ctx, wi.ID)
-	ck := w.PullRequest.Checks
+	e.looked(t)
+	ck := e.checks(t, wi)
 	if ck == nil || ck.Status != "failed" || len(ck.Pending) != 0 || len(ck.Failures) != 2 {
 		t.Fatalf("checks: %+v", ck)
 	}

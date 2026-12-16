@@ -67,6 +67,9 @@ type ChecksFix struct {
 	Number int       `json:"number"`
 	URL    string    `json:"url"`
 	Checks []string  `json:"checks"`
+	// NoLongerFails: the checks were run again since, and don't fail any more (D127). The fix
+	// stays for a person to decide on, and isn't pushed on a GitHub approval alone.
+	NoLongerFails bool `json:"noLongerFails" doc:"The checks were run again since and don't fail any more"`
 }
 
 // Enqueuer starts carrying out an acked item, in the transaction of the ack.
@@ -131,7 +134,7 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 					Name string `json:"name"`
 				}
 				_ = json.Unmarshal(c.Failures, &failures)
-				it.ChecksFix = &ChecksFix{PullID: pr.ID, Number: int(pr.Number), URL: pr.Url, Checks: []string{}}
+				it.ChecksFix = &ChecksFix{PullID: pr.ID, Number: int(pr.Number), URL: pr.Url, Checks: []string{}, NoLongerFails: c.Status != "failed"}
 				for _, f := range failures {
 					it.ChecksFix.Checks = append(it.ChecksFix.Checks, f.Name)
 				}
@@ -208,14 +211,15 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 const MaxAutoPushes = 3
 
 // autoAck acks a follow-up fix for failing checks itself when a person's approval of the pull
-// request stands on GitHub, the branch is still at the commit that failed, and fewer than
-// MaxAutoPushes fixes went that way. Otherwise the fix waits for an ack.
+// request stands on GitHub, the branch is still at the commit that failed, the checks still fail
+// there as far as Zunft saw (D127), and fewer than MaxAutoPushes fixes went that way. Otherwise
+// the fix waits for an ack.
 func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
 	if s.github == nil {
 		return nil, nil
 	}
 	c, err := s.q.CheckForRun(ctx, &cs.RunID)
-	if err != nil {
+	if err != nil || c.Status != "failed" {
 		return nil, err
 	}
 	pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
@@ -237,6 +241,12 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 	}
 	approver, err := s.github.Approval(ctx, r, int(pr.Number))
 	if err != nil || approver == "" {
+		return nil, err
+	}
+	// A check still fails there, as GitHub says now: one that was run again since Zunft's last
+	// look, or is running again, gets no fix pushed unasked (D127).
+	checks, err := s.github.Checks(ctx, r, c.HeadSha)
+	if err != nil || !slices.ContainsFunc(checks, githubapp.CheckRun.Failed) {
 		return nil, err
 	}
 	var out *Item
