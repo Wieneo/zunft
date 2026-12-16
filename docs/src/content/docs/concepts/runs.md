@@ -58,7 +58,7 @@ Runs clone like from any git server, e.g. `git clone <zunft>/git/example-org/bil
 Runs have no internet, but agents need the libraries a repository uses, to build, run tests and read type definitions. Zunft knows no package format for this: the agent asks for a command, and Zunft runs it somewhere safe.
 
 1. The agent calls `request_dependencies` with a command (`go mod download`, `npm ci`, `uv sync`), the dependency files it reads (`go.mod`, `package-lock.json`, …) and why.
-2. Zunft compares the files with the run's starting commit. **It goes through on its own** when the command is approved and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff.
+2. Zunft compares the files with the run's starting commit. **It goes through on its own** when the command is approved and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff. A request of a run that belongs to no case (the Indexer's, an audit), or whose case ended, waits in *Work › Needs you* on its own, as *Dependencies for later runs*.
 3. A **fetch sandbox** runs the command: internet, but not the cluster's networks, none of the code but the named files, and no access to the git proxy. What the command wrote comes back into the run.
 4. The run doesn't wait for a person: the Engineer submits what it has, and once the decision is in, a new run continues from its commits with the dependencies in place.
 

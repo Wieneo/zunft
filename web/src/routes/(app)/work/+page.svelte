@@ -19,14 +19,16 @@
 	import StuckDetail from '#lib/components/cases/StuckDetail.svelte';
 	import StageMark from '#lib/components/cases/StageMark.svelte';
 	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
+	import LooseDependency from '#lib/components/LooseDependency.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import CappedList from '#lib/components/CappedList.svelte';
-	import type { Case, CaseGate, Consult, Finding } from '#lib/api/client.js';
+	import type { Case, CaseGate, Consult, DependencyRequest, Finding } from '#lib/api/client.js';
 	import {
 		casesQuery,
 		consultsQuery,
+		dependencyRequestsQuery,
 		engineerQuestionsQuery,
 		newFindingsQuery,
 		pendingJudgementsQuery
@@ -81,17 +83,20 @@
 	const findings = createQuery(() => newFindingsQuery());
 	const judgements = createQuery(() => pendingJudgementsQuery());
 	const consults = createQuery(() => consultsQuery());
+	const dependencies = createQuery(() => dependencyRequestsQuery());
 
 	const all = $derived(cases.data ?? []);
 	const open = $derived(all.filter((c) => c.status === 'open'));
 
-	// What waits for a person: a case's gate, or a consult. First what an
-	// agent can't go on without, longest wait first; then finished work that waits to leave, the
-	// gravest finding first.
+	// What waits for a person: a case's gate, a consult, or a dependency request no open case
+	// lists. First what an agent can't go on without, longest wait first; then finished work that
+	// waits to leave, the gravest finding first; then what belongs to no case.
 	type GatePick = { kind: 'gate'; c: Case; gate: CaseGate; facts: GateFacts };
 	type ConsultPick = { kind: 'consult'; consult: Consult };
-	type Pick = GatePick | ConsultPick;
-	const pickId = (p: Pick) => (p.kind === 'gate' ? p.gate.id : p.consult.id);
+	type DependencyPick = { kind: 'dependencies'; request: DependencyRequest };
+	type Pick = GatePick | ConsultPick | DependencyPick;
+	const pickId = (p: Pick) =>
+		p.kind === 'gate' ? p.gate.id : p.kind === 'consult' ? p.consult.id : p.request.id;
 
 	const gates = $derived<GatePick[]>(
 		open.flatMap((c) =>
@@ -121,10 +126,15 @@
 		approved: 'Send it and enter the answer',
 		blocked: 'Rework your draft: the checks blocked it'
 	};
+	// Dependency requests that no open case lists (D125): the server says for each one that waits
+	// whether a case does, so each is in one place here. Their runs belong to no case (the
+	// Indexer's, an audit), or their case ended; no agent waits for the decision.
+	const looseDependencies = $derived((dependencies.data ?? []).filter((d) => !d.caseId));
 	const flat = $derived<Pick[]>([
 		...blocking,
 		...ready,
-		...looseConsults.map((consult) => ({ kind: 'consult' as const, consult }))
+		...looseConsults.map((consult) => ({ kind: 'consult' as const, consult })),
+		...looseDependencies.map((request) => ({ kind: 'dependencies' as const, request }))
 	]);
 
 	// Open cases nothing moves in any more: a run failed and nobody decided what next.
@@ -235,10 +245,12 @@
 	const caseHref = (c: Case) => resolve('/(app)/work/cases/[id]', { id: c.id });
 	const wide = () => matchMedia('(min-width: 1024px)').matches;
 	function choose(p: Pick) {
-		// A narrow window has no room for the decision beside the queue: its case opens instead.
-		if (!wide() && p.kind === 'gate') void goto(caseHref(p.c));
-		else if (!wide()) void goto(resolve('/(app)/knowledge/consults'));
-		else select(pickId(p));
+		// A narrow window has no room for the decision beside the queue: its case opens instead,
+		// or the page of what belongs to no case.
+		if (wide()) select(pickId(p));
+		else if (p.kind === 'gate') void goto(caseHref(p.c));
+		else if (p.kind === 'consult') void goto(resolve('/(app)/knowledge/consults'));
+		else void goto(resolve('/(app)/work/dependencies/[id]', { id: p.request.id }));
 	}
 	function chooseFinding(f: Finding) {
 		if (wide()) selectFinding(f.id);
@@ -628,6 +640,52 @@
 							{/snippet}
 						</CappedList>
 					{/if}
+
+					{#if looseDependencies.length}
+						<h2 class={groupTitle}>
+							Dependencies for later runs
+							<span class={groupCount}>{looseDependencies.length}</span>
+							<span class={groupNote}>No open case waits for these</span>
+						</h2>
+						<CappedList
+							items={looseDependencies}
+							selectedIndex={current?.kind === 'dependencies'
+								? looseDependencies.indexOf(current.request)
+								: -1}
+							buttonClass="py-2 pr-5 pl-(--gx)"
+						>
+							{#snippet rows(visible)}
+								<ul class="text-[13px] leading-[18px]">
+									{#each visible as d (d.id)}
+										<li>
+											<button
+												type="button"
+												data-item={d.id}
+												data-sel={currentId === d.id}
+												aria-current={currentId === d.id}
+												onclick={() => choose({ kind: 'dependencies', request: d })}
+												class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
+											>
+												<AgentBadge role={d.role} size="sm" />
+												<span class="flex min-w-0 flex-1 flex-col">
+													<span class="truncate font-mono text-[13px] leading-5 font-medium">
+														{d.command}
+													</span>
+													<span class="truncate text-xs leading-4 text-muted-foreground">
+														<span class="font-semibold text-warning">
+															{gateLabels.dependencies}
+														</span>
+														· {d.repo}, in no open case
+													</span>
+												</span>
+												{@render age(d.createdAt)}
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/snippet}
+						</CappedList>
+					{/if}
 				</nav>
 
 				<section
@@ -676,6 +734,23 @@
 						{#key current.consult.id}
 							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
 								<ConsultDetail item={current.consult} keys />
+							</div>
+						{/key}
+					{:else if current?.kind === 'dependencies'}
+						{#key current.request.id}
+							<div class="flex flex-1 animate-in flex-col pt-6 duration-200 fade-in">
+								<LooseDependency item={current.request} keys>
+									{#snippet kicker()}
+										<AgentBadge role={current.request.role} size="sm" />
+										<span class="text-xs font-semibold tracking-[0.06em] text-warning uppercase">
+											{gateLabels.dependencies}
+										</span>
+										<span class="flex-1"></span>
+										<span class="text-xs tabular-nums">
+											{flat.indexOf(current) + 1} of {flat.length}
+										</span>
+									{/snippet}
+								</LooseDependency>
 							</div>
 						{/key}
 					{/if}

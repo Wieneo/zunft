@@ -920,3 +920,146 @@ func TestPushedChangeWaitsForItsPullRequest(t *testing.T) {
 		t.Fatalf("merged without one: %s, %q, gates %+v", tk.State, tk.Status, c.Gates)
 	}
 }
+
+// asks records a dependency request of the run that waits for a person.
+func (e env) asks(t *testing.T, run uuid.UUID, command string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := e.pool.QueryRow(t.Context(), `INSERT INTO dependency_requests (run_id, repo_id, command, paths, status)
+		SELECT id, repo_id, $2, '{go.mod}', 'waiting' FROM runs WHERE id = $1 RETURNING id`, run, command).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// ran records a run that Zunft started on its own, of a role, on a review request if one is given.
+func (e env) ran(t *testing.T, role string, review *uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := e.pool.QueryRow(t.Context(), `INSERT INTO runs (role, status, repo_id, review_request_id, token_budget, backend, harness, time_limit_seconds, deadline)
+		VALUES ($1, 'succeeded', $2, $3, 1000, 'process', 'opencode', 3600, now()) RETURNING id`, role, e.repo.ID, review).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Every dependency request that waits for a person is listed in one place (D125): as a decision
+// of the open case its run belongs to, whichever part of the case the run works on, and on its
+// own when the run belongs to no case or its case ended. One that was counted for people but
+// listed nowhere could not be decided.
+func TestWaitingDependenciesAreListedOnce(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+
+	// A case the Architect plans, a ticket, a review, and a finding's case the Auditor checks again.
+	d, err := e.runs.Architect.CreateDesign(ctx, e.user, architect.DesignCreate{RepoID: e.repo.ID, Title: "Verify webhook signatures"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr, err := e.runs.QA.CreateReviewRequest(ctx, e.user, qa.ReviewRequestInput{RepoID: e.repo.ID, Title: "Retry failed payouts", Base: "main", Head: "retry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.findings.Report(ctx, []string{"auditor:security"}, &e.repo.ID, []findings.Result{{
+		Detector: "auditor:security", Fingerprint: "webhooks", Domain: "code", Severity: "high",
+		Title: "Webhooks are accepted unsigned", Explanation: "The handler never checks X-Signature.",
+		Evidence: []findings.Evidence{{Label: "the handler", Path: "internal/webhooks/handler.go", Line: 42, Snippet: "body, _ := io.ReadAll(r.Body)"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := e.findings.OpenInRepo(ctx, e.repo.ID)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("findings = %v, %v", open, err)
+	}
+	fixed, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Check the signature", Finding: &open[0].ID, Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, _ := e.runs.Runs.Start(ctx, fixed.LatestRun.ID)
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "It's verified already."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := e.cases.Get(ctx, fixed.CaseID)
+	if err != nil || checked.Check == nil || checked.Check.Run == nil {
+		t.Fatalf("the finding's case has no check: %+v, %v", checked.Check, err)
+	}
+	// A ticket whose case someone closed, and the Indexer, whose runs belong to no case.
+	dropped, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Drop the old exporter", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type want struct {
+		c     uuid.UUID // the case that lists it; none: Work lists it on its own
+		stage string
+	}
+	wants := map[uuid.UUID]want{
+		e.asks(t, d.LatestRun.ID, "go mod download -x"):          {d.CaseID, "design"},
+		e.asks(t, wi.LatestRun.ID, "go mod vendor"):              {wi.CaseID, "implement"},
+		e.asks(t, e.ran(t, "qa", &rr.ID), "go test -run xxx ./"): {rr.CaseID, "review"},
+		e.asks(t, checked.Check.Run.ID, "go build ./..."):        {fixed.CaseID, "verify"},
+		e.asks(t, dropped.LatestRun.ID, "go get ./..."):          {},
+		e.asks(t, e.ran(t, "indexer", nil), "go list -m all"):    {},
+		e.asks(t, e.ran(t, "auditor", nil), "go vet ./..."):      {},
+	}
+	if _, err := e.cases.Close(ctx, e.user, dropped.CaseID, "Not needed any more."); err != nil {
+		t.Fatal(err)
+	}
+
+	// What Work shows: the decisions of the open cases, and the requests without one.
+	all, err := e.cases.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type place struct {
+		c     uuid.UUID
+		stage string
+	}
+	listed := map[uuid.UUID][]place{}
+	for _, c := range all {
+		for _, g := range c.Gates {
+			if c.Status == "open" && g.Kind == "dependencies" {
+				listed[g.ID] = append(listed[g.ID], place{c.ID, g.Stage})
+			}
+		}
+	}
+	waiting, err := e.runs.Dependencies.WaitingDependencyRequests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.runs.Dependencies.CountWaitingDependencyRequests(ctx); err != nil || n != len(wants) || len(waiting) != len(wants) {
+		t.Fatalf("%d requests counted, %d listed, want %d (%v)", n, len(waiting), len(wants), err)
+	}
+	for _, r := range waiting {
+		w, in := wants[r.ID], listed[r.ID]
+		switch {
+		case w.c == uuid.Nil:
+			if r.CaseID != nil || len(in) != 0 {
+				t.Errorf("%q belongs on its own: case %v, listed in %+v", r.Command, r.CaseID, in)
+			}
+		case r.CaseID == nil || *r.CaseID != w.c || len(in) != 1 || in[0] != (place{w.c, w.stage}):
+			t.Errorf("%q belongs in case %s at %s: case %v, listed in %+v", r.Command, w.c, w.stage, r.CaseID, in)
+		}
+	}
+	// The closed case's page still shows what waited in it.
+	if c, err := e.cases.Get(ctx, dropped.CaseID); err != nil || len(c.Gates) != 1 || c.Gates[0].Kind != "dependencies" {
+		t.Errorf("the closed case's decisions: %+v, %v", c.Gates, err)
+	}
+	// What the Architect and the Auditor asked for doesn't move their cases: their runs went on.
+	if c, err := e.cases.Get(ctx, d.CaseID); err != nil || c.Column != "design" || c.State != "pending" || c.Summary != "Approve dependencies: go mod download -x" {
+		t.Errorf("the design's case: column %s, state %s, summary %q, %v", c.Column, c.State, c.Summary, err)
+	}
+}

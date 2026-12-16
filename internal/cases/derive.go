@@ -76,6 +76,22 @@ func reviewGates(rr qa.ReviewRequest, p pending) []CaseGate {
 	return out
 }
 
+// caseGates are the decisions on what the Architect and the Auditor asked for while they worked
+// on the case itself: dependencies for a design, or for checking the case's finding again. Their
+// runs went on without them, so where the case stands doesn't change: approved, the case's later
+// runs in the repository get them.
+func caseGates(id uuid.UUID, p pending) []CaseGate {
+	var out []CaseGate
+	for _, d := range p.depsOfCase[id] {
+		stage := "verify"
+		if d.DesignID != nil {
+			stage = "design"
+		}
+		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: stage, Repo: d.Repo, CreatedAt: d.CreatedAt})
+	}
+	return out
+}
+
 func hasKind(gates []CaseGate, kinds ...string) bool {
 	for _, g := range gates {
 		for _, k := range kinds {

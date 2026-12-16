@@ -2395,6 +2395,8 @@ export interface components {
 			/** @description Went through without a person */
 			automatic: boolean;
 			baseSha: string;
+			/** @description The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own */
+			caseId: string | null;
 			changes: components['schemas']['FileChange'][];
 			command: string;
 			commandApproved: boolean;

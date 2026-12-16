@@ -1446,50 +1446,63 @@ func (q *Queries) UnsettledDependencyRequestsForRun(ctx context.Context, runID u
 
 const waitingDependencyRequests = `-- name: WaitingDependencyRequests :many
 SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, d.replaced_by, d.forgotten_at, r.role AS run_role, r.status AS run_status,
-  coalesce(r.work_item_id, (SELECT cs.work_item_id FROM change_sets cs WHERE cs.id = r.change_set_id)) AS run_work_item_id,
+  w.id AS run_work_item_id, rr.id AS run_review_request_id, de.id AS run_design_id,
+  c.id AS case_id, c.status AS case_status,
   re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
+LEFT JOIN change_sets cs ON cs.id = r.change_set_id
+LEFT JOIN work_items w ON w.id = coalesce(r.work_item_id, cs.work_item_id)
+LEFT JOIN review_requests rr ON rr.id = r.review_request_id
+LEFT JOIN designs de ON de.id = r.design_id
+LEFT JOIN finding_checks fc ON fc.id = r.finding_check_id
+LEFT JOIN cases c ON c.id = coalesce(w.case_id, rr.case_id, de.case_id, fc.case_id)
 WHERE d.status = 'waiting'
 ORDER BY d.created_at
 `
 
 type WaitingDependencyRequestsRow struct {
-	ID             uuid.UUID
-	RunID          uuid.UUID
-	RepoID         uuid.UUID
-	Command        string
-	Paths          []string
-	Reason         string
-	Replay         bool
-	Status         string
-	Files          []byte
-	Changes        []byte
-	BaseSha        string
-	ContentKey     string
-	CacheKey       string
-	Automatic      bool
-	DecidedBy      *uuid.UUID
-	DecidedAt      *time.Time
-	DecisionReason string
-	FetchTokenHash []byte
-	FetchStartedAt *time.Time
-	Holder         string
-	HolderUrl      string
-	ResultBytes    int64
-	ExitCode       *int32
-	Output         string
-	Error          string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ReplacedBy     *uuid.UUID
-	ForgottenAt    *time.Time
-	RunRole        string
-	RunStatus      string
-	RunWorkItemID  *uuid.UUID
-	RepoName       string
+	ID                 uuid.UUID
+	RunID              uuid.UUID
+	RepoID             uuid.UUID
+	Command            string
+	Paths              []string
+	Reason             string
+	Replay             bool
+	Status             string
+	Files              []byte
+	Changes            []byte
+	BaseSha            string
+	ContentKey         string
+	CacheKey           string
+	Automatic          bool
+	DecidedBy          *uuid.UUID
+	DecidedAt          *time.Time
+	DecisionReason     string
+	FetchTokenHash     []byte
+	FetchStartedAt     *time.Time
+	Holder             string
+	HolderUrl          string
+	ResultBytes        int64
+	ExitCode           *int32
+	Output             string
+	Error              string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ReplacedBy         *uuid.UUID
+	ForgottenAt        *time.Time
+	RunRole            string
+	RunStatus          string
+	RunWorkItemID      *uuid.UUID
+	RunReviewRequestID *uuid.UUID
+	RunDesignID        *uuid.UUID
+	CaseID             *uuid.UUID
+	CaseStatus         *string
+	RepoName           string
 }
 
-// A QA run on a change set before the ack belongs to the change set's ticket (D102).
+// Each with what its run works on, and the case of that: a ticket (a QA run on a change set
+// before the ack belongs to the change set's ticket, D102), a review, a design, or a finding the
+// Auditor checks again. The Indexer's runs and audits belong to no case.
 func (q *Queries) WaitingDependencyRequests(ctx context.Context) ([]WaitingDependencyRequestsRow, error) {
 	rows, err := q.db.Query(ctx, waitingDependencyRequests)
 	if err != nil {
@@ -1532,6 +1545,10 @@ func (q *Queries) WaitingDependencyRequests(ctx context.Context) ([]WaitingDepen
 			&i.RunRole,
 			&i.RunStatus,
 			&i.RunWorkItemID,
+			&i.RunReviewRequestID,
+			&i.RunDesignID,
+			&i.CaseID,
+			&i.CaseStatus,
 			&i.RepoName,
 		); err != nil {
 			return nil, err

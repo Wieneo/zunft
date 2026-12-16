@@ -184,19 +184,23 @@ type DependencyRequest struct {
 	ID     uuid.UUID `json:"id"`
 	RunID  uuid.UUID `json:"runId"`
 	RepoID uuid.UUID `json:"repoId"`
-	// Repo, Role, RunStatus and WorkItemID are filled where requests are listed for people.
-	Repo       string       `json:"repo"`
-	Role       string       `json:"role"`
-	RunStatus  string       `json:"runStatus"`
-	WorkItemID *uuid.UUID   `json:"workItemId"`
-	Command    string       `json:"command"`
-	Paths      []string     `json:"paths"`
-	Reason     string       `json:"reason"`
-	Replay     bool         `json:"replay" doc:"Repeated by the runner before the agent started"`
-	Status     string       `json:"status" enum:"files,checking,waiting,approved,fetching,ready,delivered,failed,rejected,skipped,cancelled,replaced"`
-	Changes    []FileChange `json:"changes"`
-	BaseSHA    string       `json:"baseSha"`
-	Automatic  bool         `json:"automatic" doc:"Went through without a person"`
+	// Repo, Role, RunStatus, WorkItemID and CaseID are filled where requests are listed for people.
+	Repo       string     `json:"repo"`
+	Role       string     `json:"role"`
+	RunStatus  string     `json:"runStatus"`
+	WorkItemID *uuid.UUID `json:"workItemId"`
+	// CaseID is the open case that lists the request among its decisions: the case of the ticket,
+	// review or design its run works on, or of the finding the Auditor checks again. Without one
+	// Work lists the request on its own (D125), so that every request that waits is in one place.
+	CaseID    *uuid.UUID   `json:"caseId" doc:"The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own"`
+	Command   string       `json:"command"`
+	Paths     []string     `json:"paths"`
+	Reason    string       `json:"reason"`
+	Replay    bool         `json:"replay" doc:"Repeated by the runner before the agent started"`
+	Status    string       `json:"status" enum:"files,checking,waiting,approved,fetching,ready,delivered,failed,rejected,skipped,cancelled,replaced"`
+	Changes   []FileChange `json:"changes"`
+	BaseSHA   string       `json:"baseSha"`
+	Automatic bool         `json:"automatic" doc:"Went through without a person"`
 	// CommandApproved: the command needs no one's approval in the repository: a person approved it
 	// there before, or the deployment approves it everywhere.
 	CommandApproved bool `json:"commandApproved"`
@@ -218,6 +222,11 @@ type DependencyRequest struct {
 	DecidedBy  *uuid.UUID `json:"-"`
 	// ReplacedBy is the request for an approved command that covers this one's files.
 	ReplacedBy *uuid.UUID `json:"-"`
+	// What the run works on besides a ticket, and its case whether open or not: a case shows the
+	// request with the part of it that the run belongs to. Filled with CaseID.
+	ReviewRequestID *uuid.UUID `json:"-"`
+	DesignID        *uuid.UUID `json:"-"`
+	RunCaseID       *uuid.UUID `json:"-"`
 }
 
 // SettledRequest is another request that a decision settles with the one it is made on.
@@ -736,7 +745,7 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 }
 
 // WaitingDependencyRequests lists the requests that wait for a person, oldest first, each with
-// the others that approving it settles.
+// the others that approving it settles and with the open case that shows it, if one does.
 func (s *Service) WaitingDependencyRequests(ctx context.Context) ([]DependencyRequest, error) {
 	rows, err := s.q.WaitingDependencyRequests(ctx)
 	if err != nil {
@@ -753,6 +762,10 @@ func (s *Service) WaitingDependencyRequests(ctx context.Context) ([]DependencyRe
 		}
 		d := dependencyRequestFrom(asked[i])
 		d.Repo, d.Role, d.RunStatus, d.WorkItemID = r.RepoName, r.RunRole, r.RunStatus, r.RunWorkItemID
+		d.ReviewRequestID, d.DesignID, d.RunCaseID = r.RunReviewRequestID, r.RunDesignID, r.CaseID
+		if r.CaseStatus != nil && *r.CaseStatus == "open" {
+			d.CaseID = r.CaseID
+		}
 		if d.CommandApproved, err = s.commandApproved(ctx, s.q, r.RepoID, r.Command); err != nil {
 			return nil, err
 		}

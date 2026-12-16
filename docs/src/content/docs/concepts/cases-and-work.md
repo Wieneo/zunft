@@ -75,7 +75,7 @@ Work is the first screen in Zunft. At the top, a band shows the agents at work r
 
 Each case also has its own page: the stage rail, its decisions, its tasks and reviews with all their runs, and a timeline from what started it to done. Each run has a page with its transcript, live while it runs.
 
-Two things wait outside cases: consult questions from engineers' laptop agents, which wait in *Needs you* on their own, and the knowledge in *To confirm*.
+Three things wait outside cases: consult questions from engineers' laptop agents and [dependency requests](runs.md#dependencies-on-request) of runs that belong to no open case (the Indexer's, an audit), which both wait in *Needs you* on their own, and the knowledge in *To confirm*.
 
 ## Related
 

@@ -1997,6 +1997,13 @@
           "baseSha": {
             "type": "string"
           },
+          "caseId": {
+            "description": "The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/FileChange"
@@ -2114,6 +2121,7 @@
           "role",
           "runStatus",
           "workItemId",
+          "caseId",
           "command",
           "paths",
           "reason",
