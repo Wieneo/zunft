@@ -19,14 +19,18 @@ import (
 // Engineer's follow-up fix when they failed on the commit Zunft pushed.
 
 func checksFrom(c dbq.PullRequestCheck) runs.Checks {
-	out := runs.Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, Failures: []runs.CheckFailure{}}
+	out := runs.Checks{ID: c.ID, HeadSHA: c.HeadSha, Status: c.Status, RunID: c.RunID, Note: c.Note, CreatedAt: c.CreatedAt, Failures: []runs.CheckFailure{}, Pending: c.Pending}
 	_ = json.Unmarshal(c.Failures, &out.Failures)
+	if out.Pending == nil {
+		out.Pending = []string{}
+	}
 	return out
 }
 
 // RecordChecks stores what CI said about a pull request at a commit, once per commit; the second
-// call returns the first record and false.
-func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, note string) (runs.Checks, bool, error) {
+// call returns the first record and false. pending names the commit statuses a failure was
+// recorded without.
+func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, pending []string, note string) (runs.Checks, bool, error) {
 	status := "passed"
 	if len(failures) > 0 {
 		status = "failed"
@@ -34,9 +38,12 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 	if failures == nil {
 		failures = []runs.CheckFailure{}
 	}
+	if pending == nil {
+		pending = []string{}
+	}
 	raw, _ := json.Marshal(failures)
 	c, err := s.q.InsertPullRequestCheck(ctx, dbq.InsertPullRequestCheckParams{
-		PullRequestID: pullID, HeadSha: sha, Status: status, Failures: raw, Note: note,
+		PullRequestID: pullID, HeadSha: sha, Status: status, Failures: raw, Pending: pending, Note: note,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return runs.Checks{}, false, nil
@@ -103,6 +110,9 @@ func checksBriefing(c runs.Checks, pr dbq.PullRequest) string {
 		}
 		if f.Log != "" {
 			b.WriteString("\nThe end of its log:\n\n```\n" + strings.TrimSpace(f.Log) + "\n```\n")
+		} else {
+			// A commit status has no log, and other Apps' check runs none Zunft can read.
+			b.WriteString("\nNo log came with it. Find out what this check runs (the repository's CI configuration, its Makefile) and run that yourself to see what fails.\n")
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

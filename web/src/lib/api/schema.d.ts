@@ -2292,6 +2292,8 @@ export interface components {
 			headSha: string;
 			id: string;
 			note: string;
+			/** @description Commit statuses that hadn't reported when the failure was recorded */
+			pending: string[];
 			runId: string | null;
 			/** @enum {string} */
 			status: 'passed' | 'failed';

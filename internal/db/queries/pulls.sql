@@ -57,8 +57,8 @@ SELECT * FROM pull_requests
 WHERE repo_id = @repo_id AND head_sha = @head_sha AND state = 'open' AND work_item_id IS NOT NULL;
 
 -- name: InsertPullRequestCheck :one
-INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, note)
-VALUES (@pull_request_id, @head_sha, @status, @failures, @note)
+INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, pending, note)
+VALUES (@pull_request_id, @head_sha, @status, @failures, @pending, @note)
 ON CONFLICT (pull_request_id, head_sha) DO NOTHING
 RETURNING *;
 

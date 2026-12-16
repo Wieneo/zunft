@@ -37,7 +37,7 @@ type Receiver struct {
 }
 
 // Events is what Zunft handles; GitHub may send others, which are ignored.
-var Events = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true}
+var Events = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true, "status": true}
 
 // maxPayload is GitHub's own limit for a webhook's payload.
 const maxPayload = 25 << 20
@@ -80,9 +80,16 @@ func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var head struct {
 		Action string `json:"action"`
+		State  string `json:"state"`
 	}
 	if err := json.Unmarshal(body, &head); err != nil {
 		http.Error(w, "not JSON", http.StatusBadRequest)
+		return
+	}
+	// A commit status that turned pending says a check started, which Zunft doesn't act on, and
+	// a busy CI sends many: they aren't stored.
+	if event == "status" && head.State == "pending" {
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	err = pgx.BeginFunc(r.Context(), h.Pool, func(tx pgx.Tx) error {

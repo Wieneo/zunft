@@ -4,9 +4,15 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { Schemas } from '#lib/api/client.js';
 
-	// The pull request the outbox opened on GitHub for a task's change (step 5b): where it
-	// stands, who approved it, and what CI said last, with the end of each failed check's log.
+	// The pull request for a task's change on GitHub (step 5b): where it stands, who approved
+	// it, and what CI said last, with the end of each failed check's log. A check is a check run
+	// or a commit status, which has no log, only a line and a page elsewhere (D126).
 	let { pr }: { pr: Schemas['PullRequest'] } = $props();
+
+	// What CI said is about one commit: the pull request may have a newer one since.
+	const movedOn = $derived(
+		!!pr.checks && pr.state === 'open' && !!pr.headSha && pr.checks.headSha !== pr.headSha
+	);
 
 	const state = { open: 'Open', merged: 'Merged', closed: 'Closed' };
 </script>
@@ -72,7 +78,7 @@
 										rel="external noopener noreferrer"
 										class="text-primary hover:underline"
 									>
-										Open the check on GitHub
+										Open the check’s page
 									</a>
 								{/if}
 							</div>
@@ -80,6 +86,12 @@
 					</li>
 				{/each}
 			</ul>
+			{#if ck.pending.length}
+				<!-- A commit status can stay pending for as long as it waits for people. -->
+				<p class="text-muted-foreground">
+					Not finished when Zunft recorded this: {ck.pending.join(', ')}.
+				</p>
+			{/if}
 			{#if ck.runId}
 				<p class="text-muted-foreground">
 					The Engineer tries a fix on top of it;
@@ -95,6 +107,11 @@
 			{:else if ck.note}
 				<p class="text-muted-foreground">{ck.note}</p>
 			{/if}
+		{/if}
+		{#if movedOn}
+			<p class="text-muted-foreground">
+				The pull request has a newer commit since, whose checks aren’t done.
+			</p>
 		{/if}
 	{/if}
 </div>

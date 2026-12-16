@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -87,9 +88,16 @@ func (e *env) push(t *testing.T, cs engineer.ChangeSet) string {
 	return it.Result
 }
 
-// looked hands the queued looks at checks to the service, as the job would; wait says whether
-// any found checks still running.
+// looked hands the queued looks at checks to the service, as the job would, a minute after the
+// check finished; wait says whether any wants to look again.
 func (e *env) looked(t *testing.T) (wait bool) {
+	t.Helper()
+	return e.lookedAfter(t, time.Minute) > 0
+}
+
+// lookedAfter is looked for a look that has waited so long already; it says when the look wants
+// to look again, 0 for not at all.
+func (e *env) lookedAfter(t *testing.T, waited time.Duration) (again time.Duration) {
 	t.Helper()
 	e.q.mu.Lock()
 	looks := e.q.checks
@@ -97,13 +105,13 @@ func (e *env) looked(t *testing.T) (wait bool) {
 	e.q.mu.Unlock()
 	for _, l := range looks {
 		id, sha, _ := strings.Cut(l, " ")
-		w, err := e.svc.Checks(t.Context(), uuid.MustParse(id), sha)
+		a, err := e.svc.Checks(t.Context(), uuid.MustParse(id), sha, waited)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wait = wait || w
+		again = max(again, a)
 	}
-	return wait
+	return again
 }
 
 // When CI fails on the commit Zunft pushed, the task shows the failing check with its log, and

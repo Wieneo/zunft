@@ -37,7 +37,7 @@ With the App, Zunft pushes its changes and hands you their pull requests to open
 1. **Create a GitHub App** in your organisation's settings:
    - **Repository permissions:** Contents and Pull requests: read and write; Metadata, Checks, Commit statuses and Actions: read.
    - **Organisation permissions:** Members: read.
-   - **Webhook:** URL `https://<your Zunft>/webhooks/github`, a long random secret, and the events *Pull request*, *Pull request review*, *Push*, *Check run*, *Check suite* and *Workflow run*.
+   - **Webhook:** URL `https://<your Zunft>/webhooks/github`, a long random secret, and the events *Pull request*, *Pull request review*, *Push*, *Check run*, *Check suite*, *Status* and *Workflow run*.
    - No *Workflows* permission, so Zunft can't change CI workflow files.
 2. **Generate a private key** for the App, and install it on the repositories Zunft should work on.
 3. **Give Zunft the App,** in the Helm values:
@@ -63,6 +63,15 @@ Teams without such a rule can let the App open a draft pull request itself, as i
 github:
   pullAuthor: app   # default: person
 ```
+
+### Which CI Zunft sees
+
+GitHub has two kinds of checks on a commit, and Zunft reads both on the pull requests of its changes: **check runs**, which GitHub Actions and other Apps report, and **commit statuses**, which CI systems outside GitHub report (Jenkins, Prow and others). When one fails on the commit Zunft pushed, the task shows it and the Engineer tries a fix.
+
+- For a failed GitHub Actions job the Engineer reads the end of its log. A commit status has only its name, one line and a link to the CI system's own page, so the Engineer finds out what the check runs and runs it in its sandbox.
+- A commit status can stay pending for as long as it waits for people, like a merge bot's that waits for a review. Zunft waits ten minutes for pending statuses once something failed, then records the failure without them and names them on the task. While nothing failed, the task waits for CI as long as a status is pending, as the commit does on GitHub.
+
+An App that was created before Zunft read commit statuses needs the *Status* event added, in the App's settings under *Permissions & events*. The permission was asked for from the start.
 
 The App needs the [ingress](deploy.md#install) to route `/webhooks/github` to Zunft. Every delivery is checked against the secret; unsigned requests are refused. What the App does is described under [The agents](../concepts/agents.md#qa) and [Cases and Work](../concepts/cases-and-work.md#decisions).
 

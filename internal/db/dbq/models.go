@@ -483,6 +483,7 @@ type PullRequestCheck struct {
 	RunID         *uuid.UUID
 	Note          string
 	CreatedAt     time.Time
+	Pending       []string
 }
 
 type Repo struct {

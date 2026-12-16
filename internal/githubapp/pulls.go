@@ -208,21 +208,68 @@ func Unprocessable(err error) bool {
 	return errors.As(err, &e) && e.Response != nil && e.Response.StatusCode == http.StatusUnprocessableEntity
 }
 
-// CheckRun is a check on a commit, as far as Zunft needs it.
+// CheckRun is a check on a commit, as far as Zunft needs it. GitHub has two kinds: check runs,
+// which GitHub Actions and other Apps report, and commit statuses, which CI systems outside
+// GitHub report (Jenkins, Prow and others). Reported marks a commit status: it says only its
+// state, a line of description and a link, and it has no log Zunft could read.
 type CheckRun struct {
 	ID         int64
-	Name       string
-	Status     string // queued, in_progress, completed
-	Conclusion string // success, failure, timed_out, cancelled, neutral, skipped, …
+	Name       string // a commit status's context
+	Status     string // queued, in_progress, completed; a pending commit status is in_progress
+	Conclusion string // success, failure, timed_out, cancelled, neutral, skipped, …; a commit status's state: success, failure, error
 	URL        string
 	App        string // the app that runs it, e.g. github-actions
-	Summary    string
+	Summary    string // a commit status's description
 	Text       string
+	Reported   bool
 }
 
-// Failed says whether a completed check failed: cancelled, skipped and neutral ones didn't.
+// Failed says whether a completed check failed: cancelled, skipped and neutral ones didn't. A
+// commit status in the state error did: its check couldn't run.
 func (c CheckRun) Failed() bool {
-	return c.Conclusion == "failure" || c.Conclusion == "timed_out" || c.Conclusion == "startup_failure"
+	return c.Conclusion == "failure" || c.Conclusion == "timed_out" || c.Conclusion == "startup_failure" || c.Conclusion == "error"
+}
+
+// Checks lists what checks a commit on GitHub: the latest run of each check run, then the latest
+// of each commit status (D126).
+func (a *App) Checks(ctx context.Context, r Repo, sha string) ([]CheckRun, error) {
+	runs, err := a.CheckRuns(ctx, r, sha)
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := a.Statuses(ctx, r, sha)
+	if err != nil {
+		return nil, err
+	}
+	return append(runs, statuses...), nil
+}
+
+// Statuses lists the latest commit status of each context on a commit, with a read-only token.
+func (a *App) Statuses(ctx context.Context, r Repo, sha string) ([]CheckRun, error) {
+	gh, err := a.Client(ctx, r, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []CheckRun
+	opt := &github.ListOptions{PerPage: 100}
+	for page := 0; page < 10; page++ {
+		res, resp, err := gh.Repositories.GetCombinedStatus(ctx, r.Owner, r.Name, sha, opt)
+		if err != nil {
+			return nil, fmt.Errorf("listing the commit statuses: %w", err)
+		}
+		for _, st := range res.Statuses {
+			c := CheckRun{ID: st.GetID(), Name: st.GetContext(), Status: "in_progress", URL: st.GetTargetURL(), Summary: st.GetDescription(), Reported: true}
+			if state := st.GetState(); state != "pending" {
+				c.Status, c.Conclusion = "completed", state
+			}
+			out = append(out, c)
+		}
+		if resp.NextPage == 0 {
+			break
+		}
+		opt.Page = resp.NextPage
+	}
+	return out, nil
 }
 
 // CheckRuns lists the latest check run of each check on a commit, with a read-only token.

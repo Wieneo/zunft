@@ -12,7 +12,7 @@ import (
 )
 
 const checkForRun = `-- name: CheckForRun :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE run_id = $1
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending FROM pull_request_checks WHERE run_id = $1
 `
 
 func (q *Queries) CheckForRun(ctx context.Context, runID *uuid.UUID) (PullRequestCheck, error) {
@@ -27,6 +27,7 @@ func (q *Queries) CheckForRun(ctx context.Context, runID *uuid.UUID) (PullReques
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
 	)
 	return i, err
 }
@@ -152,10 +153,10 @@ func (q *Queries) InsertGitHubEvent(ctx context.Context, arg InsertGitHubEventPa
 }
 
 const insertPullRequestCheck = `-- name: InsertPullRequestCheck :one
-INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, note)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, pending, note)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (pull_request_id, head_sha) DO NOTHING
-RETURNING id, pull_request_id, head_sha, status, failures, run_id, note, created_at
+RETURNING id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending
 `
 
 type InsertPullRequestCheckParams struct {
@@ -163,6 +164,7 @@ type InsertPullRequestCheckParams struct {
 	HeadSha       string
 	Status        string
 	Failures      []byte
+	Pending       []string
 	Note          string
 }
 
@@ -172,6 +174,7 @@ func (q *Queries) InsertPullRequestCheck(ctx context.Context, arg InsertPullRequ
 		arg.HeadSha,
 		arg.Status,
 		arg.Failures,
+		arg.Pending,
 		arg.Note,
 	)
 	var i PullRequestCheck
@@ -184,6 +187,7 @@ func (q *Queries) InsertPullRequestCheck(ctx context.Context, arg InsertPullRequ
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
 	)
 	return i, err
 }
@@ -203,7 +207,7 @@ func (q *Queries) LastPushedHead(ctx context.Context, workItemID *uuid.UUID) (st
 }
 
 const latestPullRequestCheck = `-- name: LatestPullRequestCheck :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE pull_request_id = $1 ORDER BY created_at DESC LIMIT 1
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending FROM pull_request_checks WHERE pull_request_id = $1 ORDER BY created_at DESC LIMIT 1
 `
 
 func (q *Queries) LatestPullRequestCheck(ctx context.Context, pullRequestID uuid.UUID) (PullRequestCheck, error) {
@@ -218,6 +222,7 @@ func (q *Queries) LatestPullRequestCheck(ctx context.Context, pullRequestID uuid
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
 	)
 	return i, err
 }
@@ -253,7 +258,7 @@ func (q *Queries) LockPullRequest(ctx context.Context, id uuid.UUID) (PullReques
 }
 
 const lockPullRequestCheck = `-- name: LockPullRequestCheck :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE id = $1 FOR UPDATE
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending FROM pull_request_checks WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockPullRequestCheck(ctx context.Context, id uuid.UUID) (PullRequestCheck, error) {
@@ -268,6 +273,7 @@ func (q *Queries) LockPullRequestCheck(ctx context.Context, id uuid.UUID) (PullR
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
 	)
 	return i, err
 }

@@ -98,6 +98,16 @@ func (s *Service) handle(ctx context.Context, ev dbq.GithubEvent) (string, error
 			return "check suite " + e.GetAction(), nil
 		}
 		return s.checksDone(ctx, e.GetRepo(), e.GetCheckSuite().GetHeadSHA())
+	case "status":
+		// A commit status, which CI systems outside GitHub report instead of a check run (D126).
+		var e github.StatusEvent
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return "not a status event: " + err.Error(), nil
+		}
+		if e.GetState() == "pending" {
+			return "status " + e.GetContext() + " pending", nil
+		}
+		return s.checksDone(ctx, e.GetRepo(), e.GetSHA())
 	}
 	return "not handled yet", nil
 }

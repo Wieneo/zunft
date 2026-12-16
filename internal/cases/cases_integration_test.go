@@ -908,6 +908,22 @@ func TestPushedChangeWaitsForItsPullRequest(t *testing.T) {
 		t.Fatalf("with its pull request: %s, %q, gates %+v", tk.State, tk.Status, c.Gates)
 	}
 
+	// CI failed on its head. Once the pull request has a new commit, that says nothing about it
+	// any more: the task waits for CI again, however long the new commit's checks take (D126).
+	if _, err := e.pool.Exec(ctx, `INSERT INTO pull_request_checks (pull_request_id, head_sha, status)
+		SELECT id, head_sha, 'failed' FROM pull_requests WHERE work_item_id = $1`, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tk := e.only(t).Tickets[0]; tk.State != "failed" || tk.Status != "Checks failed on #7" {
+		t.Fatalf("after CI failed: %s, %q", tk.State, tk.Status)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE pull_requests SET head_sha = $2 WHERE work_item_id = $1`, wi.ID, strings.Repeat("12", 20)); err != nil {
+		t.Fatal(err)
+	}
+	if tk := e.only(t).Tickets[0]; tk.State != "ci" || tk.Status != "#7 waits for CI" {
+		t.Fatalf("after a new commit: %s, %q", tk.State, tk.Status)
+	}
+
 	// Merged without a pull request: that ends the wait as well.
 	if _, err := e.pool.Exec(ctx, `DELETE FROM pull_requests WHERE work_item_id = $1`, wi.ID); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,8 @@ import (
 )
 
 // The fake's own pages, to try Zunft's GitHub integration by hand: open a pull request as a
-// person, also the one for a change Zunft pushed, finish its checks, approve it.
+// person, also the one for a change Zunft pushed, finish its checks (check runs, or the commit
+// statuses of a CI system outside GitHub), approve it.
 
 var page = template.Must(template.New("page").Parse(`<!doctype html>
 <html><head><meta charset="utf-8"><title>Fake GitHub</title>
@@ -39,6 +40,10 @@ Add <code>{{.BaseURL}}</code> as a GitHub source in Zunft, organisation <code>ex
     amount_test.go:12: got 9.99, want 10.00
 FAIL
 exit status 1"><button>Checks fail</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="ci/unit-tests"><input type="hidden" name="state" value="success"><input type="hidden" name="description" value="Job succeeded."><button>Status passes</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="ci/unit-tests"><input type="hidden" name="state" value="failure"><input type="hidden" name="description" value="Job failed."><button>Status fails</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="merge-bot"><input type="hidden" name="state" value="pending"><input type="hidden" name="description" value="Needs a review."><button>Merge bot waits</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="merge-bot"><input type="hidden" name="state" value="success"><input type="hidden" name="description" value="Ready to merge."><button>Merge bot is content</button></form>
 <form method="post" action="{{$.Prefix}}/_fake/review"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="state" value="APPROVED"><button>Approve as lena</button></form>
 <form method="post" action="{{$.Prefix}}/_fake/dismiss"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><button>Dismiss approvals</button></form>
 {{if .Draft}}<form method="post" action="{{$.Prefix}}/_fake/pull"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="action" value="ready_for_review"><button>Ready for review</button></form>{{end}}
@@ -135,6 +140,14 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = s.FinishChecks(owner, name, p.HeadSHA, map[string]string{"test": r.FormValue("log")})
+	case "status":
+		// A commit status, as a CI system outside GitHub reports it (D126).
+		p := s.Pull(owner, name, number)
+		if p == nil {
+			http.NotFound(w, r)
+			return
+		}
+		err = s.SetStatus(owner, name, p.HeadSHA, r.FormValue("context"), r.FormValue("state"), r.FormValue("description"))
 	case "review":
 		err = s.Review(owner, name, number, "lena", r.FormValue("state"), "")
 	case "dismiss":

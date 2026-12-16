@@ -245,7 +245,9 @@ func shipState(pr *runs.PullRequest) (string, string, string) {
 		return done, done, fmt.Sprintf("#%d closed without merging", pr.Number)
 	}
 	switch {
-	case pr.Checks == nil:
+	// What CI said about an earlier commit says nothing about the head: until its own checks are
+	// done, which a commit status that stays pending can hold off for long (D126).
+	case pr.Checks == nil || pr.Checks.HeadSHA != pr.HeadSHA:
 		return "ship", ci, fmt.Sprintf("#%d waits for CI", pr.Number)
 	case pr.Checks.Status == "failed":
 		return "ship", failed, fmt.Sprintf("Checks failed on #%d", pr.Number)

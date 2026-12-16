@@ -47,6 +47,9 @@ type Checks struct {
 	HeadSHA  string         `json:"headSha"`
 	Status   string         `json:"status" enum:"passed,failed"`
 	Failures []CheckFailure `json:"failures"`
+	// Pending names the commit statuses that hadn't reported when Zunft recorded the failure: one
+	// can stay pending for as long as it waits for people (D126).
+	Pending []string `json:"pending" doc:"Commit statuses that hadn't reported when the failure was recorded"`
 	// RunID is the Engineer's follow-up fix, if one started; Note says why none did.
 	RunID     *uuid.UUID `json:"runId"`
 	Note      string     `json:"note"`
@@ -54,7 +57,8 @@ type Checks struct {
 }
 
 // CheckFailure is a failed check: its name, how it ended, where to see it, and the end of its log
-// (or the check's own summary, for checks that aren't GitHub Actions).
+// (or the check's own summary, for checks that aren't GitHub Actions; a commit status has only
+// its line of description).
 type CheckFailure struct {
 	Name       string `json:"name"`
 	Conclusion string `json:"conclusion"`

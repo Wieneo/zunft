@@ -1623,6 +1623,13 @@
           "note": {
             "type": "string"
           },
+          "pending": {
+            "description": "Commit statuses that hadn't reported when the failure was recorded",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "runId": {
             "type": [
               "string",
@@ -1642,6 +1649,7 @@
           "headSha",
           "status",
           "failures",
+          "pending",
           "runId",
           "note",
           "createdAt"

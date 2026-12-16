@@ -60,7 +60,7 @@ func (w *gitHubPruneWorker) Work(ctx context.Context, _ *river.Job[GitHubPruneAr
 }
 
 // PullChecksArgs looks at the checks of one of Zunft's pull requests at a commit, a minute after
-// one finished, and again every two minutes while some still run (step 5b).
+// one finished, and again while it waits for others, for up to three hours (step 5b).
 type PullChecksArgs struct {
 	PullID uuid.UUID `json:"pullId"`
 	SHA    string    `json:"sha"`
@@ -88,9 +88,10 @@ type pullChecksWorker struct {
 func (w *pullChecksWorker) Timeout(*river.Job[PullChecksArgs]) time.Duration { return 5 * time.Minute }
 
 func (w *pullChecksWorker) Work(ctx context.Context, job *river.Job[PullChecksArgs]) error {
-	wait, err := w.pulls.Checks(ctx, job.Args.PullID, job.Args.SHA)
-	if err != nil || !wait || time.Since(job.CreatedAt) > 3*time.Hour {
+	waited := time.Since(job.CreatedAt)
+	again, err := w.pulls.Checks(ctx, job.Args.PullID, job.Args.SHA, waited)
+	if err != nil || again == 0 || waited > 3*time.Hour {
 		return err // done, failed, or CI took too long to finish
 	}
-	return river.JobSnooze(2 * time.Minute)
+	return river.JobSnooze(again)
 }

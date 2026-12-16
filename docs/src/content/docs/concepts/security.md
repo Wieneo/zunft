@@ -40,7 +40,7 @@ Zunft lets a model read a team's code, tickets and knowledge, and act on them. I
 
 | Identity | Used by | Permissions |
 |---|---|---|
-| **GitHub App `zunft`** | The worker: repository cache, git proxy, outbox | Repository: metadata, checks, commit statuses, actions (read); contents and pull requests (read and write). Organisation: members (read). Webhooks for pull requests, reviews, pushes, check runs and suites, workflow runs |
+| **GitHub App `zunft`** | The worker: repository cache, git proxy, outbox | Repository: metadata, checks, commit statuses, actions (read); contents and pull requests (read and write). Organisation: members (read). Webhooks for pull requests, reviews, pushes, check runs and suites, commit statuses, workflow runs |
 | **Git server tokens** | The worker | Read-only: a fine-grained GitHub token (Contents, Metadata), a GitLab group token (`read_api`, `read_repository`) |
 | **Jira service account** | The worker | Browse the projects Zunft works with |
 
