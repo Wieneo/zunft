@@ -72,6 +72,8 @@ What leaves is the command and the files, both merged code or approved. Install 
 - **Rejecting** also rejects the same command with the same files from other runs, and Zunft remembers it: later runs get your reason at once instead of asking you again, until the files change.
 - An agent that asked in its own words and then asks with an approved command withdraws its first request.
 
+**Taking a decision back.** A repository's page (*Knowledge › Repositories*) has **Dependencies**: the commands approved for it, the ones approved everywhere, and the rejections Zunft remembers. *Remove* takes an approval back, and the command waits for an engineer again; *Forget* takes a rejection back, and the next such request reaches you.
+
 ## Change sets
 
 The Engineer commits on its branch `zunft/<task>-<words of its title>`, as the bot. After the submit, the runner packs only the new commits into a git bundle and uploads it. The worker checks it in a fresh clone before anyone sees it:

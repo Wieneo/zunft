@@ -22,6 +22,7 @@ import (
 	"zunft/internal/cases"
 	"zunft/internal/config"
 	"zunft/internal/core"
+	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/memory"
@@ -221,5 +222,39 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 	}
 	if !seen["repo.add"] || !seen["design.create"] || !seen["work_item.create"] {
 		t.Errorf("the audit log lacks what just happened: %+v", log.Entries)
+	}
+}
+
+// A repository's page reads what holds for its dependency requests without asking, and takes it
+// back (D123): the deployment's commands are listed, nothing of the repository's own yet, and
+// taking back what isn't there says so.
+func TestRepositoryDependencies(t *testing.T) {
+	s := newServer(t)
+	s.agents.Dependencies.ApproveEverywhere([]string{"go mod download"})
+	s.call(t, http.MethodPost, "/test/login", nil, nil)
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var repo runs.Repo
+	if code := s.call(t, http.MethodPost, "/api/repos", map[string]any{"name": "billing-api", "remote": dir}, &repo); code != http.StatusOK {
+		t.Fatalf("add a repository: %d", code)
+	}
+
+	var d dependencies.RepoDecisions
+	path := "/api/repos/" + repo.ID.String() + "/dependencies"
+	if code := s.call(t, http.MethodGet, path, nil, &d); code != http.StatusOK || d.Commands == nil || len(d.Commands) != 0 ||
+		d.Rejections == nil || len(d.Rejections) != 0 || len(d.Everywhere) != 1 || d.Everywhere[0] != "go mod download" {
+		t.Errorf("a new repository's dependencies: %d %+v", code, d)
+	}
+	var p problem
+	if code := s.call(t, http.MethodGet, "/api/repos/"+uuid.NewString()+"/dependencies", nil, &p); code != http.StatusNotFound {
+		t.Errorf("a repository that isn't there: %d %+v", code, p)
+	}
+	if code := s.call(t, http.MethodPost, path+"/remove-command", map[string]any{"command": "npm ci"}, &p); code != http.StatusUnprocessableEntity || !strings.Contains(p.Detail, "isn't approved") {
+		t.Errorf("removing a command that isn't approved: %d %+v", code, p)
+	}
+	if code := s.call(t, http.MethodPost, "/api/dependency-requests/"+uuid.NewString()+"/forget", nil, &p); code != http.StatusNotFound {
+		t.Errorf("forgetting a rejection that isn't there: %d %+v", code, p)
 	}
 }

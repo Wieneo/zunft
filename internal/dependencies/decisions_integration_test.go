@@ -202,3 +202,63 @@ func TestDependenciesRejectionRemembered(t *testing.T) {
 		t.Errorf("changed files = %+v", n)
 	}
 }
+
+// What people decided on a repository's dependencies can be taken back: a rejection that was
+// forgotten lets the next such request reach a person again, and a command whose approval was
+// removed waits like a new one.
+func TestDependenciesTakenBack(t *testing.T) {
+	e := setup(t, 1_000_000)
+	q := &depQueue{}
+	e.Dependencies.Enable(q)
+	e.Dependencies.ApproveEverywhere([]string{"npm ci"})
+	run := e.EngineerRun(t, "One")
+	npmFiles := []dependencies.DependencyFile{{Path: "package.json", Content: "{}\n"}}
+
+	rejected := e.ask(t, run, "npm install", npmFiles, unchanged(npmFiles), false)
+	if _, err := e.Dependencies.DecideDependencies(t.Context(), e.User, rejected.ID, false, "Not for this ticket."); err != nil {
+		t.Fatal(err)
+	}
+	approved := e.ask(t, run, "go mod download", goFiles, unchanged(goFiles), false)
+	if _, err := e.Dependencies.DecideDependencies(t.Context(), e.User, approved.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := e.Dependencies.RepoDecisions(t.Context(), run.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Commands) != 1 || d.Commands[0].Command != "go mod download" || !slices.Equal(d.Commands[0].Paths, []string{"go.mod", "go.sum"}) || d.Commands[0].ApprovedBy != "Lena Hoffmann" {
+		t.Errorf("approved commands = %+v", d.Commands)
+	}
+	if !slices.Equal(d.Everywhere, []string{"npm ci"}) {
+		t.Errorf("everywhere = %q", d.Everywhere)
+	}
+	if len(d.Rejections) != 1 || d.Rejections[0].ID != rejected.ID || d.Rejections[0].Command != "npm install" || d.Rejections[0].Reason != "Not for this ticket." || d.Rejections[0].RejectedBy != "Lena Hoffmann" {
+		t.Fatalf("rejections = %+v", d.Rejections)
+	}
+
+	// The rejection is forgotten: the same request reaches a person again.
+	if repo, err := e.Dependencies.ForgetRejection(t.Context(), e.User, rejected.ID); err != nil || repo != run.RepoID {
+		t.Fatalf("forget = %s, %v", repo, err)
+	}
+	if _, err := e.Dependencies.ForgetRejection(t.Context(), e.User, rejected.ID); err == nil {
+		t.Error("forgotten twice")
+	}
+	if again := e.ask(t, e.EngineerRun(t, "Two"), "npm install", npmFiles, unchanged(npmFiles), false); again.Status != "waiting" {
+		t.Errorf("after forgetting the rejection: %+v", again)
+	}
+
+	// The approval is removed: the command waits like a new one, though its files were approved.
+	if err := e.Dependencies.RemoveCommand(t.Context(), e.User, run.RepoID, "go mod download"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Dependencies.RemoveCommand(t.Context(), e.User, run.RepoID, "go mod download"); err == nil {
+		t.Error("removed twice")
+	}
+	if again := e.ask(t, e.EngineerRun(t, "Three"), "go mod download", goFiles, unchanged(goFiles), false); again.Status != "waiting" || again.CommandApproved {
+		t.Errorf("after removing the command: %+v", again)
+	}
+	if d, err = e.Dependencies.RepoDecisions(t.Context(), run.RepoID); err != nil || len(d.Commands) != 0 || len(d.Rejections) != 0 {
+		t.Errorf("decisions afterwards = %+v, %v", d, err)
+	}
+}

@@ -16,6 +16,13 @@ type DecideDependenciesBody struct {
 	}
 }
 
+type RemoveDependencyCommandBody struct {
+	IDPath
+	Body struct {
+		Command string `json:"command" minLength:"1" maxLength:"1000" doc:"The approved command, exactly as it was asked for"`
+	}
+}
+
 // Dependency requests that wait for a person (D99): an agent asked Zunft to run a command that
 // installs dependencies, and either the command is new for the repository or the files differ
 // from the base commit.
@@ -50,5 +57,44 @@ func registerDependencies(a huma.API, s *server) {
 			return nil, err
 		}
 		return out(s.deps.DecideDependencies(ctx, u, in.ID, false, in.Body.Reason))
+	})
+	register(a, huma.Operation{
+		OperationID: "repo-dependencies", Method: http.MethodGet, Path: "/api/repos/{id}/dependencies",
+		Summary: "What holds for a repository's dependency requests without asking: approved commands, and remembered rejections",
+		Tags:    tags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[dependencies.RepoDecisions], error) {
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.deps.RepoDecisions(ctx, in.ID))
+	})
+	register(a, huma.Operation{
+		OperationID: "remove-dependency-command", Method: http.MethodPost, Path: "/api/repos/{id}/dependencies/remove-command",
+		Summary: "Take back a command's approval for a repository: asked for again, it waits for an engineer",
+		Tags:    tags, Security: sessionOnly,
+	}, func(ctx context.Context, in *RemoveDependencyCommandBody) (*Out[dependencies.RepoDecisions], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.deps.RemoveCommand(ctx, u, in.ID, in.Body.Command); err != nil {
+			return nil, err
+		}
+		return out(s.deps.RepoDecisions(ctx, in.ID))
+	})
+	register(a, huma.Operation{
+		OperationID: "forget-dependency-rejection", Method: http.MethodPost, Path: "/api/dependency-requests/{id}/forget",
+		Summary: "Take back a remembered rejection: the same command with the same files waits for an engineer again",
+		Tags:    tags, Security: sessionOnly,
+	}, func(ctx context.Context, in *IDPath) (*Out[dependencies.RepoDecisions], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		repo, err := s.deps.ForgetRejection(ctx, u, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.deps.RepoDecisions(ctx, repo))
 	})
 }

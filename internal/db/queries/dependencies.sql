@@ -49,11 +49,46 @@ LIMIT @max_rows;
 
 -- name: LatestDependencyDecision :one
 -- A person's last decision on the same command with the same files in this repository. A request
--- an approved command replaced wasn't decided itself.
+-- an approved command replaced wasn't decided itself, and a rejection someone took back doesn't
+-- count any more.
 SELECT d.status, d.decision_reason, d.decided_at, coalesce(u.display_name, '')::text AS decided_by_name
 FROM dependency_requests d LEFT JOIN users u ON u.id = d.decided_by
 WHERE d.repo_id = @repo_id AND d.content_key = @content_key AND d.decided_by IS NOT NULL AND d.status <> 'replaced'
+  AND d.forgotten_at IS NULL
 ORDER BY d.decided_at DESC LIMIT 1;
+
+-- name: DependencyCommandsOfRepo :many
+-- The commands people approved for the repository, the newest first, for its page.
+SELECT c.command, c.approved_at, coalesce(u.display_name, '')::text AS approved_by_name,
+  coalesce((SELECT d.paths FROM dependency_requests d
+    WHERE d.repo_id = c.repo_id AND d.command = c.command AND d.status IN ('approved', 'fetching', 'ready', 'delivered')
+    ORDER BY d.created_at DESC LIMIT 1), '{}')::text[] AS paths
+FROM dependency_commands c LEFT JOIN users u ON u.id = c.approved_by
+WHERE c.repo_id = @repo_id
+ORDER BY c.approved_at DESC, c.command;
+
+-- name: RemoveDependencyCommand :execrows
+DELETE FROM dependency_commands WHERE repo_id = @repo_id AND command = @command;
+
+-- name: LatestDependencyDecisionsOfRepo :many
+-- A person's last decision on each command with its files in the repository; the rejections
+-- among them are the ones that answer later requests.
+SELECT DISTINCT ON (d.content_key) d.id, d.command, d.paths, d.status, d.decision_reason, d.decided_at,
+  coalesce(u.display_name, '')::text AS decided_by_name
+FROM dependency_requests d LEFT JOIN users u ON u.id = d.decided_by
+WHERE d.repo_id = @repo_id AND d.decided_by IS NOT NULL AND d.status <> 'replaced' AND d.forgotten_at IS NULL
+  AND d.content_key <> ''
+ORDER BY d.content_key, d.decided_at DESC;
+
+-- name: ForgetDependencyRejection :many
+-- Takes a rejection back: every rejection of the same command with the same files in the
+-- repository stops answering later requests.
+UPDATE dependency_requests d SET forgotten_at = now(), updated_at = now()
+FROM dependency_requests r
+WHERE r.id = @id AND r.status = 'rejected' AND r.decided_by IS NOT NULL AND r.forgotten_at IS NULL
+  AND d.repo_id = r.repo_id AND d.content_key = r.content_key AND d.status = 'rejected' AND d.decided_by IS NOT NULL
+  AND d.forgotten_at IS NULL
+RETURNING d.id, d.repo_id, d.command, d.paths;
 
 -- name: RecordDependencyCheck :one
 UPDATE dependency_requests SET status = @status, changes = @changes, base_sha = @base_sha,

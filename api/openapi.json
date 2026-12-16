@@ -4461,6 +4461,21 @@
         },
         "type": "object"
       },
+      "RemoveDependencyCommandBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "description": "The approved command, exactly as it was asked for",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
       "Repo": {
         "additionalProperties": false,
         "properties": {
@@ -4639,6 +4654,66 @@
         ],
         "type": "object"
       },
+      "RepoCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "approvedBy": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "command",
+          "paths",
+          "approvedBy",
+          "approvedAt"
+        ],
+        "type": "object"
+      },
+      "RepoDecisions": {
+        "additionalProperties": false,
+        "properties": {
+          "commands": {
+            "description": "Commands people approved for the repository, the newest first",
+            "items": {
+              "$ref": "#/components/schemas/RepoCommand"
+            },
+            "type": "array"
+          },
+          "everywhere": {
+            "description": "Commands the deployment approves in every repository",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rejections": {
+            "description": "Rejections that answer the same command with the same files again, the newest first",
+            "items": {
+              "$ref": "#/components/schemas/RepoRejection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands",
+          "everywhere",
+          "rejections"
+        ],
+        "type": "object"
+      },
       "RepoGraph": {
         "additionalProperties": false,
         "properties": {
@@ -4690,6 +4765,45 @@
           "unknown",
           "outside",
           "external"
+        ],
+        "type": "object"
+      },
+      "RepoRejection": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rejectedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejectedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "command",
+          "paths",
+          "reason",
+          "rejectedBy",
+          "rejectedAt"
         ],
         "type": "object"
       },
@@ -8051,6 +8165,53 @@
         ]
       }
     },
+    "/api/dependency-requests/{id}/forget": {
+      "post": {
+        "operationId": "forget-dependency-rejection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Take back a remembered rejection: the same command with the same files waits for an engineer again",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
     "/api/dependency-requests/{id}/reject": {
       "post": {
         "operationId": "reject-dependency-request",
@@ -10528,6 +10689,110 @@
         "summary": "A repository's newest check of its findings against related repositories",
         "tags": [
           "Findings"
+        ]
+      }
+    },
+    "/api/repos/{id}/dependencies": {
+      "get": {
+        "operationId": "repo-dependencies",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "What holds for a repository's dependency requests without asking: approved commands, and remembered rejections",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
+    "/api/repos/{id}/dependencies/remove-command": {
+      "post": {
+        "operationId": "remove-dependency-command",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveDependencyCommandBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Take back a command's approval for a repository: asked for again, it waits for an engineer",
+        "tags": [
+          "Dependencies"
         ]
       }
     },

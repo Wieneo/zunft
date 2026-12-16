@@ -161,6 +161,12 @@ export const dependencyRequestsQuery = () => ({
 	refetchInterval: 30_000
 });
 
+/** What holds for a repository's dependency requests without asking (D120, D123). */
+export const repoDependenciesQuery = (id: string) => ({
+	queryKey: ['repo-dependencies', id],
+	queryFn: () => unwrap(api.GET('/api/repos/{id}/dependencies', { params: { path: { id } } }))
+});
+
 export const consultsQuery = () => ({
 	queryKey: ['consults'],
 	queryFn: () => unwrap(api.GET('/api/consults', { params: { query: { limit: 500 } } })),

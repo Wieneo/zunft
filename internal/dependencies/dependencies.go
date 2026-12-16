@@ -552,7 +552,7 @@ func (s *Service) RecordDependencyCheck(ctx context.Context, id uuid.UUID, c Dep
 	case "skipped":
 		s.runs.Note(ctx, out.RunID, "Not repeated: "+why+", so it would need an engineer's approval.")
 	case "rejected":
-		s.runs.Note(ctx, out.RunID, "Rejected without asking again: "+out.DecisionReason)
+		s.runs.Note(ctx, out.RunID, "Rejected without asking again: "+out.DecisionReason+" An engineer can take that back on the repository's page.")
 	}
 	for _, w := range withdrawn {
 		s.runs.Note(ctx, w.RunID, fmt.Sprintf("`%s` no longer waits for an engineer: the approved `%s` covers its files.", w.Command, out.Command))
@@ -769,6 +769,105 @@ func (s *Service) WaitingDependencyRequests(ctx context.Context) ([]DependencyRe
 		}
 	}
 	return out, nil
+}
+
+// RepoDecisions is what holds for a repository's dependency requests without asking anyone: the
+// commands approved for it, the deployment's for every repository, and the rejections that
+// answer later requests. Engineers take the repository's own back on its page (D123).
+type RepoDecisions struct {
+	Commands   []RepoCommand   `json:"commands" doc:"Commands people approved for the repository, the newest first"`
+	Everywhere []string        `json:"everywhere" doc:"Commands the deployment approves in every repository"`
+	Rejections []RepoRejection `json:"rejections" doc:"Rejections that answer the same command with the same files again, the newest first"`
+}
+
+type RepoCommand struct {
+	Command string `json:"command"`
+	// Paths are the files it last ran with.
+	Paths      []string  `json:"paths"`
+	ApprovedBy string    `json:"approvedBy"`
+	ApprovedAt time.Time `json:"approvedAt"`
+}
+
+type RepoRejection struct {
+	// ID is the rejected request; forgetting it forgets every rejection of the same.
+	ID         uuid.UUID  `json:"id"`
+	Command    string     `json:"command"`
+	Paths      []string   `json:"paths"`
+	Reason     string     `json:"reason"`
+	RejectedBy string     `json:"rejectedBy"`
+	RejectedAt *time.Time `json:"rejectedAt"`
+}
+
+// RepoDecisions returns what holds for a repository's dependency requests without asking.
+func (s *Service) RepoDecisions(ctx context.Context, repo uuid.UUID) (RepoDecisions, error) {
+	out := RepoDecisions{Commands: []RepoCommand{}, Everywhere: slices.Clone(s.everywhere), Rejections: []RepoRejection{}}
+	if out.Everywhere == nil {
+		out.Everywhere = []string{}
+	}
+	if _, err := s.runs.Repo(ctx, repo); err != nil {
+		return out, err
+	}
+	commands, err := s.q.DependencyCommandsOfRepo(ctx, repo)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range commands {
+		out.Commands = append(out.Commands, RepoCommand{Command: c.Command, Paths: c.Paths, ApprovedBy: c.ApprovedByName, ApprovedAt: c.ApprovedAt})
+	}
+	decisions, err := s.q.LatestDependencyDecisionsOfRepo(ctx, repo)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range decisions {
+		if d.Status == "rejected" {
+			out.Rejections = append(out.Rejections, RepoRejection{ID: d.ID, Command: d.Command, Paths: d.Paths, Reason: d.DecisionReason, RejectedBy: d.DecidedByName, RejectedAt: d.DecidedAt})
+		}
+	}
+	slices.SortFunc(out.Rejections, func(a, b RepoRejection) int {
+		if a.RejectedAt == nil || b.RejectedAt == nil {
+			return 0
+		}
+		return b.RejectedAt.Compare(*a.RejectedAt)
+	})
+	return out, nil
+}
+
+// RemoveCommand takes back a command's approval for a repository: asked for again, it waits for
+// an engineer like a new one.
+func (s *Service) RemoveCommand(ctx context.Context, by core.User, repo uuid.UUID, command string) error {
+	return dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
+		n, err := q.RemoveDependencyCommand(ctx, dbq.RemoveDependencyCommandParams{RepoID: repo, Command: command})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return core.Invalid("This command isn't approved for the repository any more.")
+		}
+		return core.WriteAudit(ctx, q, core.UserActor(by), "dependencies.remove_command", repo.String(), map[string]any{"command": command})
+	})
+}
+
+// ForgetRejection takes a remembered rejection back: the same command with the same files waits
+// for an engineer again. It returns the rejection's repository.
+func (s *Service) ForgetRejection(ctx context.Context, by core.User, id uuid.UUID) (uuid.UUID, error) {
+	var repo uuid.UUID
+	err := dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
+		rows, err := q.ForgetDependencyRejection(ctx, id)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			if _, gerr := q.GetDependencyRequest(ctx, id); gerr != nil {
+				return core.NotFound(gerr)
+			}
+			return core.Invalid("This rejection was taken back already.")
+		}
+		repo = rows[0].RepoID
+		return core.WriteAudit(ctx, q, core.UserActor(by), "dependencies.forget_rejection", id.String(), map[string]any{
+			"repo": repo.String(), "command": rows[0].Command, "paths": rows[0].Paths, "requests": len(rows),
+		})
+	})
+	return repo, err
 }
 
 // CountWaitingDependencyRequests is how many requests wait for a person.

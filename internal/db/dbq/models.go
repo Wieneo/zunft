@@ -209,6 +209,7 @@ type DependencyRequest struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	ReplacedBy     *uuid.UUID
+	ForgottenAt    *time.Time
 }
 
 type Design struct {

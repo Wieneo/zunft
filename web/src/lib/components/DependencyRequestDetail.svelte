@@ -129,7 +129,7 @@
 		{#snippet note()}
 			{#if rejecting}
 				Say why not, if you like. The agent reads it. This command with these files is then rejected
-				in {item.repo} without asking again.
+				in {item.repo} without asking again; the repository's page lets you take that back.
 			{:else}
 				Approving runs exactly this command with exactly these files, in a sandbox that reaches the
 				internet but holds none of the code. It also approves the command for {item.repo}.

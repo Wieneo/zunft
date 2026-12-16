@@ -11,6 +11,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import RepoRelations from '#lib/components/relations/RepoRelations.svelte';
+	import RepoDependencies from '#lib/components/RepoDependencies.svelte';
 	import { api, unwrap } from '#lib/api/client.js';
 	import {
 		busySummary,
@@ -376,6 +377,8 @@
 					{/if}
 				</Card.Content>
 			</Card.Root>
+
+			<RepoDependencies id={repo.id} name={repo.name} />
 
 			<Card.Root>
 				<Card.Header><Card.Title>Repository</Card.Title></Card.Header>
