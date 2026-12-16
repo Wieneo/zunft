@@ -5,6 +5,8 @@
 	import DiffView from '#lib/components/runs/DiffView.svelte';
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
 	import Ago from '#lib/components/Ago.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { agentOf } from '#lib/agents.js';
 	import type { DependencyRequest } from '#lib/api/client.js';
 	import { decideDependencies, fileDiff, settledText, whyWaiting } from '#lib/dependencies.js';
@@ -49,7 +51,6 @@
 			queueMicrotask(() => reasonInput?.focus());
 		}
 	}
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 <svelte:window {onkeydown} />
@@ -61,21 +62,20 @@
 		</span>, <Ago at={item.createdAt} />. {whyWaiting(item)}
 	</p>
 
-	<section class="flex flex-col gap-1.5">
-		<h3 class={label}>The command</h3>
+	<!-- The command and the files are what is approved, so they stand whole; only the agent's
+	     reason is folded. -->
+	<Section title="The command">
 		<pre
 			class="overflow-x-auto rounded-lg bg-muted px-4 py-3 font-mono text-[13px] whitespace-pre-wrap">{item.command}</pre>
-	</section>
+	</Section>
 
 	{#if item.reason}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>Why the agent needs it</h3>
-			<p class="leading-6 whitespace-pre-wrap">{item.reason}</p>
-		</section>
+		<Section title="Why the agent needs it" rule>
+			<Prose text={item.reason} lines={3} />
+		</Section>
 	{/if}
 
-	<section class="flex flex-col gap-2">
-		<h3 class={label}>The files it gets, against the base commit</h3>
+	<Section title="The files it gets, against the base commit" rule>
 		{#if unchanged.length}
 			<p class="text-muted-foreground">Unchanged: {unchanged.map((c) => c.path).join(', ')}</p>
 		{/if}
@@ -96,11 +96,10 @@
 				<code>scripts</code> in package.json).
 			</p>
 		{/if}
-	</section>
+	</Section>
 
 	{#if item.settles.length}
-		<section class="flex flex-col gap-1.5">
-			<h3 class={label}>What approving also settles in {item.repo}</h3>
+		<Section title="What approving also settles in {item.repo}" rule>
 			<ul class="flex flex-col gap-1">
 				{#each item.settles as other (other.id)}
 					<li class="leading-6">
@@ -114,7 +113,7 @@
 					</li>
 				{/each}
 			</ul>
-		</section>
+		</Section>
 	{/if}
 
 	<p class="text-[13px] leading-5 text-muted-foreground">

@@ -6,6 +6,8 @@
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
 	import HintButton from '#lib/components/HintButton.svelte';
 	import Ago from '#lib/components/Ago.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { api, unwrap } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import { followUp } from '#lib/cases.js';
@@ -78,7 +80,6 @@
 			'Sent back. The Architect plans what is left.'
 		);
 	};
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 {#if c && chk}
@@ -89,16 +90,14 @@
 			</span>{#if chk.finishedAt}, <Ago at={chk.finishedAt} />{/if}, and still sees it on the
 			default branch.
 		</p>
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>What it still sees</h3>
-			<p class="leading-6 whitespace-pre-wrap">{chk.reason}</p>
-		</section>
+		<Section title="What it still sees">
+			<Prose text={chk.reason} lines={5} />
+		</Section>
 		{#if chk.path}
-			<section class="flex flex-col gap-1.5">
-				<h3 class={label}>Where</h3>
+			<Section title="Where" rule>
 				<span class="font-mono text-xs">{chk.path}:{chk.line}</span>
 				<code class="rounded-lg bg-muted px-3 py-2 font-mono text-xs break-all">{chk.quote}</code>
-			</section>
+			</Section>
 		{/if}
 
 		<DecisionBar>

@@ -1,24 +1,25 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import Prose from '#lib/components/Prose.svelte';
 	import Verdict from '#lib/components/runs/Verdict.svelte';
 	import type { Review, ReviewComment } from '#lib/api/client.js';
+	import { parts, restWords, tally } from '#lib/reviews.js';
 	import { formatDateTime } from '#lib/format.js';
+	import { cn } from '#lib/utils.js';
 
-	// posted: shown where it's about to be posted on GitHub, so the note about copying it is left out.
-	let { review, posted = false }: { review: Review; posted?: boolean } = $props();
+	// QA's review, read the way a person decides on it: the verdict and how many comments there
+	// are of each kind, the summary, then the comments as lines, gravest first. Blockers and
+	// majors show at once; minor comments, nits and missing tests wait behind one press, so a
+	// review of fifteen comments doesn't bury the two that matter.
+	// draft: say that it is a draft to check and copy. Off where the decision beside it says
+	// what happens to the review: one about to be posted on GitHub, QA's review before an ack.
+	let { review, draft = true }: { review: Review; draft?: boolean } = $props();
 
-	// Comments by file, keeping the agent's order (most important first) within each file.
-	const byFile = $derived.by(() => {
-		const files: { path: string; comments: ReviewComment[] }[] = [];
-		for (const c of review.comments) {
-			let f = files.find((f) => f.path === c.path);
-			if (!f) files.push((f = { path: c.path, comments: [] }));
-			f.comments.push(c);
-		}
-		return files;
-	});
+	const counts = $derived(tally(review.comments));
+	const split = $derived(parts(review));
+	const folds = $derived(split.rest.length > 0 || split.testsFold);
+	let all = $state(false);
 
 	const verdictText: Record<string, string> = {
 		approve: 'approve',
@@ -52,63 +53,95 @@
 		}
 	}
 
-	const severityClass: Record<string, string> = {
-		blocker: 'border-destructive text-destructive',
-		major: 'border-warning text-warning',
-		minor: 'text-muted-foreground',
-		nit: 'text-muted-foreground'
+	const countTone: Record<string, string> = {
+		blocker: 'font-semibold text-destructive',
+		major: 'font-semibold text-warning'
+	};
+	const chip: Record<string, string> = {
+		blocker: 'bg-destructive text-white',
+		major: 'text-warning shadow-[inset_0_0_0_1px_var(--warning)]'
 	};
 </script>
 
-<div class="flex flex-col gap-5">
-	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div class="flex items-center gap-3">
-			<Verdict verdict={review.verdict} />
-			<span class="text-sm text-muted-foreground">Drafted {formatDateTime(review.createdAt)}</span>
+{#snippet row(c: ReviewComment)}
+	<li class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 border-b border-border/60 py-2.5">
+		<span
+			class={cn(
+				'mt-px self-start justify-self-start rounded-full px-2 text-xs leading-5 font-semibold',
+				chip[c.severity] ?? 'bg-muted text-muted-foreground'
+			)}
+		>
+			{c.severity}
+		</span>
+		<div class="flex min-w-0 flex-col gap-0.5">
+			<span class="font-mono text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">
+				{c.path}:{c.line}
+			</span>
+			<Prose text={c.body} lines={5} class="max-w-[41rem]" />
 		</div>
+	</li>
+{/snippet}
+
+<div class="flex flex-col gap-3 text-sm">
+	<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+		<Verdict verdict={review.verdict} />
+		<span class="text-[13px] leading-5 text-muted-foreground">
+			{#each counts as t, i (t.severity)}
+				{i ? ' · ' : ''}<span class={countTone[t.severity]}>{t.words}</span>
+			{:else}
+				No comments on lines
+			{/each}
+			{#if review.missingTests.length}
+				· {review.missingTests.length} missing {review.missingTests.length === 1 ? 'test' : 'tests'}
+			{/if}
+		</span>
+		<span class="flex-1"></span>
 		<Button variant="outline" size="sm" onclick={copy}>Copy as Markdown</Button>
 	</div>
 
-	<p class="leading-relaxed whitespace-pre-wrap">{review.summary}</p>
+	<Prose text={review.summary} lines={4} />
 
-	{#if byFile.length}
-		<div class="flex flex-col gap-4">
-			{#each byFile as f (f.path)}
-				<section class="overflow-hidden rounded-lg border">
-					<h3 class="border-b bg-muted px-4 py-2 font-mono text-sm">{f.path}</h3>
-					<ul class="divide-y">
-						{#each f.comments as c, i (i)}
-							<li class="flex flex-col gap-1.5 px-4 py-3">
-								<span class="flex items-center gap-2 text-sm">
-									<span class="font-mono text-muted-foreground">line {c.line}</span>
-									<Badge variant="outline" class={severityClass[c.severity]}>{c.severity}</Badge>
-								</span>
-								<p class="leading-relaxed whitespace-pre-wrap">{c.body}</p>
-							</li>
+	{#if review.comments.length || review.missingTests.length}
+		<ul class="flex flex-col border-t border-border/60">
+			{#each split.first as c, i (i)}
+				{@render row(c)}
+			{/each}
+			{#if all}
+				{#each split.rest as c, i (i)}
+					{@render row(c)}
+				{/each}
+			{/if}
+			{#if review.missingTests.length && (all || !split.testsFold)}
+				<li class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 border-b border-border/60 py-2.5">
+					<span class="text-xs leading-5 font-semibold text-muted-foreground">Missing tests</span>
+					<ul class="flex min-w-0 flex-col gap-1">
+						{#each review.missingTests as t, i (i)}
+							<li><Prose text={t} class="max-w-[41rem]" /></li>
 						{/each}
 					</ul>
-				</section>
-			{/each}
-		</div>
-	{:else}
-		<p class="text-sm text-muted-foreground">No inline comments.</p>
+				</li>
+			{/if}
+		</ul>
 	{/if}
 
-	{#if review.missingTests.length}
-		<section class="flex flex-col gap-2">
-			<h3 class="text-sm font-medium">Missing tests</h3>
-			<ul class="list-disc pl-5 text-sm leading-relaxed">
-				{#each review.missingTests as t, i (i)}
-					<li>{t}</li>
-				{/each}
-			</ul>
-		</section>
+	{#if folds}
+		<button
+			type="button"
+			class="self-start text-[13px] leading-5 font-medium text-primary hover:underline"
+			aria-expanded={all}
+			onclick={() => (all = !all)}
+		>
+			{all
+				? 'Show less'
+				: `Show the whole review · ${restWords(split.rest, split.testsFold ? review.missingTests.length : 0)}`}
+		</button>
 	{/if}
 
-	{#if !posted}
-		<p class="text-sm text-muted-foreground">
+	<p class="max-w-[46rem] text-[13px] leading-5 text-muted-foreground">
+		Drafted <time datetime={review.createdAt}>{formatDateTime(review.createdAt)}</time>.
+		{#if draft}
 			A draft for you to check. For a pull request on GitHub, it waits in Work, where you can change
 			it before Zunft posts it; otherwise copy it.
-		</p>
-	{/if}
+		{/if}
+	</p>
 </div>

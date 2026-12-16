@@ -5,6 +5,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Ask from '#lib/components/Ask.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import RunsList from '#lib/components/RunsList.svelte';
 	import OutboxDecision from '#lib/components/OutboxDecision.svelte';
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
@@ -68,8 +70,6 @@
 		active: 'text-primary',
 		done: 'text-success'
 	};
-	const label =
-		'text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase';
 </script>
 
 <details id="task-{t.id}" class="group/task scroll-mt-40 border-b border-border/60" bind:open>
@@ -104,10 +104,10 @@
 		{/if}
 
 		{#if t.runs?.length}
-			<section class="flex flex-col gap-1.5">
-				<h3 class={label}>Runs · {t.runs.length}</h3>
+			<Section title="Runs">
+				{#snippet note()}{t.runs?.length}{/snippet}
 				<RunsList runs={t.runs} />
-			</section>
+			</Section>
 		{:else if !run}
 			<p class="text-sm leading-6 text-muted-foreground">
 				The Engineer hasn't worked on this task yet.
@@ -115,17 +115,14 @@
 		{/if}
 
 		{#if cs}
-			<section class="flex flex-col gap-2">
-				<h3 class={cn(label, 'flex flex-wrap items-center gap-2')}>
-					The change
+			<Section title="The change">
+				{#snippet note()}
 					{#if t.outbox?.status === 'done' && t.outbox.changeSetId === cs.id}
-						<span class="font-medium tracking-normal text-success normal-case">pushed</span>
+						<span class="font-medium text-success">pushed</span>
 					{:else}
-						<span class="tracking-normal normal-case">
-							<ChangeSetStatus status={cs.status} waits={!cs.qa} />
-						</span>
+						<ChangeSetStatus status={cs.status} waits={!cs.qa} />
 					{/if}
-				</h3>
+				{/snippet}
 				{#if t.outbox && t.outbox.status !== 'pending' && t.outbox.changeSetId === cs.id}
 					<OutboxDecision item={t.outbox} changeSet={cs} plain class="border-y py-2.5" />
 				{/if}
@@ -134,7 +131,7 @@
 						It waits for your ack: the decision further down shows it with its diff.
 					</p>
 				{:else}
-					<p class="max-w-[46rem] text-sm leading-6 whitespace-pre-wrap">{cs.summary}</p>
+					<Prose text={cs.summary} lines={12} />
 					<details bind:open={showChange} class="group/change">
 						<summary
 							class="flex w-fit list-none items-center gap-1.5 text-[13px] font-medium text-primary hover:underline [&::-webkit-details-marker]:hidden"
@@ -159,7 +156,7 @@
 						</div>
 					</details>
 				{/if}
-			</section>
+			</Section>
 		{:else if active}
 			<p class="text-sm leading-6 text-muted-foreground">
 				The Engineer is working on the task. This page updates by itself; the run shows each step.
@@ -167,10 +164,9 @@
 		{/if}
 
 		{#each pulls as pr (pr.id)}
-			<section class="flex flex-col gap-1.5">
-				<h3 class={label}>Pull request</h3>
+			<Section title="Pull request">
 				<PullRequestBlock {pr} />
-			</section>
+			</Section>
 		{/each}
 
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">

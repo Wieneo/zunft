@@ -1,9 +1,14 @@
 <script lang="ts">
 	import { parsePatch } from 'diff';
+	import { cn } from '#lib/utils.js';
 
 	// A unified diff, file by file, with old and new line numbers. Parsed by jsdiff; every
-	// line is rendered as text.
-	let { diff }: { diff: string } = $props();
+	// line is rendered as text. `marks` says at a file's line what a review found in it (see
+	// fileMarks in reviews.ts), so the files QA commented on stand out in the list.
+	let {
+		diff,
+		marks = {}
+	}: { diff: string; marks?: Record<string, { words: string; severity: string }> } = $props();
 
 	type Row = {
 		kind: 'ctx' | 'add' | 'del' | 'hunk' | 'note';
@@ -63,6 +68,7 @@
 		note: 'text-muted-foreground'
 	};
 	const sign: Record<Row['kind'], string> = { ctx: ' ', add: '+', del: '−', hunk: '', note: '' };
+	const markTone: Record<string, string> = { blocker: 'text-destructive', major: 'text-warning' };
 </script>
 
 <div class="flex flex-col gap-3">
@@ -71,10 +77,20 @@
 			<summary
 				class="flex cursor-pointer items-center justify-between gap-3 bg-muted/50 px-3 py-2 font-mono text-xs"
 			>
-				<span class="min-w-0 truncate" title={f.name}>
+				<span class="min-w-0 flex-1 truncate" title={f.name}>
 					{f.name}
 					{#if f.state !== 'changed'}<span class="text-muted-foreground"> · {f.state}</span>{/if}
 				</span>
+				{#if marks[f.name]}
+					<span
+						class={cn(
+							'shrink-0 font-sans font-semibold',
+							markTone[marks[f.name].severity] ?? 'text-muted-foreground'
+						)}
+					>
+						{marks[f.name].words}
+					</span>
+				{/if}
 				<span class="shrink-0 tabular-nums">
 					<span class="text-emerald-700 dark:text-emerald-400">+{f.added}</span>
 					<span class="text-red-700 dark:text-red-400">−{f.deleted}</span>

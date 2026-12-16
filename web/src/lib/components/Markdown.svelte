@@ -5,7 +5,15 @@
 
 	// Text a model wrote, as it means it: paragraphs, lists, tables, code. It is rendered from
 	// blocks and spans (markdown.ts), never as HTML, so nothing in it can run in the page.
-	let { text, class: className = '' }: { text: string; class?: string } = $props();
+	// `dense` sets it in the size of the text around a decision, with headings no larger than
+	// the text: a chat's answer is a document, a summary in a case is a few lines among others.
+	let {
+		text,
+		dense = false,
+		class: className = ''
+	}: { text: string; dense?: boolean; class?: string } = $props();
+
+	const lh = $derived(dense ? 'leading-6' : 'leading-7');
 
 	const parsed = $derived(blocks(text));
 
@@ -52,19 +60,22 @@
 {#snippet body(list: Block[])}
 	{#each list as b, i (i)}
 		{#if b.type === 'paragraph'}
-			<p class="leading-7 whitespace-pre-line">{@render line(b.spans)}</p>
+			<p class={cn(lh, 'whitespace-pre-line')}>{@render line(b.spans)}</p>
 		{:else if b.type === 'heading'}
 			<p
 				role="heading"
 				aria-level={b.level + 2}
-				class={cn('font-semibold', b.level <= 2 ? 'mt-2 text-[17px] leading-7' : 'leading-7')}
+				class={cn('font-semibold', lh, b.level <= 2 && !dense && 'mt-2 text-[17px]')}
 			>
 				{@render line(b.spans)}
 			</p>
 		{:else if b.type === 'code'}
 			<div class="group relative">
 				<pre
-					class="overflow-x-auto rounded-lg border bg-muted px-3.5 py-3 font-mono text-[13px] leading-5">{b.text}</pre>
+					class={cn(
+						'overflow-x-auto rounded-lg border bg-muted px-3.5 font-mono leading-5',
+						dense ? 'py-2 text-xs' : 'py-3 text-[13px]'
+					)}>{b.text}</pre>
 				<div class="absolute top-1.5 right-1.5 flex items-center gap-2">
 					{#if b.lang}
 						<span class="text-[11px] text-muted-foreground">{b.lang}</span>
@@ -83,7 +94,7 @@
 				{#each b.items as it, j (j)}
 					<div
 						role="listitem"
-						class="flex gap-2 leading-7"
+						class={cn('flex gap-2', lh)}
 						style="padding-left: {it.level * 1.25}rem"
 					>
 						<span class="w-5 shrink-0 text-right text-muted-foreground tabular-nums">
@@ -128,6 +139,12 @@
 	{/each}
 {/snippet}
 
-<div class={cn('flex flex-col gap-3 text-[15px] [overflow-wrap:anywhere]', className)}>
+<div
+	class={cn(
+		'flex flex-col [overflow-wrap:anywhere]',
+		dense ? 'gap-2 text-sm' : 'gap-3 text-[15px]',
+		className
+	)}
+>
 	{@render body(parsed)}
 </div>

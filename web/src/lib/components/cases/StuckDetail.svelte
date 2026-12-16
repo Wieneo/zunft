@@ -4,6 +4,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import { api, unwrap, type Case, type OutboxItem } from '#lib/api/client.js';
 	import { ackOutbox } from '#lib/outbox.js';
@@ -54,7 +55,6 @@
 	const reviews = $derived(c.reviews.filter((r) => r.state === 'failed'));
 	const design = $derived(c.design?.status === 'failed' ? c.design : null);
 	const caseHref = $derived(resolve('/(app)/work/cases/[id]', { id: c.id }));
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 <div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1 text-sm">
@@ -71,8 +71,7 @@
 	{/if}
 
 	{#each tickets as t (t.id)}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>{pushFailed(t) ? 'The push failed' : "The Engineer's run failed"}</h3>
+		<Section title={pushFailed(t) ? 'The push failed' : "The Engineer's run failed"}>
 			<p class="leading-6">
 				<a
 					href={resolve('/(app)/work/tasks/[id]', { id: t.id })}
@@ -98,12 +97,11 @@
 					The run and its transcript
 				</a>
 			{/if}
-		</section>
+		</Section>
 	{/each}
 
 	{#each reviews as r (r.id)}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>QA's review failed</h3>
+		<Section title="QA's review failed">
 			<p class="leading-6">
 				<a
 					href={resolve('/(app)/work/reviews/[id]', { id: r.id })}
@@ -124,7 +122,7 @@
 					The run and its transcript
 				</a>
 			{/if}
-		</section>
+		</Section>
 	{/each}
 
 	{#if !design && !tickets.length && !reviews.length}

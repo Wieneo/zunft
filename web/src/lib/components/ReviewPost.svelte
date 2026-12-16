@@ -231,7 +231,7 @@
 			</div>
 		</form>
 	{:else if review}
-		<ReviewView {review} posted />
+		<ReviewView {review} draft={false} />
 	{:else if query.isPending}
 		<p class="text-sm text-muted-foreground">Loading the review…</p>
 	{/if}
