@@ -7,12 +7,14 @@
 	import Ago from '#lib/components/Ago.svelte';
 	import { agentOf } from '#lib/agents.js';
 	import type { DependencyRequest } from '#lib/api/client.js';
-	import { decideDependencies, fileDiff, whyWaiting } from '#lib/dependencies.js';
+	import { decideDependencies, fileDiff, settledText, whyWaiting } from '#lib/dependencies.js';
 
 	// One dependency request (D99): an agent asks Zunft to run a command that installs dependencies,
 	// in a sandbox with internet that holds only the files it names. The decision covers exactly
 	// this command with these files; approving also approves the command for the repository, so
-	// later runs with the base commit's files need no one. The decision is on the bar below.
+	// later runs with the base commit's files need no one. Agents word the same install each in
+	// their own way, so a decision also settles the repository's other waiting requests it answers
+	// (D120), which the view names before the decision. The decision is on the bar below.
 	let { item, keys = false }: { item: DependencyRequest; keys?: boolean } = $props();
 	const qc = useQueryClient();
 	let busy = $state(false);
@@ -96,6 +98,25 @@
 		{/if}
 	</section>
 
+	{#if item.settles.length}
+		<section class="flex flex-col gap-1.5">
+			<h3 class={label}>What approving also settles in {item.repo}</h3>
+			<ul class="flex flex-col gap-1">
+				{#each item.settles as other (other.id)}
+					<li class="leading-6">
+						<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px]">
+							{other.command}
+						</code>
+						<span class="text-muted-foreground">
+							from the {agentOf(other.role).name}
+							{settledText(other)}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
 	<p class="text-[13px] leading-5 text-muted-foreground">
 		{#if engineer}
 			The Engineer doesn't wait: its change pauses, and once every decision is in, a new run
@@ -108,7 +129,8 @@
 	<DecisionBar>
 		{#snippet note()}
 			{#if rejecting}
-				Say why not, if you like. The agent reads it.
+				Say why not, if you like. The agent reads it. This command with these files is then rejected
+				in {item.repo} without asking again.
 			{:else}
 				Approving runs exactly this command with exactly these files, in a sandbox that reaches the
 				internet but holds none of the code. It also approves the command for {item.repo}.

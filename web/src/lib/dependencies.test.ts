@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DependencyRequest } from '#lib/api/client.js';
-import { fileDiff, whyWaiting } from '#lib/dependencies.js';
+import { fileDiff, settledText, whyWaiting } from '#lib/dependencies.js';
 
 const request = (r: object) => r as DependencyRequest;
 
@@ -26,5 +26,13 @@ describe('whyWaiting', () => {
 		expect(
 			whyWaiting(request({ changes: [{ change: 'unchanged' }], commandApproved: false }))
 		).toBe('The command is new for this repository.');
+	});
+});
+
+describe('settledText', () => {
+	it('tells a request that goes through from one that is not run', () => {
+		const other = (outcome: string) => ({ outcome }) as DependencyRequest['settles'][number];
+		expect(settledText(other('approved'))).toMatch(/^goes through with it/);
+		expect(settledText(other('replaced'))).toMatch(/^isn't run/);
 	});
 });

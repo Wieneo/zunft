@@ -2365,6 +2365,8 @@ export interface components {
 			role: string;
 			runId: string;
 			runStatus: string;
+			/** @description The repository's other waiting requests that approving this one settles: those for the same command that then need no one, and those for other commands whose files this one covers */
+			settles: components['schemas']['SettledRequest'][];
 			/** @enum {string} */
 			status:
 				| 'files'
@@ -2377,7 +2379,8 @@ export interface components {
 				| 'failed'
 				| 'rejected'
 				| 'skipped'
-				| 'cancelled';
+				| 'cancelled'
+				| 'replaced';
 			/** Format: date-time */
 			updatedAt: string;
 			workItemId: string | null;
@@ -3398,6 +3401,17 @@ export interface components {
 			timeZone: string;
 			/** @description Host of the model endpoint, "fake", or empty without a model */
 			upstream: string;
+		};
+		SettledRequest: {
+			command: string;
+			id: string;
+			/**
+			 * @description approved: the same command, which then needs no one; replaced: another command, which isn't run
+			 * @enum {string}
+			 */
+			outcome: 'approved' | 'replaced';
+			role: string;
+			runId: string;
 		};
 		ShareInputBody: {
 			/** @enum {string} */

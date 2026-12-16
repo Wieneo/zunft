@@ -19,6 +19,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
   - [x] **4d. Web tools** (D66), with the egress checks they share with consults.
   - [x] **4e. Dependencies on request** (D99): `request_dependencies` runs a command in a fetch sandbox with internet and only the named dependency files, and puts what it wrote into the run; a new command or changed files wait for a person in the Inbox, and a paused Engineer task continues in a new run once they decided. Replaces the module proxy.
   - [x] **4f. Answers to the Engineer's questions** (D100): a run that can't go on submits a question and keeps its commits; an engineer answers in the task or Work, and a new run continues from those commits with the answer.
+  - [x] **4g. One decision per repository's dependencies** (D120): common install commands need no engineer when their files are unchanged (`ZUNFT_DEPENDENCY_COMMANDS`), agents are told the approved commands, an approval settles the repository's other requests it answers, and a rejection is remembered.
 - [ ] **5. Outbox and approvals**, in three parts:
   - [x] **5a. The outbox:** every write outside Zunft waits in the Inbox until an engineer acks or rejects it (with a reason); the worker carries it out as the bot, with retries, and everything goes into the audit log. First target: pushing a checked change set's `zunft/` branch to the repository's own remote (D42).
   - [x] **5b. GitHub:** the GitHub App (D33), built against a fake GitHub:

@@ -208,6 +208,7 @@ type DependencyRequest struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	ReplacedBy     *uuid.UUID
 }
 
 type Design struct {

@@ -61,6 +61,10 @@ data:
   {{ $k }}: {{ $v | quote }}
   {{- end }}
   {{- end }}
+  {{- /* Commands approved in every repository (D120): a list replaces Zunft's defaults, an empty one means none. */}}
+  {{- if and (kindIs "slice" $fetch.commands) (not (hasKey .Values.env "ZUNFT_DEPENDENCY_COMMANDS")) }}
+  ZUNFT_DEPENDENCY_COMMANDS: {{ ternary "none" (join "\n" $fetch.commands) (empty $fetch.commands) | quote }}
+  {{- end }}
   {{- if eq .Values.runs.backend "kubernetes" }}
   ZUNFT_RUN_NAMESPACE: {{ .Values.runs.namespace | quote }}
   ZUNFT_RUN_SERVICE_ACCOUNT: "zunft-run"

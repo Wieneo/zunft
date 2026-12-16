@@ -208,6 +208,10 @@ type Config struct {
 	FetchParallel      int           `env:"FETCH_PARALLEL" envDefault:"2"`
 	FetchEnv           string        `env:"FETCH_ENV"`
 	FetchDockerNetwork string        `env:"FETCH_DOCKER_NETWORK" envDefault:"bridge"`
+	// The commands that need no engineer's approval in any repository when the dependency files
+	// they read are unchanged from the base commit (D120), one per line. Unset: the defaults
+	// (DefaultDependencyCommands); "none": every command needs an engineer once per repository.
+	DependencyCommands string `env:"DEPENDENCY_COMMANDS"`
 	// How many consults the team may approve in 24 hours: many harmless questions can add up
 	// to a picture of our plans (egress.md, aggregation risk).
 	ConsultDailyLimit int `env:"CONSULT_DAILY_LIMIT" envDefault:"20"`
@@ -393,6 +397,39 @@ func withFiles(environ []string) (map[string]string, error) {
 		out[name] = strings.TrimRight(string(b), "\r\n")
 	}
 	return out, nil
+}
+
+// DefaultDependencyCommands are the commands that install what a repository's dependency files
+// name, for the toolchains the runner image has (Go, Node, Python), in the words agents mostly
+// ask for them. Each takes nothing from the agent but the files, so with unchanged files nothing
+// leaves that isn't merged code. The image has no pip of its own: there, the virtual environment
+// is the one that works.
+var DefaultDependencyCommands = []string{
+	"go mod download",
+	"npm ci",
+	"npm install",
+	"pip install -r requirements.txt",
+	"python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
+}
+
+// DependencyCommandList returns the commands that need no engineer's approval in any repository:
+// ZUNFT_DEPENDENCY_COMMANDS' lines without blank ones and those starting with #, the defaults
+// when it isn't set, and none for "none".
+func (c Config) DependencyCommandList() []string {
+	switch strings.TrimSpace(c.DependencyCommands) {
+	case "":
+		return slices.Clone(DefaultDependencyCommands)
+	case "none":
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(c.DependencyCommands, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // FetchEnvList returns ZUNFT_FETCH_ENV's settings as NAME=value, one per line; blank lines and

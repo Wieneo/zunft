@@ -174,6 +174,7 @@ func run(args []string) error {
 	if cfg.RunBackend != "none" {
 		ag.Dependencies.Enable(worker.RunQueue{Client: queue}) // D99
 	}
+	ag.Dependencies.ApproveEverywhere(cfg.DependencyCommandList()) // D120
 	box, err := secretbox.New(cfg.SecretKey)
 	if err != nil {
 		return err

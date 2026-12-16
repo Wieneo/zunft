@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -61,5 +62,18 @@ func TestLoad(t *testing.T) {
 	t.Setenv("ZUNFT_BASE_URL", "not a url")
 	if _, err := Load(); err == nil {
 		t.Error("an invalid base URL must be rejected")
+	}
+}
+
+func TestDependencyCommandList(t *testing.T) {
+	if got := (Config{}).DependencyCommandList(); !slices.Equal(got, DefaultDependencyCommands) {
+		t.Errorf("unset = %q, want the defaults", got)
+	}
+	if got := (Config{DependencyCommands: " none\n"}).DependencyCommandList(); len(got) != 0 {
+		t.Errorf("none = %q", got)
+	}
+	got := Config{DependencyCommands: "go mod download\n\n# Rust\n  cargo fetch \ngo mod download\n"}.DependencyCommandList()
+	if want := []string{"go mod download", "cargo fetch"}; !slices.Equal(got, want) {
+		t.Errorf("a list = %q, want %q", got, want)
 	}
 }

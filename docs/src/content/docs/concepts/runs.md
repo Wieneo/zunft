@@ -58,11 +58,19 @@ Runs clone like from any git server, e.g. `git clone <zunft>/git/example-org/bil
 Runs have no internet, but agents need the libraries a repository uses, to build, run tests and read type definitions. Zunft knows no package format for this: the agent asks for a command, and Zunft runs it somewhere safe.
 
 1. The agent calls `request_dependencies` with a command (`go mod download`, `npm ci`, `uv sync`), the dependency files it reads (`go.mod`, `package-lock.json`, …) and why.
-2. Zunft compares the files with the run's starting commit. **It goes through on its own** when a person approved this command for the repository before and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff.
+2. Zunft compares the files with the run's starting commit. **It goes through on its own** when the command is approved and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff.
 3. A **fetch sandbox** runs the command: internet, but not the cluster's networks, none of the code but the named files, and no access to the git proxy. What the command wrote comes back into the run.
 4. The run doesn't wait for a person: the Engineer submits what it has, and once the decision is in, a new run continues from its commits with the dependencies in place.
 
-What leaves is the command and the files, both merged code or approved by a person. Install scripts run with internet, as in CI, but see only the dependency files.
+What leaves is the command and the files, both merged code or approved. Install scripts run with internet, as in CI, but see only the dependency files.
+
+**Which commands are approved.** A few common ones need no one in any repository, as long as the files they read are unchanged: `go mod download`, `npm ci`, `npm install`, `pip install -r requirements.txt`, and the last in a virtual environment. Your deployment can [replace the list](../reference/configuration.md#agent-runs) (`ZUNFT_DEPENDENCY_COMMANDS`, or `runs.fetch.commands` in the Helm chart), for example for the tools of your own runner image. An engineer approves any other command once per repository. Unchanged files alone aren't enough: the command is the agent's own text and runs with internet, so someone has to have seen it.
+
+**One decision, not one per run.** Agents word the same install each in their own way, and every run asks for itself. So Zunft tells agents the approved commands, and a decision settles everything it answers:
+
+- **Approving** also lets the repository's other waiting requests for the same command through, and closes those for other commands whose files the approved one covers. Their agents are told to ask with the approved command, and a paused Engineer task continues with it. The decision lists what it settles before you take it.
+- **Rejecting** also rejects the same command with the same files from other runs, and Zunft remembers it: later runs get your reason at once instead of asking you again, until the files change.
+- An agent that asked in its own words and then asks with an approved command withdraws its first request.
 
 ## Change sets
 

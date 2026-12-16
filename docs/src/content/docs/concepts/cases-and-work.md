@@ -49,7 +49,7 @@ Everything that waits for a person is a decision inside its case. Each shows exa
 | **Ack a fix for failing checks** | The Engineer's fix for CI that failed on Zunft's pull request | Zunft pushes it onto the same pull request |
 | **Post a review** | QA's review of a person's pull request | Zunft posts it on GitHub as a review that only comments |
 | **Answer a question** | The Engineer couldn't go on without a decision | A new run continues from its commits, with the answer |
-| **Approve dependencies** | A command that installs dependencies, new for the repository or with changed files | A sandbox with internet fetches them, and the task goes on |
+| **Approve dependencies** | A command that installs dependencies, new for the repository or with changed files | A sandbox with internet fetches them, and the task goes on. The decision also settles the repository's other requests it answers ([how](runs.md#dependencies-on-request)) |
 | **A finding still holds** | The Auditor still sees a finding after the case's work was merged | Send it back to the Engineer, ask the Auditor to check again, or close the case |
 
 The rules:

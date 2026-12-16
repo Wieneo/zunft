@@ -139,6 +139,18 @@ runs:
     # A Secret with a key "env": NAME=value lines every fetch's command gets, e.g. GOPRIVATE or an
     # internal package index with its token. The packages' install scripts can read them.
     envSecret: ""
+    # Commands that need no engineer's approval in any repository when the dependency files they
+    # read are unchanged from the base commit (D120). Not set: Zunft's defaults, for the runner
+    # image's toolchains (go mod download, npm ci, npm install, pip install -r requirements.txt,
+    # and the same in a virtual environment). A list replaces them, e.g. with yours for your own
+    # runner image; []: every command needs an engineer once per repository. A command here runs
+    # with internet without anyone looking at it first: list only ones that take nothing from
+    # the agent but the dependency files.
+    commands:
+    # commands:
+    #   - go mod download
+    #   - npm ci
+    #   - uv sync
     # Fetch pods may reach any address but these: the cluster's own networks and the cloud's
     # metadata address. Set them to your cluster's pod, service and node ranges.
     egressExcept:

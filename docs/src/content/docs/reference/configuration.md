@@ -135,6 +135,7 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_FETCH_CACHE_GB`, `ZUNFT_FETCH_CACHE` | `20`, `deps` next to the repo cache | How much each worker keeps of fetch results, and where; the least recently used go first |
 | `ZUNFT_FETCH_PARALLEL` | `2` | Fetch sandboxes per worker at once |
 | `ZUNFT_FETCH_ENV` | | `NAME=value` lines every fetch's command gets, e.g. `HTTPS_PROXY`, `GOPRIVATE` or an internal package index with its token. The packages' install scripts can read them |
+| `ZUNFT_DEPENDENCY_COMMANDS` | `go mod download`, `npm ci`, `npm install`, `pip install -r requirements.txt`, `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` | Commands that need no engineer's approval in any repository when the dependency files they read are unchanged from the base commit (D120), one per line; `none` for no such commands. Agents are told them. They run with internet without anyone looking first: list only commands that take nothing from the agent but the dependency files, for tools your runner image has. In the chart: `runs.fetch.commands` |
 | `ZUNFT_FETCH_DOCKER_NETWORK` | `bridge` | Docker backend: the network with internet fetch sandboxes join, besides the runs' network |
 | `ZUNFT_RUN_WORKER_URL` | `ZUNFT_RUN_GIT_URL` | This worker's own internal address as sandboxes reach it: fetch results are kept and downloaded there. In Kubernetes, the pod's address (the chart sets it) |
 | `ZUNFT_REPO_CACHE` | `zunft/repos` in the user's cache directory | The repo cache: the worker's clone of each repository |

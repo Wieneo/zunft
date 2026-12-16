@@ -156,6 +156,18 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		who := cmp.Or(d.DecidedByName, "an engineer")
 		files := strings.Join(d.Paths, ", ")
 		switch {
+		case d.Status == "replaced":
+			// Another command was approved for the same files; its fetch decides what's there.
+			with := fmt.Sprintf("`%s` with %s", d.ReplacedByCommand, strings.Join(d.ReplacedByPaths, ", "))
+			fmt.Fprintf(&b, "- `%s` with %s: not run. %s approved %s for this repository instead, which covers the same files.", d.Command, files, who, with)
+			switch {
+			case d.ReplacedByStatus == "failed":
+				b.WriteString(" It failed, though. Ask with that command, exactly as written, to try it again.\n")
+			case d.ReplacedByExitCode != nil && *d.ReplacedByExitCode != 0:
+				fmt.Fprintf(&b, " It ended with exit code %d, though. Ask with that command, exactly as written, to see its output.\n", *d.ReplacedByExitCode)
+			default:
+				b.WriteString(" It ran, and Zunft repeats it before you start. Ask with that command, exactly as written, when you need it again: it goes through at once.\n")
+			}
 		case d.Status == "rejected":
 			fmt.Fprintf(&b, "- `%s` with %s: rejected by %s.", d.Command, files, who)
 			if r := strings.TrimSpace(d.DecisionReason); r != "" {

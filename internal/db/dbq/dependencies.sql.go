@@ -28,8 +28,50 @@ func (q *Queries) ApproveDependencyCommand(ctx context.Context, arg ApproveDepen
 	return err
 }
 
+const approvedDependencyCommands = `-- name: ApprovedDependencyCommands :many
+SELECT c.command, coalesce((SELECT d.paths FROM dependency_requests d
+    WHERE d.repo_id = c.repo_id AND d.command = c.command AND d.status IN ('approved', 'fetching', 'ready', 'delivered')
+    ORDER BY d.created_at DESC LIMIT 1), '{}')::text[] AS paths
+FROM dependency_commands c
+WHERE c.repo_id = $1
+ORDER BY c.approved_at DESC, c.command
+LIMIT $2
+`
+
+type ApprovedDependencyCommandsParams struct {
+	RepoID  uuid.UUID
+	MaxRows int32
+}
+
+type ApprovedDependencyCommandsRow struct {
+	Command string
+	Paths   []string
+}
+
+// The commands people approved for the repository, the newest first, each with the files it was
+// last run with: agents are told them, so they ask in the words that need no one.
+func (q *Queries) ApprovedDependencyCommands(ctx context.Context, arg ApprovedDependencyCommandsParams) ([]ApprovedDependencyCommandsRow, error) {
+	rows, err := q.db.Query(ctx, approvedDependencyCommands, arg.RepoID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ApprovedDependencyCommandsRow{}
+	for rows.Next() {
+		var i ApprovedDependencyCommandsRow
+		if err := rows.Scan(&i.Command, &i.Paths); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cachedDependencyResult = `-- name: CachedDependencyResult :one
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests
 WHERE cache_key = $1 AND holder = $2 AND status IN ('ready', 'delivered') AND id <> $3
 ORDER BY updated_at DESC LIMIT 1
 `
@@ -72,6 +114,7 @@ func (q *Queries) CachedDependencyResult(ctx context.Context, arg CachedDependen
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -143,7 +186,7 @@ const decideDependencyRequest = `-- name: DecideDependencyRequest :one
 UPDATE dependency_requests SET status = $1, decided_by = $2, decided_at = now(),
   decision_reason = $3, updated_at = now()
 WHERE id = $4 AND status = 'waiting'
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type DecideDependencyRequestParams struct {
@@ -189,49 +232,59 @@ func (q *Queries) DecideDependencyRequest(ctx context.Context, arg DecideDepende
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const decidedDependencyRequestsForRun = `-- name: DecidedDependencyRequestsForRun :many
-SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, coalesce(u.display_name, '')::text AS decided_by_name
+SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, d.replaced_by, coalesce(u.display_name, '')::text AS decided_by_name,
+  coalesce(r.command, '')::text AS replaced_by_command, coalesce(r.paths, '{}')::text[] AS replaced_by_paths,
+  coalesce(r.status, '')::text AS replaced_by_status, r.exit_code AS replaced_by_exit_code
 FROM dependency_requests d LEFT JOIN users u ON u.id = d.decided_by
+  LEFT JOIN dependency_requests r ON r.id = d.replaced_by
 WHERE d.run_id = $1 AND d.decided_by IS NOT NULL
 ORDER BY d.created_at
 `
 
 type DecidedDependencyRequestsForRunRow struct {
-	ID             uuid.UUID
-	RunID          uuid.UUID
-	RepoID         uuid.UUID
-	Command        string
-	Paths          []string
-	Reason         string
-	Replay         bool
-	Status         string
-	Files          []byte
-	Changes        []byte
-	BaseSha        string
-	ContentKey     string
-	CacheKey       string
-	Automatic      bool
-	DecidedBy      *uuid.UUID
-	DecidedAt      *time.Time
-	DecisionReason string
-	FetchTokenHash []byte
-	FetchStartedAt *time.Time
-	Holder         string
-	HolderUrl      string
-	ResultBytes    int64
-	ExitCode       *int32
-	Output         string
-	Error          string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DecidedByName  string
+	ID                 uuid.UUID
+	RunID              uuid.UUID
+	RepoID             uuid.UUID
+	Command            string
+	Paths              []string
+	Reason             string
+	Replay             bool
+	Status             string
+	Files              []byte
+	Changes            []byte
+	BaseSha            string
+	ContentKey         string
+	CacheKey           string
+	Automatic          bool
+	DecidedBy          *uuid.UUID
+	DecidedAt          *time.Time
+	DecisionReason     string
+	FetchTokenHash     []byte
+	FetchStartedAt     *time.Time
+	Holder             string
+	HolderUrl          string
+	ResultBytes        int64
+	ExitCode           *int32
+	Output             string
+	Error              string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ReplacedBy         *uuid.UUID
+	DecidedByName      string
+	ReplacedByCommand  string
+	ReplacedByPaths    []string
+	ReplacedByStatus   string
+	ReplacedByExitCode *int32
 }
 
-// What people decided on the run's requests, for the run that continues it.
+// What people decided on the run's requests, for the run that continues it. For a request that
+// an approved command replaced: that command, its files, and how its fetch ended.
 func (q *Queries) DecidedDependencyRequestsForRun(ctx context.Context, runID uuid.UUID) ([]DecidedDependencyRequestsForRunRow, error) {
 	rows, err := q.db.Query(ctx, decidedDependencyRequestsForRun, runID)
 	if err != nil {
@@ -269,7 +322,12 @@ func (q *Queries) DecidedDependencyRequestsForRun(ctx context.Context, runID uui
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReplacedBy,
 			&i.DecidedByName,
+			&i.ReplacedByCommand,
+			&i.ReplacedByPaths,
+			&i.ReplacedByStatus,
+			&i.ReplacedByExitCode,
 		); err != nil {
 			return nil, err
 		}
@@ -284,7 +342,7 @@ func (q *Queries) DecidedDependencyRequestsForRun(ctx context.Context, runID uui
 const deliverDependencyRequest = `-- name: DeliverDependencyRequest :one
 UPDATE dependency_requests SET status = $1, error = $2, updated_at = now()
 WHERE id = $3 AND run_id = $4 AND status = 'ready' AND automatic
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type DeliverDependencyRequestParams struct {
@@ -330,6 +388,7 @@ func (q *Queries) DeliverDependencyRequest(ctx context.Context, arg DeliverDepen
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -350,26 +409,8 @@ func (q *Queries) DependencyCommandApproved(ctx context.Context, arg DependencyC
 	return exists, err
 }
 
-const dependencyContentApproved = `-- name: DependencyContentApproved :one
-SELECT EXISTS (SELECT 1 FROM dependency_requests
-  WHERE repo_id = $1 AND content_key = $2 AND decided_by IS NOT NULL AND status <> 'rejected')
-`
-
-type DependencyContentApprovedParams struct {
-	RepoID     uuid.UUID
-	ContentKey string
-}
-
-// A person approved the same command with the same files in this repository before.
-func (q *Queries) DependencyContentApproved(ctx context.Context, arg DependencyContentApprovedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, dependencyContentApproved, arg.RepoID, arg.ContentKey)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const dependencyRequestsForRun = `-- name: DependencyRequestsForRun :many
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests WHERE run_id = $1 ORDER BY created_at
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests WHERE run_id = $1 ORDER BY created_at
 `
 
 func (q *Queries) DependencyRequestsForRun(ctx context.Context, runID uuid.UUID) ([]DependencyRequest, error) {
@@ -409,6 +450,7 @@ func (q *Queries) DependencyRequestsForRun(ctx context.Context, runID uuid.UUID)
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReplacedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -423,7 +465,7 @@ func (q *Queries) DependencyRequestsForRun(ctx context.Context, runID uuid.UUID)
 const failDependencyRequest = `-- name: FailDependencyRequest :one
 UPDATE dependency_requests SET status = 'failed', error = $1, fetch_token_hash = NULL, updated_at = now()
 WHERE id = $2 AND status IN ('files', 'checking', 'approved', 'fetching', 'ready')
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type FailDependencyRequestParams struct {
@@ -462,6 +504,7 @@ func (q *Queries) FailDependencyRequest(ctx context.Context, arg FailDependencyR
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -470,23 +513,28 @@ const failStuckDependencyFetches = `-- name: FailStuckDependencyFetches :many
 UPDATE dependency_requests SET status = 'failed', fetch_token_hash = NULL,
   error = 'The fetch didn''t finish in time; its worker may have stopped.', updated_at = now()
 WHERE status = 'fetching' AND fetch_started_at < now() - make_interval(secs => $1::double precision)
-RETURNING run_id
+RETURNING id, run_id
 `
 
+type FailStuckDependencyFetchesRow struct {
+	ID    uuid.UUID
+	RunID uuid.UUID
+}
+
 // Fetches whose worker stopped before the sandbox sent its result.
-func (q *Queries) FailStuckDependencyFetches(ctx context.Context, seconds float64) ([]uuid.UUID, error) {
+func (q *Queries) FailStuckDependencyFetches(ctx context.Context, seconds float64) ([]FailStuckDependencyFetchesRow, error) {
 	rows, err := q.db.Query(ctx, failStuckDependencyFetches, seconds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []uuid.UUID{}
+	items := []FailStuckDependencyFetchesRow{}
 	for rows.Next() {
-		var run_id uuid.UUID
-		if err := rows.Scan(&run_id); err != nil {
+		var i FailStuckDependencyFetchesRow
+		if err := rows.Scan(&i.ID, &i.RunID); err != nil {
 			return nil, err
 		}
-		items = append(items, run_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -498,7 +546,7 @@ const finishDependencyFetch = `-- name: FinishDependencyFetch :one
 UPDATE dependency_requests SET status = 'ready', fetch_token_hash = NULL, holder = $1, holder_url = $2,
   result_bytes = $3, exit_code = $4, output = $5, updated_at = now()
 WHERE id = $6 AND status = 'fetching'
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type FinishDependencyFetchParams struct {
@@ -548,12 +596,13 @@ func (q *Queries) FinishDependencyFetch(ctx context.Context, arg FinishDependenc
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const getDependencyRequest = `-- name: GetDependencyRequest :one
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests WHERE id = $1
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests WHERE id = $1
 `
 
 func (q *Queries) GetDependencyRequest(ctx context.Context, id uuid.UUID) (DependencyRequest, error) {
@@ -587,12 +636,13 @@ func (q *Queries) GetDependencyRequest(ctx context.Context, id uuid.UUID) (Depen
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const getDependencyRequestByFetchToken = `-- name: GetDependencyRequestByFetchToken :one
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests WHERE fetch_token_hash = $1 AND status = 'fetching'
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests WHERE fetch_token_hash = $1 AND status = 'fetching'
 `
 
 func (q *Queries) GetDependencyRequestByFetchToken(ctx context.Context, fetchTokenHash []byte) (DependencyRequest, error) {
@@ -626,6 +676,7 @@ func (q *Queries) GetDependencyRequestByFetchToken(ctx context.Context, fetchTok
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -633,7 +684,7 @@ func (q *Queries) GetDependencyRequestByFetchToken(ctx context.Context, fetchTok
 const insertDependencyRequest = `-- name: InsertDependencyRequest :one
 INSERT INTO dependency_requests (run_id, repo_id, command, paths, reason, replay)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type InsertDependencyRequestParams struct {
@@ -683,12 +734,46 @@ func (q *Queries) InsertDependencyRequest(ctx context.Context, arg InsertDepende
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
+	)
+	return i, err
+}
+
+const latestDependencyDecision = `-- name: LatestDependencyDecision :one
+SELECT d.status, d.decision_reason, d.decided_at, coalesce(u.display_name, '')::text AS decided_by_name
+FROM dependency_requests d LEFT JOIN users u ON u.id = d.decided_by
+WHERE d.repo_id = $1 AND d.content_key = $2 AND d.decided_by IS NOT NULL AND d.status <> 'replaced'
+ORDER BY d.decided_at DESC LIMIT 1
+`
+
+type LatestDependencyDecisionParams struct {
+	RepoID     uuid.UUID
+	ContentKey string
+}
+
+type LatestDependencyDecisionRow struct {
+	Status         string
+	DecisionReason string
+	DecidedAt      *time.Time
+	DecidedByName  string
+}
+
+// A person's last decision on the same command with the same files in this repository. A request
+// an approved command replaced wasn't decided itself.
+func (q *Queries) LatestDependencyDecision(ctx context.Context, arg LatestDependencyDecisionParams) (LatestDependencyDecisionRow, error) {
+	row := q.db.QueryRow(ctx, latestDependencyDecision, arg.RepoID, arg.ContentKey)
+	var i LatestDependencyDecisionRow
+	err := row.Scan(
+		&i.Status,
+		&i.DecisionReason,
+		&i.DecidedAt,
+		&i.DecidedByName,
 	)
 	return i, err
 }
 
 const latestFetchedDependencyRequest = `-- name: LatestFetchedDependencyRequest :one
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests
 WHERE repo_id = $1 AND status IN ('ready', 'delivered') AND exit_code = 0
 ORDER BY created_at DESC LIMIT 1
 `
@@ -725,14 +810,15 @@ func (q *Queries) LatestFetchedDependencyRequest(ctx context.Context, repoID uui
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const openDependencyRequest = `-- name: OpenDependencyRequest :one
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests
 WHERE run_id = $1 AND command = $2 AND paths = $3::text[]
-  AND (status IN ('files', 'checking', 'waiting', 'approved', 'fetching') OR (status = 'ready' AND automatic))
+  AND (status IN ('files', 'checking', 'waiting', 'approved', 'fetching', 'replaced') OR (status = 'ready' AND automatic))
 ORDER BY created_at DESC LIMIT 1
 `
 
@@ -743,6 +829,7 @@ type OpenDependencyRequestParams struct {
 }
 
 // The run's request for the same command and files that hasn't ended: asking again waits for it.
+// One that an approved command replaced answers again too, instead of going back to a person.
 func (q *Queries) OpenDependencyRequest(ctx context.Context, arg OpenDependencyRequestParams) (DependencyRequest, error) {
 	row := q.db.QueryRow(ctx, openDependencyRequest, arg.RunID, arg.Command, arg.Paths)
 	var i DependencyRequest
@@ -774,16 +861,86 @@ func (q *Queries) OpenDependencyRequest(ctx context.Context, arg OpenDependencyR
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
-const personDependencyRequestsForRun = `-- name: PersonDependencyRequestsForRun :one
-SELECT count(*) FROM dependency_requests
-WHERE run_id = $1 AND NOT replay AND (status = 'waiting' OR decided_by IS NOT NULL)
+const otherWaitingDependencyRequests = `-- name: OtherWaitingDependencyRequests :many
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests
+WHERE repo_id = $1 AND status = 'waiting' AND id <> $2
+ORDER BY created_at
+FOR UPDATE SKIP LOCKED
 `
 
-// Requests of the run that a person decides, or decided: the run's change waits for them.
+type OtherWaitingDependencyRequestsParams struct {
+	RepoID uuid.UUID
+	ID     uuid.UUID
+}
+
+// The repository's other requests that wait for a person, for the decision on one of them that
+// settles them too. One that someone decides right now is left to them.
+func (q *Queries) OtherWaitingDependencyRequests(ctx context.Context, arg OtherWaitingDependencyRequestsParams) ([]DependencyRequest, error) {
+	rows, err := q.db.Query(ctx, otherWaitingDependencyRequests, arg.RepoID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DependencyRequest{}
+	for rows.Next() {
+		var i DependencyRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.RepoID,
+			&i.Command,
+			&i.Paths,
+			&i.Reason,
+			&i.Replay,
+			&i.Status,
+			&i.Files,
+			&i.Changes,
+			&i.BaseSha,
+			&i.ContentKey,
+			&i.CacheKey,
+			&i.Automatic,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.FetchTokenHash,
+			&i.FetchStartedAt,
+			&i.Holder,
+			&i.HolderUrl,
+			&i.ResultBytes,
+			&i.ExitCode,
+			&i.Output,
+			&i.Error,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ReplacedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const personDependencyRequestsForRun = `-- name: PersonDependencyRequestsForRun :one
+SELECT count(*) FROM dependency_requests d
+WHERE d.run_id = $1 AND NOT d.replay AND (d.status = 'waiting' OR d.decided_by IS NOT NULL)
+  AND NOT (d.status = 'replaced' AND EXISTS (
+    SELECT 1 FROM dependency_requests r JOIN dependency_requests own ON own.command = r.command
+    WHERE r.id = d.replaced_by AND own.run_id = d.run_id AND own.automatic AND own.created_at > d.created_at
+      AND own.status IN ('approved', 'fetching', 'ready', 'delivered')))
+`
+
+// Requests of the run that a person decides, or decided: the run's change waits for them. Not
+// one an approved command replaced when the run then asked with that command itself: it has
+// what it needed.
 func (q *Queries) PersonDependencyRequestsForRun(ctx context.Context, runID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, personDependencyRequestsForRun, runID)
 	var count int64
@@ -793,19 +950,21 @@ func (q *Queries) PersonDependencyRequestsForRun(ctx context.Context, runID uuid
 
 const recordDependencyCheck = `-- name: RecordDependencyCheck :one
 UPDATE dependency_requests SET status = $1, changes = $2, base_sha = $3,
-  content_key = $4, cache_key = $5, automatic = $6, updated_at = now()
-WHERE id = $7 AND status = 'checking'
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+  content_key = $4, cache_key = $5, automatic = $6, decision_reason = $7,
+  updated_at = now()
+WHERE id = $8 AND status = 'checking'
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type RecordDependencyCheckParams struct {
-	Status     string
-	Changes    []byte
-	BaseSha    string
-	ContentKey string
-	CacheKey   string
-	Automatic  bool
-	ID         uuid.UUID
+	Status         string
+	Changes        []byte
+	BaseSha        string
+	ContentKey     string
+	CacheKey       string
+	Automatic      bool
+	DecisionReason string
+	ID             uuid.UUID
 }
 
 func (q *Queries) RecordDependencyCheck(ctx context.Context, arg RecordDependencyCheckParams) (DependencyRequest, error) {
@@ -816,6 +975,7 @@ func (q *Queries) RecordDependencyCheck(ctx context.Context, arg RecordDependenc
 		arg.ContentKey,
 		arg.CacheKey,
 		arg.Automatic,
+		arg.DecisionReason,
 		arg.ID,
 	)
 	var i DependencyRequest
@@ -847,12 +1007,64 @@ func (q *Queries) RecordDependencyCheck(ctx context.Context, arg RecordDependenc
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
+	)
+	return i, err
+}
+
+const replaceDependencyRequest = `-- name: ReplaceDependencyRequest :one
+UPDATE dependency_requests SET status = 'replaced', replaced_by = $1, decided_by = $2,
+  decided_at = CASE WHEN $2::uuid IS NULL THEN NULL ELSE now() END, updated_at = now()
+WHERE id = $3 AND status = 'waiting'
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
+`
+
+type ReplaceDependencyRequestParams struct {
+	ReplacedBy *uuid.UUID
+	DecidedBy  *uuid.UUID
+	ID         uuid.UUID
+}
+
+// An approved command covers the request's files: it isn't run. decided_by: the person whose
+// approval did that; none when the run itself asked again with an approved command.
+func (q *Queries) ReplaceDependencyRequest(ctx context.Context, arg ReplaceDependencyRequestParams) (DependencyRequest, error) {
+	row := q.db.QueryRow(ctx, replaceDependencyRequest, arg.ReplacedBy, arg.DecidedBy, arg.ID)
+	var i DependencyRequest
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.RepoID,
+		&i.Command,
+		&i.Paths,
+		&i.Reason,
+		&i.Replay,
+		&i.Status,
+		&i.Files,
+		&i.Changes,
+		&i.BaseSha,
+		&i.ContentKey,
+		&i.CacheKey,
+		&i.Automatic,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionReason,
+		&i.FetchTokenHash,
+		&i.FetchStartedAt,
+		&i.Holder,
+		&i.HolderUrl,
+		&i.ResultBytes,
+		&i.ExitCode,
+		&i.Output,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const runnerDependencyWork = `-- name: RunnerDependencyWork :many
-SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at FROM dependency_requests
+SELECT id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by FROM dependency_requests
 WHERE run_id = $1 AND (status = 'files' OR (status = 'ready' AND automatic))
 ORDER BY created_at
 `
@@ -895,6 +1107,7 @@ func (q *Queries) RunnerDependencyWork(ctx context.Context, runID uuid.UUID) ([]
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReplacedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -906,10 +1119,36 @@ func (q *Queries) RunnerDependencyWork(ctx context.Context, runID uuid.UUID) ([]
 	return items, nil
 }
 
+const runsOfReplacedDependencyRequests = `-- name: RunsOfReplacedDependencyRequests :many
+SELECT DISTINCT run_id FROM dependency_requests WHERE replaced_by = $1 AND decided_by IS NOT NULL
+`
+
+// The runs whose requests a person's approval of this one replaced: their tasks continue when
+// its fetch is done.
+func (q *Queries) RunsOfReplacedDependencyRequests(ctx context.Context, id *uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, runsOfReplacedDependencyRequests, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var run_id uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setDependencyFiles = `-- name: SetDependencyFiles :one
 UPDATE dependency_requests SET status = 'checking', files = $1, updated_at = now()
 WHERE id = $2 AND run_id = $3 AND status = 'files'
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type SetDependencyFilesParams struct {
@@ -949,6 +1188,7 @@ func (q *Queries) SetDependencyFiles(ctx context.Context, arg SetDependencyFiles
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -971,7 +1211,7 @@ const startDependencyFetch = `-- name: StartDependencyFetch :one
 UPDATE dependency_requests SET status = 'fetching', fetch_token_hash = $1, fetch_started_at = now(),
   updated_at = now()
 WHERE id = $2 AND status = 'approved'
-RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at
+RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, changes, base_sha, content_key, cache_key, automatic, decided_by, decided_at, decision_reason, fetch_token_hash, fetch_started_at, holder, holder_url, result_bytes, exit_code, output, error, created_at, updated_at, replaced_by
 `
 
 type StartDependencyFetchParams struct {
@@ -1010,15 +1250,20 @@ func (q *Queries) StartDependencyFetch(ctx context.Context, arg StartDependencyF
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
 
 const unsettledDependencyRequestsForRun = `-- name: UnsettledDependencyRequestsForRun :one
-SELECT count(*) FROM dependency_requests
-WHERE run_id = $1 AND status IN ('checking', 'waiting', 'approved', 'fetching')
+SELECT count(*) FROM dependency_requests d
+WHERE d.run_id = $1 AND (d.status IN ('checking', 'waiting', 'approved', 'fetching')
+  OR (d.status = 'replaced' AND d.decided_by IS NOT NULL AND EXISTS (
+    SELECT 1 FROM dependency_requests r WHERE r.id = d.replaced_by AND r.status IN ('approved', 'fetching'))))
 `
 
+// Requests of the run whose decision or fetch is still out. One a person's approval replaced
+// waits for the fetch of the request that replaced it.
 func (q *Queries) UnsettledDependencyRequestsForRun(ctx context.Context, runID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, unsettledDependencyRequestsForRun, runID)
 	var count int64
@@ -1027,7 +1272,7 @@ func (q *Queries) UnsettledDependencyRequestsForRun(ctx context.Context, runID u
 }
 
 const waitingDependencyRequests = `-- name: WaitingDependencyRequests :many
-SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, r.role AS run_role, r.status AS run_status,
+SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, d.replaced_by, r.role AS run_role, r.status AS run_status,
   coalesce(r.work_item_id, (SELECT cs.work_item_id FROM change_sets cs WHERE cs.id = r.change_set_id)) AS run_work_item_id,
   re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
@@ -1063,6 +1308,7 @@ type WaitingDependencyRequestsRow struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	ReplacedBy     *uuid.UUID
 	RunRole        string
 	RunStatus      string
 	RunWorkItemID  *uuid.UUID
@@ -1107,6 +1353,7 @@ func (q *Queries) WaitingDependencyRequests(ctx context.Context) ([]WaitingDepen
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReplacedBy,
 			&i.RunRole,
 			&i.RunStatus,
 			&i.RunWorkItemID,

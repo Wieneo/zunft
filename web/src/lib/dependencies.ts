@@ -55,3 +55,10 @@ export function whyWaiting(d: DependencyRequest): string {
 	if (changed) return 'The files differ from the base commit.';
 	return 'The command is new for this repository.';
 }
+
+/** What approving a request does to another one that waits in the same repository (D120). */
+export function settledText(other: DependencyRequest['settles'][number]): string {
+	return other.outcome === 'approved'
+		? 'goes through with it: the same command, with files that then need no one.'
+		: "isn't run: this command covers its files, and the agent is told to ask with it.";
+}

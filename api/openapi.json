@@ -2069,6 +2069,13 @@
           "runStatus": {
             "type": "string"
           },
+          "settles": {
+            "description": "The repository's other waiting requests that approving this one settles: those for the same command that then need no one, and those for other commands whose files this one covers",
+            "items": {
+              "$ref": "#/components/schemas/SettledRequest"
+            },
+            "type": "array"
+          },
           "status": {
             "enum": [
               "files",
@@ -2081,7 +2088,8 @@
               "failed",
               "rejected",
               "skipped",
-              "cancelled"
+              "cancelled",
+              "replaced"
             ],
             "type": "string"
           },
@@ -2113,6 +2121,7 @@
           "baseSha",
           "automatic",
           "commandApproved",
+          "settles",
           "decidedAt",
           "decisionReason",
           "exitCode",
@@ -5562,6 +5571,39 @@
           "timeZone",
           "targetTtftSeconds",
           "targetTokensPerSecond"
+        ],
+        "type": "object"
+      },
+      "SettledRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "description": "approved: the same command, which then needs no one; replaced: another command, which isn't run",
+            "enum": [
+              "approved",
+              "replaced"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "role",
+          "command",
+          "outcome"
         ],
         "type": "object"
       },
