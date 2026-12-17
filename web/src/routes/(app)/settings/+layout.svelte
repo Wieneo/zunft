@@ -8,7 +8,8 @@
 	const items = [
 		{ label: 'Sources', href: resolve('/(app)/settings/sources') },
 		{ label: 'Internal names', href: resolve('/(app)/settings/names') },
-		{ label: 'Audit log', href: resolve('/(app)/settings/audit') }
+		{ label: 'Audit log', href: resolve('/(app)/settings/audit') },
+		{ label: 'Danger zone', href: resolve('/(app)/settings/danger-zone') }
 	];
 </script>
 

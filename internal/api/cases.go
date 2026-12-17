@@ -17,6 +17,17 @@ type CloseCaseBody struct {
 	}
 }
 
+type ResetCasesBody struct {
+	Body struct {
+		Confirm string `json:"confirm" doc:"The exact words to reset them, as the page shows"`
+	}
+}
+
+// ResetCasesResult says how many open cases were deleted.
+type ResetCasesResult struct {
+	Deleted int `json:"deleted" doc:"How many open cases were deleted"`
+}
+
 type OpenCaseBody struct {
 	Body struct {
 		RepoID      uuid.UUID  `json:"repoId" format:"uuid" doc:"The repository the change starts from; the Architect reads its related ones too"`
@@ -81,5 +92,27 @@ func registerCases(a huma.API, s *server) {
 			return nil, err
 		}
 		return out(s.cases.Close(ctx, u, in.ID, in.Body.Reason))
+	})
+	register(a, huma.Operation{
+		OperationID: "reset-open-cases", Method: http.MethodPost, Path: "/api/cases/reset-open",
+		Summary: "Delete every open case, so Zunft starts fresh ones from the findings",
+		Description: "Each open case and what belongs to it — tickets, change sets, runs, decisions, reviews, designs, finding checks — is deleted; findings stay exactly as they are. " +
+			"A person must type the case's confirmation words. After the deletion Zunft's automatic fixes (D95) get a fresh case for the still-eligible findings.",
+		Tags: tags, Security: sessionOnly,
+	}, func(ctx context.Context, in *ResetCasesBody) (*Out[ResetCasesResult], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		n, err := s.cases.ResetOpen(ctx, u, in.Body.Confirm)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 && s.startFixes != nil {
+			if err := s.startFixes(ctx); err != nil && s.log != nil {
+				s.log.Warn("cases: start the next fixes after the reset", "err", err)
+			}
+		}
+		return out(ResetCasesResult{Deleted: n}, nil)
 	})
 }

@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/alexedwards/scs/v2"
@@ -71,6 +72,7 @@ func requireSession(a huma.API) func(huma.Context, func(huma.Context)) {
 
 type server struct {
 	core      *core.Core
+	log       *slog.Logger
 	memory    *memory.Service
 	capacity  *llm.Reports
 	runs      *runs.Service
@@ -98,6 +100,9 @@ type server struct {
 	version   string
 	// contextWindow is the model's, as harnesses are told.
 	contextWindow int
+	// startFixes triggers Zunft's automatic fixes (D95) after the Danger zone's reset, so the
+	// still-eligible findings get a fresh case at once.
+	startFixes func(ctx context.Context) error
 }
 
 // Services are what the API serves. Any may be nil when only the spec is generated.
@@ -135,6 +140,11 @@ type Services struct {
 	ModelEndpoint http.Handler
 	// RepoSync queues fetching a repository into the repo cache.
 	RepoSync func(ctx context.Context, id uuid.UUID) error
+	// StartFixes triggers Zunft's automatic fixes (D95): the Danger zone's reset calls it after
+	// open cases are gone, so eligible findings get a fresh case at once.
+	StartFixes func(ctx context.Context) error
+	// Log is the server's logger.
+	Log *slog.Logger
 	// GitHubWebhook receives GitHub's webhooks at /webhooks/github (D36), outside the API.
 	GitHubWebhook http.Handler
 	Sessions      *scs.SessionManager
@@ -171,7 +181,7 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, threads: svc.Threads, repoSync: svc.RepoSync, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
+	s := &server{core: svc.Core, log: svc.Log, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, threads: svc.Threads, repoSync: svc.RepoSync, startFixes: svc.StartFixes, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
 	registerMemory(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)

@@ -116,6 +116,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/cases/reset-open': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Delete every open case, so Zunft starts fresh ones from the findings
+		 * @description Each open case and what belongs to it — tickets, change sets, runs, decisions, reviews, designs, finding checks — is deleted; findings stay exactly as they are. A person must type the case's confirmation words. After the deletion Zunft's automatic fixes (D95) get a fresh case for the still-eligible findings.
+		 */
+		post: operations['reset-open-cases'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/cases/{id}': {
 		parameters: {
 			query?: never;
@@ -3358,6 +3378,17 @@ export interface components {
 			/** @description replace the https token (empty to remove it); absent to leave it */
 			token?: string;
 		};
+		ResetCasesBodyBody: {
+			/** @description The exact words to reset them, as the page shows */
+			confirm: string;
+		};
+		ResetCasesResult: {
+			/**
+			 * Format: int64
+			 * @description How many open cases were deleted
+			 */
+			deleted: number;
+		};
 		Result: {
 			checks: components['schemas']['CheckOutcome'][];
 			ok: boolean;
@@ -4134,6 +4165,39 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Opened'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'reset-open-cases': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ResetCasesBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ResetCasesResult'];
 				};
 			};
 			/** @description Error */

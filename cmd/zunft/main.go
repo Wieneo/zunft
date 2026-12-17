@@ -332,6 +332,8 @@ func run(args []string) error {
 		svc := api.Services{
 			Core: c, Memory: mem, Capacity: llm.NewReports(pool, proxySettings(cfg)), Set: ag, Names: names, Outbox: outboxSvc, Catalog: cat, Relations: links, Planner: planner, Findings: findingStore, Consults: consults, Sources: srcSvc, Jira: jiraSvc, Cases: casesSvc, Chat: chatStore, Threads: threads, Briefings: briefings, ModelEndpoint: modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
 			RepoSync:      worker.RunQueue{Client: queue}.EnqueueRepoSync,
+			StartFixes:    worker.RunQueue{Client: queue}.EnqueueFixSweep,
+			Log:           log,
 			GitHubWebhook: &pulls.Receiver{Pool: pool, Secret: cfg.GitHubWebhookSecret, Queue: worker.RunQueue{Client: queue}, Log: log},
 		}
 		g.Go(func() error { return serve(ctx, cfg, pool, svc, log) })

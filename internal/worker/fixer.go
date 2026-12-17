@@ -15,6 +15,13 @@ type FixSweepArgs struct{}
 
 func (FixSweepArgs) Kind() string { return "fix_sweep" }
 
+// EnqueueFixSweep starts a sweep soon: the reset runs it so fresh cases appear at once, not
+// only when the periodic job's turn comes.
+func (q RunQueue) EnqueueFixSweep(ctx context.Context) error {
+	_, err := q.Client.Insert(ctx, FixSweepArgs{}, nil)
+	return err
+}
+
 // One sweep at a time: when an Engineer run ends, the next fix may start at once.
 func (FixSweepArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{

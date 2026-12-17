@@ -5007,6 +5007,33 @@
         ],
         "type": "object"
       },
+      "ResetCasesBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "The exact words to reset them, as the page shows",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "ResetCasesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "description": "How many open cases were deleted",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
       "Result": {
         "additionalProperties": false,
         "properties": {
@@ -7294,6 +7321,53 @@
           }
         ],
         "summary": "Ask for a change",
+        "tags": [
+          "Cases"
+        ]
+      }
+    },
+    "/api/cases/reset-open": {
+      "post": {
+        "description": "Each open case and what belongs to it — tickets, change sets, runs, decisions, reviews, designs, finding checks — is deleted; findings stay exactly as they are. A person must type the case's confirmation words. After the deletion Zunft's automatic fixes (D95) get a fresh case for the still-eligible findings.",
+        "operationId": "reset-open-cases",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetCasesBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetCasesResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete every open case, so Zunft starts fresh ones from the findings",
         "tags": [
           "Cases"
         ]
