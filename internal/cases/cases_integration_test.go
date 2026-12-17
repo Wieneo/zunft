@@ -499,9 +499,11 @@ func TestPushGatesWaitForTheCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The second task is at work while the first's change becomes ready: no ack gate yet.
-	if _, _, err := alone.Runs.Start(ctx, two.LatestRun.ID); err != nil {
+	twoRun, _, err := alone.Runs.Start(ctx, two.LatestRun.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	two.LatestRun = &twoRun
 	e.readyChange(t, alone, ob, one)
 	c := e.only(t)
 	if len(c.Gates) != 0 {
