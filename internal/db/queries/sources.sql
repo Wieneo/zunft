@@ -37,8 +37,28 @@ UPDATE repos SET name = @name, remote = @remote, default_branch = @default_branc
 	archived_at = NULL, archived_reason = ''
 WHERE id = @id;
 
+-- name: ReviveRepo :exec
+-- A repository whose row a removed source left archived comes back under its new source ("they
+-- come back if they reappear"): the row keeps its id and history, the repo belongs to the source.
+UPDATE repos SET archived_at = NULL, archived_reason = '', source_id = @source_id,
+	external_id = @external_id, name = @name, remote = @remote, default_branch = @default_branch
+WHERE id = @id AND archived_at IS NOT NULL;
+
 -- name: ArchiveRepo :exec
 UPDATE repos SET archived_at = now(), archived_reason = @archived_reason WHERE id = @id AND archived_at IS NULL;
+
+-- name: DetachRepo :exec
+-- A duplicate row, added under a host-prefixed name by a Zunft that couldn't bring a repository's
+-- original row back. The original is back now: the duplicate stays, archived, without a source or
+-- an external id, so it stops shadowing the original's name and id.
+UPDATE repos SET archived_at = now(), archived_reason = @archived_reason, source_id = NULL, external_id = ''
+WHERE id = @id AND archived_at IS NULL;
+
+-- name: ArchivedOrphans :many
+-- The archived rows of removed sources (their rows' source_id went with the source), among the
+-- given external ids: what a listing can bring back.
+SELECT * FROM repos
+WHERE archived_at IS NOT NULL AND source_id IS NULL AND external_id = ANY(@external_ids::text[]);
 
 -- name: ArchiveSourceRepos :exec
 UPDATE repos SET archived_at = now(), archived_reason = @archived_reason WHERE source_id = @source_id AND archived_at IS NULL;

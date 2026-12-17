@@ -456,3 +456,133 @@ func TestAppNotInstalled(t *testing.T) {
 		t.Errorf("the source must carry the failure: %+v", got)
 	}
 }
+
+// TestSourceRevivedWhenSourceReturns: a repository whose source was removed (its row archived,
+// without a source) comes back in its own row when a source lists it again — under its own name,
+// not as a twin under a host-prefixed name. The situation zunft-org/zunft was in once, after its
+// token source went and a GitHub App source had it again.
+func TestSourceRevivedWhenSourceReturns(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	q := dbq.New(pool)
+	gh := &fakeGitHub{repos: []ghRepo{
+		{ID: 1, FullName: "example-org/billing-api", CloneURL: "https://github.example.com/example-org/billing-api.git", DefaultBranch: "main"},
+	}}
+	ghSrv := httptest.NewServer(gh)
+	defer ghSrv.Close()
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{Box: box, Queue: qu, AllowHTTP: true}, slog.Default())
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := svc.Sync(ctx, src.ID); err != nil || res != (sources.Result{Added: 1}) {
+		t.Fatalf("first sync: %+v, %v", res, err)
+	}
+	first := repos(t, q)["example-org/billing-api"]
+
+	// The source is removed: the row stays, archived, without a source, its history kept.
+	if err := svc.Remove(ctx, lena, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := repos(t, q)["example-org/billing-api"]; r.ArchivedAt == nil || r.SourceID != nil {
+		t.Fatalf("after removal: %+v", r)
+	}
+
+	// The same organisation is a source again and lists the repository: it comes back in its own
+	// row, under its own name.
+	src2, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Sync(ctx, src2.ID)
+	if err != nil || res != (sources.Result{Updated: 1}) {
+		t.Fatalf("sync after the source returned: %+v, %v", res, err)
+	}
+	u, _ := url.Parse(ghSrv.URL)
+	got := repos(t, q)
+	back := got["example-org/billing-api"]
+	if back.ID != first.ID || back.ArchivedAt != nil || back.SourceID == nil || *back.SourceID != src2.ID {
+		t.Fatalf("the repository must come back in its own row: %+v", back)
+	}
+	if _, shadow := got[u.Hostname()+"/example-org/billing-api"]; shadow {
+		t.Errorf("no host-prefixed twin may appear: %+v", got)
+	}
+	if len(qu.repos) != 2 || qu.repos[1] != back.ID {
+		t.Errorf("the revived repository must be fetched: %v", qu.repos)
+	}
+
+	// And it stays put on the next listing.
+	if res, err := svc.Sync(ctx, src2.ID); err != nil || res != (sources.Result{}) {
+		t.Fatalf("second listing must be a no-op: %+v, %v", res, err)
+	}
+}
+
+// TestSourceReturnHealsHostPrefixedTwin: a Zunft that couldn't bring a repository's original row
+// back left it archived and added the repository under a host-prefixed name instead. When the
+// original row can come back, that prefixed row retires (archived, detached) and the original
+// takes its place under its own name.
+func TestSourceReturnHealsHostPrefixedTwin(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	q := dbq.New(pool)
+	gh := &fakeGitHub{repos: []ghRepo{
+		{ID: 1, FullName: "example-org/billing-api", CloneURL: "https://github.example.com/example-org/billing-api.git", DefaultBranch: "main"},
+	}}
+	ghSrv := httptest.NewServer(gh)
+	defer ghSrv.Close()
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{Box: box, Queue: qu, AllowHTTP: true}, slog.Default())
+	orig, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := svc.Sync(ctx, orig.ID); err != nil || res != (sources.Result{Added: 1}) {
+		t.Fatalf("first sync: %+v, %v", res, err)
+	}
+	first := repos(t, q)["example-org/billing-api"]
+	if err := svc.Remove(ctx, lena, orig.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The source returns; the old Zunft added the repository under the host-prefixed name
+	// instead. Make that state: the prefixed row, active, beside the archived original.
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: ghSrv.URL, Scope: "example-org", Token: "ghp_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(ghSrv.URL)
+	if _, err := q.InsertSourceRepo(ctx, dbq.InsertSourceRepoParams{
+		Name: u.Hostname() + "/example-org/billing-api", Remote: "https://github.example.com/example-org/billing-api.git",
+		DefaultBranch: "main", SourceID: &src.ID, ExternalID: "1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The listing sees the original row can come back: the prefixed row retires, the original
+	// comes back under its own name.
+	res, err := svc.Sync(ctx, src.ID)
+	if err != nil || res != (sources.Result{Updated: 1, Archived: 1}) {
+		t.Fatalf("sync: %+v, %v", res, err)
+	}
+	got := repos(t, q)
+	back := got["example-org/billing-api"]
+	if back.ID != first.ID || back.ArchivedAt != nil || back.SourceID == nil || *back.SourceID != src.ID {
+		t.Fatalf("the original row must come back: %+v", back)
+	}
+	shadow := got[u.Hostname()+"/example-org/billing-api"]
+	if shadow.ArchivedAt == nil || shadow.SourceID != nil || shadow.ExternalID != "" {
+		t.Fatalf("the prefixed row must retire, detached: %+v", shadow)
+	}
+	if res, err := svc.Sync(ctx, src.ID); err != nil || res != (sources.Result{}) {
+		t.Fatalf("the next listing must be a no-op: %+v, %v", res, err)
+	}
+}

@@ -40,6 +40,53 @@ func (q *Queries) ArchiveSourceRepos(ctx context.Context, arg ArchiveSourceRepos
 	return err
 }
 
+const archivedOrphans = `-- name: ArchivedOrphans :many
+SELECT id, name, remote, default_branch, created_by, created_at, synced_at, head_sha, sync_error, source_id, external_id, archived_at, archived_reason, analysed_sha, go_module, go_requires, python, token, token_hint FROM repos
+WHERE archived_at IS NOT NULL AND source_id IS NULL AND external_id = ANY($1::text[])
+`
+
+// The archived rows of removed sources (their rows' source_id went with the source), among the
+// given external ids: what a listing can bring back.
+func (q *Queries) ArchivedOrphans(ctx context.Context, externalIds []string) ([]Repo, error) {
+	rows, err := q.db.Query(ctx, archivedOrphans, externalIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Repo{}
+	for rows.Next() {
+		var i Repo
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Remote,
+			&i.DefaultBranch,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.SyncedAt,
+			&i.HeadSha,
+			&i.SyncError,
+			&i.SourceID,
+			&i.ExternalID,
+			&i.ArchivedAt,
+			&i.ArchivedReason,
+			&i.AnalysedSha,
+			&i.GoModule,
+			&i.GoRequires,
+			&i.Python,
+			&i.Token,
+			&i.TokenHint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteSource = `-- name: DeleteSource :execrows
 DELETE FROM sources WHERE id = $1
 `
@@ -50,6 +97,24 @@ func (q *Queries) DeleteSource(ctx context.Context, id uuid.UUID) (int64, error)
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const detachRepo = `-- name: DetachRepo :exec
+UPDATE repos SET archived_at = now(), archived_reason = $1, source_id = NULL, external_id = ''
+WHERE id = $2 AND archived_at IS NULL
+`
+
+type DetachRepoParams struct {
+	ArchivedReason string
+	ID             uuid.UUID
+}
+
+// A duplicate row, added under a host-prefixed name by a Zunft that couldn't bring a repository's
+// original row back. The original is back now: the duplicate stays, archived, without a source or
+// an external id, so it stops shadowing the original's name and id.
+func (q *Queries) DetachRepo(ctx context.Context, arg DetachRepoParams) error {
+	_, err := q.db.Exec(ctx, detachRepo, arg.ArchivedReason, arg.ID)
+	return err
 }
 
 const getAppStatus = `-- name: GetAppStatus :one
@@ -297,6 +362,35 @@ func (q *Queries) RepoSourceToken(ctx context.Context, repoID uuid.UUID) (RepoSo
 	var i RepoSourceTokenRow
 	err := row.Scan(&i.Kind, &i.Token)
 	return i, err
+}
+
+const reviveRepo = `-- name: ReviveRepo :exec
+UPDATE repos SET archived_at = NULL, archived_reason = '', source_id = $1,
+	external_id = $2, name = $3, remote = $4, default_branch = $5
+WHERE id = $6 AND archived_at IS NOT NULL
+`
+
+type ReviveRepoParams struct {
+	SourceID      *uuid.UUID
+	ExternalID    string
+	Name          string
+	Remote        string
+	DefaultBranch string
+	ID            uuid.UUID
+}
+
+// A repository whose row a removed source left archived comes back under its new source ("they
+// come back if they reappear"): the row keeps its id and history, the repo belongs to the source.
+func (q *Queries) ReviveRepo(ctx context.Context, arg ReviveRepoParams) error {
+	_, err := q.db.Exec(ctx, reviveRepo,
+		arg.SourceID,
+		arg.ExternalID,
+		arg.Name,
+		arg.Remote,
+		arg.DefaultBranch,
+		arg.ID,
+	)
+	return err
 }
 
 const setRepoToken = `-- name: SetRepoToken :exec
