@@ -411,3 +411,48 @@ func TestGithubAppLists(t *testing.T) {
 		t.Errorf("app sync must be queued: %d", qu.app)
 	}
 }
+
+// TestAppNotInstalled: a GitHub source the App doesn't cover and that has no token syncs with a
+// message that says so (D128), instead of a token-less public listing's 404.
+func TestAppNotInstalled(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+
+	gh, err := githubtest.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.BaseURL = srv.URL + "/gh"
+	srv.Config.Handler = http.StripPrefix("/gh", gh)
+	if _, err := gh.AddRepo("example-org", "payments-api", map[string]string{"README.md": "hello\n"}); err != nil {
+		t.Fatal(err)
+	}
+	gh.AddRepo("other-org", "private-api", map[string]string{"README.md": "hello\n"})
+	gh.Uninstall("other-org", "private-api") // the App stays on example-org only
+	app, err := githubapp.New(githubapp.Config{AppID: gh.AppID, Key: gh.KeyPEM(), Server: gh.BaseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{
+		Box: box, Queue: qu, AllowHTTP: true, AppID: app.AppID(), AppURL: gh.BaseURL, App: app,
+	}, slog.Default())
+
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: gh.BaseURL, Scope: "other-org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Sync(ctx, src.ID); err == nil || !strings.Contains(err.Error(), "isn't installed on other-org") {
+		t.Fatalf("sync: %v, want the App-not-installed message", err)
+	}
+	got, _ := svc.Get(ctx, src.ID)
+	if got.SyncError == "" || !strings.Contains(got.SyncError, "isn't installed") {
+		t.Errorf("the source must carry the failure: %+v", got)
+	}
+}

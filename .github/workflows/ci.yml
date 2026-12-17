@@ -64,6 +64,9 @@ jobs:
           # The database as a CloudNativePG cluster: no database URL needed.
           helm template zunft deploy/helm/zunft -f deploy/kind/values.yaml --api-versions postgresql.cnpg.io/v1/Cluster \
             --set postgres.cnpg.enabled=true,secrets.databaseURL= | grep -q "kind: Cluster"
+          # The GitHub App's ID must render as a plain integer (the float form broke config.Load):
+          # from the number form in values, the quoted form and --set, and not at all when unset.
+          python3 scripts/chart-render-check.py
 
   # The chart, the images and the migrations together: make kind-up on a fresh cluster.
   deploy:

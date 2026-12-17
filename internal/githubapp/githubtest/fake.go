@@ -205,6 +205,16 @@ func (s *Server) AddRepo(owner, name string, files map[string]string) (*Repo, er
 	return r, nil
 }
 
+// Uninstall removes the App from a repository, for tests: its account is then one the App isn't
+// installed on, and discovery says so.
+func (s *Server) Uninstall(owner, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.repos[key(owner, name)]; r != nil {
+		r.Installed = false
+	}
+}
+
 // Commit commits files on a branch as a person would push them, from the branch's head or, for
 // a new branch, from from. It returns the new commit.
 func (s *Server) Commit(owner, name, branch, from string, files map[string]string, message string) (string, error) {

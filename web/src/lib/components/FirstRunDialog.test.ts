@@ -44,6 +44,12 @@ describe('FirstRunDialog', () => {
 		expect(screen.queryByText('Welcome to Zunft')).not.toBeInTheDocument();
 	});
 
+	it('does not greet once a repository exists', () => {
+		queryState.repos = [{ id: '1' }];
+		render(FirstRunDialog);
+		expect(screen.queryByText('Welcome to Zunft')).not.toBeInTheDocument();
+	});
+
 	it('says GitHub sources are listed through the App when one is configured', async () => {
 		queryState['github-app'] = {
 			configured: true,

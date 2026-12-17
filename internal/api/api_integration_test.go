@@ -2,6 +2,9 @@ package api_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -30,6 +33,8 @@ import (
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
+	"zunft/internal/secretbox"
+	"zunft/internal/sources"
 	"zunft/internal/testdb"
 )
 
@@ -57,12 +62,21 @@ func newServer(t *testing.T) *server {
 	}, runstest.NoQueue{}, slog.Default())
 	ob := outbox.New(pool, runSvc, runstest.NoQueue{}, nil, slog.Default())
 	store := findings.New(pool)
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	box, err := secretbox.New(base64.StdEncoding.EncodeToString(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcSvc := sources.New(pool, sources.Config{
+		Box: box, Queue: apiQueue{}, AllowHTTP: true, AppID: 1, AppURL: "https://github.com",
+	}, slog.Default())
 	r := chi.NewRouter()
 	r.Use(sm.LoadAndSave, auth.Middleware(sm, c, slog.Default()))
 	r.Post("/test/login", func(_ http.ResponseWriter, r *http.Request) { _ = auth.Login(r.Context(), sm, u.ID) })
 	api.Register(humachi.New(r, api.Config("test")), api.Services{
 		Core: c, Memory: memory.New(pool, memorytest.New(), time.Hour, slog.Default()), Set: runSvc, Outbox: ob, Findings: store,
-		Cases: cases.New(pool, runSvc, ob, store, slog.Default()), Sessions: sm, Version: "test",
+		Cases: cases.New(pool, runSvc, ob, store, slog.Default()), Sources: srcSvc, Sessions: sm, Version: "test",
 	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -256,5 +270,31 @@ func TestRepositoryDependencies(t *testing.T) {
 	}
 	if code := s.call(t, http.MethodPost, "/api/dependency-requests/"+uuid.NewString()+"/forget", nil, &p); code != http.StatusNotFound {
 		t.Errorf("forgetting a rejection that isn't there: %d %+v", code, p)
+	}
+}
+
+// apiQueue satisfies sources.Queue without doing anything: the endpoints only enqueue.
+type apiQueue struct{}
+
+func (apiQueue) EnqueueSourceSync(context.Context, uuid.UUID) error { return nil }
+func (apiQueue) EnqueueAppSync(context.Context) error               { return nil }
+func (apiQueue) EnqueueRepoSync(context.Context, uuid.UUID) error   { return nil }
+
+// The GitHub App's endpoints (D128): its status needs a session, tells what the server knows of
+// the App, and "List now" enqueues the worker's listing of it.
+func TestGithubAppEndpoints(t *testing.T) {
+	s := newServer(t)
+	var p problem
+	if code := s.call(t, http.MethodGet, "/api/sources/app", nil, &p); code != http.StatusUnauthorized {
+		t.Fatalf("app status without a session: %d", code)
+	}
+	s.call(t, http.MethodPost, "/test/login", nil, nil)
+	var st sources.AppStatus
+	if code := s.call(t, http.MethodGet, "/api/sources/app", nil, &st); code != http.StatusOK || !st.Configured ||
+		st.Server != "https://github.com" || len(st.Installations) != 0 || st.SyncedAt != nil {
+		t.Fatalf("app status: %d %+v", code, st)
+	}
+	if code := s.call(t, http.MethodPost, "/api/sources/app/sync", nil, nil); code != http.StatusNoContent {
+		t.Errorf("list the App now: %d", code)
 	}
 }

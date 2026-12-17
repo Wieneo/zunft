@@ -1,34 +1,32 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import '@testing-library/jest-dom/vitest';
 import SourcesCard from './SourcesCard.svelte';
 import { queryState, resetQueryState } from '#lib/test/query.js';
 
 // The queries resolve to queryState (test/query.js); the App (D128) makes the token optional.
+const pageUrl = vi.hoisted(() => new URL('http://localhost/settings/sources'));
+const methods = vi.hoisted(() => {
+	const ok = () => Promise.resolve({ data: {}, response: { ok: true } });
+	return { post: vi.fn(ok), patch: vi.fn(ok), del: vi.fn(ok), get: vi.fn(ok) };
+});
 vi.mock('@tanstack/svelte-query', async () => {
 	const { createQuery } = await import('#lib/test/query.js');
 	return { createQuery, useQueryClient: () => ({ invalidateQueries: vi.fn() }) };
 });
 vi.mock('#lib/api/client.js', () => ({
-	api: {
-		POST: vi.fn(() => Promise.resolve({ data: {}, response: { ok: true } })),
-		PATCH: vi.fn(),
-		DELETE: vi.fn(),
-		GET: vi.fn()
-	},
+	api: { POST: methods.post, PATCH: methods.patch, DELETE: methods.del, GET: methods.get },
 	unwrap: async (call: Promise<unknown>) => await call
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/settings/sources') } }));
+vi.mock('$app/state', () => ({ page: { url: pageUrl } }));
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-
-// The mocked api, so the handler calls can be asserted.
-const { api } = vi.mocked(await import('#lib/api/client.js'));
 
 afterEach(() => {
 	cleanup();
 	resetQueryState();
+	pageUrl.search = '';
 	vi.clearAllMocks();
 });
 
@@ -73,12 +71,58 @@ describe('SourcesCard', () => {
 		const form = screen.getByRole('dialog').querySelector('form');
 		if (!form) throw new Error('no add-source form');
 		await fireEvent.submit(form);
-		await vi.waitFor(() => expect(api.POST).toHaveBeenCalled());
-		const [path, body] = (api.POST as ReturnType<typeof vi.fn>).mock.calls[0] as [
+		await vi.waitFor(() => expect(methods.post).toHaveBeenCalled());
+		const [path, body] = methods.post.mock.calls[0] as unknown as [
 			string,
 			{ body: Record<string, unknown> }
 		];
 		expect(path).toBe('/api/sources');
 		expect(body.body).toMatchObject({ kind: 'github', scope: 'pluscontainer', token: '' });
+	});
+
+	it('opens the add dialog from the address', async () => {
+		pageUrl.search = '?add=1';
+		render(SourcesCard);
+		await screen.findByLabelText('Organisation');
+	});
+
+	it('lists a source on demand', async () => {
+		queryState.sources = [appSource];
+		render(SourcesCard);
+		await screen.findByText(/26 repositories/);
+		await fireEvent.click(screen.getAllByRole('button', { name: 'List now' })[0]);
+		await vi.waitFor(() =>
+			expect(methods.post).toHaveBeenCalledWith('/api/sources/{id}/sync', expect.anything())
+		);
+	});
+
+	it("edits a source's token and filters", async () => {
+		queryState.sources = [appSource];
+		render(SourcesCard);
+		await screen.findByText(/26 repositories/);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await fireEvent.input(screen.getByLabelText('New token'), { target: { value: 'ghp_new' } });
+		const form = screen.getByRole('dialog').querySelector('form');
+		if (!form) throw new Error('no edit-source form');
+		await fireEvent.submit(form);
+		await vi.waitFor(() => expect(methods.patch).toHaveBeenCalled());
+		const [path, body] = methods.patch.mock.calls[0] as unknown as [
+			string,
+			{ body: Record<string, unknown> }
+		];
+		expect(path).toBe('/api/sources/{id}');
+		expect(body.body.token).toBe('ghp_new');
+	});
+
+	it('removes a source after confirming', async () => {
+		queryState.sources = [appSource];
+		render(SourcesCard);
+		await screen.findByText(/26 repositories/);
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+		const confirm = await screen.findByRole('dialog');
+		await fireEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
+		await vi.waitFor(() =>
+			expect(methods.del).toHaveBeenCalledWith('/api/sources/{id}', expect.anything())
+		);
 	});
 });

@@ -641,7 +641,41 @@ def scenario_finding(call, a):
     log("the case is %s; the finding is %s" % (c["status"], got["status"]))
 
 
-SCENARIOS = {"qa": scenario_qa, "engineer": scenario_engineer, "architect": scenario_architect, "finding": scenario_finding}
+def scenario_sources(call, a):
+    """The GitHub App lists a GitHub source's repositories (D128): add the fake's organisation
+    without a token, and the worker lists it through the App, which Settings shows."""
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        code, app = call("GET", "/api/sources/app")
+        if code == 200 and app.get("configured") and app.get("server"):
+            break
+        time.sleep(2)
+    else:
+        raise Failed("no GitHub App in Settings (%s)" % (app,))
+    server = app["server"]
+    code, body = call("POST", "/api/sources",
+                      {"kind": "github", "url": server, "scope": "example-org", "token": ""})
+    if code not in (200, 422):
+        raise Failed("adding example-org: %s (%s)" % (code, body))
+    src = None
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        code, srcs = call("GET", "/api/sources")
+        src = next((s for s in srcs if s.get("scope") == "example-org"), None)
+        if src and src.get("repos", 0) > 0 and not src.get("syncError"):
+            break
+        time.sleep(3)
+    else:
+        raise Failed("the source never gained its repositories through the App: %s" % (src,))
+    code, app = call("GET", "/api/sources/app")
+    ins = app["installations"][0] if app.get("installations") else {}
+    if not (ins.get("org") == "example-org" and ins.get("repos", 0) > 0):
+        raise Failed("the App card doesn't show example-org's repositories: %s" % (app,))
+    log("the GitHub App listed example-org's %d repositories (the App card: %d)"
+        % (src.get("repos"), ins.get("repos")))
+
+
+SCENARIOS = {"qa": scenario_qa, "engineer": scenario_engineer, "architect": scenario_architect, "finding": scenario_finding, "sources": scenario_sources}
 
 
 def main():
@@ -659,7 +693,7 @@ def main():
 
     log("logging in as %s ..." % args.username)
     call = make_api(args.base_url, login(args.base_url, args.username, args.password))
-    names = ["qa", "engineer", "architect", "finding"] if args.scenario == "all" else [args.scenario]
+    names = ["qa", "engineer", "architect", "finding", "sources"] if args.scenario == "all" else [args.scenario]
     results = {}
     for name in names:
         log("\n=== %s ===" % name)
