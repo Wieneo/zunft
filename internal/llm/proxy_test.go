@@ -669,8 +669,13 @@ func TestProxySplitsEmbeddingsToTheirOwnUpstream(t *testing.T) {
 	if want := "Bearer emb-key"; embKey != want {
 		t.Errorf("embedding went to %q, upstream saw %q", emb.URL, embKey)
 	}
-	<-rec
-	if c := <-rec; c.Endpoint != "embeddings" {
-		t.Errorf("recorded %+v", c)
+	// The records land when each handler finishes, which can lag the client's response: read
+	// both and check the set, not the order.
+	seen := make(map[string]int)
+	for range 2 {
+		seen[(<-rec).Endpoint]++
+	}
+	if seen["chat"] != 1 || seen["embeddings"] != 1 {
+		t.Errorf("recorded endpoints = %v, want one chat and one embeddings call", seen)
 	}
 }
