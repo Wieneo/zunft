@@ -23,6 +23,9 @@
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import CappedList from '#lib/components/CappedList.svelte';
+	import RepoPicker from '#lib/components/relations/RepoPicker.svelte';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import SearchX from '@lucide/svelte/icons/search-x';
 	import type { Case, CaseGate, Consult, Finding } from '#lib/api/client.js';
 	import {
 		casesQuery,
@@ -85,6 +88,35 @@
 	const all = $derived(cases.data ?? []);
 	const open = $derived(all.filter((c) => c.status === 'open'));
 
+	// A lens over Work: a search text, a repository and the kinds pressed, so "everything about
+	// pske-clusters?" reads from one tab to the next. The repository is in the address, like the
+	// Run list's own filter; the text and the kinds stay in the page, as the Findings page keeps
+	// its own fields.
+	const repository = $derived(param('repo') ?? '');
+	let q = $state('');
+	let kinds = $state<Record<string, boolean>>({});
+	let severities = $state<Record<string, boolean>>({});
+	const anyKind = $derived(Object.keys(kinds).some((k) => kinds[k]));
+	const anySeverity = $derived(Object.keys(severities).some((s) => severities[s]));
+	const filtered = $derived(!!q.trim() || !!repository || anyKind || anySeverity);
+	const inRepos = $derived((repos: string[]) => !repository || repos.includes(repository));
+	const qAll = $derived((...fields: Array<string | null | undefined>) => {
+		const t = q.trim().toLowerCase();
+		return !t || fields.some((f) => f && f.toLowerCase().includes(t));
+	});
+	const kindOn = $derived((k: string) => !anyKind || !!kinds[k]);
+	const sevOn = $derived((s: string) => !anySeverity || !!severities[s]);
+	// The repositories the queues name, for the picker: Work's own, not the catalog's.
+	const repoOptions = $derived(
+		[...new Set(all.flatMap((c) => c.repos))].sort().map((r) => ({ id: r, name: r }))
+	);
+	function clearFilters() {
+		kinds = {};
+		severities = {};
+		q = '';
+		void to({ repo: null });
+	}
+
 	// What waits for a person: a case's gate, or a consult. First what an
 	// agent can't go on without, longest wait first; then finished work that waits to leave, the
 	// gravest finding first.
@@ -93,13 +125,21 @@
 	type Pick = GatePick | ConsultPick;
 	const pickId = (p: Pick) => (p.kind === 'gate' ? p.gate.id : p.consult.id);
 
-	const gates = $derived<GatePick[]>(
+	const allGates = $derived<GatePick[]>(
 		open.flatMap((c) =>
 			c.gates.map((gate) => ({ kind: 'gate' as const, c, gate, facts: gateFacts(c, gate) }))
 		)
 	);
 	const rank = { high: 0, medium: 1, low: 2 } as const;
 	const byWait = (a: GatePick, b: GatePick) => a.gate.createdAt.localeCompare(b.gate.createdAt);
+	const gates = $derived(
+		allGates.filter(
+			(p) =>
+				inRepos(p.c.repos) &&
+				kindOn(p.gate.kind) &&
+				qAll(p.c.title, p.c.summary, gateLabels[p.gate.kind], ...p.c.repos)
+		)
+	);
 	const blocking = $derived(gates.filter((p) => blocksAgent(p.gate)).sort(byWait));
 	const ready = $derived(
 		gates
@@ -111,9 +151,15 @@
 	);
 	// Consults belong to no case. One that waits for an approval or for its answer is anyone's;
 	// a draft the checks blocked is its author's to rework or withdraw (D106).
-	const looseConsults = $derived(
+	const allConsults = $derived(
 		(consults.data ?? []).filter(
 			(c) => c.status === 'waiting' || c.status === 'approved' || (c.status === 'blocked' && c.mine)
+		)
+	);
+	// A consult names no repository, so one only matches when no repository is picked.
+	const looseConsults = $derived(
+		allConsults.filter(
+			(c) => !repository && kindOn('consult') && qAll(c.question, c.draftedBy, c.source)
 		)
 	);
 	const consultAsk: Record<string, string> = {
@@ -128,14 +174,15 @@
 	]);
 
 	// Open cases nothing moves in any more: a run failed and nobody decided what next.
+	const allStuck = $derived(open.filter((c) => !c.gates.length && c.state === 'failed'));
 	const stuck = $derived(
-		open
-			.filter((c) => !c.gates.length && c.state === 'failed')
+		allStuck
+			.filter((c) => inRepos(c.repos) && kindOn(c.kind) && qAll(c.title, c.summary, ...c.repos))
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	);
 	// Findings no case covers yet: new ones without a task, and those the Compactor thinks are
 	// handled elsewhere.
-	const triage = $derived.by(() => {
+	const allTriage = $derived.by(() => {
 		const out: Finding[] = (findings.data ?? []).filter((f) => !f.task);
 		for (const j of judgements.data ?? []) {
 			if (!out.some((f) => f.id === j.finding.id)) out.push(j.finding);
@@ -144,9 +191,18 @@
 			(a, b) => rank[a.severity] - rank[b.severity] || b.firstSeen.localeCompare(a.firstSeen)
 		);
 	});
+	const triage = $derived(
+		allTriage.filter(
+			(f) =>
+				(!repository || f.repo === repository) &&
+				sevOn(f.severity) &&
+				qAll(f.title, f.repo, f.domain, f.explanation)
+		)
+	);
+	const allEnded = $derived(all.filter((c) => c.status !== 'open'));
 	const ended = $derived(
-		all
-			.filter((c) => c.status !== 'open')
+		allEnded
+			.filter((c) => inRepos(c.repos) && kindOn(c.kind) && qAll(c.title, c.summary, ...c.repos))
 			.sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt))
 	);
 
@@ -160,13 +216,25 @@
 				: 'pipeline'
 	);
 	const tabs = $derived<{ id: Tab; label: string; count: number; tone?: 'attention' | 'bad' }[]>([
-		{ id: 'needs', label: 'Needs you', count: flat.length, tone: 'attention' },
-		{ id: 'stuck', label: 'Stuck', count: stuck.length, tone: 'bad' },
-		{ id: 'findings', label: 'New findings', count: triage.length },
+		{
+			id: 'needs',
+			label: 'Needs you',
+			count: allGates.length + allConsults.length,
+			tone: 'attention'
+		},
+		{ id: 'stuck', label: 'Stuck', count: allStuck.length, tone: 'bad' },
+		{ id: 'findings', label: 'New findings', count: allTriage.length },
 		{ id: 'confirm', label: 'To confirm', count: counts.review },
 		{ id: 'pipeline', label: 'Pipeline', count: open.length },
-		{ id: 'done', label: 'Done this week', count: ended.length }
+		{ id: 'done', label: 'Done this week', count: allEnded.length }
 	]);
+	// The kinds and severities pressed belong to one tab's queue, so a queue change drops them;
+	// the search text and repository ride across the tabs.
+	function showTab(t: Tab) {
+		kinds = {};
+		severities = {};
+		void to({ tab: t });
+	}
 
 	// The selected decision and finding. They change at once, and the address follows, so holding
 	// a key down moves as fast as the key repeats; Back and Forward bring their selection along.
@@ -305,7 +373,9 @@
 		return columns.map((col) => ({
 			...col,
 			cases: open
-				.filter((c) => c.column === col.id)
+				.filter(
+					(c) => c.column === col.id && inRepos(c.repos) && qAll(c.title, c.summary, ...c.repos)
+				)
 				.sort((a, b) => urgency(a) - urgency(b) || b.updatedAt.localeCompare(a.updatedAt))
 		}));
 	});
@@ -320,6 +390,87 @@
 		failed: 'bg-destructive',
 		ci: 'bg-muted-foreground/50'
 	};
+
+	// The chips of a tab's queue: the kinds that exist in it, each with its count; a queue with
+	// nothing of a kind offers no chip for it.
+	const gateOrder = [
+		'design',
+		'question',
+		'holds',
+		'dependencies',
+		'ack',
+		'fix',
+		'pull',
+		'post'
+	] as const;
+	const caseKindOrder = ['task', 'finding', 'review'] as const;
+	const severityOrder = ['high', 'medium', 'low'] as const;
+	const gateShort: Record<string, string> = {
+		design: 'Design',
+		question: 'Question',
+		holds: 'Holds',
+		dependencies: 'Deps',
+		ack: 'Ack',
+		fix: 'Fix',
+		pull: 'Pull',
+		post: 'Post'
+	};
+	const needsChipCounts = $derived.by(() => {
+		const out: Record<string, number> = {};
+		for (const p of allGates) out[p.gate.kind] = (out[p.gate.kind] ?? 0) + 1;
+		if (allConsults.length) out.consult = allConsults.length;
+		return out;
+	});
+	const needsChips = $derived([
+		...gateOrder.filter((k) => needsChipCounts[k]),
+		...(needsChipCounts.consult ? ['consult'] : [])
+	]);
+	const sevChipCounts = $derived.by(() => {
+		const out: Record<string, number> = {};
+		for (const f of allTriage) out[f.severity] = (out[f.severity] ?? 0) + 1;
+		return out;
+	});
+	const kindChipCounts = $derived.by(() => {
+		const src = tab === 'stuck' ? allStuck : allEnded;
+		const out: Record<string, number> = {};
+		for (const c of src) out[c.kind] = (out[c.kind] ?? 0) + 1;
+		return out;
+	});
+	const matchCount = $derived(
+		tab === 'needs'
+			? flat.length
+			: tab === 'stuck'
+				? stuck.length
+				: tab === 'findings'
+					? triage.length
+					: tab === 'done'
+						? ended.length
+						: tab === 'pipeline'
+							? board.reduce((n, l) => n + l.cases.length, 0)
+							: 0
+	);
+	const totalCount = $derived(
+		tab === 'needs'
+			? allGates.length + allConsults.length
+			: tab === 'stuck'
+				? allStuck.length
+				: tab === 'findings'
+					? allTriage.length
+					: tab === 'done'
+						? allEnded.length
+						: tab === 'pipeline'
+							? open.length
+							: counts.review
+	);
+	const field =
+		'h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
+	const chip = (on: boolean) =>
+		cn(buttonVariants({ variant: on ? 'default' : 'outline' }), 'gap-1.5 px-2.5 text-[13px]');
+	const chipCount = (on: boolean) =>
+		cn(
+			'text-[11px] font-semibold tabular-nums',
+			on ? 'text-primary-foreground/80' : 'text-muted-foreground'
+		);
 
 	const sevText = {
 		high: 'text-destructive',
@@ -374,15 +525,117 @@
 	</time>
 {/snippet}
 
+{#snippet nothing(queue: 'needs' | 'stuck' | 'findings' | 'done')}
+	<div class="grid flex-1 place-items-center p-8">
+		<Empty.Root>
+			<Empty.Header>
+				<Empty.Media variant="icon"><SearchX /></Empty.Media>
+				<Empty.Title>Nothing matches</Empty.Title>
+				<Empty.Description>
+					{queue === 'needs' && 'No decision or consult waits here under these filters.'}
+					{queue === 'stuck' && 'No failed case matches these filters.'}
+					{queue === 'findings' && 'No new finding matches these filters.'}
+					{queue === 'done' && 'Nothing ended this week matches these filters.'}
+					<button
+						type="button"
+						class="mt-3 block font-semibold text-primary hover:underline"
+						onclick={clearFilters}
+					>
+						Clear the filters
+					</button>
+				</Empty.Description>
+			</Empty.Header>
+		</Empty.Root>
+	</div>
+{/snippet}
+
 <div class="fill-window">
 	<h1 class="sr-only">Work</h1>
 	<LiveBand />
 
 	<div
-		class="flex min-h-13 shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-(--gx) py-2"
+		class="flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-(--gx) py-2"
 	>
-		<Segmented label="Show" value={tab} onchange={(t) => to({ tab: t })} items={tabs} />
+		<Segmented label="Show" value={tab} onchange={showTab} items={tabs} />
+		<input
+			type="search"
+			bind:value={q}
+			placeholder="Search the work"
+			aria-label="Search the work"
+			class={cn(field, 'w-52 max-w-full')}
+		/>
+		<RepoPicker
+			repos={repoOptions}
+			value={repository || null}
+			label="Go to a repository"
+			placeholder="Go to a repository"
+			onpick={(id) => to({ repo: id })}
+			onclear={() => to({ repo: null })}
+			class="w-44 max-w-full"
+		/>
+		{#if tab === 'needs'}
+			<div role="group" aria-label="What it needs" class="flex flex-wrap gap-1">
+				{#each needsChips as k (k)}
+					<button
+						type="button"
+						aria-pressed={!!kinds[k]}
+						class={chip(!!kinds[k])}
+						onclick={() => (kinds[k] = !kinds[k])}
+					>
+						{gateShort[k] ?? (k === 'consult' ? 'Consult' : k)}
+						<span class={chipCount(!!kinds[k])}>{needsChipCounts[k]}</span>
+					</button>
+				{/each}
+			</div>
+		{:else if tab === 'findings'}
+			<div role="group" aria-label="Severity" class="flex flex-wrap gap-1">
+				{#each severityOrder as s (s)}
+					{#if sevChipCounts[s]}
+						<button
+							type="button"
+							aria-pressed={!!severities[s]}
+							class={chip(!!severities[s])}
+							onclick={() => (severities[s] = !severities[s])}
+						>
+							<span class={cn('h-0.5 w-4 rounded', sevDot[s])} aria-hidden="true"></span>
+							{s[0].toUpperCase() + s.slice(1)}
+							<span class={chipCount(!!severities[s])}>{sevChipCounts[s]}</span>
+						</button>
+					{/if}
+				{/each}
+			</div>
+		{:else if tab === 'stuck' || tab === 'done'}
+			<div role="group" aria-label="Case kind" class="flex flex-wrap gap-1">
+				{#each caseKindOrder as k (k)}
+					{#if kindChipCounts[k]}
+						<button
+							type="button"
+							aria-pressed={!!kinds[k]}
+							class={chip(!!kinds[k])}
+							onclick={() => (kinds[k] = !kinds[k])}
+						>
+							{k[0].toUpperCase() + k.slice(1)}
+							<span class={chipCount(!!kinds[k])}>{kindChipCounts[k]}</span>
+						</button>
+					{/if}
+				{/each}
+			</div>
+		{/if}
 		<span class="flex-1"></span>
+		{#if filtered && tab !== 'confirm'}
+			<span
+				class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground max-lg:hidden"
+			>
+				<span>{matchCount} of {totalCount} match</span>
+				<button
+					type="button"
+					class="font-semibold text-primary hover:underline"
+					onclick={clearFilters}
+				>
+					Clear
+				</button>
+			</span>
+		{/if}
 		{#if tab === 'needs' || tab === 'stuck' || tab === 'findings' || tab === 'confirm'}
 			<div class="flex items-center gap-4 text-xs text-muted-foreground max-lg:hidden">
 				<span class="flex items-center gap-1.5">
@@ -395,6 +648,15 @@
 				{/if}
 			</div>
 		{/if}
+		{#if filtered}
+			<button
+				type="button"
+				class="text-xs font-semibold text-primary hover:underline lg:hidden"
+				onclick={clearFilters}
+			>
+				Clear
+			</button>
+		{/if}
 	</div>
 
 	{#if cases.isPending}
@@ -405,18 +667,22 @@
 		</div>
 	{:else if tab === 'needs'}
 		{#if flat.length === 0}
-			<div class="grid flex-1 place-items-center p-8">
-				<Empty.Root>
-					<Empty.Header>
-						<Empty.Media variant="icon"><Inbox /></Empty.Media>
-						<Empty.Title>Nothing waits for you</Empty.Title>
-						<Empty.Description>
-							Designs, pushes, reviews to post, the Engineer's questions and dependencies wait here
-							until someone decides.
-						</Empty.Description>
-					</Empty.Header>
-				</Empty.Root>
-			</div>
+			{#if filtered}
+				{@render nothing('needs')}
+			{:else}
+				<div class="grid flex-1 place-items-center p-8">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Media variant="icon"><Inbox /></Empty.Media>
+							<Empty.Title>Nothing waits for you</Empty.Title>
+							<Empty.Description>
+								Designs, pushes, reviews to post, the Engineer's questions and dependencies wait
+								here until someone decides.
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
+				</div>
+			{/if}
 		{:else}
 			<div
 				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,45rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
@@ -684,17 +950,21 @@
 		{/if}
 	{:else if tab === 'stuck'}
 		{#if stuck.length === 0}
-			<div class="grid flex-1 place-items-center p-8">
-				<Empty.Root>
-					<Empty.Header>
-						<Empty.Title>Nothing is stuck</Empty.Title>
-						<Empty.Description>
-							A case shows here when a run failed and nothing moves in it any more, until someone
-							starts the run again, adds work or closes the case.
-						</Empty.Description>
-					</Empty.Header>
-				</Empty.Root>
-			</div>
+			{#if filtered}
+				{@render nothing('stuck')}
+			{:else}
+				<div class="grid flex-1 place-items-center p-8">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Title>Nothing is stuck</Empty.Title>
+							<Empty.Description>
+								A case shows here when a run failed and nothing moves in it any more, until someone
+								starts the run again, adds work or closes the case.
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
+				</div>
+			{/if}
 		{:else}
 			<div
 				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,45rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
@@ -813,20 +1083,24 @@
 		{/if}
 	{:else if tab === 'findings'}
 		{#if triage.length === 0}
-			<div class="grid flex-1 place-items-center p-8">
-				<Empty.Root>
-					<Empty.Header>
-						<Empty.Title>No new findings</Empty.Title>
-						<Empty.Description>
-							Risks the Auditor finds wait here until someone opens a case for them or dismisses
-							them.
-							<a href={resolve('/(app)/knowledge/findings')} class="text-primary hover:underline">
-								All findings
-							</a>
-						</Empty.Description>
-					</Empty.Header>
-				</Empty.Root>
-			</div>
+			{#if filtered}
+				{@render nothing('findings')}
+			{:else}
+				<div class="grid flex-1 place-items-center p-8">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Title>No new findings</Empty.Title>
+							<Empty.Description>
+								Risks the Auditor finds wait here until someone opens a case for them or dismisses
+								them.
+								<a href={resolve('/(app)/knowledge/findings')} class="text-primary hover:underline">
+									All findings
+								</a>
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
+				</div>
+			{/if}
 		{:else}
 			<div
 				class="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,32rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
@@ -902,7 +1176,12 @@
 			</div>
 		{/if}
 	{:else if tab === 'confirm'}
-		<ConfirmQueue selected={param('confirm')} onselect={(id) => to({ confirm: id })} />
+		<ConfirmQueue
+			selected={param('confirm')}
+			onselect={(id) => to({ confirm: id })}
+			{q}
+			{repository}
+		/>
 	{:else if tab === 'pipeline'}
 		<div class="min-h-0 flex-1 overflow-auto px-(--gx) pt-4 pb-8">
 			<p class="mb-3 text-[13px] leading-5 text-muted-foreground">
@@ -973,7 +1252,11 @@
 	{:else}
 		<div class="min-h-0 flex-1 overflow-y-auto pb-8">
 			{#if ended.length === 0}
-				<p class="px-(--gx) py-6 text-sm text-muted-foreground">Nothing ended this week yet.</p>
+				{#if filtered}
+					{@render nothing('done')}
+				{:else}
+					<p class="px-(--gx) py-6 text-sm text-muted-foreground">Nothing ended this week yet.</p>
+				{/if}
 			{:else}
 				<CappedList items={ended} buttonClass="py-2 pr-5 pl-(--gx)">
 					{#snippet rows(visible)}

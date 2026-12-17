@@ -2,17 +2,21 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import X from '@lucide/svelte/icons/x';
 	import { shortName } from '#lib/relations.js';
 	import { cn } from '#lib/utils.js';
 
 	// Picks a repository by name from many: a search box over the list, the repository's own name
-	// first, its group below.
+	// first, its group below. A chosen repository can be let go again with the ✕ in the trigger;
+	// `onclear` is for callers that keep the value somewhere (like the address), where setting the
+	// value alone would not reach it.
 	let {
 		repos,
 		value = $bindable(null),
 		placeholder = 'Pick a repository',
 		label,
 		onpick,
+		onclear,
 		class: className = ''
 	}: {
 		repos: { id: string; name: string }[];
@@ -20,6 +24,7 @@
 		placeholder?: string;
 		label: string;
 		onpick?: (id: string) => void;
+		onclear?: () => void;
 		class?: string;
 	} = $props();
 
@@ -45,6 +50,10 @@
 		search = '';
 		onpick?.(id);
 	}
+	function clear() {
+		value = null;
+		onclear?.();
+	}
 </script>
 
 <Popover.Root bind:open>
@@ -58,6 +67,20 @@
 		<span class={cn('truncate', !chosen && 'text-muted-foreground')}>
 			{chosen ? shortName(chosen.name) : placeholder}
 		</span>
+		{#if chosen}
+			<button
+				type="button"
+				aria-label="Clear the repository"
+				class="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+				onclick={(e) => {
+					e.stopPropagation();
+					e.preventDefault();
+					clear();
+				}}
+			>
+				<X class="size-4" />
+			</button>
+		{/if}
 		<ChevronDown class="size-4 shrink-0 text-muted-foreground" />
 	</Popover.Trigger>
 	<Popover.Content align="start" class="w-80 p-0">

@@ -19,9 +19,20 @@
 	// What waits for an engineer before agents may use it as knowledge: shared memories proposed
 	// for the team, and the catalog's guesses about services. One of Work's tabs (D106): it waits
 	// where everything else that waits for a person does. `selected` is the entry the address
-	// names; `onselect` tells the page which one is selected now.
-	let { selected = null, onselect }: { selected?: string | null; onselect?: (id: string) => void } =
-		$props();
+	// names; `onselect` tells the page which one is selected now. The page's search text and the
+	// repository it narrowed Work to filter the entries; a memory names no repository, so it
+	// matches only when no repository is picked.
+	let {
+		selected = null,
+		onselect,
+		q = '',
+		repository = ''
+	}: {
+		selected?: string | null;
+		onselect?: (id: string) => void;
+		q?: string;
+		repository?: string;
+	} = $props();
 
 	const memory = createQuery(() => memoryQuery('review'));
 	const facts = createQuery(() => unconfirmedFactsQuery());
@@ -34,26 +45,33 @@
 	const memoryRole = (m: MemoryEntry) =>
 		/jira|indexer/i.test(`${m.source} ${m.proposedBy.name}`) ? 'indexer' : '';
 
-	const entries = $derived<Entry[]>([
-		...(memory.data ?? []).map((m) => ({
-			kind: 'memory' as const,
-			id: m.id,
-			at: m.createdAt,
-			role: memoryRole(m),
-			title: m.content,
-			sub: `${scopeLabel(m)} memory · proposed by ${m.proposedBy.name}`,
-			item: m
-		})),
-		...(facts.data ?? []).map((f) => ({
-			kind: 'catalog' as const,
-			id: f.id,
-			at: f.createdAt,
-			role: 'indexer',
-			title: factSentence(f),
-			sub: `A guess about a service${f.repo ? ` · ${f.repo}` : ''}`,
-			item: f
-		}))
-	]);
+	const entries = $derived<Entry[]>(
+		[
+			...(memory.data ?? []).map((m) => ({
+				kind: 'memory' as const,
+				id: m.id,
+				at: m.createdAt,
+				role: memoryRole(m),
+				title: m.content,
+				sub: `${scopeLabel(m)} memory · proposed by ${m.proposedBy.name}`,
+				item: m
+			})),
+			...(facts.data ?? []).map((f) => ({
+				kind: 'catalog' as const,
+				id: f.id,
+				at: f.createdAt,
+				role: 'indexer',
+				title: factSentence(f),
+				sub: `A guess about a service${f.repo ? ` · ${f.repo}` : ''}`,
+				item: f
+			}))
+		].filter((e) => {
+			const t = q.trim().toLowerCase();
+			const textOk = !t || `${e.title} ${e.sub}`.toLowerCase().includes(t);
+			const repoOk = !repository || (e.kind === 'catalog' && e.item.repo === repository);
+			return textOk && repoOk;
+		})
+	);
 
 	// The selection changes at once; when the selected entry leaves the list (confirmed or
 	// rejected), the one that takes its place is selected.
@@ -107,10 +125,16 @@
 		<Empty.Root>
 			<Empty.Header>
 				<Empty.Media variant="icon"><BookCheck /></Empty.Media>
-				<Empty.Title>Nothing to confirm</Empty.Title>
+				<Empty.Title>
+					{q.trim() || repository ? 'Nothing matches' : 'Nothing to confirm'}
+				</Empty.Title>
 				<Empty.Description>
-					Shared memories wait here before agents use them, and the catalog's guesses about services
-					before they count.
+					{#if q.trim() || repository}
+						No memory or catalog guess matches these filters.
+					{:else}
+						Shared memories wait here before agents use them, and the catalog's guesses about
+						services before they count.
+					{/if}
 				</Empty.Description>
 			</Empty.Header>
 		</Empty.Root>
