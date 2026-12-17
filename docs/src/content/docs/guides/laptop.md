@@ -135,6 +135,7 @@ With the model, the tools' names start with `zunft_`, so none is mistaken for on
 | `search_jira`, `get_jira_issue` | Finds issues in the connected Jira projects, and reads one | ✓ | ✓ |
 | `suggest_case` | Suggests a case: a change Zunft's agents would plan and implement. You get a link and open it yourself | ✓ | |
 | `draft_consult`, `get_consult` | Drafts a generic question for an external model, which an engineer checks, approves and sends ([consults](../concepts/egress.md#consults)) | | ✓ |
+| `get_case` | A case's current state: column, status, stage summaries, tickets and gates, by its id or its first 8 characters | | ✓ |
 
 Zunft tells the model when to use them: get the briefing before starting a task, look the company's own things up instead of guessing, propose a fact when it learns something worth keeping, and never store secrets or personal data. With the model, Jira's tools are on offer only while a Jira project is connected. All tools, including the agents': [Tools](../reference/mcp-tools.md).
 

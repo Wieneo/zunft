@@ -2,6 +2,7 @@ package cases_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os/exec"
 	"strings"
@@ -202,6 +203,31 @@ func TestCaseOfTickets(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("timeline lacks %q:\n%s", want, all)
 		}
+	}
+}
+
+// Find names a case by its ID or by the start of it, as a case link does, and refuses a name
+// that can't be one.
+func TestFindCase(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Verify webhook signatures", Start: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if got, err := e.cases.Find(ctx, c.ID.String()); err != nil || got.ID != c.ID || got.Title != "Verify webhook signatures" || len(got.Tickets) != 1 {
+		t.Fatalf("Find by its id = %+v, %v", got, err)
+	}
+	// A branch name carries the start of the id after zunft/; the first 8 characters are enough.
+	if got, err := e.cases.Find(ctx, "zunft/"+c.ID.String()[:8]); err != nil || got.ID != c.ID || got.Title != "Verify webhook signatures" {
+		t.Fatalf("Find by its first 8 characters = %+v, %v", got, err)
+	}
+	if _, err := e.cases.Find(ctx, strings.Repeat("f", 12)); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("an unknown id: %v", err)
+	}
+	_, err := e.cases.Find(ctx, c.ID.String()[:7])
+	if _, ok := errors.AsType[*core.ValidationError](err); !ok {
+		t.Errorf("a too-short id: %v", err)
 	}
 }
 

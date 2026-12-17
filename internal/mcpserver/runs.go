@@ -118,6 +118,14 @@ func (s *runServer) server(version string, kind runs.Kind) *mcp.Server {
 		s.record(ctx, run, tool, in, out, err)
 		return nil
 	})
+	addCaseTools(srv, s.src, func(ctx context.Context, req *mcp.CallToolRequest, tool string, in, out any, err error) error {
+		run, rerr := s.runOf(ctx, req)
+		if rerr != nil {
+			return rerr
+		}
+		s.record(ctx, run, tool, in, out, err)
+		return nil
+	})
 	if add, ok := s.resultTools()[kind]; ok {
 		add(srv)
 	}

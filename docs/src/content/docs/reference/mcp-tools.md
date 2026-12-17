@@ -27,10 +27,11 @@ Each tool's description tells the model when to use it.
 | `suggest_case` | ✓ | | Suggests a case: a repository, a title and what should change. The person gets a link that opens **New case** filled in; nothing starts until they open it |
 | `draft_consult` | | ✓ | Drafts a generic question for an external model. The checks run at once; then an engineer answers it, or approves and sends it ([consults](../concepts/egress.md#consults)) |
 | `get_consult` | | ✓ | A consult's status and, once there is one, its answer |
+| `get_case` | | ✓ | A case's current state: column, status, stage summaries, tickets and gates; name it by its id or its first 8 characters |
 
 ## For agent runs
 
-Every run gets the memory tools (`search_memory`, `get_memory`, `propose_memory`; confirmed entries only), `get_service`, `search_repos`, `get_repo_summary`, `search_jira` and `get_jira_issue`. Its briefing comes before it starts, so it has no `get_briefing`. Besides those:
+Every run gets the memory tools (`search_memory`, `get_memory`, `propose_memory`; confirmed entries only), `get_service`, `search_repos`, `get_repo_summary`, `search_jira`, `get_jira_issue` and `get_case`. Its briefing comes before it starts, so it has no `get_briefing`. Besides those:
 
 | Tool | Who | What it does |
 |---|---|---|
