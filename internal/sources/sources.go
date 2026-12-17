@@ -503,15 +503,22 @@ func (s *Service) addList(ctx context.Context, in Input) (remotes []Remote, viaA
 }
 
 // listRemotes lists a source's repositories: through the App where it's configured on the same
-// server and installed on the account (D128), else with the source's token.
+// server and installed on the account (D128), else with the source's token. Where the App doesn't
+// cover the account and there's no token, it says so instead of trying a public listing.
 func (s *Service) listRemotes(ctx context.Context, kind, server, scope, token string) ([]Remote, error) {
 	if kind == "github" && s.app != nil && sameServer(server, s.appURL) {
+		notInstalled := false
 		if installs, err := s.appInstallations(ctx); err == nil {
 			if remotes, err := listGitHubViaApp(ctx, s.app, installs, scope); err == nil {
 				return remotes, nil
 			} else if !errors.Is(err, githubapp.ErrNotInstalled) {
 				return nil, err
+			} else {
+				notInstalled = true // the App is on this server, but not on this account
 			}
+		}
+		if notInstalled && token == "" {
+			return nil, fmt.Errorf("the GitHub App isn't installed on %s, and there's no token", scope)
 		}
 	}
 	return list(ctx, s.http, kind, server, scope, token)
