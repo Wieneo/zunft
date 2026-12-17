@@ -31,7 +31,7 @@ func (noPII) Find(context.Context, string) ([]egress.Finding, error) { return ni
 func TestWebTools(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	dir := t.TempDir()

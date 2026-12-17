@@ -25,7 +25,7 @@ func setup(t *testing.T, expiry time.Duration) *env {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	engine := memorytest.New()
-	e := &env{t: t, c: c, m: memory.New(pool, engine, expiry, slog.Default()), engine: engine}
+	e := &env{t: t, c: c, m: memory.New(pool, engine, expiry, memory.DefaultMinScore, slog.Default()), engine: engine}
 	for _, p := range []struct {
 		u    *core.User
 		name string

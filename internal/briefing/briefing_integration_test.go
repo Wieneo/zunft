@@ -61,7 +61,7 @@ func TestBriefing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	if _, err := mem.Propose(t.Context(), core.UserActor(lena), &lena, memory.ProposeInput{Text: "Ledger calls need a 2s timeout; retry ledger at most twice.", Scope: memory.Personal, Verbatim: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestBriefingJira(t *testing.T) {
 	if _, err := js.Sync(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: cat, Findings: findings.New(pool), Memory: mem, Jira: js}
 
 	text, err := b.Build(ctx, lena, briefing.Request{Ticket: "pay-101"})

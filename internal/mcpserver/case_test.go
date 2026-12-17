@@ -59,7 +59,7 @@ func TestCaseOverMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := cases.New(pool, svc, outbox.New(pool, svc, noQueue{}, nil, slog.Default()), findings.New(pool), slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Cases: cs}, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 	_, secret, _ := c.CreateToken(t.Context(), lena, "OpenCode on my laptop", 24*time.Hour)

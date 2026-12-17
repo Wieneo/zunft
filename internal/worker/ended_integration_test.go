@@ -58,7 +58,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 		t.Fatalf("cancelling a run queues what follows its end: %d jobs, %v", queued, err)
 	}
 
-	e := &env{pool: pool, core: c, mem: memory.New(pool, memorytest.New(), time.Hour, slog.Default()), svc: svc, kube: &kube{}}
+	e := &env{pool: pool, core: c, mem: memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default()), svc: svc, kube: &kube{}}
 	done := make(chan error, 1)
 	wctx, stop := context.WithCancel(ctx)
 	go func() {

@@ -36,7 +36,7 @@ type noQueue struct{ runstest.NoQueue }
 func TestSubmitReviewOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
@@ -110,7 +110,7 @@ func TestSubmitReviewOverMCP(t *testing.T) {
 func TestRoleTools(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
@@ -303,7 +303,7 @@ func (h hostHeader) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestRunMCPThroughGateway(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()

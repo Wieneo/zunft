@@ -43,6 +43,7 @@ spec:
             - { name: MEM0_LLM_REASONING_EFFORT, value: {{ .Values.mem0.reasoningEffort | quote }} }
             - { name: MEM0_EMBEDDING_MODEL, value: {{ .Values.llm.embeddingModel | quote }} }
             - { name: MEM0_EMBEDDING_DIMS, value: {{ .Values.llm.embeddingDims | quote }} }
+            - { name: MEM0_SEARCH_THRESHOLD, value: {{ .Values.mem0.searchThreshold | default "0.1" | quote }} }
             - { name: MEM0_LOG_LEVEL, value: {{ .Values.logLevel | upper | quote }} }
           ports:
             - { name: http, containerPort: 8000 }

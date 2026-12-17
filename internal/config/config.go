@@ -48,6 +48,10 @@ type Config struct {
 	Mem0Token string `env:"MEM0_TOKEN"`
 	// Confirmed shared memory expires after this long unless someone confirms it again.
 	MemoryExpiry time.Duration `env:"MEMORY_EXPIRY" envDefault:"4320h"`
+	// The engine score a search hit needs to be relevant: hits below it are dropped, so a
+	// query that matches nothing doesn't suggest unrelated facts (D131). Calibrated with
+	// internal/memory/mem0_live_test.go against the real engine.
+	MemoryMinScore float64 `env:"MEMORY_MIN_SCORE" envDefault:"0.4"`
 
 	// The model: an OpenAI-compatible endpoint such as a LiteLLM gateway (base URL ending
 	// in /v1), or "fake" for the scripted fake model. Empty: no model; the proxy refuses calls.
@@ -296,6 +300,9 @@ func Load() (Config, error) {
 	}
 	if u, err := url.Parse(cfg.Mem0URL); err != nil || u.Scheme == "" || u.Host == "" {
 		return cfg, fmt.Errorf("invalid ZUNFT_MEM0_URL %q: expected something like http://zunft-mem0:8000", cfg.Mem0URL)
+	}
+	if cfg.MemoryMinScore < 0 || cfg.MemoryMinScore > 1 {
+		return cfg, errors.New("ZUNFT_MEMORY_MIN_SCORE must be between 0 and 1")
 	}
 	if u, err := url.Parse(cfg.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
 		return cfg, fmt.Errorf("invalid ZUNFT_BASE_URL %q: expected something like https://zunft.example.com", cfg.BaseURL)

@@ -12,7 +12,7 @@ A small HTTP service around the [mem0ai](https://pypi.org/project/mem0ai/) libra
 | Request | What it does |
 |---|---|
 | `POST /v1/facts` `{text, group, verbatim}` | Stores text. The model extracts facts from it (none, one or several); with `verbatim` the text is stored as it is. New text is compared only with facts of the same `group` (Zunft uses one group per scope, and per person for personal memory). Returns `{facts: [{id, text}]}`. |
-| `POST /v1/search` `{query, limit}` | Semantic and keyword search over all facts. Returns `{hits: [{id, score}]}`, best first. Zunft filters the hits by its own table. |
+| `POST /v1/search` `{query, limit, threshold?}` | Semantic and keyword search over all facts. Returns `{hits: [{id, score}]}`, best first; hits below `threshold` are left out (default: `MEM0_SEARCH_THRESHOLD`). Zunft filters the hits by its own table and its own minimum score. |
 | `PUT /v1/facts/{id}` `{text}` | Replaces a fact's text. `404` for unknown facts. |
 | `DELETE /v1/facts/{id}` | Deletes a fact; unknown facts are fine. |
 | `GET /healthz` | `{ok: true}`, no token needed. |
@@ -30,6 +30,7 @@ In the pinned version, Mem0 only **adds** facts: extraction never changes or del
 | `MEM0_LLM_REASONING_EFFORT` | e.g. `medium` or `none`. Empty: the model's default. |
 | `MEM0_EMBEDDING_URL`, `MEM0_EMBEDDING_MODEL`, `MEM0_EMBEDDING_API_KEY` | The embedding model. The URL and key default to the LLM's. The model is required. |
 | `MEM0_EMBEDDING_DIMS` | The embedding model's dimensions, e.g. `1024` for `qwen3-embedding:0.6b`. Required. Changing it means a new table. |
+| `MEM0_SEARCH_THRESHOLD` | The lowest score a hit needs for `search` to return it, `0.1` by default (Mem0's own threshold; `search` doesn't return below it). Zunft gates again by `ZUNFT_MEMORY_MIN_SCORE`: this setting only trims what Mem0 already ranks below it. Only raise it when the [live test](../internal/memory/mem0_live_test.go) shows a gap between relevant hits and unrelated ones. |
 | `MEM0_LOG_LEVEL` | Default `INFO`. |
 
 In development, `make dev-services` builds and starts it on `http://localhost:8072`. It calls the model through Zunft's proxy on the host, so memory can only be added while `make dev-api` runs ([the tour](https://zunft-org.github.io/zunft/start/tour/)).
