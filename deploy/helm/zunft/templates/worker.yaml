@@ -54,8 +54,8 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: env } }
             {{- end }}
             {{- if .Values.github.appID }}
-            # The GitHub App: only the worker has its key (security.md).
-            - { name: ZUNFT_GITHUB_APP_ID, value: {{ .Values.github.appID | quote }} }
+            # The GitHub App's key: only the worker has it (security.md). Its ID lives in the
+            # shared config, so Settings can show the App too.
             - { name: ZUNFT_GITHUB_APP_KEY_FILE, value: /etc/zunft/github/private-key.pem }
             {{- end }}
           ports:

@@ -105,4 +105,30 @@ func registerSources(a huma.API, s *server) {
 		}
 		return nil, s.sources.SyncNow(ctx, in.ID)
 	})
+	register(a, huma.Operation{
+		OperationID: "get-github-app", Method: http.MethodGet, Path: "/api/sources/app",
+		Summary:     "The GitHub App and where it's installed",
+		Description: "The App's installations, as the worker last listed them: where it's installed, on which repositories it could list, and when (D128).",
+		Tags:        tags, Security: sessionOnly,
+	}, func(ctx context.Context, _ *struct{}) (*Out[sources.AppStatus], error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return out(s.sources.AppStatus(ctx), nil)
+	})
+	register(a, huma.Operation{
+		OperationID: "sync-github-app", Method: http.MethodPost, Path: "/api/sources/app/sync",
+		Summary: "List the App's installations now", Tags: tags, Security: sessionOnly,
+	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		if _, err := requireUser(ctx); err != nil {
+			return nil, err
+		}
+		return nil, s.sources.SyncAppNow(ctx)
+	})
 }

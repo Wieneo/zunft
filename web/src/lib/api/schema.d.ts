@@ -1636,6 +1636,43 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/sources/app': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The GitHub App and where it's installed
+		 * @description The App's installations, as the worker last listed them: where it's installed, on which repositories it could list, and when (D128).
+		 */
+		get: operations['get-github-app'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/sources/app/sync': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** List the App's installations now */
+		post: operations['sync-github-app'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/sources/{id}': {
 		parameters: {
 			query?: never;
@@ -1839,6 +1876,29 @@ export interface components {
 			answer: string;
 			/** @description The model that answered, after an approval; empty for your own answer */
 			model?: string;
+		};
+		AppInstallation: {
+			error: string;
+			htmlURL: string;
+			/** @description Organization or User */
+			kind: string;
+			/** @description The organisation's or person's login */
+			org: string;
+			/**
+			 * Format: int64
+			 * @description Repositories the App listed there
+			 */
+			repos: number;
+			/** @enum {string} */
+			selection: 'all' | 'selected';
+		};
+		AppStatus: {
+			configured: boolean;
+			error: string;
+			installations: components['schemas']['AppInstallation'][];
+			server: string;
+			/** Format: date-time */
+			syncedAt: string | null;
 		};
 		ApprovalsSummary: {
 			/** Format: int64 */
@@ -3518,6 +3578,7 @@ export interface components {
 			scopeRef?: string;
 		};
 		Source: {
+			app: boolean;
 			/**
 			 * Format: int64
 			 * @description Repositories archived, gone or filtered out
@@ -7106,6 +7167,62 @@ export interface operations {
 				content: {
 					'application/json': components['schemas']['Source'];
 				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'get-github-app': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AppStatus'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'sync-github-app': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Error */
 			default: {

@@ -294,6 +294,14 @@ type FindingJudgement struct {
 	CreatedAt    time.Time
 }
 
+type GithubAppStatus struct {
+	ID            bool
+	Server        string
+	SyncedAt      *time.Time
+	Error         string
+	Installations []byte
+}
+
 type GithubEvent struct {
 	ID         int64
 	Delivery   string

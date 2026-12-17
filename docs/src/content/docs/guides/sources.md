@@ -9,10 +9,10 @@ Zunft reads everything with read-only credentials. The only credential that can 
 
 In **Settings → Sources**, add a GitHub organisation (github.com or GitHub Enterprise) or a group on a GitLab, with a read-only token:
 
-- **GitHub:** a fine-grained token with read access to the repositories' *Contents* and *Metadata*.
+- **GitHub:** a fine-grained token with read access to the repositories' *Contents* and *Metadata* — or no token at all when the [GitHub App](#the-github-app) is installed on the organisation: Zunft lists it through the App (D128).
 - **GitLab:** a group access token with `read_api` and `read_repository`. Subgroups are included.
 
-Zunft checks that it can list the repositories before it stores the source. The token is encrypted with `ZUNFT_SECRET_KEY` and never shown again. Runs never see it: they clone through the [git proxy](../concepts/runs.md#the-read-only-git-proxy).
+Zunft checks that it can list the repositories before it stores a source (where the App covers it, the worker lists the source when it gets to it, and the source shows the result). The token is encrypted with `ZUNFT_SECRET_KEY` and never shown again. Runs never see it: they clone through the [git proxy](../concepts/runs.md#the-read-only-git-proxy).
 
 Every 15 minutes, and when a source is added or changed, the worker keeps Zunft's repositories in step with the server:
 
@@ -76,6 +76,8 @@ GitHub has two kinds of checks on a commit, and Zunft reads both on the pull req
 The *Status* event tells Zunft of a finished commit status at once. An App without it, created before Zunft read commit statuses, still sees them at its next look; add the event in the App's settings under *Permissions & events* to make that quicker. The permission was asked for from the start.
 
 The App needs the [ingress](deploy.md#install) to route `/webhooks/github` to Zunft. Every delivery is checked against the secret; unsigned requests are refused. What the App does is described under [The agents](../concepts/agents.md#qa) and [Cases and Work](../concepts/cases-and-work.md#decisions).
+
+**The App also lists the repositories.** Where the App is installed on a GitHub organisation, Zunft lists that organisation's repositories through the App (D128): add the organisation as a source and leave the token empty. Settings › Sources shows the App — which organisations it's installed on, how many repositories it sees there, and when it last looked — and marks the sources it lists. Install the App with *All repositories* on an organisation so new repositories are discovered on their own; with *Only select repositories*, exactly those are listed. A token is only needed for a GitHub organisation the App isn't installed on.
 
 ## Jira Data Center
 

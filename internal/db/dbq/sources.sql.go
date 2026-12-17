@@ -52,6 +52,23 @@ func (q *Queries) DeleteSource(ctx context.Context, id uuid.UUID) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const getAppStatus = `-- name: GetAppStatus :one
+SELECT id, server, synced_at, error, installations FROM github_app_status WHERE id = true
+`
+
+func (q *Queries) GetAppStatus(ctx context.Context) (GithubAppStatus, error) {
+	row := q.db.QueryRow(ctx, getAppStatus)
+	var i GithubAppStatus
+	err := row.Scan(
+		&i.ID,
+		&i.Server,
+		&i.SyncedAt,
+		&i.Error,
+		&i.Installations,
+	)
+	return i, err
+}
+
 const getSource = `-- name: GetSource :one
 SELECT id, kind, url, scope, token, token_hint, includes, excludes, created_by, created_at, synced_at, sync_error FROM sources WHERE id = $1
 `
@@ -392,5 +409,25 @@ type UpdateSourceTokenParams struct {
 
 func (q *Queries) UpdateSourceToken(ctx context.Context, arg UpdateSourceTokenParams) error {
 	_, err := q.db.Exec(ctx, updateSourceToken, arg.Token, arg.TokenHint, arg.ID)
+	return err
+}
+
+const upsertAppStatus = `-- name: UpsertAppStatus :exec
+INSERT INTO github_app_status (id, server, synced_at, error, installations)
+VALUES (true, $1, now(), $2, $3::jsonb)
+ON CONFLICT (id) DO UPDATE SET
+	server = EXCLUDED.server, synced_at = EXCLUDED.synced_at,
+	error = EXCLUDED.error, installations = EXCLUDED.installations
+`
+
+type UpsertAppStatusParams struct {
+	Server        string
+	Error         string
+	Installations []byte
+}
+
+// The GitHub App's listing of its installations (D128), for Settings.
+func (q *Queries) UpsertAppStatus(ctx context.Context, arg UpsertAppStatusParams) error {
+	_, err := q.db.Exec(ctx, upsertAppStatus, arg.Server, arg.Error, arg.Installations)
 	return err
 }

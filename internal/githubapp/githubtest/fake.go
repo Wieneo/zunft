@@ -648,6 +648,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v3/users/{owner}/repos", s.listRepos)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/installation", s.installation)
 	m.HandleFunc("POST /api/v3/app/installations/{id}/access_tokens", s.accessToken)
+	m.HandleFunc("GET /api/v3/app/installations", s.appInstallations)
+	m.HandleFunc("GET /api/v3/installation/repositories", s.installationRepos)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/pulls", s.listPulls)
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/pulls", s.createPull)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/pulls/{number}", s.getPull)
@@ -823,6 +825,59 @@ func (s *Server) installation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": 1, "app_id": s.AppID})
 }
 
+// appInstallations lists where the App is installed (D128): every account that has a repository
+// the App is installed on, as one installation.
+func (s *Server) appInstallations(w http.ResponseWriter, r *http.Request) {
+	if !s.checkJWT(r) {
+		fail(w, http.StatusUnauthorized, "A JSON web token could not be decoded")
+		return
+	}
+	s.mu.Lock()
+	owners := map[string]bool{}
+	for _, repo := range s.repos {
+		if repo.Installed {
+			owners[repo.Owner] = true
+		}
+	}
+	s.mu.Unlock()
+	var out []*github.Installation
+	for owner := range owners {
+		out = append(out, &github.Installation{
+			ID: new(int64(1)), Account: &github.User{Login: new(owner), Type: new("Organization")},
+			RepositorySelection: new("all"), HTMLURL: new(fmt.Sprintf("%s/%s", s.BaseURL, owner)),
+		})
+	}
+	slices.SortFunc(out, func(a, b *github.Installation) int {
+		return strings.Compare(a.GetAccount().GetLogin(), b.GetAccount().GetLogin())
+	})
+	if r.URL.Query().Get("page") != "" && r.URL.Query().Get("page") != "1" {
+		out = nil
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// installationRepos lists the repositories the App's installation can see: those it is installed
+// on (D128).
+func (s *Server) installationRepos(w http.ResponseWriter, r *http.Request) {
+	if s.token(r) == nil {
+		fail(w, http.StatusUnauthorized, "an installation token is required")
+		return
+	}
+	s.mu.Lock()
+	out := []*github.Repository{}
+	for _, repo := range s.repos {
+		if repo.Installed {
+			out = append(out, s.repoJSON(repo))
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b *github.Repository) int { return strings.Compare(a.GetFullName(), b.GetFullName()) })
+	if r.URL.Query().Get("page") != "" && r.URL.Query().Get("page") != "1" {
+		out = []*github.Repository{}
+	}
+	writeJSON(w, http.StatusOK, &github.ListRepositories{TotalCount: new(len(out)), Repositories: out})
+}
+
 func (s *Server) accessToken(w http.ResponseWriter, r *http.Request) {
 	if !s.checkJWT(r) {
 		fail(w, http.StatusUnauthorized, "A JSON web token could not be decoded")
@@ -832,13 +887,15 @@ func (s *Server) accessToken(w http.ResponseWriter, r *http.Request) {
 		Repositories []string          `json:"repositories"`
 		Permissions  map[string]string `json:"permissions"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Repositories) == 0 {
-		fail(w, http.StatusUnprocessableEntity, "name the repositories")
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		fail(w, http.StatusUnprocessableEntity, "a body is required")
 		return
 	}
 	buf := make([]byte, 16)
 	_, _ = rand.Read(buf)
 	t := &Token{Value: "ghs_" + hex.EncodeToString(buf), Expires: time.Now().Add(time.Hour)}
+	// GitHub lets an installation token cover named repositories or the whole installation; an
+	// empty list names all of them (D128's listing asks for that).
 	for _, n := range in.Repositories {
 		t.Repos = append(t.Repos, strings.ToLower(n))
 	}

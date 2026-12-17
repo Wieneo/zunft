@@ -7,6 +7,7 @@ package sources
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,16 +27,19 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/gitauth"
+	"zunft/internal/githubapp"
 	"zunft/internal/secretbox"
 )
 
 type Source struct {
-	ID        uuid.UUID  `json:"id"`
-	Kind      string     `json:"kind" enum:"github,gitlab"`
-	URL       string     `json:"url" doc:"The server, e.g. https://github.com or https://gitlab.example.com"`
-	Scope     string     `json:"scope" doc:"The GitHub organisation (or user), or the GitLab group's path"`
-	HasToken  bool       `json:"hasToken"`
-	TokenHint string     `json:"tokenHint" doc:"The token's last characters, to recognise it"`
+	ID        uuid.UUID `json:"id"`
+	Kind      string    `json:"kind" enum:"github,gitlab"`
+	URL       string    `json:"url" doc:"The server, e.g. https://github.com or https://gitlab.example.com"`
+	Scope     string    `json:"scope" doc:"The GitHub organisation (or user), or the GitLab group's path"`
+	HasToken  bool      `json:"hasToken"`
+	TokenHint string    `json:"tokenHint" doc:"The token's last characters, to recognise it"`
+	// App: the GitHub App lists this source's repositories (D128), so it needs no token.
+	App       bool       `json:"app"`
 	Includes  []string   `json:"includes" doc:"Only repositories whose path matches one of these; all if empty"`
 	Excludes  []string   `json:"excludes" doc:"No repositories whose path matches one of these"`
 	Repos     int        `json:"repos" doc:"Repositories Zunft fetches from this source"`
@@ -44,14 +49,36 @@ type Source struct {
 	CreatedAt time.Time  `json:"createdAt"`
 }
 
+// AppInstallation is one place the GitHub App is installed, as the worker last listed it (D128).
+type AppInstallation struct {
+	Org  string `json:"org" doc:"The organisation's or person's login"`
+	Kind string `json:"kind" doc:"Organization or User"`
+	// Selection: all or selected — whether the App sees every repository of the account.
+	Selection string `json:"selection" enum:"all,selected"`
+	HTMLURL   string `json:"htmlURL"`
+	Repos     int    `json:"repos" doc:"Repositories the App listed there"`
+	Error     string `json:"error"`
+}
+
+// AppStatus is what Settings › Sources shows about the GitHub App (D128).
+type AppStatus struct {
+	Configured    bool              `json:"configured"`
+	Server        string            `json:"server"`
+	SyncedAt      *time.Time        `json:"syncedAt"`
+	Error         string            `json:"error"`
+	Installations []AppInstallation `json:"installations"`
+}
+
 type Input struct {
 	Kind, URL, Scope, Token string
 	Includes, Excludes      []string
 }
 
-// Queue starts the worker's jobs: listing a source, fetching a repository.
+// Queue starts the worker's jobs: listing a source, listing the App's installations, fetching a
+// repository.
 type Queue interface {
 	EnqueueSourceSync(ctx context.Context, id uuid.UUID) error
+	EnqueueAppSync(ctx context.Context) error
 	EnqueueRepoSync(ctx context.Context, id uuid.UUID) error
 }
 
@@ -61,15 +88,32 @@ type Service struct {
 	box   *secretbox.Box
 	http  *http.Client
 	queue Queue
+	// The GitHub App (D33): its ID and server for Settings, and the App itself where this process
+	// holds its key. Where it's installed on a source's organisation, listing goes through it and
+	// the source needs no token (D128).
+	app    *githubapp.App
+	appID  int64
+	appURL string
 	// AllowHTTP permits http servers and remotes, for development only.
 	allowHTTP bool
 	log       *slog.Logger
+
+	mu sync.Mutex
+	// The App's installations as last listed, remembered briefly so one sync of several sources
+	// lists them once.
+	installs   []githubapp.Installation
+	installsAt time.Time
 }
 
 type Config struct {
 	Box       *secretbox.Box
 	Queue     Queue
 	AllowHTTP bool
+	// AppID and AppURL: the GitHub App's ID and server, for Settings even where this process
+	// has no key. App is the App itself, nil without its key.
+	AppID  int64
+	AppURL string
+	App    *githubapp.App
 	// HTTP is the client for the servers' APIs; nil for a default with a timeout.
 	HTTP *http.Client
 }
@@ -79,7 +123,8 @@ func New(pool *pgxpool.Pool, c Config, log *slog.Logger) *Service {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Service{pool: pool, q: dbq.New(pool), box: c.Box, http: client, queue: c.Queue, allowHTTP: c.AllowHTTP, log: log}
+	return &Service{pool: pool, q: dbq.New(pool), box: c.Box, http: client, queue: c.Queue, allowHTTP: c.AllowHTTP,
+		app: c.App, appID: c.AppID, appURL: strings.TrimRight(c.AppURL, "/"), log: log}
 }
 
 var scopePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
@@ -148,7 +193,7 @@ func (s *Service) Add(ctx context.Context, by core.User, in Input) (Source, erro
 			return Source{}, core.Invalid("Zunft can't store tokens: " + err.Error())
 		}
 	}
-	remotes, err := list(ctx, s.http, in.Kind, in.URL, in.Scope, in.Token)
+	remotes, viaApp, err := s.addList(ctx, in)
 	if err != nil {
 		return Source{}, core.Invalid("Zunft can't list the repositories: " + err.Error())
 	}
@@ -166,7 +211,7 @@ func (s *Service) Add(ctx context.Context, by core.User, in Input) (Source, erro
 			return err
 		}
 		return core.WriteAudit(ctx, q, core.UserActor(by), "source.add", src.ID.String(), map[string]any{
-			"kind": in.Kind, "url": in.URL, "scope": in.Scope, "repositories": len(remotes), "token": in.Token != "",
+			"kind": in.Kind, "url": in.URL, "scope": in.Scope, "repositories": len(remotes), "token": in.Token != "", "app": viaApp,
 		})
 	})
 	if err != nil {
@@ -293,10 +338,15 @@ func (s *Service) syncSoon(ctx context.Context, id uuid.UUID) {
 
 func (s *Service) List(ctx context.Context) ([]Source, error) {
 	rows, err := s.q.ListSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	appCovered := s.appCovered(ctx)
 	out := make([]Source, len(rows))
 	for i, r := range rows {
 		out[i] = Source{
 			ID: r.ID, Kind: r.Kind, URL: r.Url, Scope: r.Scope, HasToken: r.Token != nil, TokenHint: r.TokenHint,
+			App:      r.Kind == "github" && appCovered[scopeKey(r.Url, r.Scope)],
 			Includes: r.Includes, Excludes: r.Excludes, Repos: int(r.RepoCount), Archived: int(r.ArchivedCount),
 			SyncedAt: r.SyncedAt, SyncError: r.SyncError, CreatedAt: r.CreatedAt,
 		}
@@ -327,6 +377,146 @@ func (s *Service) SourceIDs(ctx context.Context) ([]uuid.UUID, error) {
 	return ids, err
 }
 
+// ---- The GitHub App (D33, D128) ----
+
+// appConfigured: the GitHub App is configured, even where this process has no key (the server).
+func (s *Service) appConfigured() bool { return s.appID != 0 }
+
+// sameServer: two addresses are the same GitHub server.
+func sameServer(a, b string) bool { return strings.TrimRight(a, "/") == strings.TrimRight(b, "/") }
+
+// scopeKey is a place on a server, for matching the App's installations.
+func scopeKey(server, scope string) string {
+	return strings.ToLower(hostOf(server)) + " " + strings.ToLower(strings.Trim(scope, "/"))
+}
+
+// appInstallations are where the App is installed, remembered for five minutes so a sync of
+// several sources asks GitHub once.
+func (s *Service) appInstallations(ctx context.Context) ([]githubapp.Installation, error) {
+	if s.app == nil {
+		return nil, nil
+	}
+	s.mu.Lock()
+	if s.installs != nil && time.Since(s.installsAt) < 5*time.Minute {
+		cached := s.installs
+		s.mu.Unlock()
+		return cached, nil
+	}
+	s.mu.Unlock()
+	ins, err := s.app.Installations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.installs, s.installsAt = ins, time.Now()
+	s.mu.Unlock()
+	return ins, nil
+}
+
+// appCovered is where the App is installed, as the worker last listed it: server-scope keys.
+func (s *Service) appCovered(ctx context.Context) map[string]bool {
+	st := s.AppStatus(ctx)
+	if st.Error != "" {
+		return nil
+	}
+	server := st.Server
+	if server == "" {
+		server = s.appURL
+	}
+	out := make(map[string]bool, len(st.Installations))
+	for _, in := range st.Installations {
+		out[scopeKey(server, in.Org)] = true
+	}
+	return out
+}
+
+// SyncAppNow lets the worker list the App's installations now.
+func (s *Service) SyncAppNow(ctx context.Context) error {
+	if !s.appConfigured() {
+		return core.Invalid("No GitHub App is configured.")
+	}
+	if s.queue == nil {
+		return nil
+	}
+	return s.queue.EnqueueAppSync(ctx)
+}
+
+// SyncApp lists the App's installations and records what it sees (D128): the installations
+// Settings shows, with the repositories the App listed there. It runs at every source listing.
+func (s *Service) SyncApp(ctx context.Context) error {
+	if s.app == nil {
+		return nil
+	}
+	installs, err := s.appInstallations(ctx)
+	if err != nil {
+		_ = s.recordAppStatus(context.WithoutCancel(ctx), s.appURL, err.Error(), nil)
+		return err
+	}
+	out := make([]AppInstallation, 0, len(installs))
+	for _, in := range installs {
+		a := AppInstallation{Org: in.Account, Kind: in.Type, Selection: in.RepositorySelection, HTMLURL: in.HTMLURL}
+		if repos, err := s.app.InstallationRepos(ctx, in.ID); err == nil {
+			a.Repos = len(repos)
+		} else {
+			a.Error = err.Error()
+			s.log.Warn("github app: list an installation's repositories", "org", in.Account, "err", err)
+		}
+		out = append(out, a)
+	}
+	return s.recordAppStatus(ctx, s.app.Server(), "", out)
+}
+
+// recordAppStatus stores the App's listing, or its failure, for Settings (D128).
+func (s *Service) recordAppStatus(ctx context.Context, server, appErr string, ins []AppInstallation) error {
+	raw, err := json.Marshal(ins)
+	if err != nil {
+		raw = []byte("[]")
+	}
+	return s.q.UpsertAppStatus(ctx, dbq.UpsertAppStatusParams{Server: server, Error: appErr, Installations: raw})
+}
+
+// AppStatus is the GitHub App as Settings shows it (D128): configured or not, and the worker's
+// last listing of its installations.
+func (s *Service) AppStatus(ctx context.Context) AppStatus {
+	st := AppStatus{Configured: s.appConfigured(), Server: s.appURL}
+	row, err := s.q.GetAppStatus(ctx)
+	if err != nil {
+		return st // never listed; the server's own answer, Configured alone
+	}
+	if row.Server != "" {
+		st.Server = row.Server
+	}
+	st.SyncedAt, st.Error = row.SyncedAt, row.Error
+	_ = json.Unmarshal(row.Installations, &st.Installations)
+	return st
+}
+
+// addList lists what a source would bring, for Add. Where the App covers it (same server, no
+// token), nothing is checked now: the server has no App key, and the worker lists it through the
+// App when the source is stored. Else: its repositories.
+func (s *Service) addList(ctx context.Context, in Input) (remotes []Remote, viaApp bool, err error) {
+	viaApp = in.Kind == "github" && s.appConfigured() && sameServer(in.URL, s.appURL) && in.Token == ""
+	if !viaApp {
+		remotes, err = s.listRemotes(ctx, in.Kind, in.URL, in.Scope, in.Token)
+	}
+	return remotes, viaApp, err
+}
+
+// listRemotes lists a source's repositories: through the App where it's configured on the same
+// server and installed on the account (D128), else with the source's token.
+func (s *Service) listRemotes(ctx context.Context, kind, server, scope, token string) ([]Remote, error) {
+	if kind == "github" && s.app != nil && sameServer(server, s.appURL) {
+		if installs, err := s.appInstallations(ctx); err == nil {
+			if remotes, err := listGitHubViaApp(ctx, s.app, installs, scope); err == nil {
+				return remotes, nil
+			} else if !errors.Is(err, githubapp.ErrNotInstalled) {
+				return nil, err
+			}
+		}
+	}
+	return list(ctx, s.http, kind, server, scope, token)
+}
+
 // Result is what one listing changed.
 type Result struct{ Added, Updated, Archived int }
 
@@ -339,7 +529,7 @@ func (s *Service) Sync(ctx context.Context, id uuid.UUID) (Result, error) {
 	token, err := s.token(src.Token)
 	if err == nil {
 		var remotes []Remote
-		if remotes, err = list(ctx, s.http, src.Kind, src.Url, src.Scope, token); err == nil {
+		if remotes, err = s.listRemotes(ctx, src.Kind, src.Url, src.Scope, token); err == nil {
 			var res Result
 			res, err = s.apply(ctx, src, remotes)
 			if err == nil {

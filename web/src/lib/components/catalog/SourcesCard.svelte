@@ -11,14 +11,16 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { api, unwrap, type Source } from '#lib/api/client.js';
-	import { sourcesQuery } from '#lib/queries.js';
+	import { githubAppQuery, sourcesQuery } from '#lib/queries.js';
 	import { timeAgo } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
 	// Git servers Zunft reads repositories from (D77): a GitHub organisation or a GitLab group,
-	// with a read-only token. The worker lists them and keeps the repositories in step.
+	// with a read-only token, or — where the GitHub App covers it — no token at all (D128). The
+	// worker lists them and keeps the repositories in step.
 	const qc = useQueryClient();
 	const sources = createQuery(() => sourcesQuery());
+	const app = createQuery(() => githubAppQuery());
 
 	// The first-run dialog's "Add a git server" opens this dialog through `?add=1`: it opens at
 	// once, and the ask leaves the address, so it doesn't open again when the page re-renders.
@@ -183,9 +185,11 @@
 								{s.repos === 1 ? 'repository' : 'repositories'}{s.archived
 									? `, ${s.archived} archived`
 									: ''} ·
-								{s.hasToken
-									? `token ${s.tokenHint || 'set'}`
-									: 'no token: public repositories only'}
+								{s.app
+									? 'listed by the GitHub App'
+									: s.hasToken
+										? `token ${s.tokenHint || 'set'}`
+										: 'no token: public repositories only'}
 								{#if s.includes.length}· only {s.includes.join(', ')}{/if}
 								{#if s.excludes.length}· not {s.excludes.join(', ')}{/if}
 							</span>
@@ -283,10 +287,11 @@
 					class="font-mono"
 				/>
 				<span class="text-xs text-muted-foreground">
-					{form.kind === 'github'
-						? 'A fine-grained token with read access to Contents and Metadata of the organisation’s repositories.'
-						: 'A group access token with the read_api and read_repository scopes.'}
-					Empty: public repositories only.
+					{form.kind === 'github' && app.data?.configured
+						? "Leave it empty and the GitHub App lists this organisation; a read-only token is only needed where the App isn't installed."
+						: form.kind === 'github'
+							? 'A fine-grained token with read access to Contents and Metadata of the organisation’s repositories. Empty: public repositories only.'
+							: 'A group access token with the read_api and read_repository scopes.'}
 				</span>
 			</div>
 			<div class="grid gap-4 sm:grid-cols-2">

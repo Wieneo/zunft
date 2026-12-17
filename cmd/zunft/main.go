@@ -179,9 +179,6 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	srcSvc := sources.New(pool, sources.Config{
-		Box: box, Queue: worker.RunQueue{Client: queue}, AllowHTTP: cfg.AllowLocalRepos,
-	}, log)
 	if cmd == "dev" && cfg.FakeGitHub && cfg.GitHubWebhookSecret == "" {
 		// The fake GitHub signs its webhooks with a secret made up for this run.
 		cfg.GitHubWebhookSecret = uuid.NewString()
@@ -190,6 +187,21 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The GitHub App (D33): its ID and server for Settings and the source listings, and the App
+	// itself where this process holds its key. Where the App is installed on a source's
+	// organisation, Zunft lists through it and the source needs no token (D128); the server has
+	// only the ID and shows what the worker listed.
+	appID, appURL := cfg.GitHubAppID, cfg.GitHubURL
+	if app != nil {
+		appID, appURL = app.AppID(), app.Server()
+	}
+	if app == nil && cfg.GitHubAppID != 0 {
+		log.Warn("the GitHub App is configured without its key in this process: no App tokens, sources list with their tokens")
+	}
+	srcSvc := sources.New(pool, sources.Config{
+		Box: box, Queue: worker.RunQueue{Client: queue}, AllowHTTP: cfg.AllowLocalRepos,
+		AppID: appID, AppURL: appURL, App: app,
+	}, log)
 	// Fetching: the App's read-only token where it's installed, else the source's token.
 	gitAuth := app.Lookup(func(ctx context.Context, id uuid.UUID) (string, error) {
 		r, err := runSvc.Repo(ctx, id)
@@ -454,6 +466,11 @@ func githubApp(cfg config.Config, cmd string) (*githubapp.App, *githubtest.Serve
 		if key, err = os.ReadFile(cfg.GitHubAppKeyFile); err != nil {
 			return nil, nil, fmt.Errorf("ZUNFT_GITHUB_APP_KEY_FILE: %w", err)
 		}
+	}
+	if len(key) == 0 {
+		// The server has the App's ID (Settings shows it) but not its key: it can't speak for the
+		// App, and the sources list with their tokens. The worker logs this in run().
+		return nil, nil, nil
 	}
 	app, err := githubapp.New(githubapp.Config{AppID: cfg.GitHubAppID, Key: key, Server: cfg.GitHubURL})
 	return app, nil, err

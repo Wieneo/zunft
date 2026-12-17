@@ -321,6 +321,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	}
 	if d.Sources != nil {
 		river.AddWorker(workers, &sourceSyncWorker{sources: d.Sources, log: d.Log})
+		river.AddWorker(workers, &appSyncWorker{sources: d.Sources, log: d.Log})
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(15*time.Minute),
 			func() (river.JobArgs, *river.InsertOpts) { return SourceSyncArgs{}, nil },

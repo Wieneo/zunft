@@ -10,6 +10,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import SourcesCard from '#lib/components/catalog/SourcesCard.svelte';
+	import GitHubAppCard from '#lib/components/catalog/GitHubAppCard.svelte';
 	import { api, unwrap, type Repo } from '#lib/api/client.js';
 	import { reposQuery, sourcesQuery } from '#lib/queries.js';
 	import { timeAgo } from '#lib/format.js';
@@ -24,7 +25,9 @@
 	const shown = $derived(showArchived ? [...active, ...archived] : active);
 	const sourceOf = (r: Repo) => {
 		const s = sources.data?.find((x) => x.id === r.sourceId);
-		return s ? `${s.kind === 'github' ? 'GitHub' : 'GitLab'} · ${s.scope}` : 'added by hand';
+		if (!s) return 'added by hand';
+		const kind = s.app ? 'GitHub App' : s.kind === 'github' ? 'GitHub' : 'GitLab';
+		return `${kind} · ${s.scope}`;
 	};
 
 	const empty = { name: '', remote: '', defaultBranch: 'main', token: '' };
@@ -102,6 +105,7 @@
 	title="Git servers and repositories"
 	description="Where the guild's repositories come from: the git servers Zunft lists, and repositories added by hand."
 />
+<div class="mb-5"><GitHubAppCard /></div>
 <div class="mb-5"><SourcesCard /></div>
 <div class="flex flex-col gap-5">
 	<div class="min-w-0 overflow-x-auto rounded-xl border">

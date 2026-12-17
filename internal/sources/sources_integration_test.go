@@ -20,6 +20,8 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/githubapp"
+	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/secretbox"
 	"zunft/internal/sources"
 	"zunft/internal/testdb"
@@ -28,6 +30,7 @@ import (
 type queue struct {
 	mu      sync.Mutex
 	sources []uuid.UUID
+	app     int
 	repos   []uuid.UUID
 }
 
@@ -35,6 +38,13 @@ func (q *queue) EnqueueSourceSync(_ context.Context, id uuid.UUID) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.sources = append(q.sources, id)
+	return nil
+}
+
+func (q *queue) EnqueueAppSync(_ context.Context) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.app++
 	return nil
 }
 
@@ -326,5 +336,78 @@ func TestSourceReaddedWithKeptNames(t *testing.T) {
 	list, _ := svc.List(ctx)
 	if len(list) != 1 || list[0].Repos != 1 || list[0].Archived != 0 {
 		t.Errorf("sources: %+v", list)
+	}
+}
+
+// TestGithubAppLists: the GitHub App lists a GitHub source's repositories (D128), so the source
+// needs no token; Settings gets the App's installations, and List now enqueues their listing.
+func TestGithubAppLists(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	c := core.New(pool, slog.Default())
+	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	q := dbq.New(pool)
+
+	gh, err := githubtest.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.BaseURL = srv.URL + "/gh"
+	srv.Config.Handler = http.StripPrefix("/gh", gh)
+	if _, err := gh.AddRepo("example-org", "payments-api", map[string]string{"README.md": "hello\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gh.AddRepo("example-org", "ledger-api", map[string]string{"README.md": "hello\n"}); err != nil {
+		t.Fatal(err)
+	}
+	app, err := githubapp.New(githubapp.Config{AppID: gh.AppID, Key: gh.KeyPEM(), Server: gh.BaseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	box, _ := secretbox.New(key())
+	qu := &queue{}
+	svc := sources.New(pool, sources.Config{
+		Box: box, Queue: qu, AllowHTTP: true, AppID: app.AppID(), AppURL: gh.BaseURL, App: app,
+	}, slog.Default())
+
+	// No token: the App covers the organisation, so Add stores the source without listing it.
+	src, err := svc.Add(ctx, lena, sources.Input{Kind: "github", URL: gh.BaseURL, Scope: "example-org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The listing goes through the App.
+	res, err := svc.Sync(ctx, src.ID)
+	if err != nil || res != (sources.Result{Added: 2}) {
+		t.Fatalf("sync through the App: %+v, %v", res, err)
+	}
+	for name := range repos(t, q) {
+		if name != "example-org/payments-api" && name != "example-org/ledger-api" {
+			t.Errorf("unexpected repository %q", name)
+		}
+	}
+
+	// The App's installations are recorded for Settings, and List marks the source covered.
+	if err := svc.SyncApp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := svc.AppStatus(ctx)
+	if !st.Configured || len(st.Installations) != 1 || st.Installations[0].Org != "example-org" ||
+		st.Installations[0].Repos != 2 || st.Installations[0].Selection != "all" {
+		t.Fatalf("app status: %+v", st)
+	}
+	if got, _ := svc.Get(ctx, src.ID); !got.App {
+		t.Error("List must mark the App-covered source")
+	}
+
+	// List now enqueues the App's listing.
+	if err := svc.SyncAppNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if qu.app != 1 {
+		t.Errorf("app sync must be queued: %d", qu.app)
 	}
 }

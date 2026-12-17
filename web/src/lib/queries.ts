@@ -131,6 +131,15 @@ export const sourcesQuery = () => ({
 		q.state.data?.some((s) => !s.syncedAt && !s.syncError) ? 3000 : false
 });
 
+export const githubAppQuery = () => ({
+	queryKey: ['github-app'],
+	queryFn: () => unwrap(api.GET('/api/sources/app')),
+	// Poll while a configured App waits for its first listing.
+	refetchInterval: (q: {
+		state: { data?: { configured: boolean; syncedAt?: string | null; error: string } };
+	}) => (q.state.data?.configured && !q.state.data.syncedAt && !q.state.data.error ? 3000 : false)
+});
+
 export const casesQuery = () => ({
 	queryKey: ['cases'],
 	queryFn: () => unwrap(api.GET('/api/cases')),

@@ -57,3 +57,14 @@ SELECT token FROM repos WHERE id = @repo_id;
 -- name: SetRepoToken :exec
 -- A repository's own token, encrypted; a repository that has a source keeps the source's token.
 UPDATE repos SET token = @token, token_hint = @token_hint WHERE id = @id AND source_id IS NULL;
+
+-- name: UpsertAppStatus :exec
+-- The GitHub App's listing of its installations (D128), for Settings.
+INSERT INTO github_app_status (id, server, synced_at, error, installations)
+VALUES (true, @server, now(), @error, @installations::jsonb)
+ON CONFLICT (id) DO UPDATE SET
+	server = EXCLUDED.server, synced_at = EXCLUDED.synced_at,
+	error = EXCLUDED.error, installations = EXCLUDED.installations;
+
+-- name: GetAppStatus :one
+SELECT * FROM github_app_status WHERE id = true;

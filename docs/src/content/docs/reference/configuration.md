@@ -140,8 +140,8 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_RUN_WORKER_URL` | `ZUNFT_RUN_GIT_URL` | This worker's own internal address as sandboxes reach it: fetch results are kept and downloaded there. In Kubernetes, the pod's address (the chart sets it) |
 | `ZUNFT_REPO_CACHE` | `zunft/repos` in the user's cache directory | The repo cache: the worker's clone of each repository |
 | `ZUNFT_REPO_SYNC_INTERVAL` | `10m` | How often the worker fetches every repository into the cache |
-| `ZUNFT_GITHUB_APP_ID` | | The GitHub App (D33), worker only. Where it's installed on a repository, Zunft fetches with its read-only tokens, and after an ack pushes with a token that can write. Empty: no App |
-| `ZUNFT_GITHUB_APP_KEY`, `ZUNFT_GITHUB_APP_KEY_FILE` | | The App's private key (PEM), or a file holding it; required with the ID. Only the worker gets it |
+| `ZUNFT_GITHUB_APP_ID` | | The GitHub App (D33). Server and worker know the ID; only the worker has the key. Where the App is installed, Zunft fetches with its read-only tokens, after an ack pushes with a token that can write, and lists that organisation's repositories through the App instead of a token (D128). Empty: no App |
+| `ZUNFT_GITHUB_APP_KEY`, `ZUNFT_GITHUB_APP_KEY_FILE` | | The App's private key (PEM), or a file holding it; required on the worker. Only the worker gets it |
 | `ZUNFT_GITHUB_WEBHOOK_SECRET` | | The secret GitHub signs the App's webhooks with, server only; they arrive at `/webhooks/github` (D36). Empty: webhooks are refused |
 | `ZUNFT_GITHUB_URL` | `https://github.com` | The GitHub the App lives on; another address is a GitHub Enterprise server (API at `/api/v3`) |
 | `ZUNFT_GITHUB_PULL_AUTHOR` | `person` | Who opens the pull request for a change Zunft pushed (D124), worker only. `person`: the case asks an engineer to open it, from GitHub's form filled in, so they are its author and your review rules ask someone else to review it. `app`: the App opens a draft as its bot, which one person who may approve can then approve alone |

@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/go-github/v93/github"
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
+
+	"zunft/internal/githubapp"
 )
 
 // Remote is a repository as its server lists it.
@@ -88,6 +90,33 @@ func listGitHubUser(ctx context.Context, gh *github.Client, user string, add fun
 		}
 		opt.Page = res.NextPage
 	}
+}
+
+// listGitHubViaApp lists the repositories the App sees in an account (D128): those of its
+// installation there. ErrNotInstalled: the App isn't installed on it.
+func listGitHubViaApp(ctx context.Context, app *githubapp.App, installs []githubapp.Installation, scope string) ([]Remote, error) {
+	id, found := int64(0), false
+	for _, in := range installs {
+		if strings.EqualFold(in.Account, scope) {
+			id, found = in.ID, true
+			break
+		}
+	}
+	if !found {
+		return nil, githubapp.ErrNotInstalled
+	}
+	repos, err := app.InstallationRepos(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Remote, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, Remote{
+			ExternalID: strconv.FormatInt(r.ID, 10), Path: r.Owner + "/" + r.Name, CloneURL: r.CloneURL,
+			DefaultBranch: r.DefaultBranch, Archived: r.Archived,
+		})
+	}
+	return out, nil
 }
 
 // listGitLab lists a group's projects, its subgroups' included.

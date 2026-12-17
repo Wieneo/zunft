@@ -40,11 +40,12 @@ Zunft lets a model read a team's code, tickets and knowledge, and act on them. I
 
 | Identity | Used by | Permissions |
 |---|---|---|
-| **GitHub App `zunft`** | The worker: repository cache, git proxy, outbox | Repository: metadata, checks, commit statuses, actions (read); contents and pull requests (read and write). Organisation: members (read). Webhooks for pull requests, reviews, pushes, check runs and suites, commit statuses, workflow runs |
-| **Git server tokens** | The worker | Read-only: a fine-grained GitHub token (Contents, Metadata), a GitLab group token (`read_api`, `read_repository`) |
+| **GitHub App `zunft`** | The worker: repository cache, git proxy, outbox; and it lists its installations' repositories (discovery, D128) | Repository: metadata, checks, commit statuses, actions (read); contents and pull requests (read and write). Organisation: members (read). Webhooks for pull requests, reviews, pushes, check runs and suites, commit statuses, workflow runs |
+| **Git server tokens** | The worker | Read-only: a fine-grained GitHub token (Contents, Metadata), a GitLab group token (`read_api`, `read_repository`). A GitHub token is only needed where the App isn't installed |
 | **Jira service account** | The worker | Browse the projects Zunft works with |
 
 - **Read-only tokens for reading.** GitHub lets Zunft limit an installation token's permissions when it asks for one. The repository cache and the git proxy ask for read-only tokens; only the outbox asks for one that can write. Zunft's code enforces this, not GitHub: whoever holds the App's private key could ask for any of its permissions.
+- **Discovery lists read-only.** To list an installation's repositories (D128), the App asks for a read-only installation token: only names, default branches and archived flags come back, nothing is written.
 - **Without the App,** the git proxy uses the repository's own token. Because it forwards only fetches, runs can't push with it, even if it has write rights.
 - **No *Workflows* permission,** so Zunft can't change CI workflow files.
 - **Tokens are encrypted** in the database with `ZUNFT_SECRET_KEY`, never shown again, and used only by the server (to check them) and the worker.

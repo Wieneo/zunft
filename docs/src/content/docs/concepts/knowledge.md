@@ -11,7 +11,7 @@ Everything here is **derived state**: regenerated from the sources and never edi
 
 | Source | What Zunft takes | How |
 |---|---|---|
-| **GitHub organisations, GitLab groups** | Repositories, kept in step | A read-only token; listed every 15 minutes, fetched every 10 |
+| **GitHub organisations, GitLab groups** | Repositories, kept in step | GitHub: the [GitHub App](../guides/sources.md#the-github-app) where it's installed, else a read-only token; GitLab: a read-only token. Listed every 15 minutes, fetched every 10 |
 | **Repositories added by hand** | One repository | Its remote, with or without a token |
 | **GitHub pull requests** (with the GitHub App) | Pull requests, reviews, CI results | Signed webhooks |
 | **Jira Data Center projects** | Issues and their comments | A read-only token; polled every 5 minutes |

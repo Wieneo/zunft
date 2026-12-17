@@ -113,6 +113,81 @@
         ],
         "type": "object"
       },
+      "AppInstallation": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "htmlURL": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "Organization or User",
+            "type": "string"
+          },
+          "org": {
+            "description": "The organisation's or person's login",
+            "type": "string"
+          },
+          "repos": {
+            "description": "Repositories the App listed there",
+            "format": "int64",
+            "type": "integer"
+          },
+          "selection": {
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "kind",
+          "selection",
+          "htmlURL",
+          "repos",
+          "error"
+        ],
+        "type": "object"
+      },
+      "AppStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/AppInstallation"
+            },
+            "type": "array"
+          },
+          "server": {
+            "type": "string"
+          },
+          "syncedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "configured",
+          "server",
+          "syncedAt",
+          "error",
+          "installations"
+        ],
+        "type": "object"
+      },
       "ApprovalsSummary": {
         "additionalProperties": false,
         "properties": {
@@ -5780,6 +5855,9 @@
       "Source": {
         "additionalProperties": false,
         "properties": {
+          "app": {
+            "type": "boolean"
+          },
           "archived": {
             "description": "Repositories archived, gone or filtered out",
             "format": "int64",
@@ -5851,6 +5929,7 @@
           "scope",
           "hasToken",
           "tokenHint",
+          "app",
           "includes",
           "excludes",
           "repos",
@@ -11877,6 +11956,72 @@
           }
         ],
         "summary": "Add a GitHub organisation or a GitLab group",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/sources/app": {
+      "get": {
+        "description": "The App's installations, as the worker last listed them: where it's installed, on which repositories it could list, and when (D128).",
+        "operationId": "get-github-app",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The GitHub App and where it's installed",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/sources/app/sync": {
+      "post": {
+        "operationId": "sync-github-app",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List the App's installations now",
         "tags": [
           "Sources"
         ]

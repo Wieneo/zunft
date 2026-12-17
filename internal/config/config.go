@@ -297,9 +297,8 @@ func Load() (Config, error) {
 	if u, err := url.Parse(cfg.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
 		return cfg, fmt.Errorf("invalid ZUNFT_BASE_URL %q: expected something like https://zunft.example.com", cfg.BaseURL)
 	}
-	if cfg.GitHubAppID != 0 && cfg.GitHubAppKey == "" && cfg.GitHubAppKeyFile == "" {
-		return cfg, errors.New("ZUNFT_GITHUB_APP_ID is set without the App's key: set ZUNFT_GITHUB_APP_KEY or ZUNFT_GITHUB_APP_KEY_FILE")
-	}
+	// The App's ID without its key is fine: the server shows Settings with the ID, only the
+	// worker needs the key (githubApp, D33). A key without an ID is ignored.
 	if cfg.GitHubPullAuthor != "person" && cfg.GitHubPullAuthor != "app" {
 		return cfg, fmt.Errorf("invalid ZUNFT_GITHUB_PULL_AUTHOR %q: expected person or app", cfg.GitHubPullAuthor)
 	}

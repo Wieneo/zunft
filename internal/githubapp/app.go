@@ -121,6 +121,9 @@ func parseKey(raw []byte) (*rsa.PrivateKey, error) {
 // Server is the GitHub the App lives on, e.g. https://github.com.
 func (a *App) Server() string { return a.server.String() }
 
+// AppID is the App's own ID, as GitHub knows it.
+func (a *App) AppID() int64 { return a.id }
+
 // Repo is a repository on the App's server: owner and name.
 type Repo struct {
 	Owner, Name string
@@ -177,21 +180,36 @@ func (a *App) Token(ctx context.Context, r Repo, write bool) (string, error) {
 	if write {
 		perms = writePermissions
 	}
-	body, _ := json.Marshal(map[string]any{"repositories": []string{r.Name}, "permissions": perms})
+	tok, expires, err := a.installationToken(ctx, id, perms, []string{r.Name})
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	a.tokens[key] = token{value: tok, expires: expires}
+	a.mu.Unlock()
+	return tok, nil
+}
+
+// installationToken asks GitHub for an installation token: for named repositories (fetching, the
+// outbox), or for the whole installation when repositories is nil (listing its repositories,
+// D128).
+func (a *App) installationToken(ctx context.Context, id int64, perms map[string]string, repositories []string) (string, time.Time, error) {
+	body := map[string]any{"permissions": perms}
+	if repositories != nil {
+		body["repositories"] = repositories
+	}
+	raw, _ := json.Marshal(body)
 	var res struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if err := a.asApp(ctx, http.MethodPost, fmt.Sprintf("app/installations/%d/access_tokens", id), body, &res); err != nil {
-		return "", fmt.Errorf("a token for %s: %w", r, err)
+	if err := a.asApp(ctx, http.MethodPost, fmt.Sprintf("app/installations/%d/access_tokens", id), raw, &res); err != nil {
+		return "", time.Time{}, fmt.Errorf("a token for installation %d: %w", id, err)
 	}
 	if res.Token == "" {
-		return "", fmt.Errorf("GitHub gave no token for %s", r)
+		return "", time.Time{}, fmt.Errorf("GitHub gave no token for installation %d", id)
 	}
-	a.mu.Lock()
-	a.tokens[key] = token{value: res.Token, expires: res.ExpiresAt}
-	a.mu.Unlock()
-	return res.Token, nil
+	return res.Token, res.ExpiresAt, nil
 }
 
 // installation finds the App's installation for a repository; it's remembered for an hour, and
@@ -233,13 +251,19 @@ func (e *statusError) Error() string { return fmt.Sprintf("GitHub answered %d: %
 
 // asApp calls GitHub's API as the App itself, with a JWT.
 func (a *App) asApp(ctx context.Context, method, path string, body []byte, out any) error {
+	_, err := a.asAppResp(ctx, method, path, body, out)
+	return err
+}
+
+// asAppResp is asApp, and whether the response's Link header points to a next page.
+func (a *App) asAppResp(ctx context.Context, method, path string, body []byte, out any) (bool, error) {
 	jwt, err := a.jwt(time.Now())
 	if err != nil {
-		return err
+		return false, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, a.api+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -249,7 +273,7 @@ func (a *App) asApp(ctx context.Context, method, path string, body []byte, out a
 	}
 	res, err := a.http.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer res.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -258,9 +282,24 @@ func (a *App) asApp(ctx context.Context, method, path string, body []byte, out a
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return &statusError{code: res.StatusCode, msg: e.Message}
+		return false, &statusError{code: res.StatusCode, msg: e.Message}
 	}
-	return json.Unmarshal(data, out)
+	if err := json.Unmarshal(data, out); err != nil {
+		return false, err
+	}
+	return hasNext(res), nil
+}
+
+// hasNext reports whether the response's Link header has a next page.
+func hasNext(res *http.Response) bool {
+	for _, link := range res.Header.Values("Link") {
+		for _, part := range strings.Split(link, ",") {
+			if strings.Contains(part, `rel="next"`) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // jwt is the App's token for its own API calls: valid ten minutes at most, issued a minute
@@ -286,9 +325,16 @@ func (a *App) Client(ctx context.Context, r Repo, write bool) (*github.Client, e
 	if err != nil {
 		return nil, err
 	}
+	return a.clientWithToken(tok), nil
+}
+
+// clientWithToken is a GitHub API client authenticated with an installation token; on GitHub
+// Enterprise its base is the App's server.
+func (a *App) clientWithToken(tok string) *github.Client {
 	opts := []github.ClientOptionsFunc{github.WithHTTPClient(a.http), github.WithUserAgent("zunft"), github.WithAuthToken(tok)}
 	if !strings.EqualFold(a.server.Host, "github.com") {
 		opts = append(opts, github.WithEnterpriseURLs(a.server.String(), a.server.String()))
 	}
-	return github.NewClient(opts...)
+	cl, _ := github.NewClient(opts...)
+	return cl
 }

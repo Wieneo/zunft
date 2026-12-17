@@ -11,8 +11,8 @@ Zunft has not been tested in production. Start with a test cluster, test reposit
 
 **Access**
 
-- [ ] Read-only tokens for the git servers ([Connect repositories](sources.md#git-servers)).
-- [ ] A GitHub App with the permissions in [Accounts](../concepts/security.md#accounts), installed only on the repositories Zunft should work on.
+- [ ] Read-only tokens for the git servers ([Connect repositories](sources.md#git-servers)). With the GitHub App below, no GitHub token is needed for the organisations it's installed on.
+- [ ] A GitHub App with the permissions in [Accounts](../concepts/security.md#accounts), installed *with all repositories* on the organisations Zunft should work on (it lists them, [sources](sources.md#the-github-app)).
 - [ ] A Jira service account with a personal access token that can browse the projects.
 - [ ] One ingress for the UI, the MCP endpoint and the GitHub webhook path, secured by the team. The internal port (8071) is never routed.
 - [ ] Branch protection on default branches: human review required, the bot can't approve or merge.
