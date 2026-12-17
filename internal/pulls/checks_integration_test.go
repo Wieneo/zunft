@@ -211,6 +211,23 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 
+	// CI fails again on the fix's commit: the Engineer starts again, and its one comment on the
+	// pull request is edited, not added to (D133).
+	before := len(e.gh.Pull("example-org", "payments-api", 1).Comments)
+	if err := e.gh.FinishChecks("example-org", "payments-api", fixCS.HeadSHA, map[string]string{"test": "--- FAIL: TestCents\n    cents_test.go:9: got 10, want 10.00\nFAIL"}); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	e.looked(t)
+	comments := e.gh.Pull("example-org", "payments-api", 1).Comments
+	if len(comments) != before {
+		t.Fatalf("a second failure added a comment: %d -> %d", before, len(comments))
+	}
+	// The first comment was the notice; it now names the fix's commit.
+	if comments[0].ID == 0 || !strings.HasPrefix(comments[0].Body, "Checks failed") || !strings.Contains(comments[0].Body, fixCS.HeadSHA[:8]) {
+		t.Fatalf("the notice wasn't edited for the new failure: %+v", comments[0])
+	}
+
 	// Someone else pushes on top, and CI fails there: no run.
 	other, err := e.gh.Commit("example-org", "payments-api", cs.Branch, "", map[string]string{"notes.md": "mine\n"}, "Notes")
 	if err != nil {

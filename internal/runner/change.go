@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -40,6 +41,13 @@ func (r *runner) upload(ctx context.Context, dir, repo string, b Briefing) error
 
 func (r *runner) pack(ctx context.Context, dir, repo string, b Briefing) (change, string, error) {
 	c := change{Branch: b.Branch}
+	// A conflict fix's rebase must have run to the end: one still in progress means the worktree
+	// holds resolved files as it was left, and the change would be packed from conflict markers.
+	for _, d := range []string{".git/rebase-merge", ".git/rebase-apply"} {
+		if _, err := os.Stat(filepath.Join(repo, d)); err == nil {
+			return c, "", errors.New("the rebase is still in progress; resolve the conflicts and git rebase --continue before you submit")
+		}
+	}
 	status, err := gitx.Git(ctx, repo, "", "status", "--porcelain")
 	if err != nil {
 		return c, "", err

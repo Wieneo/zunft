@@ -464,24 +464,26 @@ type OutboxItem struct {
 }
 
 type PullRequest struct {
-	ID              uuid.UUID
-	RepoID          uuid.UUID
-	Number          int32
-	Url             string
-	Title           string
-	HeadBranch      string
-	BaseBranch      string
-	HeadSha         string
-	State           string
-	Draft           bool
-	Author          string
-	WorkItemID      *uuid.UUID
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	ReviewRequestID *uuid.UUID
-	ApprovedBy      string
-	ApprovedAt      *time.Time
-	AutoPushes      int32
+	ID                      uuid.UUID
+	RepoID                  uuid.UUID
+	Number                  int32
+	Url                     string
+	Title                   string
+	HeadBranch              string
+	BaseBranch              string
+	HeadSha                 string
+	State                   string
+	Draft                   bool
+	Author                  string
+	WorkItemID              *uuid.UUID
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+	ReviewRequestID         *uuid.UUID
+	ApprovedBy              string
+	ApprovedAt              *time.Time
+	AutoPushes              int32
+	CheckNoticeCommentID    int64
+	ConflictNoticeCommentID int64
 }
 
 type PullRequestCheck struct {
@@ -502,6 +504,19 @@ type PullRequestCheckLook struct {
 	HeadSha       string
 	LookedAt      time.Time
 	ChangedAt     time.Time
+}
+
+type PullRequestConflict struct {
+	ID            uuid.UUID
+	PullRequestID uuid.UUID
+	HeadSha       string
+	BaseSha       string
+	Conflicts     bool
+	Files         []byte
+	RunID         *uuid.UUID
+	Note          string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type Repo struct {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -198,6 +199,30 @@ func Landed(ctx context.Context, dir, branch, commit string) bool {
 	}
 	result, _, _ := strings.Cut(strings.TrimSpace(merged), "\n")
 	return result != "" && result == tree
+}
+
+// ConflictFiles is how a commit merges into a branch of the clone at dir: the files both sides
+// changed in the same place, nil when it merges cleanly (D133). git is asked with its
+// merge-tree, which returns a conflict in an exit status and in the file entries with a stage —
+// only a conflict has stages — without touching a ref or a working tree. found says whether git
+// could tell: false when the clone hasn't got the commit or the branch, or git answered
+// nothing it could read, and no conflict is reported then.
+func ConflictFiles(ctx context.Context, dir, branch, commit string) (files []string, found bool, err error) {
+	out, err := gitx.Git(ctx, dir, "", "merge-tree", "--write-tree", "--messages", "refs/heads/"+branch, commit)
+	if err == nil {
+		return nil, true, nil // merges cleanly
+	}
+	var paths []string
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 4 && (f[2] == "1" || f[2] == "2" || f[2] == "3") && f[3] != "" && !slices.Contains(paths, f[3]) {
+			paths = append(paths, f[3])
+		}
+	}
+	if len(paths) == 0 {
+		return nil, false, nil // a conflict message, or git's; nothing to name
+	}
+	return paths, true, nil
 }
 
 // Files lists the files at a commit.

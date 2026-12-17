@@ -20,6 +20,7 @@ import (
 	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
+	"zunft/internal/repocache"
 	"zunft/internal/runs"
 )
 
@@ -31,6 +32,9 @@ type Service struct {
 	engineer *engineer.Service
 	qa       *qa.Service
 	log      *slog.Logger
+	// cache is the worker's clone of each repository, nil without one: the conflicts sweep
+	// merges the open pull requests against it (D133).
+	cache *repocache.Cache
 	// app reads checks and logs; checks looks at them soon; outbox pushes fixes a person's
 	// approval covers. All nil without the App.
 	app    *githubapp.App
@@ -40,6 +44,12 @@ type Service struct {
 
 func New(pool *pgxpool.Pool, ag agents.Set, log *slog.Logger) *Service {
 	return &Service{pool: pool, q: dbq.New(pool), runs: ag.Runs, engineer: ag.Engineer, qa: ag.QA, log: log}
+}
+
+// WithCache lets the conflicts sweep merge against the worker's repo cache (D133).
+func (s *Service) WithCache(c *repocache.Cache) *Service {
+	s.cache = c
+	return s
 }
 
 // WithGitHub has the service read checks with the App, looking at them through queue, and tell

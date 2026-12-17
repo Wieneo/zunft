@@ -195,3 +195,55 @@ func TestLanded(t *testing.T) {
 		}
 	})
 }
+
+// TestConflictFiles asks a cache about how a branch's head merges into main (D133).
+func TestConflictFiles(t *testing.T) {
+	// A branch that would conflict with a change on main, a clean one, and a base that neither
+	// changes: the merge-tree answers only from the commits, so the cache's own clone is enough.
+	remote := t.TempDir()
+	git(t, remote, "init", "-q", "-b", "main")
+	git(t, remote, "config", "user.email", "t@example.com")
+	git(t, remote, "config", "user.name", "T")
+	if err := os.WriteFile(filepath.Join(remote, "a.txt"), []byte("line1\nline2\nline3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, remote, "add", "-A")
+	git(t, remote, "commit", "-q", "-m", "base")
+	base := git(t, remote, "rev-parse", "HEAD")
+	git(t, remote, "checkout", "-qb", "zunft/fix")
+	if err := os.WriteFile(filepath.Join(remote, "a.txt"), []byte("line1\nF2\nline3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, remote, "commit", "-qam", "zunft's fix")
+	feat := git(t, remote, "rev-parse", "HEAD")
+	git(t, remote, "checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(remote, "a.txt"), []byte("line1\nM2\nline3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, remote, "commit", "-qam", "main's move")
+	git(t, remote, "checkout", "-qb", "zunft/clean")
+	commit(t, remote, "b.txt", "new\n")
+	clean := git(t, remote, "rev-parse", "HEAD")
+	git(t, remote, "checkout", "-q", "main")
+
+	c := repocache.New(t.TempDir(), nil, time.Hour)
+	r := repocache.Repo{ID: uuid.New(), Remote: remote, DefaultBranch: "main"}
+	if _, err := c.Sync(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	files, found, err := repocache.ConflictFiles(t.Context(), c.Path(r.ID), "main", feat)
+	if err != nil || !found || strings.Join(files, " ") != "a.txt" {
+		t.Fatalf("the conflicting branch: %v, %v, %v; want a.txt", files, found, err)
+	}
+	files, found, err = repocache.ConflictFiles(t.Context(), c.Path(r.ID), "main", clean)
+	if err != nil || !found || len(files) != 0 {
+		t.Fatalf("the clean branch: %v, %v, %v; want none", files, found, err)
+	}
+	files, found, err = repocache.ConflictFiles(t.Context(), c.Path(r.ID), "main", base)
+	if err != nil || !found || len(files) != 0 {
+		t.Fatalf("the base: %v, %v, %v; want none", files, found, err)
+	}
+	if _, found, err := repocache.ConflictFiles(t.Context(), c.Path(r.ID), "main", strings.Repeat("ab", 20)); err != nil || found {
+		t.Fatalf("a commit the clone hasn't got: %v, %v", found, err)
+	}
+}

@@ -4333,6 +4333,18 @@
           "checks": {
             "$ref": "#/components/schemas/Checks"
           },
+          "conflictRun": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "draft": {
             "type": "boolean"
           },
@@ -4382,7 +4394,9 @@
           "updatedAt",
           "approvedBy",
           "autoPushes",
-          "checks"
+          "checks",
+          "conflicts",
+          "conflictRun"
         ],
         "type": "object"
       },

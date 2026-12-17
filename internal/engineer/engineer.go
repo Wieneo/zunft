@@ -281,9 +281,15 @@ func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 }
 
 // ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
-// of failed checks, the commit that failed (step 5b); for a run that continues a paused task,
-// where the paused change started (D99).
+// of failed checks, the commit that failed (step 5b); for a conflict fix, the default branch's
+// head the branch was merged against and the branch's own head to rebase (D133); for a run that
+// continues a paused task, where the paused change started (D99).
 func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
+	if c, err := s.q.ConflictForRun(ctx, &run.ID); err == nil {
+		return c.BaseSha, c.HeadSha, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", err
+	}
 	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
 		return c.HeadSha, c.HeadSha, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -315,6 +321,18 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 			return err
 		}
 		b.Vars["Checks"], b.Vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// A conflict fix (D133): the branch is rebased onto the current default branch, and the files
+	// that got in the way are named for the Engineer to resolve.
+	if c, err := s.q.ConflictForRun(ctx, &run.ID); err == nil {
+		pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
+		if err != nil {
+			return err
+		}
+		b.Rebase = c.HeadSha
+		b.Vars["Pull"], b.Vars["Conflicts"] = fmt.Sprint(pr.Number), conflictBriefing(c)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -429,6 +447,9 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 		if pp.Checks, err = s.pullChecks(ctx, p.ID); err != nil {
 			return out, err
 		}
+		if pp.Conflicts, pp.ConflictRun, err = s.pullConflicts(ctx, p.ID); err != nil {
+			return out, err
+		}
 		out.PullRequests = append(out.PullRequests, pp)
 	}
 	pr, err := s.q.PullRequestForWorkItem(ctx, &wi.ID)
@@ -439,6 +460,9 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 	default:
 		p := runs.PullRequestFrom(pr)
 		if p.Checks, err = s.pullChecks(ctx, pr.ID); err != nil {
+			return out, err
+		}
+		if p.Conflicts, p.ConflictRun, err = s.pullConflicts(ctx, pr.ID); err != nil {
 			return out, err
 		}
 		out.PullRequest = &p

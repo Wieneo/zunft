@@ -235,7 +235,7 @@ func run(args []string) error {
 			return app.PullTemplate(ctx, gh)
 		})
 	}
-	pullsSvc := pulls.New(pool, ag, log)
+	pullsSvc := pulls.New(pool, ag, log).WithCache(cache)
 	if app != nil {
 		// The App's webhook events: checks looked at soon, and a pull request that ends
 		// withdrawing the pending posts of its review (D131).

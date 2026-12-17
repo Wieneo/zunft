@@ -609,9 +609,14 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 			return "", "", fmt.Errorf("the change set is %s, not ready", tc.ChangeSet.Status)
 		}
 		// A follow-up fix for failing checks goes on top of the commit that failed, and only
-		// while the branch is still there (D97, D98).
+		// while the branch is still there (D97, D98); a rebase of a branch that couldn't merge,
+		// only while it is still at the head that conflicted (D133).
 		lease := ""
 		if c, err := s.q.CheckForRun(ctx, &tc.ChangeSet.RunID); err == nil {
+			lease = c.HeadSha
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return "", "", err
+		} else if c, err := s.q.ConflictForRun(ctx, &tc.ChangeSet.RunID); err == nil {
 			lease = c.HeadSha
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return "", "", err
@@ -719,7 +724,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		if cs.Summary != "" {
 			msg += "\n\n" + quote(cs.Summary)
 		}
-		if err := s.github.Comment(ctx, r, pr.Number, msg); err != nil {
+		if _, err := s.github.Comment(ctx, r, pr.Number, msg); err != nil {
 			return "", "", err
 		}
 	}

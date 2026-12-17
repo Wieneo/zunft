@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import Check from '@lucide/svelte/icons/check';
 	import Clock from '@lucide/svelte/icons/clock';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import X from '@lucide/svelte/icons/x';
 	import type { Schemas } from '#lib/api/client.js';
 
@@ -128,6 +129,27 @@
 			<p class="text-muted-foreground">
 				The pull request has a newer commit since, whose checks aren’t done.
 			</p>
+		{/if}
+	{/if}
+	{#if pr.conflicts?.length}
+		<!-- The default branch moved since; the branch can't merge until it's rebased (D133). -->
+		<p class="flex flex-wrap items-center gap-x-1.5 text-warning">
+			<GitBranch class="size-4" />Can’t merge into {pr.baseBranch}: it stands on {pr.conflicts.join(
+				', '
+			)}.
+		</p>
+		{#if pr.conflictRun}
+			<p class="text-muted-foreground">
+				The Engineer is rebasing it onto the current default branch;
+				<a
+					href={resolve('/(app)/guild/runs/[id]', { id: pr.conflictRun })}
+					class="text-primary hover:underline"
+				>
+					its run
+				</a>.
+			</p>
+		{:else}
+			<p class="text-muted-foreground">A rebase onto the current default branch will follow.</p>
 		{/if}
 	{/if}
 </div>

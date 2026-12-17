@@ -3192,6 +3192,8 @@ export interface components {
 			autoPushes: number;
 			baseBranch: string;
 			checks: components['schemas']['Checks'];
+			conflictRun: string | null;
+			conflicts: string[];
 			draft: boolean;
 			headBranch: string;
 			headSha: string;

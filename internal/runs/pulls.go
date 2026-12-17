@@ -30,14 +30,21 @@ type PullRequest struct {
 	AutoPushes int    `json:"autoPushes"`
 	// Checks is what CI said last, for Zunft's own pull requests.
 	Checks *Checks `json:"checks"`
+	// Conflicts is which files a merge into the base stands on, for Zunft's own pull requests:
+	// empty while the head still merges into the repository's default branch (D133).
+	Conflicts []string `json:"conflicts"`
+	// ConflictRun is the Engineer's rebase of the branch, if one started (D133).
+	ConflictRun *uuid.UUID `json:"conflictRun"`
 }
 
-// PullRequestFrom is a pull request without its checks.
+// PullRequestFrom is a pull request without its checks and conflicts (which are read for the
+// task, D133).
 func PullRequestFrom(p dbq.PullRequest) PullRequest {
 	return PullRequest{
 		ID: p.ID, Number: int(p.Number), URL: p.Url, Title: p.Title, HeadBranch: p.HeadBranch, BaseBranch: p.BaseBranch,
 		HeadSHA: p.HeadSha, State: p.State, Draft: p.Draft, Author: p.Author, UpdatedAt: p.UpdatedAt,
 		ApprovedBy: p.ApprovedBy, AutoPushes: int(p.AutoPushes),
+		Conflicts: []string{},
 	}
 }
 

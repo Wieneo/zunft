@@ -184,6 +184,10 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 	}
 	if before != nil && before.Status == "failed" && now.Status != "failed" {
 		s.log.Info("github: the checks don't fail any more", "pull", pr.Number, "stoppedFix", before.RunID != nil && now.RunID == nil)
+		// A notice Zunft posted is edited to say the checks pass, instead of staying stale.
+		if pr.CheckNoticeCommentID != 0 {
+			s.notice(ctx, pr, noticeChecks, checksGreen(pr, sha))
+		}
 	}
 	// A failure nobody tried to fix yet, and for which nothing said why not.
 	if now.Status != "failed" || now.RunID != nil || now.Note != "" {
@@ -202,6 +206,7 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 	}
 	if run != nil {
 		s.log.Info("github: checks failed, the Engineer tries a fix", "pull", pr.Number, "run", run.ID)
+		s.notice(ctx, pr, noticeChecks, checksNotice(pr, failures))
 	} else if why != "" && changed {
 		s.log.Info("github: checks failed, no fix started", "pull", pr.Number, "why", why)
 	}

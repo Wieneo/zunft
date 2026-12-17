@@ -49,6 +49,10 @@ type Briefing struct {
 	// Continue: the run continues a paused task; the runner puts the paused change's commits on
 	// the branch first (GET /run/v1/previous-change).
 	Continue bool `json:"continue,omitempty"`
+	// Rebase: the change another branch brings, replayed onto Base when the run starts (D133).
+	// Set on a conflict fix: the branch is rebased onto the repository's current default branch,
+	// conflicts unresolved, so the Engineer works them out in the working tree.
+	Rebase string `json:"rebase,omitempty"`
 }
 
 // DependencyReplay is a request the runner repeats before the agent starts.

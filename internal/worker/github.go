@@ -121,3 +121,19 @@ func (w *pullChecksSweepWorker) Work(ctx context.Context, _ *river.Job[PullCheck
 	}
 	return nil
 }
+
+// PullConflictsSweepArgs has the open pull requests of tasks merged into their repositories'
+// default branches once a minute: a branch that can't merge any more starts the Engineer's
+// rebase of it (D133).
+type PullConflictsSweepArgs struct{}
+
+func (PullConflictsSweepArgs) Kind() string { return "pull_conflicts_sweep" }
+
+type pullConflictsSweepWorker struct {
+	river.WorkerDefaults[PullConflictsSweepArgs]
+	pulls *pulls.Service
+}
+
+func (w *pullConflictsSweepWorker) Work(ctx context.Context, _ *river.Job[PullConflictsSweepArgs]) error {
+	return w.pulls.Conflicts(ctx)
+}

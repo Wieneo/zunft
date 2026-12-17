@@ -134,3 +134,43 @@ WHERE repo_id = @repo_id AND number = @number AND (@approved_by::text <> '' OR a
 UPDATE pull_requests SET auto_pushes = auto_pushes + 1
 WHERE id = @id AND auto_pushes < @max_pushes::int
 RETURNING auto_pushes;
+
+-- name: OpenOwnPullRequests :many
+-- The open pull requests of tasks, whose heads the conflicts sweep merges into their
+-- repositories' default branches (D133).
+SELECT * FROM pull_requests WHERE state = 'open' AND work_item_id IS NOT NULL AND head_sha <> '';
+
+-- name: UpsertPullRequestConflict :one
+-- Does a pull request's head merge into the default branch's head (D133)? What Zunft recorded
+-- for the head stays when it merges differently now: the run of a fix that went, and the note.
+INSERT INTO pull_request_conflicts (pull_request_id, head_sha, base_sha, conflicts, files)
+VALUES (@pull_request_id, @head_sha, @base_sha, @conflicts, @files)
+ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET
+	base_sha = EXCLUDED.base_sha, conflicts = EXCLUDED.conflicts, files = EXCLUDED.files, updated_at = now()
+RETURNING *;
+
+-- name: LockPullRequestConflict :one
+SELECT * FROM pull_request_conflicts WHERE id = @id FOR UPDATE;
+
+-- name: LatestPullRequestConflict :one
+-- What Zunft last found about merging a pull request's head into the default branch.
+SELECT * FROM pull_request_conflicts WHERE pull_request_id = @pull_request_id ORDER BY updated_at DESC LIMIT 1;
+
+-- name: SetPullRequestConflictRun :exec
+-- The Engineer's rebase of the branch started for the conflict.
+UPDATE pull_request_conflicts SET run_id = @run_id, note = '' WHERE id = @id;
+
+-- name: SetPullRequestConflictNote :exec
+-- Why no rebase starts for the conflict.
+UPDATE pull_request_conflicts SET note = @note WHERE id = @id;
+
+-- name: ConflictForRun :one
+SELECT * FROM pull_request_conflicts WHERE run_id = @run_id;
+
+-- name: SetCheckNoticeComment :exec
+-- The id of the one comment the checks look keeps on the pull request (D133).
+UPDATE pull_requests SET check_notice_comment_id = @comment_id WHERE id = @id;
+
+-- name: SetConflictNoticeComment :exec
+-- The id of the one comment the conflicts sweep keeps on the pull request (D133).
+UPDATE pull_requests SET conflict_notice_comment_id = @comment_id WHERE id = @id;

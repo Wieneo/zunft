@@ -133,11 +133,20 @@ func TestTokensAndDraftPull(t *testing.T) {
 	if open, err := app.OpenFrom(ctx, repo, "zunft/abc-fix"); err != nil || open == nil || open.Number != 1 {
 		t.Fatalf("OpenFrom: %+v, %v", open, err)
 	}
-	if err := app.Comment(ctx, repo, 1, "Pushed again"); err != nil {
+	if _, err := app.Comment(ctx, repo, 1, "Pushed again"); err != nil {
 		t.Fatal(err)
 	}
-	if fp := gh.Pull("example-org", "payments-api", 1); fp.User != githubtest.Bot || len(fp.Comments) != 1 || fp.HeadSHA == "" {
+	fp := gh.Pull("example-org", "payments-api", 1)
+	if fp.User != githubtest.Bot || len(fp.Comments) != 1 || fp.HeadSHA == "" {
 		t.Errorf("pull on the fake: %+v", fp)
+	}
+	// A comment Zunft posted is edited in place, not added to (D97, D133).
+	if err := app.EditComment(ctx, repo, fp.Comments[0].ID, "Checks pass now."); err != nil {
+		t.Fatal(err)
+	}
+	fp = gh.Pull("example-org", "payments-api", 1)
+	if len(fp.Comments) != 1 || fp.Comments[0].Body != "Checks pass now." {
+		t.Errorf("editing the comment: %+v", fp.Comments)
 	}
 }
 

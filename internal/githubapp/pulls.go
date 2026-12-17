@@ -96,13 +96,30 @@ func refPath(ref string) string {
 	return strings.Join(parts, "/")
 }
 
-// Comment posts a comment on a pull request. Only the outbox calls it.
-func (a *App) Comment(ctx context.Context, r Repo, number int, body string) error {
+// Comment posts a comment on a pull request and returns its id. The outbox calls it after an
+// ack; the checks and conflicts looks call it when they start a fix, to say Zunft saw what's
+// wrong (D97, D133).
+func (a *App) Comment(ctx context.Context, r Repo, number int, body string) (int64, error) {
+	gh, err := a.Client(ctx, r, true)
+	if err != nil {
+		return 0, err
+	}
+	c, _, err := gh.Issues.CreateComment(ctx, r.Owner, r.Name, number, github.IssueCommentRequest{Body: body})
+	if err != nil {
+		return 0, err
+	}
+	return c.GetID(), nil
+}
+
+// EditComment rewrites a comment Zunft posted on a pull request: the checks and conflicts looks
+// keep one comment per pull request and update it, so a new failure or a new conflict never adds
+// one (D97, D133).
+func (a *App) EditComment(ctx context.Context, r Repo, id int64, body string) error {
 	gh, err := a.Client(ctx, r, true)
 	if err != nil {
 		return err
 	}
-	_, _, err = gh.Issues.CreateComment(ctx, r.Owner, r.Name, number, github.IssueCommentRequest{Body: body})
+	_, _, err = gh.Issues.UpdateComment(ctx, r.Owner, r.Name, id, github.IssueCommentRequest{Body: body})
 	return err
 }
 

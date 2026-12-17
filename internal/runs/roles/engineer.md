@@ -48,6 +48,16 @@ Your earlier change for this ticket is pushed as pull request #{{.Pull}}, from t
 
 Fix what makes these checks fail, with new commits on the branch. Change nothing else. If a failure has nothing to do with the change (a flaky test, CI itself), change nothing for it and say so in your result.
 {{- end}}
+{{- if .Conflicts}}
+
+## The merge conflict
+
+Your earlier change for this ticket is pushed as pull request #{{.Pull}}, from the branch `{{.Branch}}`. The default branch has moved since, and the change can no longer be merged: the branch conflicts with it in:
+
+{{.Conflicts}}
+
+The runner has already rebased the branch onto the current default branch and stopped at the first conflict; the file stands marked in your working tree, with both sides to see. Resolve it: keep what your change set out to do, and what the default branch changed since, then `git add -A` and `git rebase --continue`. When the rebase moves on to another conflict, resolve that one too. If a conflict needs a decision you can't make, resolve what you can and submit a `question` with it; Zunft keeps your commits. Change nothing else. Run the tests the conflict touched. Don't push; you can't.
+{{- end}}
 {{- if .PullRequestTemplate}}
 
 ## The pull request

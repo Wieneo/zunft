@@ -55,6 +55,7 @@ export const keysByTable: Record<string, string[][]> = {
 	],
 	pull_requests: [['work-items'], ['work-item'], ['review-request'], ['cases'], ['case']],
 	pull_request_checks: [['work-items'], ['work-item'], ['outbox'], ['cases'], ['case']],
+	pull_request_conflicts: [['work-items'], ['work-item'], ['cases'], ['case']],
 	findings: [
 		['findings'],
 		['finding'],

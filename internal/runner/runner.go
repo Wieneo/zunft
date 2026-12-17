@@ -77,6 +77,10 @@ type Briefing struct {
 	Dependencies []DependencyReplay `json:"dependencies"`
 	// Continue: the run continues a paused task, from the paused change's commits.
 	Continue bool `json:"continue"`
+	// Rebase: the change another branch brings, replayed onto the base when the run starts
+	// (D133). A conflict fix sets it: the branch is rebased onto the repository's current
+	// default branch, conflicts left unresolved for the agent to work out.
+	Rebase string `json:"rebase"`
 }
 
 // state is what Zunft knows about the run: whether the agent submitted, and whether the
@@ -257,6 +261,11 @@ func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
 				return err
 			}
 		}
+		if b.Rebase != "" {
+			if err := r.rebase(ctx, repo, b, base); err != nil {
+				return err
+			}
+		}
 	} else if _, err := gitx.Git(ctx, repo, "", "checkout", "--quiet", "-B", "zunft-head", head); err != nil {
 		return err
 	}
@@ -264,6 +273,51 @@ func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
 	// runner's configuration counts.
 	stripHarnessConfig(repo, r.note)
 	return nil
+}
+
+// rebase replays the change another branch brings onto the base, for a conflict fix (D133): the
+// run starts with the branch rebased onto the repository's current default branch. What the
+// rebase can't merge cleanly is stopped on, in the working tree, for the Engineer to work out;
+// the branch ends where the resolved rebase goes, which `pack` picks up.
+func (r *runner) rebase(ctx context.Context, repo string, b Briefing, base string) error {
+	// A conflict stops the rebase; `git rebase --continue` would open an editor. The replayed
+	// commit's own message is what's wanted, so no editor ever opens.
+	if _, err := gitx.Git(ctx, repo, "", "config", "core.editor", "true"); err != nil {
+		return err
+	}
+	if _, err := gitx.Git(ctx, repo, "", "config", "sequence.editor", "true"); err != nil {
+		return err
+	}
+	up, err := gitx.Git(ctx, repo, "", "merge-base", base, b.Rebase)
+	if err != nil {
+		return err
+	}
+	out, err := gitx.Git(ctx, repo, "", "rebase", "--onto", base, up, b.Rebase)
+	if err != nil {
+		// A stopped rebase is the intended state: the conflicts wait for the Engineer. Anything
+		// else ends the run before it starts.
+		inProgress := false
+		for _, dir := range []string{".git/rebase-merge", ".git/rebase-apply"} {
+			if _, e := os.Stat(filepath.Join(repo, dir)); e == nil {
+				inProgress = true
+				break
+			}
+		}
+		if !inProgress {
+			return fmt.Errorf("rebase onto %s: %w: %s", cut8(b.Rebase), err, tail(out, 2000))
+		}
+		r.note(fmt.Sprintf("Rebased %s onto %s; it stopped on a conflict, for you to resolve.", cut8(b.Rebase), cut8(base)))
+		return nil
+	}
+	r.note(fmt.Sprintf("Rebased %s onto %s cleanly.", cut8(b.Rebase), cut8(base)))
+	return nil
+}
+
+func cut8(s string) string {
+	if len(s) > 8 {
+		return s[:8]
+	}
+	return s
 }
 
 // stripHarnessConfig removes a repository's own harness configuration, so a repository can't
