@@ -226,6 +226,24 @@ func (s *Server) Commit(owner, name, branch, from string, files map[string]strin
 	return sha, nil
 }
 
+// SetPullTemplate commits pull request template files on a repository's default branch, where
+// App.PullTemplate reads them: the keys are candidate paths such as
+// ".github/pull_request_template.md" or "docs/PULL_REQUEST_TEMPLATE.md". An empty file at a
+// path such as ".github/PULL_REQUEST_TEMPLATE/.gitkeep" makes the folder exist without a
+// template in it, as git knows no empty folders.
+func (s *Server) SetPullTemplate(owner, name string, files map[string]string) error {
+	repo := s.Repo(owner, name)
+	if repo == nil {
+		return errors.New("no such repository")
+	}
+	_, err := commitFiles(s.GitDir(owner, name), repo.DefaultBranch, "", files, "Pull request template")
+	if err != nil {
+		return err
+	}
+	s.pushed(owner, name, "someone")
+	return nil
+}
+
 // commitFiles writes files into a commit on branch of a bare repository, with plumbing only.
 func commitFiles(dir, branch, from string, files map[string]string, message string) (string, error) {
 	parent, _ := git(dir, "", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
@@ -280,6 +298,23 @@ func commitFiles(dir, branch, from string, files map[string]string, message stri
 }
 
 func git(dir, stdin string, args ...string) (string, error) { return gitEnv(dir, nil, stdin, args...) }
+
+// gitRaw runs a git command that prints bytes (e.g. a blob's content) and gives them back
+// untrimmed: the file is exactly what git stores, newline and all.
+func gitRaw(dir string, args ...string) ([]byte, error) {
+	if dir != "" {
+		args = append([]string{"--git-dir", dir}, args...)
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Env = append(append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+os.TempDir()), "GIT_PAGER=cat")
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return out, nil
+}
 
 func gitEnv(dir string, env []string, stdin string, args ...string) (string, error) {
 	if dir != "" && !slices.Contains(args, "init") {
@@ -669,6 +704,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/check-runs", s.checkRuns)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/status", s.combinedStatus)
+	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/contents/{path...}", s.contents)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/actions/jobs/{id}/logs", s.jobLogs)
 	m.HandleFunc("GET /_fake/logs/{id}", s.rawLog)
 	m.HandleFunc("GET /{$}", s.page)
@@ -1148,6 +1184,62 @@ func (s *Server) combinedStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, &github.CombinedStatus{State: new(state), SHA: new(ref), TotalCount: new(len(statuses)), Statuses: statuses})
+}
+
+// contents serves a file or a directory listing from a repository's default branch, as GitHub's
+// contents API does: a file is its base64-encoded content, a directory the entries in it, in
+// order; a path that isn't there is a 404. App.PullTemplate reads pull request templates here.
+func (s *Server) contents(w http.ResponseWriter, r *http.Request) {
+	repo := s.repoFor(w, r, false)
+	if repo == nil {
+		return
+	}
+	path := r.PathValue("path")
+	entry := repo.DefaultBranch + ":" + path
+	typ, err := git(s.GitDir(repo.Owner, repo.Name), "", "cat-file", "-t", entry)
+	if err != nil {
+		fail(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	switch typ {
+	case "blob":
+		raw, err := gitRaw(s.GitDir(repo.Owner, repo.Name), "cat-file", "-p", entry)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"type": "file", "encoding": "base64", "size": len(raw), "name": filepath.Base(path), "path": path,
+			"content": base64.StdEncoding.EncodeToString(raw),
+		})
+	case "tree":
+		// listing of a folder, entries sorted by name as GitHub sorts them, with each file's size
+		list, err := git(s.GitDir(repo.Owner, repo.Name), "", "ls-tree", "-l", entry)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		var out []map[string]any
+		for _, line := range strings.Split(list, "\n") {
+			// <mode> <type> <sha> <size>	<name>
+			fields := strings.Fields(line)
+			if len(fields) < 5 {
+				continue
+			}
+			name := strings.Join(fields[4:], " ")
+			size, _ := strconv.Atoi(fields[3])
+			out = append(out, map[string]any{
+				"type": fields[1], "size": size, "name": name,
+				"path": strings.TrimSuffix(path, "/") + "/" + name,
+			})
+		}
+		if out == nil {
+			out = []map[string]any{}
+		}
+		writeJSON(w, http.StatusOK, out)
+	default:
+		fail(w, http.StatusUnprocessableEntity, "a symlink or submodule is not served")
+	}
 }
 
 // jobLogs sends a job's log the way GitHub does: a redirect to where it's stored.

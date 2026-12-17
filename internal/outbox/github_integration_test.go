@@ -223,3 +223,127 @@ func TestPullFormFitsAnAddress(t *testing.T) {
 		t.Errorf("the body: %s", body)
 	}
 }
+
+// pullTemplate is a repository template with a section for the task, one for the Engineer's
+// work and one for the tests, where Zunft checks the tests checkbox but not documentation.
+const pullTemplate = "## Summary\n\n## What the Engineer did\n\n## Tests\n\n- [ ] Tests run in Zunft's sandbox\n- [ ] Documentation updated\n"
+
+// setPullTemplateToTest commits the template on the repository's default branch and gives the
+// change a test result, so the body has evidence to check a checkbox with.
+func setPullTemplateToTest(t *testing.T, e *env, gh *githubtest.Server, cs engineer.ChangeSet) {
+	t.Helper()
+	if err := gh.SetPullTemplate("example-org", "stats", map[string]string{".github/pull_request_template.md": pullTemplate}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE change_sets SET test_command = $2, test_exit = 0 WHERE id = $1`, cs.ID, "go test ./..."); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A draft the App opens honors the repository's pull request template: its headings stay, the
+// task goes under Summary, the Engineer's work under its heading, the tests under Tests, and
+// the evidence checks the tests checkbox but not the documentation one.
+func TestDraftUnderTemplate(t *testing.T) {
+	e, gh := setupGitHub(t)
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	setPullTemplateToTest(t, e, gh, cs)
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	p := gh.Pull("example-org", "stats", 1)
+	if p == nil || !p.Draft || p.User != githubtest.Bot {
+		t.Fatalf("the draft: %+v", p)
+	}
+	for _, want := range []string{
+		"## Summary\n\nMedian of a slice, for the report.",
+		"## What the Engineer did\n\nAdded median.go",
+		"## Tests\n\nTests: `go test ./...` exited with 0 in Zunft's sandbox.",
+		"- [x] Tests run in Zunft's sandbox",
+		"- [ ] Documentation updated",
+		"[Add Median](https://zunft.example.com/work/tasks/" + e.wi.ID.String() + ")",
+	} {
+		if !strings.Contains(p.Body, want) {
+			t.Errorf("the draft's body lacks %q:\n%s", want, p.Body)
+		}
+	}
+}
+
+// The form a person opens carries the template too, within what an address holds.
+func TestFormUnderTemplate(t *testing.T) {
+	e, gh := setupGitHub(t)
+	e.outbox.WithGitHub(e.app, "https://zunft.example.com", false)
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	setPullTemplateToTest(t, e, gh, cs)
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = e.outbox.Get(ctx, it.ID)
+	form, err := url.Parse(it.OpenPullURL)
+	if err != nil || it.OpenPullURL == "" || len(it.OpenPullURL) > githubapp.MaxPullURL {
+		t.Fatalf("the form's address is %d bytes: %v", len(it.OpenPullURL), err)
+	}
+	body := form.Query().Get("body")
+	for _, want := range []string{
+		"## Summary\n\nMedian of a slice, for the report.",
+		"## What the Engineer did\n\nAdded median.go",
+		"- [x] Tests run in Zunft's sandbox",
+		"- [ ] Documentation updated",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the form's body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+// A template too big for any address falls back to today's own body: the template isn't there,
+// and the line that says where the change comes from stays.
+func TestOversizedTemplateFallsBack(t *testing.T) {
+	e, gh := setupGitHub(t)
+	e.outbox.WithGitHub(e.app, "https://zunft.example.com", false)
+	if err := gh.SetPullTemplate("example-org", "stats", map[string]string{
+		".github/pull_request_template.md": strings.Repeat("## Heading\n\nA paragraph the form's address has no room for.\n\n", 4000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = e.outbox.Get(ctx, it.ID)
+	form, err := url.Parse(it.OpenPullURL)
+	if err != nil || it.OpenPullURL == "" || len(it.OpenPullURL) > githubapp.MaxPullURL {
+		t.Fatalf("the form's address is %d bytes: %v", len(it.OpenPullURL), err)
+	}
+	body := form.Query().Get("body")
+	if strings.Contains(body, "## Heading") {
+		t.Errorf("the oversized template leaked into the form:\n%s", body)
+	}
+	if !strings.Contains(body, "[Add Median](https://zunft.example.com/work/tasks/"+e.wi.ID.String()+")") ||
+		!strings.Contains(body, "Lena Hoffmann approved pushing it in Zunft.") {
+		t.Errorf("the fallback body lost the attribution:\n%s", body)
+	}
+}

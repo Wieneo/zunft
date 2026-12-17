@@ -3,7 +3,6 @@
 package outbox
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -533,10 +532,16 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		base = tc.Repo.DefaultBranch
 	}
 	cs := tc.ChangeSet
+	// The repository's pull request template, once for both paths; a fetch error is logged and
+	// treated as no template.
+	template, err := s.github.PullTemplate(ctx, r)
+	if err != nil {
+		s.log.Warn("outbox: the repository's pull request template", "repo", r.String(), "err", err)
+	}
 	var pr githubapp.PullRequest
 	created := false
 	if s.appOpens {
-		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, others, 6000, 4000)); err != nil {
+		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, template, others, 6000, 4000)); err != nil {
 			return "", "", err
 		}
 	} else {
@@ -545,7 +550,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 			return "", "", err
 		}
 		if open == nil {
-			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, it.DecidedBy, others), nil
+			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, it.DecidedBy, template, others), nil
 		}
 		pr = *open
 	}
@@ -589,43 +594,48 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 
 // pullForm is where a person opens the pull request for a pushed change set: GitHub's form with
 // the task's title and the body Zunft would have written. An address holds less than a pull
-// request's body, so the task's description and the Engineer's summary are cut until it fits;
-// the line that says where the change comes from always stays.
-func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, by string, others []string) string {
-	var u string
-	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}, {0, 0}} {
-		u = s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, others, room[0], room[1]))
+// request's body, so the body is cut until it fits: first the repository's template, whole, at
+// rooms that shrink; then just the template's headings with the minimal body; then today's
+// no-template body; the line that says where the change comes from always stays.
+func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, by, template string, others []string) string {
+	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}} {
+		u := s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, template, others, room[0], room[1]))
 		if len(u) <= githubapp.MaxPullURL {
-			break
+			return u
 		}
 	}
-	return u
+	if template != "" {
+		u := s.github.NewPullURL(r, cs.Branch, base, wi.Title, templateHeadings(template)+"\n\n"+s.pullBody(wi, cs, by, "", others, 0, 0))
+		if len(u) <= githubapp.MaxPullURL {
+			return u
+		}
+	}
+	return s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, "", others, 0, 0))
 }
 
-// pullBody describes Zunft's change for the people on GitHub: the task, what the Engineer did,
-// its tests, and who approved pushing it. The task's description and the Engineer's summary get
-// at most describe and summary bytes; with 0, they're left out.
-func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by string, others []string, describe, summary int) string {
-	var b strings.Builder
-	if d := strings.TrimSpace(wi.Description); d != "" && describe > 0 {
-		b.WriteString(clip(d, describe) + "\n\n")
+// pullBody describes Zunft's change for the people on GitHub: the repository's pull request
+// template, if it has one, filled in; otherwise Zunft's own body. The task's description and
+// the Engineer's summary get at most describe and summary bytes; with 0, they're left out.
+func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by, template string, others []string, describe, summary int) string {
+	frags := bodyFragments(wi, cs, others, describe, summary)
+	if template == "" {
+		// Zunft's own body, byte for byte as before.
+		var b strings.Builder
+		part := func(body string) {
+			if body != "" {
+				b.WriteString(body + "\n\n")
+			}
+		}
+		part(frags[0].body)
+		part(frags[1].body)
+		if did := frags[2].body; did != "" {
+			b.WriteString("### What Zunft's Engineer did\n\n" + did + "\n\n")
+		}
+		part(frags[3].body)
+		b.WriteString(attribution(wi, by, s.baseURL))
+		return b.String()
 	}
-	if len(others) > 0 {
-		fmt.Fprintf(&b, "This change belongs to a piece of work that also changes %s: Zunft planned them together, each as a task of its own, and they belong merged together.\n\n", strings.Join(others, ", "))
-	}
-	if cs.Summary != "" && summary > 0 {
-		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, summary) + "\n\n")
-	}
-	if cs.TestCommand != "" && cs.TestExit != nil {
-		fmt.Fprintf(&b, "Tests: `%s` exited with %d in Zunft's sandbox.\n\n", cs.TestCommand, *cs.TestExit)
-	}
-	task := strings.NewReplacer("[", "(", "]", ")").Replace(wi.Title)
-	if s.baseURL != "" {
-		task = fmt.Sprintf("[%s](%s/work/tasks/%s)", task, s.baseURL, wi.ID)
-	}
-	fmt.Fprintf(&b, "---\nMade by Zunft's Engineer for the task %s. %s approved pushing it in Zunft. "+
-		"Each approved change of the task replaces this branch.", task, cmp.Or(by, "An engineer"))
-	return b.String()
+	return arrangeBody(template, frags, attribution(wi, by, s.baseURL), cs)
 }
 
 func short(sha string) string {
