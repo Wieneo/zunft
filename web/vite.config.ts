@@ -16,8 +16,18 @@ export default defineConfig({
 			adapter: adapter({ fallback: 'index.html' })
 		})
 	],
+	resolve: {
+		// The component tests run in jsdom and need Svelte's DOM build (`mount`), which the
+		// 'browser' condition selects; without it Vitest pulls the SSR build and mount is
+		// unavailable. For the client build this is a no-op (browser is already a default
+		// condition); SSR reads ssh.resolve.conditions, so dev is unaffected.
+		conditions: ['browser']
+	},
 	test: {
 		environment: 'node',
+		// svelte is resolved by Vite (so the browser condition applies) instead of being
+		// externalised for Node.
+		server: { deps: { inline: [/^svelte/] } },
 		include: ['src/**/*.test.ts']
 	},
 	server: {
