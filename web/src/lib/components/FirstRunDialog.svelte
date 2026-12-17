@@ -46,8 +46,17 @@
 			</div>
 		</Dialog.Header>
 		<div class="flex flex-col gap-2">
-			<Button href={addServerHref} class="w-full">Add a git server</Button>
-			<Button href={addRepoHref} variant="outline" class="w-full">Add a repository by hand</Button>
+			<Button href={addServerHref} class="w-full" onclick={() => (dismissed = true)}>
+				Add a git server
+			</Button>
+			<Button
+				href={addRepoHref}
+				variant="outline"
+				class="w-full"
+				onclick={() => (dismissed = true)}
+			>
+				Add a repository by hand
+			</Button>
 		</div>
 		<ul class="flex flex-col gap-1.5 text-[13px] leading-[18px] text-muted-foreground">
 			<li>
