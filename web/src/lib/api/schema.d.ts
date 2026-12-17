@@ -2912,7 +2912,15 @@ export interface components {
 			reviewRequestId?: string;
 			runId: string | null;
 			/** @enum {string} */
-			status: 'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded' | 'withdrawn';
+			status:
+				| 'pending'
+				| 'acked'
+				| 'running'
+				| 'done'
+				| 'failed'
+				| 'rejected'
+				| 'superseded'
+				| 'withdrawn';
 			/** @description What it's about, e.g. the task's title */
 			subject: string;
 			/** @description Where it writes, e.g. the repository */
@@ -5800,7 +5808,15 @@ export interface operations {
 			query?: {
 				/** @description Only items with this status */
 				status?:
-					'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded' | 'withdrawn' | '';
+					| 'pending'
+					| 'acked'
+					| 'running'
+					| 'done'
+					| 'failed'
+					| 'rejected'
+					| 'superseded'
+					| 'withdrawn'
+					| '';
 				limit?: number;
 			};
 			header?: never;
