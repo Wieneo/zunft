@@ -50,7 +50,7 @@ func (checkQueue) EnqueueDependencyFetch(context.Context, pgx.Tx, uuid.UUID) err
 func TestRequestDependenciesOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	svc.Dependencies.Enable(checkQueue{&svc})
 	svc.Dependencies.ApproveEverywhere([]string{"go mod download all", "npm ci"})

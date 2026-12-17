@@ -68,7 +68,7 @@ func TestLearn(t *testing.T) {
 	defer srv.Close()
 	box, _ := secretbox.New(key())
 	svc := jira.New(pool, jira.Config{Box: box, AllowHTTP: true}, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	m := &model{}
 	l := &jira.Learner{Jira: svc, Memory: mem, Complete: m.complete}
 

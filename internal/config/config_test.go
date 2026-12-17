@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -62,6 +63,27 @@ func TestLoad(t *testing.T) {
 	t.Setenv("ZUNFT_BASE_URL", "not a url")
 	if _, err := Load(); err == nil {
 		t.Error("an invalid base URL must be rejected")
+	}
+}
+
+// ZUNFT_MEMORY_MIN_SCORE gates memory search by relevance (D132): its default and its 0..1
+// bounds are part of the contract.
+func TestMemoryMinScore(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.MemoryMinScore != 0.4 {
+		t.Fatalf("unset = %v, %v; want the calibrated default 0.4", cfg.MemoryMinScore, err)
+	}
+	for _, want := range []float64{0, 0.7, 1} {
+		t.Setenv("ZUNFT_MEMORY_MIN_SCORE", strconv.FormatFloat(want, 'f', -1, 64))
+		if cfg, err := Load(); err != nil || cfg.MemoryMinScore != want {
+			t.Errorf("%v = %v, %v", want, cfg.MemoryMinScore, err)
+		}
+	}
+	for _, bad := range []string{"-0.1", "1.5", "not-a-number"} {
+		t.Setenv("ZUNFT_MEMORY_MIN_SCORE", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
 	}
 }
 

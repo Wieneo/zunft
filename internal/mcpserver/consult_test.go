@@ -38,7 +38,7 @@ func TestConsultsOverMCP(t *testing.T) {
 		Judge: func(context.Context, string, []egress.Term) (bool, string, error) { return true, "Generic.", nil },
 	}
 	svc := consult.New(pool, checker, 20)
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Consults: svc}, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 	_, secret, err := c.CreateToken(ctx, lena, "OpenCode on my laptop", 24*time.Hour)

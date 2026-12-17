@@ -147,7 +147,7 @@ func run(args []string) error {
 		return err
 	}
 	engine := memory.NewMem0Engine(cfg.Mem0URL, cfg.Mem0Token)
-	mem := memory.New(pool, engine, cfg.MemoryExpiry, log)
+	mem := memory.New(pool, engine, cfg.MemoryExpiry, cfg.MemoryMinScore, log)
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))

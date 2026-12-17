@@ -46,6 +46,11 @@ const (
 
 const maxTextLen = 4000
 
+// DefaultMinScore is the engine score a search hit needs to be relevant (D132), the default
+// of ZUNFT_MEMORY_MIN_SCORE. Tests share it so they exercise the same gate as production;
+// internal/memory/mem0_live_test.go calibrates it against the real engine.
+const DefaultMinScore = 0.4
+
 type Proposer struct {
 	Kind string `json:"kind" enum:"user,agent,system"`
 	ID   string `json:"id"`
@@ -71,17 +76,19 @@ type Entry struct {
 }
 
 type Service struct {
-	pool   *pgxpool.Pool
-	q      *dbq.Queries
-	engine Engine
-	expiry time.Duration
-	log    *slog.Logger
+	pool     *pgxpool.Pool
+	q        *dbq.Queries
+	engine   Engine
+	expiry   time.Duration
+	minScore float64
+	log      *slog.Logger
 }
 
 // New returns the memory service. Confirmed shared entries expire after expiry unless someone
-// confirms them again.
-func New(pool *pgxpool.Pool, engine Engine, expiry time.Duration, log *slog.Logger) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), engine: engine, expiry: expiry, log: log}
+// confirms them again; search hits with an engine score below minScore are dropped, so a query
+// that matches nothing doesn't suggest unrelated facts (D132).
+func New(pool *pgxpool.Pool, engine Engine, expiry time.Duration, minScore float64, log *slog.Logger) *Service {
+	return &Service{pool: pool, q: dbq.New(pool), engine: engine, expiry: expiry, minScore: minScore, log: log}
 }
 
 // EngineReachable reports whether the memory engine answers. Engines without a health check
@@ -437,6 +444,7 @@ func (s *Service) Search(ctx context.Context, viewer core.User, query string, vi
 	if err != nil {
 		return nil, fmt.Errorf("memory engine: %w", err)
 	}
+	hits = slices.DeleteFunc(hits, func(h Hit) bool { return h.Score < s.minScore })
 	if len(hits) == 0 {
 		return []Entry{}, nil
 	}
@@ -480,6 +488,7 @@ func (s *Service) Known(ctx context.Context, query string, limit int) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("memory engine: %w", err)
 	}
+	hits = slices.DeleteFunc(hits, func(h Hit) bool { return h.Score < s.minScore })
 	if len(hits) == 0 {
 		return nil, nil
 	}

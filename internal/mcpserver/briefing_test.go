@@ -37,7 +37,7 @@ func TestBriefingOverMCP(t *testing.T) {
 	if _, _, err := cat.Apply(t.Context(), repo.ID, "abc", []catalog.Found{{Service: "billing-api", Kind: "repo", Value: "billing-api", Rule: "found-in-repo"}}); err != nil {
 		t.Fatal(err)
 	}
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	b := &briefing.Builder{Runs: svc.Runs, Indexer: svc.Indexer, Engineer: svc.Engineer, Catalog: cat, Findings: findings.New(pool), Memory: mem}
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: cat, Briefings: b}, "test", slog.Default()))
 	t.Cleanup(srv.Close)

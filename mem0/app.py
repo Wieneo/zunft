@@ -168,6 +168,24 @@ def authorized(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid token.")
 
 
+def search_threshold() -> float:
+    """The lowest score a hit needs for Mem0 to return it: MEM0_SEARCH_THRESHOLD (0..1).
+    Zunft gates search again by its own minimum score; this setting only trims what Mem0
+    already ranks below it."""
+    raw = setting("MEM0_SEARCH_THRESHOLD", "0.1")
+    try:
+        value = float(raw)
+    except ValueError:
+        raise SystemExit(f"MEM0_SEARCH_THRESHOLD must be a number, got {raw!r}")
+    if not 0 <= value <= 1:
+        raise SystemExit(f"MEM0_SEARCH_THRESHOLD must be between 0 and 1, got {value}")
+    return value
+
+
+# Validated when the service starts, so a bad value fails here, not on the first search.
+SEARCH_THRESHOLD = search_threshold()
+
+
 class AddIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     # Mem0 compares new text only with facts of the same group (one per Zunft scope).
@@ -188,6 +206,8 @@ class AddOut(BaseModel):
 class SearchIn(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     limit: int = Field(default=10, ge=1, le=200)
+    # Leave unset to use MEM0_SEARCH_THRESHOLD; a value sent by Zunft overrides it.
+    threshold: float = Field(default=SEARCH_THRESHOLD, ge=0, le=1)
 
 
 class Hit(BaseModel):
@@ -229,7 +249,12 @@ def add(body: AddIn) -> AddOut:
 
 @app.post("/v1/search", dependencies=[Depends(authorized)])
 def search(body: SearchIn) -> SearchOut:
-    result = memory.search(body.query, top_k=body.limit, filters={"user_id": NAMESPACE})
+    result = memory.search(
+        body.query,
+        top_k=body.limit,
+        filters={"user_id": NAMESPACE},
+        threshold=body.threshold,
+    )
     return SearchOut(hits=[Hit(id=r["id"], score=r.get("score") or 0) for r in result.get("results", [])])
 
 

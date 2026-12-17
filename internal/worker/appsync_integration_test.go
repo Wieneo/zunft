@@ -60,7 +60,7 @@ func TestAppSyncRunsAtListing(t *testing.T) {
 	srcSvc := sources.New(pool, sources.Config{
 		Box: box, Queue: srcNoQueue{}, AllowHTTP: true, AppID: app.AppID(), AppURL: gh.BaseURL, App: app,
 	}, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 
 	done := make(chan error, 1)
 	go func() {

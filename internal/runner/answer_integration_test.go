@@ -27,7 +27,7 @@ func TestWrittenOutReviewIsSubmitted(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, runstest.NoQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()

@@ -51,7 +51,7 @@ func call(t *testing.T, s *mcp.ClientSession, tool string, args map[string]any) 
 func TestMemoryOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, nil, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 
@@ -119,7 +119,7 @@ func TestMemoryOverMCP(t *testing.T) {
 func TestRevokedTokenIsRefused(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
-	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
 	srv := httptest.NewServer(mcpserver.Handler(c, mem, nil, "test", slog.Default()))
 	t.Cleanup(srv.Close)
 

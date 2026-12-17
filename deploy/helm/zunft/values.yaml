@@ -276,6 +276,9 @@ mem0:
   replicas: 2
   # The model thinks while extracting facts; better facts, slower adds.
   reasoningEffort: medium
+  # The lowest score a hit needs for search to return it (MEM0_SEARCH_THRESHOLD): only what
+  # Mem0 already ranks below it. Zunft decides relevance itself with ZUNFT_MEMORY_MIN_SCORE.
+  searchThreshold: 0.1
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
