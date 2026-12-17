@@ -84,6 +84,10 @@ metadata:
     app.kubernetes.io/component: server
 spec:
   type: {{ .Values.service.type }}
+  # The server keeps an MCP session in the process that answered its first request, so one client's
+  # requests must reach the same replica (D129). ClientIP affinity pins each client to one pod; how
+  # to keep that property through an ingress is in the deploy guide.
+  sessionAffinity: {{ .Values.service.sessionAffinity }}
   selector: {{- include "zunft.selector" (dict "root" . "component" "server") | nindent 4 }}
   ports:
     - name: http

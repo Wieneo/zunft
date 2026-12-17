@@ -308,6 +308,11 @@ searxng:
 # The server's Service. NodePort is for local clusters without an ingress controller.
 service:
   type: ClusterIP
+  # The server keeps an MCP session in the process that answered its first request (D129), so one
+  # client's requests must reach the same replica. ClientIP affinity pins each client to one pod;
+  # it only has to hold for the MCP path, where it costs nothing but balance. "None" spreads
+  # requests again, which ends MCP sessions as soon as the load balancer reaches another replica.
+  sessionAffinity: ClientIP
   nodePort: null
 
 ingress:

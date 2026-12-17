@@ -15,7 +15,7 @@ Zunft has not been tested in production. Start with a test cluster, test reposit
 - **Postgres** 15 or later with the **pgvector** extension available. Zunft and Mem0 share one database; Mem0 uses its own schema `mem0`. Both create the `vector` extension if it's missing; if the database user may not create extensions, a DBA runs `CREATE EXTENSION vector;` once. **Or** let the chart create the database as a CloudNativePG cluster (below).
 - **An OIDC client** at your identity provider: confidential, standard flow, redirect URI `<baseURL>/auth/oidc/callback`, scopes `openid profile email`, and a `groups` claim if groups should show.
 - **LiteLLM** (or any OpenAI-compatible gateway) with a chat model and an embedding model. Internal models only ([Choose a model](model.md)). Set `llm.embeddingDims` to the size of the embedding model's vectors (e.g. 768 for `jina-embeddings-v2-base-de`); Mem0 creates its vector table with it on the first start and doesn't resize it. If it was wrong, drop `mem0.facts` and restart Mem0.
-- **An ingress** for the UI, MCP and the model endpoint for people's harnesses (`/v1`). Only the server's port 8070 goes through it; the internal port 8071 never does. Model calls stream for minutes: set the ingress's read timeout accordingly, and don't let it buffer responses.
+- **An ingress** for the UI, MCP and the model endpoint for people's harnesses (`/v1`). Only the server's port 8070 goes through it; the internal port 8071 never does. Model calls stream for minutes: set the ingress's read timeout accordingly, and don't let it buffer responses. MCP sessions stay on the replica that answered their first request (D129): the Service pins each client to one replica, and the requests must keep arriving from addresses the affinity can see ([see below](#mcp-sessions-and-server-replicas)).
 - **The images,** from GitHub's container registry: `ghcr.io/zunft-org/zunft`, `zunft-mem0` and `zunft-runner` ([images and tags](#images-and-tags)). If you mirror them to a private registry, set `image.repository`, `mem0.image.repository` and `runs.image.repository`, and create an image pull secret in Zunft's namespace and in the runs' namespace, where the run Jobs pull the runner image:
 
   ```sh
@@ -67,6 +67,17 @@ helm upgrade --install zunft deploy/helm/zunft -n zunft --create-namespace -f zu
 ```
 
 Every setting is in `deploy/helm/zunft/values.yaml`; Zunft's own settings are in [Configuration](../reference/configuration.md) and can be added under `env`. To connect repositories, the GitHub App and Jira, see [Connect repositories and Jira](sources.md).
+
+
+### MCP sessions and server replicas
+
+The server keeps each editor's MCP session in the process that answered its first request, so every request of a session must reach the same replica (D129). Its Service pins each client to one pod by address (`service.sessionAffinity: ClientIP`, the default), which covers direct access and local clusters. The affinity sees the address the request arrives from, so the routing *up to* the Service decides how well it holds:
+
+- Through the ingress, the requests reach the Service from the ingress controller's address. With a single controller replica for the host, or a load balancer that hashes by the client's address, one client always arrives from the same address and stays on one server pod.
+- With several controller replicas, requests of one session can arrive from different addresses and reach different server replicas — the first such request ends the session, and the editor shows *MCP server session expired* until its client reconnects. Keep one controller address for the MCP path (one controller replica or source-address hashing in front).
+- Cookie affinity on the ingress does **not** do this: OpenCode's MCP client holds no cookies and never sends one back.
+
+A broken-off session reconnects on the editor's next call, so no data is lost — only the failed call has to be repeated. `service.sessionAffinity: None` turns the pinning off again (for a single `server.replicas`, where there is nothing to pin).
 
 
 ## Secrets
