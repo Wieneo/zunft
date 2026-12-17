@@ -141,6 +141,45 @@ func TestTokensAndDraftPull(t *testing.T) {
 	}
 }
 
+// PullTemplate reads the repository's pull request template from GitHub's own list of places,
+// in GitHub's order: the first that exists, or "" where the repository has none (the case's
+// form then keeps Zunft's own body).
+func TestPullTemplate(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"none", nil, ""},
+		{"github folder", map[string]string{".github/pull_request_template.md": "One\n"}, "One\n"},
+		{"github folder uppercase", map[string]string{".github/PULL_REQUEST_TEMPLATE.md": "Uppercase\n"}, "Uppercase\n"},
+		{"first md in the folder", map[string]string{".github/PULL_REQUEST_TEMPLATE/first.md": "First\n", ".github/PULL_REQUEST_TEMPLATE/second.md": "Second\n"}, "First\n"},
+		{"root lowercase", map[string]string{"pull_request_template.md": "Root\n"}, "Root\n"},
+		{"root uppercase", map[string]string{"PULL_REQUEST_TEMPLATE.md": "Root upper\n"}, "Root upper\n"},
+		{"docs", map[string]string{"docs/PULL_REQUEST_TEMPLATE.md": "Docs\n"}, "Docs\n"},
+		{"precedence among files", map[string]string{".github/pull_request_template.md": "A\n", ".github/PULL_REQUEST_TEMPLATE.md": "B\n", "PULL_REQUEST_TEMPLATE.md": "C\n"}, "A\n"},
+		{"precedence over the folder", map[string]string{".github/pull_request_template.md": "A\n", ".github/PULL_REQUEST_TEMPLATE/first.md": "F\n"}, "A\n"},
+		{"empty folder falls on", map[string]string{".github/PULL_REQUEST_TEMPLATE/.gitkeep": "", "pull_request_template.md": "Root\n"}, "Root\n"},
+		{"empty folder and none after", map[string]string{".github/PULL_REQUEST_TEMPLATE/.gitkeep": ""}, ""},
+		{"no md in the folder", map[string]string{".github/PULL_REQUEST_TEMPLATE/readme.txt": "txt\n", "docs/PULL_REQUEST_TEMPLATE.md": "Docs\n"}, "Docs\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gh, app := fake(t)
+			if len(tc.files) > 0 {
+				if err := gh.SetPullTemplate("example-org", "payments-api", tc.files); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := app.PullTemplate(ctx, githubapp.Repo{Owner: "example-org", Name: "payments-api"})
+			if err != nil || got != tc.want {
+				t.Errorf("PullTemplate = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // The form a person opens a pull request with: GitHub's compare page, filled in (D124).
 func TestNewPullURL(t *testing.T) {
 	gh, app := fake(t)

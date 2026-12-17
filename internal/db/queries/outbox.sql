@@ -53,6 +53,12 @@ UPDATE outbox_items SET status = 'superseded', finished_at = now()
 WHERE review_request_id = @review_request_id AND kind = 'post_review' AND status = 'pending' AND id <> @keep
 RETURNING id;
 
+-- name: WithdrawReviewPosts :many
+-- A pull request ended, merged or closed: its pending reviews are withdrawn (D131).
+UPDATE outbox_items SET status = 'withdrawn', reason = @reason, finished_at = now()
+WHERE review_request_id = @review_request_id AND kind = 'post_review' AND status = 'pending'
+RETURNING id;
+
 -- name: OutboxItemForReview :one
 SELECT * FROM outbox_items WHERE review_id = @review_id AND kind = 'post_review';
 

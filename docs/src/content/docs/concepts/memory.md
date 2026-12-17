@@ -45,7 +45,7 @@ Engineers connect OpenCode with a personal token ([Connect your laptop](../guide
 
 | Tool | What it does |
 |---|---|
-| `search_memory` | Searches your personal entries and the team's confirmed ones, by meaning: "how do I run billing's tests" finds the ledger stub entry. A query that matches nothing returns no results, with the note to try different terms (D131) |
+| `search_memory` | Searches your personal entries and the team's confirmed ones, by meaning: "how do I run billing's tests" finds the ledger stub entry. A query that matches nothing returns no results, with the note to try different terms (D132) |
 | `propose_memory` | Remembers a fact: personal by default, or proposed as `repo`, `team` or `global` |
 | `get_memory` | One entry with where it came from and who reviewed it |
 
@@ -55,7 +55,7 @@ Zunft tells the tool when to use them: search before starting a task, propose a 
 
 Memory runs on [Mem0](https://github.com/mem0ai/mem0): the `mem0ai` library, pinned to one version, in a small service of Zunft's own ([`mem0/`](../../../../../mem0/README.md)). It stores its vectors in Zunft's Postgres with pgvector, in its own schema, without a graph store, and its telemetry is forced off. It calls your model through Zunft's model proxy, for extraction and embeddings.
 
-Mem0 is never exposed directly. Agents and tools talk to Zunft's MCP server, which adds SSO, scopes, provenance, review and expiry (in Zunft's own table) and calls Mem0 underneath. Searches go to Mem0, which ranks facts by meaning and keywords; Zunft then checks each hit against its own table, so an unreviewed entry or someone else's personal entry never reaches anyone, and drops hits below the relevance gate (`ZUNFT_MEMORY_MIN_SCORE`, D131), so a query that matches nothing doesn't suggest unrelated facts.
+Mem0 is never exposed directly. Agents and tools talk to Zunft's MCP server, which adds SSO, scopes, provenance, review and expiry (in Zunft's own table) and calls Mem0 underneath. Searches go to Mem0, which ranks facts by meaning and keywords; Zunft then checks each hit against its own table, so an unreviewed entry or someone else's personal entry never reaches anyone, and drops hits below the relevance gate (`ZUNFT_MEMORY_MIN_SCORE`, D132), so a query that matches nothing doesn't suggest unrelated facts.
 
 In the pinned version, adding only adds: the model never updates or deletes existing facts behind a reviewer's back. If a later version brings that back, the service logs an error and ignores those changes.
 

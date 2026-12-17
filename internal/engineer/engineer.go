@@ -43,6 +43,9 @@ type Service struct {
 	// plan gives what a ticket needs in another repository to the Architect (PlanWith); nil: it
 	// stays a note for people.
 	plan func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (Planned, error)
+	// pullTemplates fetches a repository's pull request template for the runs to draft the change's
+	// pull request from (WithPullTemplates); nil: no template.
+	pullTemplates func(ctx context.Context, repo runs.Repo) (string, error)
 }
 
 // Planned is what became of a need in another repository.
@@ -74,6 +77,13 @@ type FollowUp struct {
 // which builds on this one. f says what became of the need.
 func (s *Service) PlanWith(f func(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f FollowUp) (Planned, error)) {
 	s.plan = f
+}
+
+// WithPullTemplates sets how an Engineer run gets its repository's pull request template, for
+// the change it proposes to draft its pull request's title and description from (D124). A run
+// whose repository has none proposes without one.
+func (s *Service) WithPullTemplates(f func(ctx context.Context, repo runs.Repo) (string, error)) {
+	s.pullTemplates = f
 }
 
 // followUp hands a need in another repository to the Architect, in the caller's transaction, and
@@ -286,9 +296,10 @@ func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (
 	return wi.Base, wi.Base, err
 }
 
-// briefTicket fills an Engineer run's briefing: the ticket, the branch to commit on, and what a
-// follow-up run builds on.
-func (s *Service) briefTicket(ctx context.Context, run runs.Run, _ runs.Repo, b *runs.Draft) error {
+// briefTicket fills an Engineer run's briefing: the ticket, the branch to commit on, what a
+// follow-up run builds on, and the repository's pull request template for the change's pull
+// request (D124).
+func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo, b *runs.Draft) error {
 	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
 	if err != nil {
 		return err
@@ -319,7 +330,34 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, _ runs.Repo, b 
 	}
 	// The repositories related to this one, which the Engineer may read (D91).
 	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	// The repository's pull request template, for the run to draft the change's pull request from
+	// (D124). Where the run can't get one — the App isn't installed on the repository, or it has
+	// no template — it proposes without one.
+	if s.pullTemplates != nil {
+		if tpl, err := s.pullTemplates(ctx, repo); err != nil {
+			s.log.Warn("engineer: the repository's pull request template", "repo", repo.Name, "err", err)
+		} else if tpl != "" {
+			b.Vars["PullRequestTemplate"] = clipTemplate(tpl)
+		}
+	}
+	return nil
+}
+
+// briefingTemplateSize is how much of a repository's pull request template an Engineer run's
+// brief may show: enough to answer every section, not so much that it crowds the ticket out.
+const briefingTemplateSize = 6000
+
+// clipTemplate keeps at most briefingTemplateSize characters of a pull request template, to
+// describe what an engineer can edit.
+func clipTemplate(tpl string) string {
+	runes := []rune(tpl)
+	if len(runes) <= briefingTemplateSize {
+		return tpl
+	}
+	return string(runes[:briefingTemplateSize]) + "\n…"
 }
 
 // engineerAgain starts the Engineer on the run's ticket again.
@@ -431,7 +469,12 @@ type ChangeSet struct {
 	WorkItemID uuid.UUID `json:"workItemId"`
 	Status     string    `json:"status" enum:"pending,checking,reviewing,ready,rejected,revised,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)"`
 	Summary    string    `json:"summary"`
-	Question   string    `json:"question"`
+	// PRTitle and PRBody are the title and description the Engineer drafted for the change's pull
+	// request, from the repository's template (D124). Empty where the run drafted none; the outbox
+	// then fills the shape with the task, what the Engineer did and its tests.
+	PRTitle  string `json:"prTitle"`
+	PRBody   string `json:"prBody"`
+	Question string `json:"question"`
 	// Answer to the question, and who gave it when (D100); a later run continues from it.
 	Answer      string     `json:"answer"`
 	AnsweredBy  string     `json:"answeredBy"`
@@ -474,6 +517,7 @@ type Check struct {
 func changeSetFrom(c dbq.ChangeSet) ChangeSet {
 	out := ChangeSet{
 		ID: c.ID, RunID: c.RunID, WorkItemID: c.WorkItemID, Status: c.Status, Summary: c.Summary, Question: c.Question,
+		PRTitle: c.PrTitle, PRBody: c.PrBody,
 		Answer: c.Answer, AnsweredAt: c.AnsweredAt,
 		Branch: c.Branch, BaseSHA: c.BaseSha, HeadSHA: c.HeadSha, BundleSize: int(c.BundleSize),
 		TestCommand: c.TestCommand, TestOutput: c.TestOutput, CreatedAt: c.CreatedAt, UploadedAt: c.UploadedAt, CheckedAt: c.CheckedAt,
@@ -542,11 +586,24 @@ const (
 	maxQuestion = 800
 )
 
+// What the Engineer may propose for the change's pull request (D124): a title that fits
+// GitHub's form, and a description a person reads before they review the change. The drafts
+// stay suggestions; a person opens the pull request and holds the template.
+const (
+	maxPRTitle = 200
+	maxPRBody  = 1500
+)
+
 // ResultInput is the submit_result tool's input.
 type ResultInput struct {
 	Summary   string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences: at most 800 characters"`
 	Question  string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide, in at most 800 characters. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
 	Elsewhere []Need `json:"elsewhere,omitempty" jsonschema:"only if another repository must change for your change to work: which one, and what. You change only your own repository; the Architect plans the rest"`
+	// PRTitle and PRBody are the change's pull request, drafted from the repository's template
+	// (the brief shows it). They are what a person reads before they review the change; short and
+	// concise, and left out for a title that is the task's and a body Zunft fills itself.
+	PRTitle string `json:"prTitle,omitempty" jsonschema:"the pull request's title you propose, at most 200 characters, plain text (no backticks). The repository's own style; leave it out to use the task's title"`
+	PRBody  string `json:"prBody,omitempty" jsonschema:"the pull request's description you propose, short and concise: what changed, why, and how you tested it, in a few sentences or a short bullet list, at most 1500 characters. Answer the repository's template when the brief shows one; keep its headings. Leave it out only where the brief has no template"`
 }
 
 func (in ResultInput) Check() error {
@@ -557,6 +614,12 @@ func (in ResultInput) Check() error {
 		problems = append(problems, p)
 	}
 	if p, long := core.TooLong("question", strings.TrimSpace(in.Question), maxQuestion); long {
+		problems = append(problems, p)
+	}
+	if p, long := core.TooLong("prTitle", strings.TrimSpace(in.PRTitle), maxPRTitle); long {
+		problems = append(problems, p)
+	}
+	if p, long := core.TooLong("prBody", strings.TrimSpace(in.PRBody), maxPRBody); long {
 		problems = append(problems, p)
 	}
 	if len(in.Elsewhere) > maxNeeds {
@@ -637,7 +700,7 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		}
 		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
 			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: summary, Question: question,
-			QaRounds: rounds,
+			QaRounds: rounds, PrTitle: strings.TrimSpace(in.PRTitle), PrBody: strings.TrimSpace(in.PRBody),
 		})
 		if err != nil {
 			return err

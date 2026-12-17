@@ -198,6 +198,9 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 	if ob.FinishedAt != nil && ob.Status == "done" {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "carried out " + what, Detail: ob.Result})
 	}
+	if ob.FinishedAt != nil && ob.Status == "withdrawn" {
+		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "didn't post " + what, Detail: ob.Reason})
+	}
 }
 
 func clip(s string, n int) string {

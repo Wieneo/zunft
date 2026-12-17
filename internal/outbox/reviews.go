@@ -73,6 +73,22 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 	return out, err
 }
 
+// WithdrawReviewPosts retires a review request's pending posts of a review: their pull request
+// ended, merged or closed, so nothing is left to post on (D131). Each withdrawn item is audited as
+// Zunft; an audit that fails is logged, the withdrawal stands.
+func (s *Service) WithdrawReviewPosts(ctx context.Context, reviewRequestID uuid.UUID, reason string) error {
+	ids, err := s.q.WithdrawReviewPosts(ctx, dbq.WithdrawReviewPostsParams{ReviewRequestID: &reviewRequestID, Reason: reason})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := core.WriteAudit(ctx, s.q, core.SystemActor(), "outbox.withdraw", id.String(), map[string]any{"reason": reason}); err != nil {
+			s.log.Warn("outbox: audit", "item", id, "err", err)
+		}
+	}
+	return nil
+}
+
 // Review returns the review an item posts.
 func (s *Service) Review(ctx context.Context, id uuid.UUID) (qa.Review, error) {
 	o, err := s.q.GetOutboxItem(ctx, id)

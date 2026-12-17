@@ -11,7 +11,7 @@ import (
 )
 
 type OutboxListInput struct {
-	Status string `query:"status" enum:"pending,acked,running,done,failed,rejected,superseded," doc:"Only items with this status"`
+	Status string `query:"status" enum:"pending,acked,running,done,failed,rejected,superseded,withdrawn," doc:"Only items with this status"`
 	Limit  int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
 }
 

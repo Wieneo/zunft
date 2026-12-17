@@ -224,6 +224,22 @@ func run(args []string) error {
 	casesSvc := cases.New(pool, ag, outboxSvc, findingStore, log)
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL, cfg.GitHubPullAuthor == "app")
+		// The Engineer drafts each change's pull request title and description from the
+		// repository's pull request template, read-only, at run time (D124). Where the App isn't
+		// installed on the repository, or it has no template, the run proposes without one.
+		ag.Engineer.WithPullTemplates(func(ctx context.Context, r runs.Repo) (string, error) {
+			gh, ok := app.Covers(r.Remote)
+			if !ok {
+				return "", nil
+			}
+			return app.PullTemplate(ctx, gh)
+		})
+	}
+	pullsSvc := pulls.New(pool, ag, log)
+	if app != nil {
+		// The App's webhook events: checks looked at soon, and a pull request that ends
+		// withdrawing the pending posts of its review (D131).
+		pullsSvc.WithGitHub(app, worker.RunQueue{Client: queue}, outboxSvc)
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -346,7 +362,7 @@ func run(args []string) error {
 				ApplyDesign:     (&architect.Recorder{Designs: ag.Architect, Cache: cache, Log: log}).Record,
 				Planner:         planner,
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
-				Pulls:           pulls.New(pool, ag, log),
+				Pulls:           pullsSvc,
 				Fixer: &fixer.Service{
 					Architect: ag.Architect, Engineer: ag.Engineer, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
 					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn(runs.RoleCompactor), Log: log,

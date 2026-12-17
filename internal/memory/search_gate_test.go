@@ -15,7 +15,7 @@ import (
 	"zunft/internal/testdb"
 )
 
-// scoredEngine is a stub memory engine for the relevance gate (D131): Add stores each text
+// scoredEngine is a stub memory engine for the relevance gate (D132): Add stores each text
 // as one fact, SetScore chooses the score its hit carries, and Search returns the facts by
 // score, best first. The tests need the database but neither Mem0 nor a model.
 type scoredEngine struct {

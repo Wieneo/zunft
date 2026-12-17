@@ -50,7 +50,7 @@ Zunft is one binary. It reads its configuration from `ZUNFT_*` environment varia
 | `ZUNFT_MEM0_URL` | `http://localhost:8072` | Zunft's Mem0 service ([`mem0/`](../../../../../mem0/README.md)) |
 | `ZUNFT_MEM0_TOKEN` | | Token Zunft sends to Mem0 (`MEM0_SERVICE_TOKEN` there). Required |
 | `ZUNFT_MEMORY_EXPIRY` | `4320h` (180 days) | Confirmed shared memory expires after this, unless someone confirms it again |
-| `ZUNFT_MEMORY_MIN_SCORE` | `0.4` | The engine score a search hit needs to be relevant: hits below it are dropped, so a query that matches nothing doesn't suggest unrelated facts (D131). Calibrated with `internal/memory/mem0_live_test.go`; adjust it if a relevant query stops answering or unrelated facts sneak through |
+| `ZUNFT_MEMORY_MIN_SCORE` | `0.4` | The engine score a search hit needs to be relevant: hits below it are dropped, so a query that matches nothing doesn't suggest unrelated facts (D132). Calibrated with `internal/memory/mem0_live_test.go`; adjust it if a relevant query stops answering or unrelated facts sneak through |
 
 ## Model
 

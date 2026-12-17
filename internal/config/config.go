@@ -49,7 +49,7 @@ type Config struct {
 	// Confirmed shared memory expires after this long unless someone confirms it again.
 	MemoryExpiry time.Duration `env:"MEMORY_EXPIRY" envDefault:"4320h"`
 	// The engine score a search hit needs to be relevant: hits below it are dropped, so a
-	// query that matches nothing doesn't suggest unrelated facts (D131). Calibrated with
+	// query that matches nothing doesn't suggest unrelated facts (D132). Calibrated with
 	// internal/memory/mem0_live_test.go against the real engine.
 	MemoryMinScore float64 `env:"MEMORY_MIN_SCORE" envDefault:"0.4"`
 

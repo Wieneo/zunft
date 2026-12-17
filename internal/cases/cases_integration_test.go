@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ type env struct {
 	findings *findings.Store
 	runs     agents.Set
 	cases    *cases.Service
+	outbox   *outbox.Service
 	user     core.User
 	repo     runs.Repo
 	other    runs.Repo
@@ -64,7 +66,7 @@ func setup(t *testing.T) env {
 	}
 	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
 	store := findings.New(pool)
-	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), outbox: ob, user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -351,6 +353,81 @@ func TestReviewCase(t *testing.T) {
 	}
 }
 
+// A review's post that waits in the Inbox is withdrawn when its pull request ends (D131): the
+// case shows the review as not posted, its timeline says why, and settling ends the case.
+func TestReviewPostWithdrawn(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	rr, err := e.runs.QA.CreateReviewRequest(ctx, e.user, qa.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// QA reviewed it; the post waits in the Inbox.
+	if err := e.runs.QA.StartReview(ctx, rr.ID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	rr, err = e.runs.QA.ReviewRequest(ctx, rr.ID)
+	if err != nil || rr.LatestRun == nil {
+		t.Fatalf("started: %+v, %v", rr, err)
+	}
+	run, _, err := e.runs.Runs.Start(ctx, rr.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: "request_changes", Summary: "Formats euros but drops the cents."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	rr, err = e.runs.QA.ReviewRequest(ctx, rr.ID)
+	if err != nil || rr.Review == nil {
+		t.Fatalf("reviewed: %+v, %v", rr, err)
+	}
+	// The post was proposed, as the outbox does for a pull request on GitHub (step 5b).
+	var item uuid.UUID
+	if err := e.pool.QueryRow(ctx, `INSERT INTO outbox_items (kind, status, title, target, review_id, review_request_id, run_id)
+		VALUES ('post_review', 'pending', 'Post QA''s review on billing-api#12', 'billing-api', $1, $2, $3) RETURNING id`,
+		rr.Review.ID, rr.ID, run.ID).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if v := c.Reviews[0]; v.Stage != "post" || v.State != "you" || v.Status != "QA's review waits to be posted" {
+		t.Fatalf("waiting: %s, %s, %q", v.Stage, v.State, v.Status)
+	}
+	if len(c.Gates) != 1 || c.Gates[0].Kind != "post" || c.Gates[0].ID != item {
+		t.Fatalf("gates: %+v", c.Gates)
+	}
+
+	// The pull request merged: the pending post is withdrawn, and the case can end.
+	if err := e.outbox.WithdrawReviewPosts(ctx, rr.ID, "pull request #12 merged"); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if v := c.Reviews[0]; v.Stage != "done" || v.State != "done" || v.Status != "Not posted" {
+		t.Fatalf("withdrawn: %s, %s, %q", v.Stage, v.State, v.Status)
+	}
+	if len(c.Gates) != 0 || c.State != "done" || c.Column != "done" {
+		t.Fatalf("after the withdrawal: gates %+v, state %s, column %s", c.Gates, c.State, c.Column)
+	}
+	d := e.everyRunListed(t, c.ID)
+	seen := false
+	for _, ev := range d.Timeline {
+		if ev.Text == "didn't post QA's review" && ev.Detail == "pull request #12 merged" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Errorf("the timeline doesn't say why the review wasn't posted: %+v", d.Timeline)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.cases.Get(ctx, rr.CaseID); err != nil || c.Status != "done" || c.EndedAt == nil {
+		t.Errorf("the case didn't end: %s, %v", c.Status, err)
+	}
+}
+
 // QA reviews a ticket's change before the ack (D102): the case is in its Review stage until QA's
 // verdict is in.
 func TestTicketInReview(t *testing.T) {
@@ -462,6 +539,114 @@ func TestReviewWaitsForTheOtherTasks(t *testing.T) {
 	}
 	if c.Column != "implement" || stage(c, "review").State != "pending" {
 		t.Errorf("the case: column %s, stages %+v", c.Column, c.Stages)
+	}
+}
+
+// readyChange runs a ticket's change through to ready, and proposes the case's pushes as the
+// check worker would (a case's decisions come together).
+func (e env) readyChange(t *testing.T, svc agents.Set, ob *outbox.Service, wi engineer.WorkItem) {
+	t.Helper()
+	ctx := t.Context()
+	if wi.LatestRun == nil {
+		t.Fatalf("the ticket has no run: %+v", wi)
+	}
+	run := *wi.LatestRun
+	var err error
+	if run.Status == "queued" {
+		run, _, err = svc.Runs.Start(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs, err := svc.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Reads it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Engineer.UploadChangeSet(ctx, run, engineer.Upload{
+		Branch: engineer.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ob.ProposeCaseChanges(ctx, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A case's pushes are proposed together once all its tasks are done: a ready change of a task
+// whose case still has one being implemented produces no ack gate, and once the last task's
+// change is ready too, the case's ack gates appear together, each under its own ticket's
+// repository.
+func TestPushGatesWaitForTheCase(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	// The Engineer without QA before the ack: a checked change is ready at once.
+	alone := agents.New(e.pool, runs.Config{
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
+		Roles: []string{runs.RoleEngineer},
+	}, queue{}, slog.Default())
+	ob := outbox.New(e.pool, alone, queue{}, nil, slog.Default())
+
+	one, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Read GREETING", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.other.ID, Title: "Set GREETING", Start: true, Case: &one.CaseID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second task is at work while the first's change becomes ready: no ack gate yet.
+	twoRun, _, err := alone.Runs.Start(ctx, two.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two.LatestRun = &twoRun
+	e.readyChange(t, alone, ob, one)
+	c := e.only(t)
+	if len(c.Gates) != 0 {
+		t.Fatalf("a ready change in a case whose other task is at work has gates %+v; want none", c.Gates)
+	}
+
+	// The second task's change is ready now: the case is through, and both ack gates appear
+	// together, each naming its own ticket's repository.
+	e.readyChange(t, alone, ob, two)
+	c = e.only(t)
+	var ack []cases.CaseGate
+	for _, g := range c.Gates {
+		if g.Kind == "ack" {
+			ack = append(ack, g)
+		}
+	}
+	if len(ack) != 2 {
+		t.Fatalf("gates = %+v; want the two ack decisions", c.Gates)
+	}
+	repos := []string{ack[0].Repo, ack[1].Repo}
+	slices.Sort(repos)
+	if repos[0] != "billing-api" || repos[1] != "platform-gitops" {
+		t.Errorf("the ack decisions name %v; want billing-api and platform-gitops, each under its own ticket", repos)
+	}
+	ids := []uuid.UUID{*ack[0].TicketID, *ack[1].TicketID}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	want := []uuid.UUID{one.ID, two.ID}
+	slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	if ids[0] != want[0] || ids[1] != want[1] {
+		t.Errorf("the ack decisions are under tickets %v; want %v", ids, want)
+	}
+
+	// Once only: proposing again adds no decision.
+	if err := ob.ProposeCaseChanges(ctx, two.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := ob.ProposeWaitingChanges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c = e.only(t); len(c.Gates) != 2 {
+		t.Errorf("asked again: %d ack gates, want 2", len(c.Gates))
 	}
 }
 

@@ -405,9 +405,9 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 		return err
 	}
 	if tc.ChangeSet.Status != "checking" {
-		// Checked already, e.g. when proposing the push failed: propose it now.
+		// Checked already, e.g. when proposing the push failed: propose the case's pushes now.
 		if tc.ChangeSet.Status == "ready" {
-			if _, err := w.outbox.ProposeChangeSet(ctx, tc.ChangeSet); err != nil && !errors.Is(err, outbox.ErrNotLatest) {
+			if err := w.outbox.ProposeCaseChanges(ctx, tc.ChangeSet.WorkItemID); err != nil {
 				return err
 			}
 		}
@@ -428,8 +428,9 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 	if err != nil || cs.Status != "ready" {
 		return err
 	}
-	// A checked change set waits in the outbox for an engineer's ack before it's pushed.
-	if _, err := w.outbox.ProposeChangeSet(ctx, cs); err != nil && !errors.Is(err, outbox.ErrNotLatest) {
+	// A checked change set waits in the outbox for an engineer's ack before it's pushed, with
+	// its case's other ready changes: a case's decisions are proposed together.
+	if err := w.outbox.ProposeCaseChanges(ctx, cs.WorkItemID); err != nil {
 		return err
 	}
 	return nil

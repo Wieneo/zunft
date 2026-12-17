@@ -2,7 +2,8 @@
 // GitLab, with a read-only token that's stored encrypted. The worker lists each source's
 // repositories and keeps Zunft's repositories in step: new ones are added and fetched, renamed and
 // moved ones updated, and ones archived, deleted or filtered out are archived in Zunft too, kept
-// for their history. Repositories are fetched with their source's token.
+// for their history. A repository whose source was removed comes back when a source lists it
+// again, in its own row. Repositories are fetched with their source's token.
 package sources
 
 import (
@@ -561,6 +562,13 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 	for _, r := range existing {
 		byExt[r.ExternalID] = r
 	}
+	// The archived rows of removed sources, among the external ids this listing brings: a
+	// repository whose source was removed comes back ("they come back if they reappear"), in its
+	// row, not as a twin under a host-prefixed name.
+	orphans, err := s.orphanTwins(ctx, remotes)
+	if err != nil {
+		return Result{}, err
+	}
 	listed := map[string]Remote{}
 	failed := map[string]bool{}
 	var res Result
@@ -580,12 +588,29 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 			branch = "main"
 		}
 		cur, known := byExt[rm.ExternalID]
+		twin, twinFor := orphans[rm.ExternalID]
+		revived := false
+		switch {
+		case known && cur.ArchivedAt == nil && twinFor && cur.ID != twin.ID:
+			// The source holds this repository under a host-prefixed name, added by a Zunft that
+			// couldn't bring its original row back when this source was set up again. The original
+			// is back now: the prefixed row stays, archived, for its history.
+			if err := s.q.DetachRepo(ctx, dbq.DetachRepoParams{ID: cur.ID, ArchivedReason: "Its original row came back."}); err != nil {
+				return res, err
+			}
+			res.Archived++
+			cur, known, revived = twin, true, true
+		case !known && twinFor:
+			// The repository's row, archived with its removed source, comes back under this one.
+			cur, known, revived = twin, true, true
+		}
 		name := rm.Path
 		if !known || cur.Name != name {
-			// Two servers can have the same path: the second gets its server's name in front.
+			// Two servers can have the same path: the second gets its server's name in front. A
+			// name held by the row that's coming back isn't a conflict: it keeps it.
 			if taken, err := s.q.RepoNameTaken(ctx, name); err != nil {
 				return res, err
-			} else if taken {
+			} else if taken && !(revived && twin.Name == name) {
 				name = host + "/" + rm.Path
 			}
 		}
@@ -600,8 +625,17 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 			}
 			res.Added++
 			fetch = append(fetch, r.ID)
-		case cur.Name != name || cur.Remote != rm.CloneURL || cur.DefaultBranch != branch || cur.ArchivedAt != nil:
-			if err := s.q.UpdateSourceRepo(ctx, dbq.UpdateSourceRepoParams{ID: cur.ID, Name: name, Remote: rm.CloneURL, DefaultBranch: branch}); err != nil {
+		case revived || cur.Name != name || cur.Remote != rm.CloneURL || cur.DefaultBranch != branch || cur.ArchivedAt != nil:
+			if revived {
+				if err := s.q.ReviveRepo(ctx, dbq.ReviveRepoParams{
+					ID: cur.ID, Name: name, Remote: rm.CloneURL, DefaultBranch: branch,
+					SourceID: &src.ID, ExternalID: rm.ExternalID,
+				}); err != nil {
+					s.log.Warn("source: bring back repository", "repo", name, "err", err)
+					failed[rm.ExternalID] = true
+					continue
+				}
+			} else if err := s.q.UpdateSourceRepo(ctx, dbq.UpdateSourceRepoParams{ID: cur.ID, Name: name, Remote: rm.CloneURL, DefaultBranch: branch}); err != nil {
 				s.log.Warn("source: update repository", "repo", name, "err", err)
 				// A listed repository whose update failed stays as it is; the next listing tries again.
 				failed[rm.ExternalID] = true
@@ -647,6 +681,29 @@ func (s *Service) apply(ctx context.Context, src dbq.Source, remotes []Remote) (
 		}
 	}
 	return res, nil
+}
+
+// orphanTwins is, among the remotes' external ids, the archived rows of removed sources: the rows
+// a repository's re-added source would otherwise leave shadowed under a host-prefixed name.
+func (s *Service) orphanTwins(ctx context.Context, remotes []Remote) (map[string]dbq.Repo, error) {
+	ids := make([]string, 0, len(remotes))
+	for _, rm := range remotes {
+		if rm.ExternalID != "" {
+			ids = append(ids, rm.ExternalID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.ArchivedOrphans(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]dbq.Repo, len(rows))
+	for _, r := range rows {
+		out[r.ExternalID] = r
+	}
+	return out, nil
 }
 
 func (s *Service) checkRemote(raw string) error {

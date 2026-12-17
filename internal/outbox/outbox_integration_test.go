@@ -88,42 +88,9 @@ func setup(t *testing.T) *env {
 	return &env{pool: pool, svc: svc, outbox: outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute)}, slog.Default()), queue: q, user: u, remote: remote, wi: wi}
 }
 
-// changeSet runs the Engineer once: a commit on the ticket's branch, uploaded and checked.
+// changeSet runs the Engineer once on e.wi: a commit on the ticket's branch, uploaded and checked.
 func (e *env) changeSet(t *testing.T, file string) engineer.ChangeSet {
-	run, err := e.svc.Engineer.StartEngineer(t.Context(), e.user, e.wi.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, _, _ = e.svc.Runs.Start(t.Context(), run.ID)
-	if _, err := e.svc.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added " + file}); err != nil {
-		t.Fatal(err)
-	}
-	branch := engineer.BranchName(e.wi.ID, e.wi.Title)
-	work := filepath.Join(t.TempDir(), "work")
-	git(t, "", "clone", "-q", e.remote, work)
-	git(t, work, "checkout", "-q", "-b", branch)
-	if err := os.WriteFile(filepath.Join(work, file), []byte("package stats\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, work, "add", "-A")
-	git(t, work, "commit", "-q", "-m", "add "+file)
-	bundle := filepath.Join(t.TempDir(), "b.bundle")
-	git(t, work, "bundle", "create", "-q", bundle, "main.."+branch)
-	b, _ := os.ReadFile(bundle)
-	cs, err := e.svc.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{
-		Branch: branch, BaseSHA: git(t, work, "rev-parse", "main"), HeadSHA: git(t, work, "rev-parse", branch), Bundle: b,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cs, err = e.svc.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, "")
-	if err != nil || cs.Status != "ready" {
-		t.Fatalf("check: %+v, %v", cs, err)
-	}
-	if _, err := e.svc.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
-		t.Fatal(err)
-	}
-	return cs
+	return e.changeFor(t, e.wi, file)
 }
 
 // A change Zunft made on its own for a finding waits like any other; whoever acks it takes the

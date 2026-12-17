@@ -46,7 +46,7 @@ const (
 
 const maxTextLen = 4000
 
-// DefaultMinScore is the engine score a search hit needs to be relevant (D131), the default
+// DefaultMinScore is the engine score a search hit needs to be relevant (D132), the default
 // of ZUNFT_MEMORY_MIN_SCORE. Tests share it so they exercise the same gate as production;
 // internal/memory/mem0_live_test.go calibrates it against the real engine.
 const DefaultMinScore = 0.4
@@ -86,7 +86,7 @@ type Service struct {
 
 // New returns the memory service. Confirmed shared entries expire after expiry unless someone
 // confirms them again; search hits with an engine score below minScore are dropped, so a query
-// that matches nothing doesn't suggest unrelated facts (D131).
+// that matches nothing doesn't suggest unrelated facts (D132).
 func New(pool *pgxpool.Pool, engine Engine, expiry time.Duration, minScore float64, log *slog.Logger) *Service {
 	return &Service{pool: pool, q: dbq.New(pool), engine: engine, expiry: expiry, minScore: minScore, log: log}
 }

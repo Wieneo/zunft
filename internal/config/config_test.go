@@ -66,7 +66,7 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// ZUNFT_MEMORY_MIN_SCORE gates memory search by relevance (D131): its default and its 0..1
+// ZUNFT_MEMORY_MIN_SCORE gates memory search by relevance (D132): its default and its 0..1
 // bounds are part of the contract.
 func TestMemoryMinScore(t *testing.T) {
 	cfg, err := Load()

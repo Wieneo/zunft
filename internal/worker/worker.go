@@ -4,7 +4,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -471,17 +470,22 @@ func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) err
 			w.log.Warn("qa: move the reviewed change set on", "changeSet", id, "err", err)
 		}
 	}
+	// The pushes that waited propose once their case is through: e.g. the last task needed no
+	// change, so there was nothing for a check worker to run.
+	if err := w.outbox.ProposeWaitingChanges(ctx); err != nil {
+		w.log.Warn("qa: propose the case's pushes", "err", err)
+	}
 	return nil
 }
 
 // moveReviewed moves a change set on once QA's runs on it ended: its push waits for the ack now,
-// or the Engineer revises it (D102).
+// with its case's other ready changes, or the Engineer revises it (D102).
 func moveReviewed(ctx context.Context, r *engineer.Service, ob *outbox.Service, id uuid.UUID) error {
 	cs, err := r.MoveReviewedChangeSet(ctx, id)
 	if err != nil || cs == nil || ob == nil {
 		return err
 	}
-	if _, err := ob.ProposeChangeSet(ctx, *cs); err != nil && !errors.Is(err, outbox.ErrNotLatest) {
+	if err := ob.ProposeCaseChanges(ctx, cs.WorkItemID); err != nil {
 		return fmt.Errorf("propose the reviewed change set: %w", err)
 	}
 	return nil

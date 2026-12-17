@@ -3,7 +3,6 @@
 package outbox
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +30,7 @@ import (
 type Item struct {
 	ID          uuid.UUID  `json:"id"`
 	Kind        string     `json:"kind" enum:"push_change_set,post_review"`
-	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded"`
+	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded,withdrawn"`
 	Title       string     `json:"title" doc:"What the ack does"`
 	Subject     string     `json:"subject" doc:"What it's about, e.g. the task's title"`
 	Target      string     `json:"target" doc:"Where it writes, e.g. the repository"`
@@ -54,7 +53,7 @@ type Item struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	DecidedBy   string     `json:"decidedBy" doc:"Who acked or rejected it"`
 	DecidedAt   *time.Time `json:"decidedAt"`
-	Reason      string     `json:"reason" doc:"Why it was rejected"`
+	Reason      string     `json:"reason" doc:"Why it was rejected or withdrawn"`
 	Result      string     `json:"result"`
 	Error       string     `json:"error"`
 	Attempts    int        `json:"attempts"`
@@ -152,18 +151,15 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 // ErrNotLatest: the task has a newer change set, so this one isn't proposed.
 var ErrNotLatest = errors.New("the task has a newer change set")
 
-// ProposeChangeSet proposes pushing a checked change set, the latest of its ticket. It
-// supersedes older pending proposals for the same ticket; proposing twice returns the first.
+// ProposeChangeSet proposes pushing a checked change set, the latest of its ticket: it waits
+// until no task of its case still waits to ship, so a case's decisions are proposed together
+// (see proposeCaseChanges). A change whose own ticket has a pull request open was pushed before;
+// a follow-up fix for it proposes as always (D98, D127). An item proposed already is returned,
+// and proposing twice leaves the first standing. A fix for failing checks a person approved on
+// GitHub goes without an ack at propose time (D98): the returned item may be acked already.
 func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
 	if cs.Status != "ready" {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
-	}
-	latest, err := s.q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
-	if err != nil {
-		return Item{}, err
-	}
-	if latest.ID != cs.ID {
-		return Item{}, ErrNotLatest
 	}
 	tc, err := s.engineer.ChangeSetToCheck(ctx, cs.ID)
 	if err != nil {
@@ -173,37 +169,186 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
-			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
-			ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			o, err = q.OutboxItemForChangeSet(ctx, &cs.ID) // proposed already
-			out = s.itemFrom(ctx, o)
-			return err
-		}
+		ok, err := s.proposeNow(ctx, q, cs)
 		if err != nil {
 			return err
 		}
-		if _, err := q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
-			return err
+		if !ok {
+			return nil // the push waits: nothing is proposed
 		}
-		out, created = s.itemFrom(ctx, o), true
-		return core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+		out, created, err = s.proposeChangeSet(ctx, q, tc)
+		return err
 	})
-	if err != nil || !created || out.ChecksFix == nil {
+	if err != nil || !created {
 		return out, err
 	}
-	// A fix for failing checks of a pull request a person approved on GitHub: maybe no ack (D98).
-	acked, err := s.autoAck(ctx, out, cs)
-	if err != nil {
-		s.log.Warn("outbox: pushing without an ack", "item", out.ID, "err", err)
-		return out, nil // it waits for an ack
-	}
-	if acked != nil {
+	if acked, _ := s.autoAckCovered(ctx, out, cs); acked != nil {
 		return *acked, nil
 	}
 	return out, nil
+}
+
+// proposeNow reports whether a change's push may be proposed now: its case has no task still
+// waiting to ship (implementing or in review), or the change's own ticket has a pull request open
+// — its change was pushed before, so a follow-up fix proposes as always (D98, D127). The caller
+// holds the case's lock, so one run at a time decides where the case's pushes are proposed.
+func (s *Service) proposeNow(ctx context.Context, q *dbq.Queries, cs engineer.ChangeSet) (bool, error) {
+	wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
+		return false, err
+	}
+	still, err := q.CaseStillToShip(ctx, wi.CaseID)
+	if err != nil {
+		return false, err
+	}
+	if still == 0 {
+		return true, nil
+	}
+	return q.WorkItemHasOpenPull(ctx, &cs.WorkItemID)
+}
+
+// ProposeCaseChanges proposes the push of every ready change set of a task's case that has no
+// item yet, in one transaction, once no task of the case still waits to ship: the case's ack
+// decisions then appear together, whichever task was checked last (see proposeCaseChanges). A
+// change set that isn't its ticket's latest any more is skipped.
+func (s *Service) ProposeCaseChanges(ctx context.Context, workItemID uuid.UUID) error {
+	wi, err := s.q.GetWorkItem(ctx, workItemID)
+	if err != nil {
+		return err
+	}
+	return s.proposeCaseChanges(ctx, wi.CaseID)
+}
+
+// ProposeWaitingChanges is the backstop for proposeCaseChanges: it proposes the pushes of every
+// open case with a ready change that has no item, through proposeCaseChanges again. A case whose
+// last task needed no change (nothing to check, so its worker never ran) is met here.
+func (s *Service) ProposeWaitingChanges(ctx context.Context) error {
+	ids, err := s.q.CasesAwaitingPush(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.proposeCaseChanges(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// proposeCaseChanges proposes a case's ready changes that have no item, in one transaction, once
+// no task of it still waits to ship. A change whose own ticket has a pull request open was
+// pushed before: a follow-up fix proposes even while the case waits (D98, D127). The case's lock
+// is held, so one run at a time decides; a closed case's changes aren't proposed
+// (ChangeSetsAwaitingPush); a change that isn't its ticket's latest any more is skipped. After
+// the transaction, every push a GitHub approval covers is acked at propose time, as in
+// ProposeChangeSet (D98).
+func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) error {
+	var ack []struct {
+		it Item
+		cs engineer.ChangeSet
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockCase(ctx, caseID); err != nil {
+			return err
+		}
+		still, err := q.CaseStillToShip(ctx, caseID)
+		if err != nil {
+			return err
+		}
+		ids, err := q.ChangeSetsAwaitingPush(ctx, caseID)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			tc, err := s.engineer.ChangeSetToCheck(ctx, id)
+			if err != nil {
+				return err
+			}
+			// A change whose own ticket has a pull request open was pushed before: it proposes
+			// as always, even while the case's other tasks wait (D98, D127). The rest wait until
+			// no task of the case still ships, so the case's ack decisions come together.
+			if still > 0 {
+				open, err := q.WorkItemHasOpenPull(ctx, &tc.ChangeSet.WorkItemID)
+				if err != nil {
+					return err
+				}
+				if !open {
+					continue // the case isn't through: this push waits
+				}
+			}
+			out, created, err := s.proposeChangeSet(ctx, q, tc)
+			if err != nil && !errors.Is(err, ErrNotLatest) {
+				return err
+			}
+			if created {
+				ack = append(ack, struct {
+					it Item
+					cs engineer.ChangeSet
+				}{out, tc.ChangeSet})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Production proposes through here, so a fix for failing checks a person approved on GitHub
+	// is acked at propose time here too, not only in ProposeChangeSet (D98).
+	for _, a := range ack {
+		s.autoAckCovered(ctx, a.it, a.cs)
+	}
+	return nil
+}
+
+// proposeChangeSet inserts the change set's push item in the caller's transaction: superseding older
+// pending proposals for the same ticket, writing the audit that proposes it, and returning it
+// with whether this call made it. A change set that isn't its ticket's latest isn't proposed
+// (ErrNotLatest), and one proposed already is returned as is. The caller holds the case's lock.
+func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engineer.ToCheck) (out Item, created bool, err error) {
+	cs := tc.ChangeSet
+	latest, err := q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
+	if err != nil {
+		return Item{}, false, err
+	}
+	if latest.ID != cs.ID {
+		return Item{}, false, ErrNotLatest
+	}
+	o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
+		Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
+		ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		o, err = q.OutboxItemForChangeSet(ctx, &cs.ID) // proposed already
+		return s.itemFrom(ctx, o), false, err
+	}
+	if err != nil {
+		return Item{}, false, err
+	}
+	if _, err := q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
+		return Item{}, false, err
+	}
+	out = s.itemFrom(ctx, o)
+	return out, true, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+}
+
+// autoAckCovered is the propose-time half of D98: when the push just proposed fixes the failing
+// checks of a pull request a person approved on GitHub, it is acked right away. It returns the
+// acked item, or nil when the fix waits for an ack like any push. Proposing happens through
+// proposeCaseChanges in production now, so both proposal paths end here.
+func (s *Service) autoAckCovered(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
+	if it.ChecksFix == nil {
+		return nil, nil
+	}
+	acked, err := s.autoAck(ctx, it, cs)
+	if err != nil {
+		s.log.Warn("outbox: pushing without an ack", "item", it.ID, "err", err)
+		return nil, nil // it waits for an ack
+	}
+	return acked, nil
 }
 
 // MaxAutoPushes is how many follow-up fixes Zunft pushes onto a pull request without an ack,
@@ -533,10 +678,17 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		base = tc.Repo.DefaultBranch
 	}
 	cs := tc.ChangeSet
+	// The repository's pull request template, once for both paths; a fetch error is logged and
+	// treated as no template. It fills the form for the changes whose Engineer drafted none.
+	template, err := s.github.PullTemplate(ctx, r)
+	if err != nil {
+		s.log.Warn("outbox: the repository's pull request template", "repo", r.String(), "err", err)
+	}
+	title := prTitle(wi, cs)
 	var pr githubapp.PullRequest
 	created := false
 	if s.appOpens {
-		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, others, 6000, 4000)); err != nil {
+		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, title, s.pullBody(wi, cs, it.DecidedBy, template, others, 6000, 4000)); err != nil {
 			return "", "", err
 		}
 	} else {
@@ -545,7 +697,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 			return "", "", err
 		}
 		if open == nil {
-			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, it.DecidedBy, others), nil
+			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, title, it.DecidedBy, template, others), nil
 		}
 		pr = *open
 	}
@@ -588,44 +740,64 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 }
 
 // pullForm is where a person opens the pull request for a pushed change set: GitHub's form with
-// the task's title and the body Zunft would have written. An address holds less than a pull
-// request's body, so the task's description and the Engineer's summary are cut until it fits;
-// the line that says where the change comes from always stays.
-func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, by string, others []string) string {
-	var u string
-	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}, {0, 0}} {
-		u = s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, others, room[0], room[1]))
+// the title and body the change asks for, a person can still change both. An address holds less
+// than a pull request's body, so the body is cut until it fits: first the repository's template,
+// whole, or the Engineer's draft cut to each room; then just the template's headings with the
+// minimal body; then today's no-template body; the line that says where the change comes from
+// always stays.
+func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, title, by, template string, others []string) string {
+	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}} {
+		u := s.github.NewPullURL(r, cs.Branch, base, title, s.pullBody(wi, cs, by, template, others, room[0], room[1]))
 		if len(u) <= githubapp.MaxPullURL {
-			break
+			return u
 		}
 	}
-	return u
+	if template != "" {
+		u := s.github.NewPullURL(r, cs.Branch, base, title, templateHeadings(template)+"\n\n"+s.pullBody(wi, cs, by, "", others, 0, 0))
+		if len(u) <= githubapp.MaxPullURL {
+			return u
+		}
+	}
+	return s.github.NewPullURL(r, cs.Branch, base, title, s.pullBody(wi, cs, by, "", others, 0, 0))
 }
 
-// pullBody describes Zunft's change for the people on GitHub: the task, what the Engineer did,
-// its tests, and who approved pushing it. The task's description and the Engineer's summary get
-// at most describe and summary bytes; with 0, they're left out.
-func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by string, others []string, describe, summary int) string {
-	var b strings.Builder
-	if d := strings.TrimSpace(wi.Description); d != "" && describe > 0 {
-		b.WriteString(clip(d, describe) + "\n\n")
+// prTitle is the title of the pull request for a change: the Engineer's draft when it drafted
+// one, else the task's title.
+func prTitle(wi engineer.WorkItem, cs engineer.ChangeSet) string {
+	if t := strings.TrimSpace(cs.PRTitle); t != "" {
+		return t
 	}
-	if len(others) > 0 {
-		fmt.Fprintf(&b, "This change belongs to a piece of work that also changes %s: Zunft planned them together, each as a task of its own, and they belong merged together.\n\n", strings.Join(others, ", "))
+	return wi.Title
+}
+
+// pullBody describes Zunft's change for the people on GitHub: what the Engineer drafted (D124)
+// where it drafted a title and description, else the repository's pull request template, if it
+// has one, filled in; otherwise Zunft's own body. The task's description and the Engineer's
+// summary get at most describe and summary bytes; with 0, they're left out.
+func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by, template string, others []string, describe, summary int) string {
+	// The Engineer's draft, used as it is: cut to what the path holds, the attribution still ends it.
+	if body := strings.TrimSpace(cs.PRBody); body != "" && describe+summary > 0 {
+		return clip(body, describe+summary) + "\n\n" + attribution(wi, by, s.baseURL)
 	}
-	if cs.Summary != "" && summary > 0 {
-		b.WriteString("### What Zunft's Engineer did\n\n" + clip(cs.Summary, summary) + "\n\n")
+	frags := bodyFragments(wi, cs, others, describe, summary)
+	if template == "" {
+		// Zunft's own body, byte for byte as before.
+		var b strings.Builder
+		part := func(body string) {
+			if body != "" {
+				b.WriteString(body + "\n\n")
+			}
+		}
+		part(frags[0].body)
+		part(frags[1].body)
+		if did := frags[2].body; did != "" {
+			b.WriteString("### What Zunft's Engineer did\n\n" + did + "\n\n")
+		}
+		part(frags[3].body)
+		b.WriteString(attribution(wi, by, s.baseURL))
+		return b.String()
 	}
-	if cs.TestCommand != "" && cs.TestExit != nil {
-		fmt.Fprintf(&b, "Tests: `%s` exited with %d in Zunft's sandbox.\n\n", cs.TestCommand, *cs.TestExit)
-	}
-	task := strings.NewReplacer("[", "(", "]", ")").Replace(wi.Title)
-	if s.baseURL != "" {
-		task = fmt.Sprintf("[%s](%s/work/tasks/%s)", task, s.baseURL, wi.ID)
-	}
-	fmt.Fprintf(&b, "---\nMade by Zunft's Engineer for the task %s. %s approved pushing it in Zunft. "+
-		"Each approved change of the task replaces this branch.", task, cmp.Or(by, "An engineer"))
-	return b.String()
+	return arrangeBody(template, frags, attribution(wi, by, s.baseURL), cs)
 }
 
 func short(sha string) string {

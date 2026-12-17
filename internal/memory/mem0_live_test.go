@@ -12,7 +12,7 @@ import (
 //	ZUNFT_TEST_MEM0_URL=http://localhost:8072 ZUNFT_TEST_MEM0_TOKEN=zunft-dev-mem0-token go test ./internal/memory -run Mem0Live
 //
 // It stores verbatim text only, so it needs the embedding model but no extraction, and logs
-// every hit's score. The scores calibrate the relevance gate (D131): ZUNFT_MEMORY_MIN_SCORE
+// every hit's score. The scores calibrate the relevance gate (D132): ZUNFT_MEMORY_MIN_SCORE
 // (default 0.4) must sit below every with-match query and above the unrelated ones, and
 // MEM0_SEARCH_THRESHOLD (default 0.1 on Mem0's side) only trims what Mem0 already ranks
 // below it. When the distribution moves (a new embedding model, new kinds of facts), adjust
