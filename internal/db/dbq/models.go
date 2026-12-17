@@ -86,6 +86,8 @@ type ChangeSet struct {
 	AnsweredAt  *time.Time
 	QaRounds    int32
 	MergedAt    *time.Time
+	PrTitle     string
+	PrBody      string
 }
 
 type ChangeSetBundle struct {

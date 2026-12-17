@@ -533,15 +533,16 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 	}
 	cs := tc.ChangeSet
 	// The repository's pull request template, once for both paths; a fetch error is logged and
-	// treated as no template.
+	// treated as no template. It fills the form for the changes whose Engineer drafted none.
 	template, err := s.github.PullTemplate(ctx, r)
 	if err != nil {
 		s.log.Warn("outbox: the repository's pull request template", "repo", r.String(), "err", err)
 	}
+	title := prTitle(wi, cs)
 	var pr githubapp.PullRequest
 	created := false
 	if s.appOpens {
-		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, it.DecidedBy, template, others, 6000, 4000)); err != nil {
+		if pr, created, err = s.github.OpenDraft(ctx, r, cs.Branch, base, title, s.pullBody(wi, cs, it.DecidedBy, template, others, 6000, 4000)); err != nil {
 			return "", "", err
 		}
 	} else {
@@ -550,7 +551,7 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 			return "", "", err
 		}
 		if open == nil {
-			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, it.DecidedBy, template, others), nil
+			return "It waits for a person to open the pull request.", s.pullForm(r, wi, cs, base, title, it.DecidedBy, template, others), nil
 		}
 		pr = *open
 	}
@@ -593,30 +594,45 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 }
 
 // pullForm is where a person opens the pull request for a pushed change set: GitHub's form with
-// the task's title and the body Zunft would have written. An address holds less than a pull
-// request's body, so the body is cut until it fits: first the repository's template, whole, at
-// rooms that shrink; then just the template's headings with the minimal body; then today's
-// no-template body; the line that says where the change comes from always stays.
-func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, by, template string, others []string) string {
+// the title and body the change asks for, a person can still change both. An address holds less
+// than a pull request's body, so the body is cut until it fits: first the repository's template,
+// whole, or the Engineer's draft cut to each room; then just the template's headings with the
+// minimal body; then today's no-template body; the line that says where the change comes from
+// always stays.
+func (s *Service) pullForm(r githubapp.Repo, wi engineer.WorkItem, cs engineer.ChangeSet, base, title, by, template string, others []string) string {
 	for _, room := range [][2]int{{1500, 2000}, {600, 1000}, {200, 400}} {
-		u := s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, template, others, room[0], room[1]))
+		u := s.github.NewPullURL(r, cs.Branch, base, title, s.pullBody(wi, cs, by, template, others, room[0], room[1]))
 		if len(u) <= githubapp.MaxPullURL {
 			return u
 		}
 	}
 	if template != "" {
-		u := s.github.NewPullURL(r, cs.Branch, base, wi.Title, templateHeadings(template)+"\n\n"+s.pullBody(wi, cs, by, "", others, 0, 0))
+		u := s.github.NewPullURL(r, cs.Branch, base, title, templateHeadings(template)+"\n\n"+s.pullBody(wi, cs, by, "", others, 0, 0))
 		if len(u) <= githubapp.MaxPullURL {
 			return u
 		}
 	}
-	return s.github.NewPullURL(r, cs.Branch, base, wi.Title, s.pullBody(wi, cs, by, "", others, 0, 0))
+	return s.github.NewPullURL(r, cs.Branch, base, title, s.pullBody(wi, cs, by, "", others, 0, 0))
 }
 
-// pullBody describes Zunft's change for the people on GitHub: the repository's pull request
-// template, if it has one, filled in; otherwise Zunft's own body. The task's description and
-// the Engineer's summary get at most describe and summary bytes; with 0, they're left out.
+// prTitle is the title of the pull request for a change: the Engineer's draft when it drafted
+// one, else the task's title.
+func prTitle(wi engineer.WorkItem, cs engineer.ChangeSet) string {
+	if t := strings.TrimSpace(cs.PRTitle); t != "" {
+		return t
+	}
+	return wi.Title
+}
+
+// pullBody describes Zunft's change for the people on GitHub: what the Engineer drafted (D124)
+// where it drafted a title and description, else the repository's pull request template, if it
+// has one, filled in; otherwise Zunft's own body. The task's description and the Engineer's
+// summary get at most describe and summary bytes; with 0, they're left out.
 func (s *Service) pullBody(wi engineer.WorkItem, cs engineer.ChangeSet, by, template string, others []string, describe, summary int) string {
+	// The Engineer's draft, used as it is: cut to what the path holds, the attribution still ends it.
+	if body := strings.TrimSpace(cs.PRBody); body != "" && describe+summary > 0 {
+		return clip(body, describe+summary) + "\n\n" + attribution(wi, by, s.baseURL)
+	}
 	frags := bodyFragments(wi, cs, others, describe, summary)
 	if template == "" {
 		// Zunft's own body, byte for byte as before.

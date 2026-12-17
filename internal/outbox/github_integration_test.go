@@ -311,6 +311,70 @@ func TestFormUnderTemplate(t *testing.T) {
 	}
 }
 
+// A change whose Engineer drafted its pull request from the repository's template carries that
+// draft: the draft the App opens shows the draft's title and body as the Engineer proposed them,
+// no template assembly, with the attribution still the last line.
+func TestDraftCarriesTheEngineersDraft(t *testing.T) {
+	e, gh := setupGitHub(t)
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	draft := "## Summary\n\nMedian of a slice, with tests."
+	if _, err := e.pool.Exec(ctx, `UPDATE change_sets SET pr_title = $2, pr_body = $3 WHERE id = $1`, cs.ID, "stats: add Median", draft); err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	p := gh.Pull("example-org", "stats", 1)
+	if p == nil || p.Title != "stats: add Median" || !strings.HasPrefix(p.Body, draft+"\n\n") ||
+		!strings.HasSuffix(p.Body, "Each approved change of the task replaces this branch.") {
+		t.Fatalf("the draft's title and body: %+v\n---\n%s", p, p.Body)
+	}
+	if strings.Contains(p.Body, "What Zunft's Engineer did") {
+		t.Errorf("the draft's body must not hold the fallback's own assembly:\n%s", p.Body)
+	}
+}
+
+// The form a person opens carries the same draft, within what an address holds.
+func TestFormCarriesTheEngineersDraft(t *testing.T) {
+	e, _ := setupGitHub(t)
+	e.outbox.WithGitHub(e.app, "https://zunft.example.com", false)
+	ctx := t.Context()
+	cs := e.changeSet(t, "median.go")
+	draft := "## Summary\n\nMedian of a slice, with tests."
+	if _, err := e.pool.Exec(ctx, `UPDATE change_sets SET pr_title = $2, pr_body = $3 WHERE id = $1`, cs.ID, "stats: add Median", draft); err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = e.outbox.Get(ctx, it.ID)
+	form, err := url.Parse(it.OpenPullURL)
+	if err != nil || it.OpenPullURL == "" || len(it.OpenPullURL) > githubapp.MaxPullURL {
+		t.Fatalf("the form's address is %d bytes: %v", len(it.OpenPullURL), err)
+	}
+	if title := form.Query().Get("title"); title != "stats: add Median" {
+		t.Errorf("the form's title: %q", title)
+	}
+	if body := form.Query().Get("body"); !strings.Contains(body, draft) || !strings.Contains(body, "Lena Hoffmann approved pushing it") {
+		t.Errorf("the form's body: %s", body)
+	}
+}
+
 // A template too big for any address falls back to today's own body: the template isn't there,
 // and the line that says where the change comes from stays.
 func TestOversizedTemplateFallsBack(t *testing.T) {

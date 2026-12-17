@@ -224,6 +224,16 @@ func run(args []string) error {
 	casesSvc := cases.New(pool, ag, outboxSvc, findingStore, log)
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL, cfg.GitHubPullAuthor == "app")
+		// The Engineer drafts each change's pull request title and description from the
+		// repository's pull request template, read-only, at run time (D124). Where the App isn't
+		// installed on the repository, or it has no template, the run proposes without one.
+		ag.Engineer.WithPullTemplates(func(ctx context.Context, r runs.Repo) (string, error) {
+			gh, ok := app.Covers(r.Remote)
+			if !ok {
+				return "", nil
+			}
+			return app.PullTemplate(ctx, gh)
+		})
 	}
 
 	g, ctx := errgroup.WithContext(ctx)

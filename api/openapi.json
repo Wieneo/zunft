@@ -1445,6 +1445,12 @@
               "null"
             ]
           },
+          "prBody": {
+            "type": "string"
+          },
+          "prTitle": {
+            "type": "string"
+          },
           "qa": {
             "$ref": "#/components/schemas/ChangeSetQA"
           },
@@ -1509,6 +1515,8 @@
           "workItemId",
           "status",
           "summary",
+          "prTitle",
+          "prBody",
           "question",
           "answer",
           "answeredBy",

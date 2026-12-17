@@ -82,3 +82,31 @@ func TestPullBodyNoTemplate(t *testing.T) {
 		t.Errorf("a zero room must drop the task and the summary: %q", minimal)
 	}
 }
+
+// The Engineer drafted the change's pull request from the repository's template (D124): that
+// draft is the body as it is, cut to what a path holds, and the attribution still ends it. The
+// title is the draft's; without one, the task's.
+func TestPullBodyUsesTheEngineersDraft(t *testing.T) {
+	wi := engineer.WorkItem{ID: uuid.MustParse("44444444-4444-4444-4444-444444444444"), Title: "Add Median", Description: "Median of a slice, for the report."}
+	draft := "## Summary\n\nMedian of a slice, with tests."
+	cs := engineer.ChangeSet{PRTitle: "stats: add Median", PRBody: draft}
+	s := &Service{baseURL: "https://zunft.example.com"}
+	want := draft + "\n\n" + attribution(wi, "Lena Hoffmann", "https://zunft.example.com")
+	if got := s.pullBody(wi, cs, "Lena Hoffmann", "", nil, 6000, 4000); got != want {
+		t.Errorf("the draft's body:\n got %q\nwant %q", got, want)
+	}
+	if got := prTitle(wi, cs); got != "stats: add Median" {
+		t.Errorf("prTitle = %q, want the draft's", got)
+	}
+	if got := prTitle(wi, engineer.ChangeSet{}); got != wi.Title {
+		t.Errorf("prTitle without a draft = %q, want the task's title", got)
+	}
+	// A room the draft doesn't fit is cut; a zero room drops the draft like the task and summary.
+	room := s.pullBody(wi, cs, "Lena Hoffmann", "", nil, 0, 20)
+	if strings.Contains(room, "with tests.") || strings.HasPrefix(room, draft) {
+		t.Errorf("a room must cut the draft: %q", room)
+	}
+	if minimal := s.pullBody(wi, cs, "Lena Hoffmann", "", nil, 0, 0); minimal != attribution(wi, "Lena Hoffmann", "https://zunft.example.com") {
+		t.Errorf("a zero room must leave only the attribution: %q", minimal)
+	}
+}

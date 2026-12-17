@@ -138,8 +138,8 @@ SELECT * FROM runs WHERE review_request_id = @review_request_id ORDER BY created
 SELECT * FROM runs WHERE work_item_id = @work_item_id ORDER BY created_at DESC;
 
 -- name: InsertChangeSet :one
-INSERT INTO change_sets (run_id, work_item_id, status, summary, question, qa_rounds)
-VALUES (@run_id, @work_item_id, @status, @summary, @question, @qa_rounds)
+INSERT INTO change_sets (run_id, work_item_id, status, summary, question, qa_rounds, pr_title, pr_body)
+VALUES (@run_id, @work_item_id, @status, @summary, @question, @qa_rounds, @pr_title, @pr_body)
 RETURNING *;
 
 -- name: GetChangeSet :one

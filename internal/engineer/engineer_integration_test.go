@@ -1,6 +1,7 @@
 package engineer_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
@@ -59,8 +60,11 @@ func TestEngineerRun(t *testing.T) {
 	if _, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{}); err == nil {
 		t.Error("an empty summary must be refused")
 	}
-	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added Median with tests."})
-	if err != nil || cs.Status != "pending" {
+	if _, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "x", PRBody: strings.Repeat("x", 1501)}); err == nil {
+		t.Error("a pull request description over its cap must be refused")
+	}
+	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added Median with tests.", PRTitle: "stats: add Median", PRBody: "Median of a slice, with its tests."})
+	if err != nil || cs.Status != "pending" || cs.PRTitle != "stats: add Median" || cs.PRBody != "Median of a slice, with its tests." {
 		t.Fatalf("SubmitResult = %+v, %v", cs, err)
 	}
 	if _, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "again"}); !errors.Is(err, runs.ErrAlreadySubmitted) {
@@ -260,5 +264,34 @@ func TestRunsOff(t *testing.T) {
 	}
 	if _, err := off.Engineer.CreateWorkItem(t.Context(), e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "y"}); err != nil {
 		t.Errorf("a ticket without a run is fine: %v", err)
+	}
+}
+
+// An Engineer run gets the repository's pull request template in its brief, to draft the change's
+// pull request from (D124); a run whose repository has none proposes without one.
+func TestEngineerBriefHasThePullRequestTemplate(t *testing.T) {
+	e := setup(t, 1000)
+	e.Engineer.WithPullTemplates(func(context.Context, runs.Repo) (string, error) {
+		return "## Summary\n\n## Tests\n\n- [ ] Tests pass\n", nil
+	})
+	run := e.EngineerRun(t, "Add Median")
+	b, err := e.Runs.Briefing(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## The pull request", "## Tests", "- [ ] Tests pass", "`prTitle`", "`prBody`", "at most 1500 characters"} {
+		if !strings.Contains(b.Prompt, want) {
+			t.Errorf("the brief lacks %q:\n%s", want, b.Prompt)
+		}
+	}
+	// No template, no section: the run will propose without one.
+	e2 := setup(t, 1000)
+	run2 := e2.EngineerRun(t, "Add Median")
+	b2, err := e2.Runs.Briefing(t.Context(), run2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b2.Prompt, "The pull request") {
+		t.Errorf("a run without a template must not get a pull request section:\n%s", b2.Prompt)
 	}
 }

@@ -2274,6 +2274,8 @@ export interface components {
 			 * @description When the change pushed as a branch was seen on the default branch, or a person said it was merged
 			 */
 			mergedAt: string | null;
+			prBody: string;
+			prTitle: string;
 			qa: components['schemas']['ChangeSetQA'];
 			/** Format: int64 */
 			qaRounds: number;

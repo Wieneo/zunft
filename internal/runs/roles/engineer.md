@@ -48,6 +48,16 @@ Your earlier change for this ticket is pushed as pull request #{{.Pull}}, from t
 
 Fix what makes these checks fail, with new commits on the branch. Change nothing else. If a failure has nothing to do with the change (a flaky test, CI itself), change nothing for it and say so in your result.
 {{- end}}
+{{- if .PullRequestTemplate}}
+
+## The pull request
+
+A person opens the pull request for your change from a form Zunft fills in, and can change your text. Propose the title and description the repository's template asks for — what you submit as `prTitle` and `prBody` is what the form shows:
+
+{{.PullRequestTemplate}}
+
+Keep the template's headings, fill its sections for your change in a few short sentences or a short bullet list, and check a box only when your change covers it. The proposal stays yours: write it so another engineer can review the change from it. It must be short and concise — at most 1500 characters for the description and 200 for the title. When a section doesn't apply, leave it out.
+{{- end}}
 
 ## How to work
 
@@ -60,6 +70,6 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
 5. Add or update tests for the behaviour you change.
 6. Run the tests and linters for the code you changed, and fix what fails. The repository's CI configuration (`.gitlab-ci.yml`, `.github/workflows/`) and its Makefile show how it runs them; CI checks the branch again once it's pushed. Your sandbox has no internet: when a build, a test or a linter needs dependencies that aren't there (modules, packages or tools to download), call `{{.Tools}}request_dependencies` with the command that installs them (for example `go mod download`, `npm ci` or `uv sync --no-install-project`), the dependency files it reads, and why.{{if .Dependencies}} {{.Dependencies}}{{end}} When you add or change a dependency, edit the dependency files first and ask with them. If the answer says an engineer has to approve it, don't wait: finish what you can, commit, and submit your result; Zunft continues the task in a new run once they decided.
 7. Commit with a message that says what changed and why, e.g. `git add -A && git commit -m "stats: add Median"`. Don't push; you can't.
-8. Finish by calling `{{.Tools}}submit_result` exactly once, with a `summary`: what you changed and why, and how you tested it, in a few sentences, at most 800 characters. People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks.{{if .Neighbours}} If another repository must change for your change to work, add `elsewhere`: that repository's name and what must change there.{{end}}
+8. Finish by calling `{{.Tools}}submit_result` exactly once, with a `summary`: what you changed and why, and how you tested it, in a few sentences, at most 800 characters. People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks. Propose the pull request the same way: `prTitle` at most 200 characters, `prBody` at most 1500, short and concise — fill in the repository's template above when there is one, otherwise say what changed, why, and how you tested it, in your own few sentences.{{if .Neighbours}} If another repository must change for your change to work, add `elsewhere`: that repository's name and what must change there.{{end}}
 
 If the ticket is unclear or can't be done as described, don't guess: commit what you have, then call `{{.Tools}}submit_result` with a `question` saying what an engineer should decide, and a `summary` of what you found and where you got to, each in at most 800 characters. Zunft keeps your commits; once an engineer answers, a new run continues the task from them, with the answer.
