@@ -26,7 +26,10 @@ data:
   ZUNFT_SEARXNG_URL: "http://{{ $name }}-searxng:8080"
   {{- end }}
   ZUNFT_GITHUB_URL: {{ .Values.github.url | quote }}
-  ZUNFT_GITHUB_APP_ID: {{ .Values.github.appID | quote }}
+  {{- /* The App's ID may come as a number (Helm turns YAML numbers into floats, and 6262729 would render as 6.262729e+06): int64 makes it a plain integer either way. */}}
+  {{- if .Values.github.appID }}
+  ZUNFT_GITHUB_APP_ID: {{ .Values.github.appID | int64 | quote }}
+  {{- end }}
   ZUNFT_GITHUB_PULL_AUTHOR: {{ .Values.github.pullAuthor | quote }}
   ZUNFT_RUN_BACKEND: {{ .Values.runs.backend | quote }}
   # How runs reach the server's and the worker's internal ports, from their own namespace.
