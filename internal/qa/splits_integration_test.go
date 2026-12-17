@@ -54,6 +54,39 @@ func startCase(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 	return svc, rr
 }
 
+// startCaseOCR is startCase with the OpenCodeReview pass on (D134).
+func startCaseOCR(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
+	t.Helper()
+	svc := agents.New(e.Pool, runs.Config{
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: 15 * time.Minute,
+		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2, ReviewOCR: true,
+	}, e.Queue, slog.Default())
+	rr, err := svc.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := e.Queue.Starts[len(e.Queue.Starts)-1]
+	plan := casePlan
+	if err := svc.QA.StartReview(t.Context(), rr.ID, e.User.ID, start.Since, &plan); err != nil {
+		t.Fatal(err)
+	}
+	rr, err = svc.QA.ReviewRequest(t.Context(), rr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, rr
+}
+
+// ocr finds the OpenCodeReview pass's part in a case.
+func ocr(c *qa.Split) qa.Part {
+	for _, t := range c.Tasks {
+		if t.Kind == "ocr" {
+			return t
+		}
+	}
+	return qa.Part{}
+}
+
 func statuses(c *qa.Split) string {
 	var s []string
 	for _, t := range c.Tasks {
@@ -214,5 +247,165 @@ func TestReviewInPartsMerge(t *testing.T) {
 	}
 	if _, err := svc.QA.ReviewAgain(t.Context(), e.User, rr2.ID); err != nil {
 		t.Errorf("after cancelling, the change can be reviewed again: %v", err)
+	}
+}
+
+// With the OpenCodeReview pass on, a review is a case whose OpenCodeReview pass runs in
+// parallel with the parts and never reaches them; the synthesis merges the pass's findings
+// into the one review, and the pass's verdict doesn't count.
+func TestReviewWithOpenCodeReview(t *testing.T) {
+	e := setup(t, 1000)
+	ctx := t.Context()
+	svc, rr := startCaseOCR(t, e)
+	c := rr.Split
+	if c == nil || len(c.Tasks) != 5 || c.Status != "running" {
+		t.Fatalf("with the OCR pass, a review is 3 parts, the pass and a synthesis: %+v", rr)
+	}
+	if statuses(c) != "running running pending pending pending" {
+		t.Fatalf("two parts at a time: %s", statuses(c))
+	}
+	oc := ocr(c)
+	if oc.Kind != "ocr" {
+		t.Fatalf("no OpenCodeReview pass part: %+v", c.Tasks)
+	}
+
+	// The OCR pass's briefing never shows the parts' findings, and the parts' briefings never
+	// show the pass's: each reviews on its own.
+	finish(t, svc, c.Tasks[0], &qa.ReviewInput{Verdict: "comment", Summary: "api ok.", Comments: []qa.Comment{
+		{Path: "api/a.go", Line: 1, Severity: "nit", Body: "Typo."},
+	}})
+	c = current(t, svc, rr)
+	if statuses(c) != "done running running pending pending" {
+		t.Fatalf("after part 1: %s", statuses(c))
+	}
+	finish(t, svc, c.Tasks[1], &qa.ReviewInput{Verdict: "comment", Summary: "core ok."})
+	c = current(t, svc, rr)
+	if statuses(c) != "done done running running pending" {
+		t.Fatalf("the pass starts when a slot frees: %s", statuses(c))
+	}
+	run, err := svc.Runs.Run(ctx, *c.Tasks[3].RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Runs.Briefing(ctx, run)
+	if err != nil || !strings.Contains(b.Prompt, "OpenCodeReview") || !strings.Contains(b.Prompt, "ocr review") ||
+		strings.Contains(b.Prompt, "api ok.") || strings.Contains(b.Prompt, "core ok.") {
+		t.Fatalf("OCR briefing: %v\n%s", err, b.Prompt)
+	}
+	run, err = svc.Runs.Run(ctx, *c.Tasks[2].RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = svc.Runs.Briefing(ctx, run)
+	if err != nil || strings.Contains(b.Prompt, "OpenCodeReview") {
+		t.Fatalf("a QA part must not see the pass: %v\n%s", err, b.Prompt)
+	}
+
+	// The pass reports findings as a part would; the synthesis sees them, labelled.
+	finish(t, svc, c.Tasks[3], &qa.ReviewInput{Verdict: "comment", Summary: "OCR found a likely NPE.", Comments: []qa.Comment{
+		{Path: "api/a.go", Line: 5, Severity: "blocker", Body: "Dereference before the nil check."},
+	}})
+	finish(t, svc, c.Tasks[2], &qa.ReviewInput{Verdict: "request_changes", Summary: "db broken.", Comments: []qa.Comment{
+		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
+	}})
+	c = current(t, svc, rr)
+	if statuses(c) != "done done done done running" {
+		t.Fatalf("synthesis: %s", statuses(c))
+	}
+	run, err = svc.Runs.Run(ctx, *c.Tasks[4].RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = svc.Runs.Briefing(ctx, run)
+	if err != nil || !strings.Contains(b.Prompt, "The OpenCodeReview pass: comment") ||
+		!strings.Contains(b.Prompt, "- api/a.go:5 [blocker] Dereference before the nil check.") ||
+		!strings.Contains(b.Prompt, "- db/d.go:3 [blocker] The transaction is never committed.") {
+		t.Fatalf("synthesis briefing without the pass's findings: %v\n%s", err, b.Prompt)
+	}
+
+	finish(t, svc, c.Tasks[4], &qa.ReviewInput{Verdict: "request_changes", Summary: "Returns too early; OCR's blocker stands.", Comments: []qa.Comment{
+		{Path: "api/a.go", Line: 5, Severity: "blocker", Body: "Dereference before the nil check."},
+		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
+	}})
+	got, err := svc.QA.ReviewRequest(ctx, rr.ID)
+	if err != nil || got.Review == nil || len(got.Review.Comments) != 2 {
+		t.Fatalf("review: %+v, %v", got, err)
+	}
+	if len(got.Review.Uncovered) != 0 {
+		t.Fatalf("nothing should be uncovered: %+v", got.Review.Uncovered)
+	}
+}
+
+// The pass's verdict never decides the review, and the merge without a synthesis keeps its
+// comments while the parts' verdicts alone set the review's.
+func TestReviewWithOpenCodeReviewMerge(t *testing.T) {
+	e := setup(t, 1000)
+	svc, rr := startCaseOCR(t, e)
+	c := rr.Split
+	finish(t, svc, c.Tasks[0], &qa.ReviewInput{Verdict: "approve", Summary: "api ok."})
+	c = current(t, svc, rr)
+	finish(t, svc, c.Tasks[1], &qa.ReviewInput{Verdict: "approve", Summary: "core ok."})
+	c = current(t, svc, rr)
+	// The pass and part 3 run; both submit, then the synthesis fails twice and plain code merges.
+	finish(t, svc, c.Tasks[2], &qa.ReviewInput{Verdict: "approve", Summary: "db ok."})
+	c = current(t, svc, rr)
+	// The pass asks for changes; its verdict must not lower the parts' "approve".
+	finish(t, svc, c.Tasks[3], &qa.ReviewInput{Verdict: "request_changes", Summary: "OCR: a nit in api.", Comments: []qa.Comment{
+		{Path: "api/a.go", Line: 9, Severity: "nit", Body: "Name the constant."},
+	}})
+	c = current(t, svc, rr)
+	finish(t, svc, c.Tasks[4], nil)
+	c = current(t, svc, rr)
+	finish(t, svc, c.Tasks[4], nil)
+
+	got, _ := svc.QA.ReviewRequest(t.Context(), rr.ID)
+	r := got.Review
+	if got.Split.Status != "done" || r == nil || r.RunID != nil {
+		t.Fatalf("merged: case %s, review %+v", got.Split.Status, r)
+	}
+	// The pass's "request_changes" didn't set the review's verdict: it stands at comment because
+	// its one comment came in, nothing more.
+	if r.Verdict != "comment" {
+		t.Fatalf("the pass's verdict counted: %s", r.Verdict)
+	}
+	// ...and its comment is merged in, named.
+	if len(r.Comments) != 1 || r.Comments[0].Body != "Name the constant." || !strings.Contains(r.Summary, "OpenCodeReview pass: OCR: a nit in api.") {
+		t.Fatalf("OCR comment not merged: %+v\n%s", r.Comments, r.Summary)
+	}
+}
+
+// A failed OpenCodeReview pass doesn't mark the change uncovered: QA's parts still covered it.
+func TestReviewOpenCodeReviewFailure(t *testing.T) {
+	e := setup(t, 1000)
+	svc, rr := startCaseOCR(t, e)
+	c := rr.Split
+	for _, tc := range []struct {
+		i        int
+		review   *qa.ReviewInput
+		failEach bool
+	}{{i: 0, review: &qa.ReviewInput{Verdict: "approve", Summary: "api ok."}},
+		{i: 1, review: &qa.ReviewInput{Verdict: "approve", Summary: "core ok."}}} {
+		finish(t, svc, c.Tasks[tc.i], tc.review)
+		c = current(t, svc, rr)
+	}
+	oc := ocr(c)
+	finish(t, svc, oc, nil)
+	c = current(t, svc, rr)
+	finish(t, svc, ocr(c), nil)
+	c = current(t, svc, rr)
+	finish(t, svc, c.Tasks[2], &qa.ReviewInput{Verdict: "approve", Summary: "db ok."})
+	c = current(t, svc, rr)
+	run, err := svc.Runs.Run(t.Context(), *c.Tasks[4].RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Runs.Briefing(t.Context(), run)
+	if err != nil || !strings.Contains(b.Prompt, "The OpenCodeReview pass: not reviewed") {
+		t.Fatalf("synthesis isn't told the pass failed: %v\n%s", err, b.Prompt)
+	}
+	finish(t, svc, c.Tasks[4], &qa.ReviewInput{Verdict: "approve", Summary: "All reviewed."})
+	got, _ := svc.QA.ReviewRequest(t.Context(), rr.ID)
+	if got.Review == nil || len(got.Review.Uncovered) != 0 {
+		t.Fatalf("QA covered the change; the failed pass must not mark it uncovered: %+v", got.Review)
 	}
 }

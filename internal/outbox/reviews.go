@@ -154,6 +154,19 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 		return "", err
 	}
 	review := qa.ReviewFrom(rv)
+	// Whether the OpenCodeReview pass ran beside QA (D134): only a review in parts has one, so
+	// the review's split tells it.
+	ocr := false
+	if review.SplitID != nil {
+		if tasks, err := s.q.ListParts(ctx, *review.SplitID); err == nil {
+			for _, t := range tasks {
+				if t.Kind == "ocr" {
+					ocr = true
+					break
+				}
+			}
+		}
+	}
 	rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID)
 	if err != nil {
 		return "", err
@@ -188,10 +201,10 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 	if s.baseURL != "" {
 		link = fmt.Sprintf("%s/work/reviews/%s", s.baseURL, rr.ID)
 	}
-	url, err := s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, rest, by, link), inline)
+	url, err := s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, rest, ocr, by, link), inline)
 	if githubapp.Unprocessable(err) && len(inline) > 0 {
 		// The diff moved on since: every comment goes into the text.
-		url, err = s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, review.Comments, by, link), nil)
+		url, err = s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, review.Comments, ocr, by, link), nil)
 	}
 	if err != nil {
 		return "", fmt.Errorf("posting the review: %w", err)
@@ -206,14 +219,19 @@ var verdictWords = map[string]string{
 	"approve": "looks good", "comment": "comments", "request_changes": "changes suggested",
 }
 
+// verdictEmoji: one short sign for each verdict, so a GitHub notification reads at a glance.
+var verdictEmoji = map[string]string{
+	"approve": "✅", "comment": "💬", "request_changes": "🛠️",
+}
+
 // reviewBody is the review's text on GitHub: the verdict in words (the review itself only
 // comments), the summary, missing tests, comments that couldn't go on a line, and who approved
-// posting it.
-func reviewBody(rv qa.Review, rest []qa.Comment, by, link string) string {
+// posting it. ocr: the OpenCodeReview pass's findings were merged into the review (D134).
+func reviewBody(rv qa.Review, rest []qa.Comment, ocr bool, by, link string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Zunft's QA review: %s**\n\n%s\n", verdictWords[rv.Verdict], rv.Summary)
+	fmt.Fprintf(&b, "**Zunft's QA review: %s %s**\n\n%s\n", verdictEmoji[rv.Verdict], verdictWords[rv.Verdict], rv.Summary)
 	if len(rv.MissingTests) > 0 {
-		b.WriteString("\n**Missing tests**\n\n")
+		b.WriteString("\n**🧪 Missing tests**\n\n")
 		for _, t := range rv.MissingTests {
 			b.WriteString("- " + t + "\n")
 		}
@@ -229,7 +247,11 @@ func reviewBody(rv qa.Review, rest []qa.Comment, by, link string) string {
 	if by != "" {
 		who = by
 	}
-	fmt.Fprintf(&b, "<sub>Drafted by Zunft's QA agent; %s approved posting it in Zunft.", who)
+	voices := "Drafted by Zunft's QA agent"
+	if ocr {
+		voices = "Drafted by Zunft's QA agent, with a second opinion from the OpenCodeReview pass"
+	}
+	fmt.Fprintf(&b, "<sub>%s; %s approved posting it in Zunft.", voices, who)
 	if link != "" {
 		fmt.Fprintf(&b, " [The review in Zunft](%s)", link)
 	}

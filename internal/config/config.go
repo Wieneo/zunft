@@ -110,6 +110,10 @@ type Config struct {
 	ReviewMaxParts    int `env:"REVIEW_MAX_PARTS" envDefault:"10"`
 	ReviewParallel    int `env:"REVIEW_PARALLEL" envDefault:"3"`
 	ReviewTokenBudget int `env:"REVIEW_TOKEN_BUDGET" envDefault:"10000000"`
+	// OpenCodeReview (D134): run alibaba/open-code-review in native mode beside QA's review of a
+	// pull request, and merge its findings into QA's review before it is posted. Needs the ocr
+	// CLI and config/ocr in the run image.
+	ReviewOCR bool `env:"REVIEW_OCR" envDefault:"false"`
 	// Repository summaries (D77): how many Indexer runs at once, how often a repository whose
 	// default branch moves is summarised again, and each run's token budget and time limit.
 	SummaryParallel    int           `env:"SUMMARY_PARALLEL" envDefault:"2"`

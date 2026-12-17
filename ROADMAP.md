@@ -35,7 +35,7 @@ Everything is built and tested on a laptop first, against fakes of Jira and GitH
 - [x] **6. Deployable:** one production image (server and worker, UI embedded), a Helm chart with Mem0, Presidio and SearXNG, GitHub Actions (CI, images to GHCR) and a local kind cluster (`make kind-up`).
 - [x] **7. Context, large reviews and consults**, built against local repositories and fakes:
   - [x] **7a. The context layer, locally:** a repo cache on the worker, service discovery from the repositories, first checks with findings, `get_briefing` over MCP for laptops ([what's built](https://zunft-org.github.io/zunft/concepts/knowledge/#sources)).
-  - [x] **7b. Work organizer:** splitting large reviews across runs ([what's built](https://zunft-org.github.io/zunft/concepts/large-reviews/), D72).
+  - [x] **7b. Work organizer:** splitting large reviews across runs ([what's built](https://zunft-org.github.io/zunft/concepts/large-reviews/), D72); with `ZUNFT_REVIEW_OCR`, an Open Code Review pass runs natively on Zunft's own model beside QA and the synthesis merges both (D134).
   - [x] **7c. Consults:** drafting, the automatic checks, approval, answers, and a security review of everything outbound ([what's built](https://zunft-org.github.io/zunft/concepts/egress/#consults), [review](https://zunft-org.github.io/zunft/project/egress-review/), D73–D75).
 - [ ] **8. Clusters and observability:**
   - [x] **8a. Runs as Kubernetes Jobs** in their own namespace `zunft-runs` (D76) ([agent runs](https://zunft-org.github.io/zunft/guides/runs-in-kubernetes/)).

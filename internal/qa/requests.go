@@ -229,12 +229,12 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 }
 
 // insertQARun queues a QA run for a review request: the whole change, or a part of a split
-// review.
-func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID) (runs.Run, error) {
+// review. harness is empty for an agent run; "ocr" makes it a native open-code-review pass (D134).
+func (s *Service) insertQARun(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, rr dbq.ReviewRequest, part *uuid.UUID, harness string) (runs.Run, error) {
 	if !s.runs.RoleOn(runs.RoleQA) {
 		return runs.Run{}, s.runs.OffErr(runs.RoleQA)
 	}
-	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindReview, Repo: rr.RepoID, By: by, ReviewRequest: &rr.ID, Part: part})
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindReview, Repo: rr.RepoID, By: by, Harness: harness, ReviewRequest: &rr.ID, Part: part})
 	if err != nil {
 		return runs.Run{}, err
 	}
@@ -327,6 +327,7 @@ func (s *Service) briefReview(ctx context.Context, run runs.Run, _ runs.Repo, b 
 		return err
 	}
 	b.Title = rr.Title
+	b.Description = rr.Description
 	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Head"] = rr.Title, rr.Description, rr.Base, rr.Head
 	// The repositories that call or use this one, which QA may read (D89, D91).
 	if b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID); err != nil {

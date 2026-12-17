@@ -58,7 +58,7 @@ Checks changes for correctness, test quality and the team's standards, within th
 - **Hands in** a review: a verdict, a summary, comments by file and line, and missing tests.
 - **A person decides** for a pull request: the review waits in its case, editable, and Zunft posts it after the ack, as a review that only comments. For Zunft's own change: *Request changes* sends it back to the Engineer (at most twice); otherwise it waits for the ack with QA's review next to it. `ZUNFT_QA_BEFORE_ACK=false` skips this.
 
-QA relies on hard signals (tests, linters) first, because a model reviewing output from the same model shares its blind spots. It doesn't comment on what a linter already enforces. Changes too large for one run are [reviewed in parts](large-reviews.md).
+QA relies on hard signals (tests, linters) first, because a model reviewing output from the same model shares its blind spots. It doesn't comment on what a linter already enforces. Changes too large for one run are [reviewed in parts](large-reviews.md). With `ZUNFT_REVIEW_OCR` on, a run of [Open Code Review](large-reviews.md) also reviews the change in parallel, and the synthesis merges both findings into the one review QA owns; the pass's verdict never counts.
 
 ## Indexer
 

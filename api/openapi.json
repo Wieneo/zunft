@@ -4052,6 +4052,7 @@
           "kind": {
             "enum": [
               "part",
+              "ocr",
               "synthesis"
             ],
             "type": "string"

@@ -103,6 +103,9 @@ runs:
   # QA reviews each change of Zunft's own before it waits for an engineer's ack; when QA asks for
   # changes, the Engineer revises it, at most twice (D102).
   qaBeforeAck: true
+  # Run Open Code Review (alibaba/open-code-review, delegation mode) beside QA's review of a pull
+  # request and merge its findings into the one review (D134). Needs the ocr CLI in the run image.
+  reviewOcr: false
   # The model's context window, in tokens, as the runner tells the harness (ZUNFT_RUN_CONTEXT_WINDOW);
   # the harness compacts the session's history towards it. Match the server's real context length.
   contextWindow: 120000

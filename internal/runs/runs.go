@@ -43,6 +43,10 @@ type Config struct {
 	QABeforeAck bool
 	// ArchitectTimeout is the time limit of an Architect run (D103).
 	ArchitectTimeout time.Duration
+	// OpenCodeReview: run alibaba/open-code-review (native mode) in parallel to QA's review of a
+	// pull request, and merge its findings into QA's review before it is posted (D134). Needs
+	// the ocr CLI and config/ocr in the runner image (and your laptop's runner, when working on it).
+	ReviewOCR bool
 	// The largest git bundle an Engineer run may upload.
 	MaxChangeSetBytes int64
 	// Author and committer of the commits runs make, e.g. the GitHub App's bot.

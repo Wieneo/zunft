@@ -34,7 +34,7 @@ How {{.Repo}} hangs together with the team's other repositories, from the servic
 Where the parts change what this repository offers (an API, an event, a package, configuration other repositories read), say in your summary which of these repositories the change breaks or must change with it; check their checkouts where the parts' reviews don't say.
 {{- end}}
 
-## The parts' reviews
+## The reviews
 
 {{.Results}}
 {{- if .Uncovered}}
@@ -42,12 +42,14 @@ Where the parts change what this repository offers (an API, an event, a package,
 Not reviewed, because their part's run failed twice: {{.Uncovered}}. Say so in your summary; don't review these files yourself.
 {{- end}}
 
+Alongside {{.Parts}} QA parts' reviews, a run of Open Code Review (alibaba/open-code-review) reviewed the whole change in parallel and reported what it found, labelled "The OpenCodeReview pass". It is a second opinion, never the reviewer of record: take its comments on their merits and its verdict not at all. The change's verdict is yours, from the parts' verdicts and what you see in the code.
+
 ## How to work
 
 The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
-1. Read the parts' reviews. Where a part names functions, types, APIs or settings that another part uses, check in the diff that both sides agree: `git diff zunft-base...HEAD -- <files>`. Look for callers that weren't updated, changed behaviour other parts rely on, and missing pieces between the parts.
-2. Drop duplicate comments, and where parts contradict each other, look at the code and keep what's right.
+1. Read the reviews. Where a review names functions, types, APIs or settings that another review or the OpenCodeReview pass uses, check in the diff that both sides agree: `git diff zunft-base...HEAD -- <files>`. Look for callers that weren't updated, changed behaviour other reviews rely on, and missing pieces between the parts.
+2. Drop duplicate comments between the parts' reviews and the OpenCodeReview pass, and where reviews contradict each other, look at the code and keep what's right. Prefer a part's or your own comment when it covers the same ground.
 3. Finish by calling `{{.Tools}}submit_review` exactly once, for the whole change:
    - `verdict`: `approve`, `comment` or `request_changes`,
    - `summary`: what the change does and the main points, across the parts, in a few sentences, at most 400 characters,

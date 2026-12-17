@@ -3107,7 +3107,7 @@ export interface components {
 			files: string[];
 			id: string;
 			/** @enum {string} */
-			kind: 'part' | 'synthesis';
+			kind: 'part' | 'ocr' | 'synthesis';
 			result: components['schemas']['ReviewInput'];
 			runId: string | null;
 			runStatus: string;

@@ -102,6 +102,10 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_REVIEW_MAX_PARTS` | `10` | The most parts a review may have; larger changes are refused |
 | `ZUNFT_REVIEW_PARALLEL` | `3` | How many parts of one review run at once |
 | `ZUNFT_REVIEW_TOKEN_BUDGET` | `10000000` | Chart: `runs.tokenBudgets.review`. Model tokens all runs of a review in parts may use together |
+| `ZUNFT_REVIEW_OCR` | `false` | Run [Open Code Review](../concepts/large-reviews.md) (alibaba/open-code-review, natively, on Zunft's own model) beside QA's review and merge its findings into the one review. Needs the `ocr` CLI and `config/ocr` in the run image |
+| `ZUNFT_RUN_OCR` | `ocr` | The open-code-review binary an OCR-pass run executes (`ZUNFT_RUN_HARNESS`-style override for the pass) |
+| `ZUNFT_RUN_OCR_RULE` | `/etc/zunft-ocr/rule.json` | The review-rules file the OCR pass passes to `ocr review --rule` |
+| `ZUNFT_RUN_OCR_BACKGROUND` | `/etc/zunft-ocr/background.md` | The organisation-background file the OCR pass composes the review background from |
 | `ZUNFT_AUDIT_PARALLEL` | `1` | How many Auditor runs audit repositories at once (D81), *Audit now* included |
 | `ZUNFT_AUDIT_REFRESH` | `168h` | A repository whose default branch moved is audited again at most this often |
 | `ZUNFT_AUDIT_TOKEN_BUDGET`, `ZUNFT_AUDIT_TIMEOUT` | `0`, `45m` | Chart: `runs.tokenBudgets.auditor`, `runs.timeLimits.auditor`. An Auditor run's token budget (`0`: the same as `ZUNFT_RUN_TOKEN_BUDGET`) and time limit |

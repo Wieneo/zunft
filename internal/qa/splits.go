@@ -37,7 +37,7 @@ type Split struct {
 
 type Part struct {
 	ID       uuid.UUID `json:"id"`
-	Kind     string    `json:"kind" enum:"part,synthesis"`
+	Kind     string    `json:"kind" enum:"part,ocr,synthesis"`
 	Title    string    `json:"title"`
 	Files    []string  `json:"files"`
 	Tokens   int       `json:"tokens" doc:"Estimated tokens of the part's diff"`
@@ -62,6 +62,9 @@ func (s *Service) Limits() organizer.Limits {
 	return organizer.Limits{PartTokens: s.cfg.ReviewPartTokens, MaxParts: s.cfg.ReviewMaxParts}
 }
 
+// ReviewOCR reports whether the OpenCodeReview pass runs beside QA's review (D134).
+func (s *Service) ReviewOCR() bool { return s.cfg.ReviewOCR }
+
 // StartReview starts a review the worker planned: one QA run when the plan has no parts, else a
 // case. since is when the review was asked for: if one started since, the call does nothing.
 func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.UUID, since time.Time, plan *organizer.Plan) error {
@@ -83,7 +86,7 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 			by, actor = &u.ID, core.Actor{Kind: "user", ID: u.ID.String(), Name: u.DisplayName}
 		}
 		if plan == nil || len(plan.Parts) == 0 {
-			_, err := s.insertQARun(ctx, tx, q, by, actor, rr, nil)
+			_, err := s.insertQARun(ctx, tx, q, by, actor, rr, nil, "")
 			return err
 		}
 		raw, _ := json.Marshal(plan)
@@ -98,8 +101,17 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 				return err
 			}
 		}
+		next := len(plan.Parts)
+		if s.cfg.ReviewOCR {
+			if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
+				SplitID: c.ID, Idx: int32(next), Kind: "ocr", Title: "OpenCodeReview pass of the whole change", Files: []string{}, Tokens: int32(plan.Tokens),
+			}); err != nil {
+				return err
+			}
+			next++
+		}
 		if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
-			SplitID: c.ID, Idx: int32(len(plan.Parts)), Kind: "synthesis", Title: "Merge the parts' reviews and check how the parts fit together", Files: []string{},
+			SplitID: c.ID, Idx: int32(next), Kind: "synthesis", Title: "Merge the reviews and check how the parts fit together", Files: []string{},
 		}); err != nil {
 			return err
 		}
@@ -152,6 +164,9 @@ func (s *Service) PartLabel(ctx context.Context, taskID uuid.UUID) (string, erro
 	if t.Kind == "synthesis" {
 		return fmt.Sprintf("Synthesis of %d parts", parts), nil
 	}
+	if t.Kind == "ocr" {
+		return "OpenCodeReview pass", nil
+	}
 	return fmt.Sprintf("Part %d of %d, %s", t.Idx+1, parts, t.Title), nil
 }
 
@@ -193,7 +208,11 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 		return q.SettlePart(ctx, dbq.SettlePartParams{ID: t.ID, Status: status, Error: reason})
 	}
 	start := func(t *dbq.ListPartsRow) error {
-		r, err := s.insertQARun(ctx, tx, q, c.CreatedBy, organizerActor, rr, &t.ID)
+		harness := ""
+		if t.Kind == "ocr" {
+			harness = runs.HarnessOCR // native open-code-review, no agent (D134)
+		}
+		r, err := s.insertQARun(ctx, tx, q, c.CreatedBy, organizerActor, rr, &t.ID, harness)
 		if err != nil {
 			return err
 		}
@@ -220,7 +239,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 		switch status := deref(t.RunStatus); status {
 		case "queued", "running":
 		case "succeeded":
-			submitted := t.Kind == "part" && t.Result != nil
+			submitted := (t.Kind == "part" || t.Kind == "ocr") && t.Result != nil
 			if t.Kind == "synthesis" {
 				_, err := q.ReviewForRun(ctx, t.RunID)
 				submitted = err == nil
@@ -249,7 +268,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	}
 	for i := range tasks {
 		t := &tasks[i]
-		if t.Kind != "part" || t.Status != "pending" {
+		if (t.Kind != "part" && t.Kind != "ocr") || t.Status != "pending" {
 			continue
 		}
 		if over {
@@ -369,7 +388,7 @@ func (s *Service) submitPartReview(ctx context.Context, run runs.Run, in ReviewI
 			return runs.ErrAlreadySubmitted
 		}
 		out.SplitID = &t.SplitID
-		if t.Kind == "part" {
+		if t.Kind == "part" || t.Kind == "ocr" {
 			in.Summary = out.Summary
 			raw, _ := json.Marshal(in)
 			if err := q.SetPartResult(ctx, dbq.SetPartResultParams{ID: t.ID, Result: raw}); err != nil {
@@ -415,15 +434,20 @@ func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.ReviewSp
 	}
 	for _, t := range tasks {
 		r := taskResult(t)
-		if t.Kind != "part" || r == nil {
+		if r == nil || (t.Kind != "part" && t.Kind != "ocr") {
 			continue
 		}
-		fmt.Fprintf(&summary, "\nPart %d of %d (%s): %s\n", t.Idx+1, parts, t.Title, r.Summary)
-		switch {
-		case r.Verdict == "request_changes":
-			verdict = "request_changes"
-		case r.Verdict == "comment" && verdict == "approve":
-			verdict = "comment"
+		if t.Kind == "part" {
+			fmt.Fprintf(&summary, "\nPart %d of %d (%s): %s\n", t.Idx+1, parts, t.Title, r.Summary)
+			switch {
+			case r.Verdict == "request_changes":
+				verdict = "request_changes"
+			case r.Verdict == "comment" && verdict == "approve":
+				verdict = "comment"
+			}
+		} else {
+			// The OpenCodeReview pass contributes comments only; its verdict never decides the review.
+			fmt.Fprintf(&summary, "\nOpenCodeReview pass: %s\n", r.Summary)
 		}
 		comments = append(comments, r.Comments...)
 		for _, m := range r.MissingTests {
@@ -592,6 +616,9 @@ func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[strin
 		vars["Skipped"] = strings.Join(plan.Skipped, ", ")
 	}
 
+	if t.Kind == "ocr" {
+		return "ocr.md", nil
+	}
 	if t.Kind == "part" {
 		var files []string
 		for _, f := range t.Files {
@@ -605,16 +632,24 @@ func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[strin
 	var results strings.Builder
 	var missed []string
 	for _, pt := range tasks {
-		if pt.Kind != "part" {
+		if pt.Kind != "part" && pt.Kind != "ocr" {
 			continue
 		}
 		r := taskResult(pt)
 		if pt.Status != "done" || r == nil {
-			missed = append(missed, pt.Files...)
-			fmt.Fprintf(&results, "### Part %d, %s: not reviewed\n\n%s\n\n", pt.Idx+1, pt.Title, pt.Error)
+			if pt.Kind == "part" {
+				missed = append(missed, pt.Files...)
+				fmt.Fprintf(&results, "### Part %d, %s: not reviewed\n\n%s\n\n", pt.Idx+1, pt.Title, pt.Error)
+			} else {
+				fmt.Fprintf(&results, "### The OpenCodeReview pass: not reviewed\n\n%s\n\n", pt.Error)
+			}
 			continue
 		}
-		fmt.Fprintf(&results, "### Part %d, %s: %s\n\n%s\n", pt.Idx+1, pt.Title, r.Verdict, cut(r.Summary, 2500))
+		if pt.Kind == "part" {
+			fmt.Fprintf(&results, "### Part %d, %s: %s\n\n%s\n", pt.Idx+1, pt.Title, r.Verdict, cut(r.Summary, 2500))
+		} else {
+			fmt.Fprintf(&results, "### The OpenCodeReview pass: %s\n\n%s\n", r.Verdict, cut(r.Summary, 2500))
+		}
 		if len(r.Comments) > 0 {
 			results.WriteString("\nComments:\n")
 			for _, cm := range r.Comments {

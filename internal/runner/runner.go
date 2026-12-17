@@ -30,6 +30,8 @@ type Env struct {
 	Dir    string // ZUNFT_RUN_DIR: where to work; a new temporary directory if empty
 	// OpenCode is the harness binary (ZUNFT_RUN_OPENCODE).
 	OpenCode string
+	// OCR is the open-code-review binary a native OCR pass runs (ZUNFT_RUN_OCR).
+	OCR string
 	// Probe is a public address (host:port) the sandbox must not reach: the runner checks its
 	// isolation before anything else (ZUNFT_RUN_ISOLATION_PROBE). Empty skips the check.
 	Probe string
@@ -39,13 +41,17 @@ func EnvFromOS() Env {
 	e := Env{
 		Token: os.Getenv("ZUNFT_RUN_TOKEN"), URL: strings.TrimRight(os.Getenv("ZUNFT_RUN_URL"), "/"),
 		GitURL: strings.TrimRight(os.Getenv("ZUNFT_RUN_GIT_URL"), "/"), Dir: os.Getenv("ZUNFT_RUN_DIR"),
-		OpenCode: os.Getenv("ZUNFT_RUN_OPENCODE"), Probe: os.Getenv("ZUNFT_RUN_ISOLATION_PROBE"),
+		OpenCode: os.Getenv("ZUNFT_RUN_OPENCODE"), OCR: os.Getenv("ZUNFT_RUN_OCR"),
+		Probe: os.Getenv("ZUNFT_RUN_ISOLATION_PROBE"),
 	}
 	if e.GitURL == "" {
 		e.GitURL = e.URL
 	}
 	if e.OpenCode == "" {
 		e.OpenCode = "opencode"
+	}
+	if e.OCR == "" {
+		e.OCR = "ocr"
 	}
 	return e
 }
@@ -56,6 +62,7 @@ type Briefing struct {
 	Role            string    `json:"role"`
 	Reads           []string  `json:"reads,omitempty"`
 	Title           string    `json:"title"`
+	Description     string    `json:"description,omitempty"`
 	Repo            string    `json:"repo"`
 	Base            string    `json:"base"`
 	Head            string    `json:"head"`
@@ -130,7 +137,7 @@ func (r *runner) run(ctx context.Context) error {
 	if err := r.get("/run/v1/briefing", &b); err != nil {
 		return fmt.Errorf("briefing: %w", err)
 	}
-	if b.Harness != "opencode" {
+	if b.Harness != "opencode" && b.Harness != harnessOCR {
 		return fmt.Errorf("harness %q isn't supported yet", b.Harness)
 	}
 	dir := r.env.Dir
@@ -166,6 +173,11 @@ func (r *runner) run(ctx context.Context) error {
 		if err := r.post("/run/v1/urls", map[string]any{"urls": urls}); err != nil {
 			r.log.Warn("runner: report the repository's addresses", "err", err)
 		}
+	}
+	if b.Harness == harnessOCR {
+		// A native OpenCodeReview pass (D134): ocr reviews the change itself, through Zunft's
+		// model proxy, and the runner hands its findings to Zunft.
+		return r.ocrReview(ctx, dir, repo, b)
 	}
 	if err := r.writeOpenCodeConfig(dir, b); err != nil {
 		return err

@@ -24,6 +24,7 @@ type Briefing struct {
 	// next to the run's own, under neighbours/<name>, before the agent starts.
 	Reads           []string  `json:"reads,omitempty"`
 	Title           string    `json:"title"`
+	Description     string    `json:"description,omitempty"`
 	Repo            string    `json:"repo"`
 	Base            string    `json:"base"`
 	Head            string    `json:"head"`

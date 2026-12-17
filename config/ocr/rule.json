@@ -1,0 +1,25 @@
+{
+  "include": ["**/*.md"],
+  "rules": [
+    {
+      "path": "**/*.{yaml,yml}",
+      "rule": "These are Kubernetes, Flux, Kustomize, Helm and External Secrets manifests. Everything that can be wrong is in the values, so review the values; key spelling is the least of it.\n\nReport defects introduced by the change: a value that references something that does not exist or no longer exists here; a rename or removal that left references behind in this repository; a change the description calls behaviour-preserving that is not; a field the resource kind does not have. Do not report formatting a linter enforces, and do not report that a change should not have been made.\n\nHow things resolve here, so you know where to look rather than where things are:\n\n- A `${VAR}` is a Flux postBuild substitution. Its value comes from whatever the consuming Flux Kustomization lists under postBuild.substituteFrom (a ConfigMap or a Secret; both are used) or from a `${VAR:=default}` fallback in the manifest. You can read this repository only: where a substitution's source is defined in another repository (pske-clusters, pske-base, pske-tools), you cannot confirm it; say so instead of guessing.\n- A Flux Kustomization `path:` or `components:` entry names a directory in the repository its sourceRef points at, often another repository. Only confirm it when the directory is in this repository; otherwise say it must be checked there.\n\nA name this repository does not define is often defined in another pluscontainer repository; you cannot read those, so do not conclude a missing definition is a defect unless the change itself introduced it.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.go",
+      "rule": "Review the changed Go code against the change: correctness, error handling, thread safety, resource handling, tests for new behaviour. Where the change uses a library you are not sure about, read its source in this checkout's module cache if it is there; you cannot reach the network.\n\nA ConfigMap, Secret, CRD, endpoint, package or other name this repository does not define may be defined in another pluscontainer repository; you cannot read those, so do not report a missing definition as a defect unless the change itself introduced the reference.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*.py",
+      "rule": "Review the changed Python against the change: correctness, error handling, parameters, tests for new behaviour. Where the change uses a package you are not sure about, read its source in this checkout if it is there; you cannot reach the network.\n\nA name this repository does not define may be defined in another pluscontainer repository or in the platform; you cannot read those, so do not report a missing definition as a defect unless the change itself introduced the reference.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*.md",
+      "rule": "This is documentation for people: a README next to the code it describes, or a page of the pluscontainer/docs site about code kept in other repositories. Review what it claims, not how it reads.\n\nReport a statement the change adds or edits that is not true *in this repository*: a command, flag, job name, label, file path, configuration key, default or limit that does not exist here or behaves differently from how it is described; a link to a repository or file that is clearly wrong; steps that would fail if followed in order. Do not report wording, tone, formatting or Markdown syntax, and do not report that something is left undocumented. Where a statement describes code in another repository you cannot read, do not guess: say it must be checked there.",
+      "merge_system_rule": false
+    }
+  ]
+}

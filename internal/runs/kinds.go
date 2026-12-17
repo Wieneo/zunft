@@ -44,6 +44,11 @@ func RoleName(id string) string {
 	return id
 }
 
+// HarnessOCR runs open-code-review natively (D134): the ocr CLI drives its own agent, calls the
+// model through Zunft's proxy, and the runner hands its findings to Zunft. The default harness
+// "opencode" runs an agent instead.
+const HarnessOCR = "ocr"
+
 // Kind is what a run does. A role can do several kinds of work: the Auditor audits a repository
 // and checks one finding again; QA reviews a person's change and one of Zunft's own.
 //
@@ -242,7 +247,10 @@ type NewRun struct {
 	Kind Kind
 	Repo uuid.UUID
 	// By is the person who asked for it; nil when Zunft started it on its own.
-	By            *uuid.UUID
+	By *uuid.UUID
+	// Harness the run uses; empty: the deployment's (opencode). The "ocr" harness runs
+	// open-code-review natively instead of an agent (D134).
+	Harness       string
 	ReviewRequest *uuid.UUID
 	Part          *uuid.UUID
 	WorkItem      *uuid.UUID
@@ -257,12 +265,16 @@ type NewRun struct {
 func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun) (Run, error) {
 	k := kinds[n.Kind]
 	tokens, work := k.limits(s.cfg)
+	harness := n.Harness
+	if harness == "" {
+		harness = s.cfg.Harness
+	}
 	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
 		Role: k.role, RepoID: n.Repo, CreatedBy: n.By,
 		ReviewRequestID: n.ReviewRequest, ReviewPartID: n.Part, WorkItemID: n.WorkItem,
 		ChangeSetID: n.ChangeSet, DesignID: n.Design, FindingCheckID: n.FindingCheck,
 		TokenBudget: int32(tokens), TimeLimitSeconds: int32(work.Seconds()),
-		Backend: s.cfg.Backend, Harness: s.cfg.Harness,
+		Backend: s.cfg.Backend, Harness: harness,
 	})
 	if err != nil {
 		return Run{}, err

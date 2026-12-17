@@ -68,6 +68,11 @@ func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStart
 				return w.qa.RefuseReview(ctx, rr.ID, a.UserID, a.Since, p, sentence(err.Error()))
 			}
 			w.log.Info("review: planned", "reviewRequest", rr.ID, "files", len(files), "tokens", p.Tokens, "parts", len(p.Parts))
+			if len(p.Parts) == 0 && w.qa.ReviewOCR() && p.Tokens > 0 {
+				// The OpenCodeReview pass runs beside QA (D134), so a small change is a case
+				// of one part, the pass's, and a synthesis that merges both.
+				p = wholePlan(p)
+			}
 			if len(p.Parts) > 0 {
 				plan = &p
 			}
@@ -88,6 +93,28 @@ func sentence(s string) string {
 		s += "."
 	}
 	return s
+}
+
+// reviewedFiles: a plan's changed files except the skipped ones (lock files, generated code).
+func reviewedFiles(p organizer.Plan) []string {
+	skip := map[string]bool{}
+	for _, s := range p.Skipped {
+		skip[s] = true
+	}
+	var out []string
+	for _, f := range p.Files {
+		if !skip[f.Path] {
+			out = append(out, f.Path)
+		}
+	}
+	return out
+}
+
+// wholePlan turns a change that fits one run into a case of one part, because the
+// OpenCodeReview pass runs beside QA's part and the synthesis merges both (D134).
+func wholePlan(p organizer.Plan) organizer.Plan {
+	p.Parts = []organizer.PlanPart{{Title: "the change", Files: reviewedFiles(p), Tokens: p.Tokens}}
+	return p
 }
 
 // CaseSweepArgs advances every running case: a backstop for runs that ended without the run

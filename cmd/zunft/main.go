@@ -164,6 +164,7 @@ func run(args []string) error {
 		AllowLocalRepos: cfg.AllowLocalRepos, Model: cfg.LLMModel, ContextWindow: cfg.RunContextWindow,
 		ReasoningEffort:  cfg.RunReasoningEffort,
 		ReviewPartTokens: cfg.ReviewPartTokens, ReviewMaxParts: cfg.ReviewMaxParts, ReviewParallel: cfg.ReviewParallel,
+		ReviewOCR:       cfg.ReviewOCR,
 		CaseTokenBudget: cfg.ReviewTokenBudget, SummaryTokenBudget: cfg.SummaryTokenBudget, SummaryTimeout: cfg.SummaryTimeout,
 		SummaryParallel:  cfg.SummaryParallel,
 		AuditTokenBudget: cfg.AuditTokenBudget, AuditTimeout: cfg.AuditTimeout, AuditParallel: cfg.AuditParallel,
@@ -278,7 +279,7 @@ func run(args []string) error {
 			go checkModels(ctx, cfg, log)
 		}
 		internal["/llm/"] = http.StripPrefix("/llm", p)
-		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, ag.Dependencies.DependencyRoutes)
+		internal["/run/v1/"] = runSvc.RunnerAPI(ag.Engineer.ChangeRoutes, ag.Dependencies.DependencyRoutes, ag.QA.RunnerRoutes)
 		checker := egressChecker(cfg, names, prints, p)
 		consults = consult.New(pool, checker, cfg.ConsultDailyLimit)
 		tools, err := webTools(cfg, checker, log)

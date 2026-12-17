@@ -49,6 +49,7 @@ data:
       "ZUNFT_RUN_ENGINEER_TIMEOUT" ($limits.engineer | toString)
       "ZUNFT_RUN_ARCHITECT_TIMEOUT" ($limits.architect | toString)
       "ZUNFT_QA_BEFORE_ACK" (.Values.runs.qaBeforeAck | toString)
+      "ZUNFT_REVIEW_OCR" (.Values.runs.reviewOcr | toString)
       "ZUNFT_RUN_CONTEXT_WINDOW" (.Values.runs.contextWindow | int64 | toString)
       "ZUNFT_RUN_TOKEN_BUDGET" ($budgets.run | int64 | toString)
       "ZUNFT_SUMMARY_TOKEN_BUDGET" ($budgets.indexer | int64 | toString)

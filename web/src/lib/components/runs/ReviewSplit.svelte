@@ -20,6 +20,7 @@
 	}: { item: ReviewSplit; requestId: string; onAgain: () => void; busy?: boolean } = $props();
 	const qc = useQueryClient();
 	const parts = $derived(item.tasks.filter((t) => t.kind === 'part'));
+	const hasOCR = $derived(item.tasks.some((t) => t.kind === 'ocr'));
 	let cancelling = $state(false);
 
 	const n = (v: number) => v.toLocaleString('en');
@@ -79,6 +80,10 @@
 						: `${item.parallel} parts at a time`}, then a final run merges the reviews and checks
 					how the parts fit together.
 				{/if}
+				{#if hasOCR}
+					The OpenCodeReview pass reviews the whole change alongside QA; the synthesis merges both
+					into one review.
+				{/if}
 			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
@@ -111,10 +116,18 @@
 						<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 							<span class="min-w-0">
 								<span class="font-medium">
-									{t.kind === 'part' ? `Part ${item.tasks.indexOf(t) + 1}` : 'Synthesis'}
+									{t.kind === 'part'
+										? `Part ${item.tasks.indexOf(t) + 1}`
+										: t.kind === 'synthesis'
+											? 'Synthesis'
+											: 'OpenCodeReview pass'}
 								</span>
 								<span class={cn(t.kind === 'part' && 'font-mono text-xs')}>
-									· {t.kind === 'part' ? t.title : 'merge and cross-part check'}
+									· {t.kind === 'part'
+										? t.title
+										: t.kind === 'synthesis'
+											? 'merge and cross-part check'
+											: t.title}
 								</span>
 							</span>
 							<span class="flex items-center gap-2">

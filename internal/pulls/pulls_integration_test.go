@@ -22,6 +22,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
+	"zunft/internal/organizer"
 	"zunft/internal/outbox"
 	"zunft/internal/pulls"
 	"zunft/internal/qa"
@@ -96,7 +97,10 @@ type env struct {
 	cache  *repocache.Cache
 }
 
-func setup(t *testing.T) *env {
+func setup(t *testing.T) *env { return setupWith(t, nil) }
+
+// setupWith is setup with the run configuration changed first.
+func setupWith(t *testing.T, change func(*runs.Config)) *env {
 	pool := testdb.New(t)
 	q := &queue{}
 	gh, err := githubtest.New(t.TempDir())
@@ -120,7 +124,11 @@ func setup(t *testing.T) *env {
 	}
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
-	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}, q, slog.Default())
+	cfg := runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}
+	if change != nil {
+		change(&cfg)
+	}
+	svc := agents.New(pool, cfg, q, slog.Default())
 	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/payments-api", Remote: gh.CloneURL("example-org", "payments-api")})
 	if err != nil {
 		t.Fatal(err)
@@ -326,6 +334,131 @@ func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
 	got, err = e.outbox.Get(ctx, closed.ID)
 	if err != nil || got.Status != "withdrawn" || !strings.Contains(got.Reason, "pull request #2 closed without merging") {
 		t.Fatalf("closed: %+v, %v", got, err)
+	}
+}
+
+// A pull request on GitHub gets the OpenCodeReview pass too: it runs beside QA's part, the
+// synthesis merges both into one review, and the review posted after the ack carries both
+// reviews' comments.
+func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
+	e := setupWith(t, func(c *runs.Config) { c.ReviewOCR = true })
+	ctx := t.Context()
+	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "refs/heads/main", map[string]string{
+		"amount.go": "package main\n\nfunc Format(c int64) string {\n\treturn fmt.Sprint(c / 100)\n}\n",
+	}, "Format euros"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.gh.OpenPull("example-org", "payments-api", "lena/rounding", "main", "Format euros", "Shows amounts in euros.", "lena", false); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	if len(e.q.reviews) != 1 {
+		t.Fatalf("review starts for the pull request: %v", e.q.reviews)
+	}
+	rrID := e.q.reviews[0]
+
+	// The worker plans PRs like any review: with the pass on, a small change is a case of one
+	// part, the pass's, and a synthesis (D132).
+	plan := organizer.Plan{
+		Files:  []organizer.ChangedFile{{Path: "amount.go", Added: 1, Deleted: 2, Bytes: 120}},
+		Tokens: 30,
+		Parts:  []organizer.PlanPart{{Title: "the change", Files: []string{"amount.go"}, Tokens: 30}},
+	}
+	if err := e.runs.QA.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), &plan); err != nil {
+		t.Fatal(err)
+	}
+	rr, err := e.runs.QA.ReviewRequest(ctx, rrID)
+	if err != nil || rr.Split == nil || len(rr.Split.Tasks) != 3 {
+		t.Fatalf("a PR review with the pass is a part, the pass and a synthesis: %+v, %v", rr, err)
+	}
+	tasks := rr.Split.Tasks
+	if tasks[0].Kind != "part" || tasks[1].Kind != "ocr" || tasks[2].Kind != "synthesis" {
+		t.Fatalf("task kinds: %v", []string{tasks[0].Kind, tasks[1].Kind, tasks[2].Kind})
+	}
+	if got := []string{tasks[0].Status, tasks[1].Status, tasks[2].Status}; strings.Join(got, " ") != "running running pending" {
+		t.Fatalf("the pass runs beside QA's part: %s", strings.Join(got, " "))
+	}
+
+	// Play a task's run: submit, finish, and move the split on.
+	play := func(id uuid.UUID, in *qa.ReviewInput) {
+		t.Helper()
+		run, _, err := e.runs.Runs.Start(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.runs.QA.SubmitReview(ctx, run, *in); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+			t.Fatal(err)
+		}
+		split, err := e.runs.QA.SplitOfPart(ctx, *run.PartID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.runs.QA.AdvanceSplit(ctx, split); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The pass's briefing tells what ocr review does natively.
+	ocrRun, err := e.runs.Runs.Run(ctx, *tasks[1].RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.runs.Runs.Briefing(ctx, ocrRun)
+	if err != nil || !strings.Contains(b.Prompt, "OpenCodeReview") || !strings.Contains(b.Prompt, "ocr review") {
+		t.Fatalf("OCR briefing: %v\n%s", err, b.Prompt)
+	}
+
+	play(*tasks[0].RunID, &qa.ReviewInput{Verdict: "comment", Summary: "QA: the cents are lost.", Comments: []qa.Comment{
+		{Path: "amount.go", Line: 3, Severity: "major", Body: "Use %d.%02d."},
+	}})
+	rr, _ = e.runs.QA.ReviewRequest(ctx, rrID)
+	play(*tasks[1].RunID, &qa.ReviewInput{Verdict: "comment", Summary: "OCR: the division could overflow.", Comments: []qa.Comment{
+		{Path: "amount.go", Line: 4, Severity: "blocker", Body: "Check the division for overflow."},
+	}})
+	rr, _ = e.runs.QA.ReviewRequest(ctx, rrID)
+
+	// The synthesis folds both reviews into one.
+	syn := rr.Split.Tasks[2]
+	synRun, err := e.runs.Runs.Run(ctx, *syn.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = e.runs.Runs.Briefing(ctx, synRun)
+	if err != nil || !strings.Contains(b.Prompt, "The OpenCodeReview pass: comment") || !strings.Contains(b.Prompt, "OCR: the division could overflow.") {
+		t.Fatalf("synthesis briefing without both reviews: %v\n%s", err, b.Prompt)
+	}
+	play(*syn.RunID, &qa.ReviewInput{Verdict: "request_changes", Summary: "Both findings stand.", Comments: []qa.Comment{
+		{Path: "amount.go", Line: 3, Severity: "major", Body: "Use %d.%02d."},
+		{Path: "amount.go", Line: 4, Severity: "blocker", Body: "Check the division for overflow."},
+	}})
+
+	// The merged review is proposed for the pull request and posted after one ack.
+	it, err := e.outbox.ProposeReview(ctx, rrID)
+	if err != nil || it == nil || it.Kind != "post_review" {
+		t.Fatalf("proposed: %+v, %v", it, err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	p := e.gh.Pull("example-org", "payments-api", 1)
+	if len(p.Reviews) != 1 || len(p.Reviews[0].Comments) != 2 {
+		t.Fatalf("the posted review must carry QA's and the pass's comments: %+v", p.Reviews)
+	}
+	lines := map[int]string{}
+	for _, c := range p.Reviews[0].Comments {
+		lines[c.Line] = c.Body
+	}
+	if !strings.Contains(lines[3], "major") || !strings.Contains(lines[4], "blocker") {
+		t.Fatalf("inline comments: %+v", lines)
+	}
+	if body := p.Reviews[0].Body; !strings.Contains(body, "🛠️ changes suggested") || !strings.Contains(body, "OpenCodeReview pass") {
+		t.Fatalf("the posted review's body: %s", body)
 	}
 }
 
