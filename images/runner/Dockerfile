@@ -1,6 +1,8 @@
 # Zunft's run image: the runner (`zunft run`; `zunft fetch` in fetch sandboxes, D99), OpenCode,
 # git, and the toolchains and language servers agents use: Go with gopls, Python with pip and basedpyright,
-# shell with bash-language-server and shellcheck. The agent runs as a user without privileges. Every version is pinned.
+# shell with bash-language-server and shellcheck. Small universal inspection tools that every run needs
+# regardless of the repository complete it: jq, yq (mikefarah, not Debian's jq-wrapping yq), yamllint
+# and shfmt. The agent runs as a user without privileges. Every version is pinned.
 #
 #   make runner-image      (docker build -f images/runner/Dockerfile -t zunft-runner:dev .)
 
@@ -14,6 +16,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/zunft ./cmd/zunft
 RUN CGO_ENABLED=0 GOBIN=/out go install golang.org/x/tools/gopls@v0.24.0
+RUN CGO_ENABLED=0 GOBIN=/out go install github.com/mikefarah/yq/v4@v4.55.1
+RUN CGO_ENABLED=0 GOBIN=/out go install mvdan.cc/sh/v3/cmd/shfmt@v3.15.0
 
 FROM golang:${GO_VERSION}-bookworm
 ARG TARGETARCH
@@ -24,7 +28,7 @@ ARG BASH_LANGUAGE_SERVER_VERSION=5.8.1
 ARG BASEDPYRIGHT_VERSION=1.40.2
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends python3 python3-venv python3-pip shellcheck ripgrep nodejs npm \
+	&& apt-get install -y --no-install-recommends python3 python3-venv python3-pip shellcheck ripgrep jq yamllint nodejs npm \
 	&& rm -rf /var/lib/apt/lists/*
 
 RUN npm install --global --no-fund --no-audit \
@@ -42,7 +46,7 @@ RUN set -e; \
 	tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin; \
 	rm -f /tmp/opencode.tar.gz
 
-COPY --from=build /out/zunft /out/gopls /usr/local/bin/
+COPY --from=build /out/zunft /out/gopls /out/yq /out/shfmt /usr/local/bin/
 
 RUN useradd --create-home --uid 10001 agent
 USER agent
