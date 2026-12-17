@@ -25,9 +25,16 @@ import (
 	"zunft/internal/llm"
 )
 
-// MaxRounds is how many times in one call the model may look things up before it has to answer
-// (or use the caller's tools). A model that still asks then is told to answer with what it has.
-const MaxRounds = 8
+// defaultLookupRounds is how many times in one answer the model may look things up before it has
+// to answer, when the engine's LookupRounds is 0. Past the last round it is told to answer with
+// what it found and to ask the one question that would let it finish; a model that still asks
+// has its answer closed for it. (D116)
+const defaultLookupRounds = 15
+
+// lookedUpEnough is the result of a call of Zunft's tool past the answer's last lookup round:
+// the model must answer then, with what it found and what it could not check, so the answer ends
+// on its own partial one and the question that would finish it, not on the engine's close.
+const lookedUpEnough = "You have looked up enough for this answer. Answer now with what you have: the best answer you can from what you found, what you could not check, and the one question whose answer would let you finish the rest. What you found is kept: a new question starts with a fresh set of lookups."
 
 const (
 	toolTimeout    = 45 * time.Second
@@ -116,6 +123,18 @@ type Result struct {
 type Engine struct {
 	Model Model
 	Log   *slog.Logger
+	// LookupRounds is how many times in one answer the model may call Zunft's tools before it has
+	// to answer; 0: defaultLookupRounds. Past the last round it is told to answer with what it
+	// found (lookedUpEnough), and one that still asks has its answer closed for it.
+	LookupRounds int
+}
+
+// lookups is how many lookup rounds one answer gets.
+func (e *Engine) lookups() int {
+	if e.LookupRounds > 0 {
+		return e.LookupRounds
+	}
+	return defaultLookupRounds
 }
 
 // Run answers a call. An error means it broke off (the caller hung up, the model was
@@ -163,10 +182,13 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 	// A reply with nothing in it (small models sometimes end on their thinking) is asked for
 	// once more, with a word that it was empty. The word isn't kept in the conversation.
 	nudged := false
+	// A call past the last lookup round is denied (lookedUpEnough); a call after such a denial
+	// ends the answer, so a model that never stops can't hold the call.
+	redirected := false
 	for round := 0; ; round++ {
 		// Past the last round Zunft's tools are no longer on offer.
 		tools := callerTools
-		if round < MaxRounds {
+		if round < e.lookups() {
 			tools = append(append([]json.RawMessage{}, callerTools...), ownDefs...)
 		}
 		if len(tools) > 0 {
@@ -219,6 +241,7 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 		if len(mine) == 0 {
 			return res, nil
 		}
+		refused := false // a call was denied past the last lookup round, this round
 		for _, c := range mine {
 			use := &ToolUse{ID: c.ID, Name: c.Name, Args: json.RawMessage(c.Args)}
 			if !json.Valid(use.Args) {
@@ -230,11 +253,17 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 				// the names there are. The log keeps what models get wrong.
 				use.Failed, use.Result = true, unknownTool(c.Name, names)
 				e.Log.Info("chat: the model called a tool there isn't", "name", clip(c.Name, 80), "caller", req.Caller.Kind+"/"+req.Caller.Name)
-			case round < MaxRounds:
+				// Past the last round this is a refusal too: a model that guesses names instead
+				// of answering must be closed for it like one that calls what exists.
+				refused = refused || round >= e.lookups()
+			case round < e.lookups():
 				e.use(ctx, req.User, own[c.Name], c, use, sink)
 				res.Uses = append(res.Uses, use)
 			default:
-				use.Failed, use.Result = true, "You have looked up enough for this answer. Answer now with what you have."
+				// Past the last lookup round: the denial tells the model to answer with what it
+				// found, so the answer ends on its own partial one, not on the engine's close.
+				use.Failed, use.Result = true, lookedUpEnough
+				refused = true
 			}
 			msg, _ := json.Marshal(map[string]any{"role": "tool", "tool_call_id": c.ID, "content": use.Result})
 			res.Messages = append(res.Messages, msg)
@@ -247,16 +276,17 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			res.Finish = "tool_calls"
 			return res, nil
 		}
-		if round >= MaxRounds {
-			// It asked again although the tools were gone: close the answer for it, so the
-			// conversation ends on an answer and not on a question to a tool.
-			note := "I stopped looking things up here: this took more steps than one answer gets. Ask again, more narrowly."
+		if refused && redirected {
+			// It asked again although it was told to answer, and the tools are gone: close the
+			// answer for it, so the conversation ends on an answer and not on a question to a tool.
+			note := "I stopped looking things up here: this took more steps than one answer gets. What I found is kept; ask again, more narrowly, and I'll go on from it."
 			sink.Text(note)
 			msg, _ := json.Marshal(map[string]any{"role": "assistant", "content": note})
 			res.Messages = append(res.Messages, msg)
 			res.Finish = "stop"
 			return res, nil
 		}
+		redirected = redirected || refused
 	}
 }
 

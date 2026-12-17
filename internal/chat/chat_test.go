@@ -180,7 +180,13 @@ func request(messages string, tools ...string) map[string]json.RawMessage {
 
 func run(t *testing.T, m *scripted, body map[string]json.RawMessage) (Result, *seen) {
 	t.Helper()
-	e := &Engine{Model: m, Log: slog.New(slog.DiscardHandler)}
+	return runWith(t, m, body, 0)
+}
+
+// runWith is run with the engine's LookupRounds set to rounds; 0 uses the default.
+func runWith(t *testing.T, m *scripted, body map[string]json.RawMessage, rounds int) (Result, *seen) {
+	t.Helper()
+	e := &Engine{Model: m, Log: slog.New(slog.DiscardHandler), LookupRounds: rounds}
 	s := &seen{}
 	res, err := e.Run(t.Context(), Request{
 		User: core.User{DisplayName: "Lena"}, Caller: llm.Caller{Kind: "person", Name: "harness", Ungated: true},
@@ -281,19 +287,24 @@ func TestAToolThatFailsAnswersTheModel(t *testing.T) {
 	}
 }
 
-// A model that never stops asking gets the tools taken away, is told to answer, and has its
-// answer closed for it when it asks again.
+// A model that keeps asking past the last lookup round: its first call past it is denied with
+// the redirect to answer, and one that asks again has its answer closed for it.
 func TestTheRoundsEnd(t *testing.T) {
+	const rounds = 2
 	m := &scripted{}
-	for range MaxRounds + 1 {
+	for range 4 { // two lookups, the denied call past them, and one call after the denial
 		m.answers = append(m.answers, sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"again"}`)))
 	}
-	res, s := run(t, m, request(`[{"role":"user","content":"Loop."}]`))
-	if len(m.requests) != MaxRounds+1 || len(res.Uses) != MaxRounds {
+	res, s := runWith(t, m, request(`[{"role":"user","content":"Loop."}]`), rounds)
+	if len(m.requests) != 4 || len(res.Uses) != rounds {
 		t.Fatalf("%d model calls, %d tool runs", len(m.requests), len(res.Uses))
 	}
-	if m.tools(t, MaxRounds-1) != "zunft_echo" || m.tools(t, MaxRounds) != "" {
-		t.Errorf("tools in the last rounds: %q, %q", m.tools(t, MaxRounds-1), m.tools(t, MaxRounds))
+	if m.tools(t, rounds-1) != "zunft_echo" || m.tools(t, rounds) != "" {
+		t.Errorf("tools in the last rounds: %q, %q", m.tools(t, rounds-1), m.tools(t, rounds))
+	}
+	// The denial reached the model in the call after the last round.
+	if got := join(m.messages(t, rounds+1)); !strings.Contains(got, lookedUpEnough) {
+		t.Errorf("the denial past the last round didn't reach the model: %s", got)
 	}
 	last := s.log[len(s.log)-1]
 	if !strings.HasPrefix(last, "text:I stopped looking things up") || res.Finish != "stop" {
@@ -303,6 +314,54 @@ func TestTheRoundsEnd(t *testing.T) {
 	_ = json.Unmarshal(res.Messages[len(res.Messages)-1], &final)
 	if final.Role != "assistant" || final.Content == "" {
 		t.Errorf("the conversation doesn't end on an answer: %+v", final)
+	}
+}
+
+// A model that guesses tool names instead of answering past the last round is closed for it
+// like one that keeps calling tools that exist.
+func TestTheRoundsEndOnSpeculativeNames(t *testing.T) {
+	const rounds = 2
+	m := &scripted{answers: []string{
+		sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"ok"}`)),
+		sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"ok"}`)),
+		sse("tool_calls", call(0, "c", "zunft_zen", `{}`)), // past the last round, a name there isn't
+		sse("tool_calls", call(0, "c", "zunft_zom", `{}`)), // guesses again: closed
+	}}
+	res, s := runWith(t, m, request(`[{"role":"user","content":"Loop."}]`), rounds)
+	if len(res.Uses) != rounds || len(m.requests) != 4 || res.Finish != "stop" {
+		t.Fatalf("%d tool runs, %d model calls, finish %s", len(res.Uses), len(m.requests), res.Finish)
+	}
+	last := s.log[len(s.log)-1]
+	if !strings.HasPrefix(last, "text:I stopped looking things up") {
+		t.Errorf("the end: %s", last)
+	}
+}
+
+// A model that answers after the denial ends the call on its own partial one, with the question
+// whose answer would let it finish: the engine doesn't close the answer for it.
+func TestTheRoundsEndOnTheModel(t *testing.T) {
+	const rounds = 2
+	m := &scripted{answers: []string{
+		sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"found"}`)),
+		sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"again"}`)),
+		sse("tool_calls", call(0, "c", "zunft_echo", `{"word":"denied"}`)),
+		sse("stop", text("Best answer I can give from what I found. Not checked: the file. Read internals/file.go and I'll finish.")),
+	}}
+	res, s := runWith(t, m, request(`[{"role":"user","content":"Check it."}]`), rounds)
+	if len(res.Uses) != rounds || len(m.requests) != rounds+2 {
+		t.Fatalf("%d tool runs, %d model calls", len(res.Uses), len(m.requests))
+	}
+	// The denial reached the model before it answered, and the answer ends on the model's own.
+	if got := join(m.messages(t, rounds+1)); !strings.Contains(got, lookedUpEnough) {
+		t.Errorf("the denial didn't reach the model: %s", got)
+	}
+	var final struct{ Role, Content string }
+	_ = json.Unmarshal(res.Messages[len(res.Messages)-1], &final)
+	if res.Finish != "stop" || final.Role != "assistant" || !strings.Contains(final.Content, "Read internals/file.go") {
+		t.Errorf("the answer ends on the model's partial one: finish %s, %+v", res.Finish, final)
+	}
+	if strings.Contains(join(s.log), "stopped looking things up") {
+		t.Errorf("the engine closed the answer instead of the model: %s", join(s.log))
 	}
 }
 

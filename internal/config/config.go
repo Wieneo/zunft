@@ -147,6 +147,9 @@ type Config struct {
 	// ChatReasoningEffort goes with the chat's model calls (D117); empty sends none, so the model
 	// thinks as it does by default, and the person sees its thinking.
 	ChatReasoningEffort string `env:"CHAT_REASONING_EFFORT"`
+	// ChatLookupRounds is how many times in one answer the model may call Zunft's tools before it
+	// has to answer with what it found (D116).
+	ChatLookupRounds int `env:"CHAT_LOOKUP_ROUNDS" envDefault:"15"`
 	// The opencode binary, for the process backend.
 	RunOpenCode string `env:"RUN_OPENCODE" envDefault:"opencode"`
 	// The Docker backend: the run image, the network without internet that runs join (with

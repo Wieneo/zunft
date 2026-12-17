@@ -117,6 +117,7 @@ The capacity page shows these settings and what the proxy measured.
 | `ZUNFT_RUN_CONTEXT_WINDOW` | `120000` | Chart: `runs.contextWindow`. The model's context window, as the runner tells the harness. *Your tokens* puts it into the harness configuration it shows |
 | `ZUNFT_RUN_REASONING_EFFORT` | | Passed to the model on every call of a run, e.g. `none` for small local models |
 | `ZUNFT_CHAT_REASONING_EFFORT` | | Passed to the model with every call of the [chat](../concepts/chat.md) in the UI, e.g. `low`. Empty sends nothing, so the model thinks as it does by default and people see its thinking |
+| `ZUNFT_CHAT_LOOKUP_ROUNDS` | `15` | How many times in one answer the model may call Zunft's tools before it has to answer with what it found; a call past that is denied with the redirect to answer, and one after the denial has the answer closed |
 | `ZUNFT_RUN_OPENCODE` | `opencode` | The opencode binary, for the process backend |
 | `ZUNFT_ALLOW_LOCAL_REPOS` | `false` | Allow absolute paths to local repositories as remotes, and http addresses for git servers and Jira. Development only |
 | `ZUNFT_SERVER_URL` | `http://localhost:8071` | The server's internal address as the worker reaches it: the worker's own model calls (reading finished Jira issues) go through the server's model proxy. The Helm chart sets it |

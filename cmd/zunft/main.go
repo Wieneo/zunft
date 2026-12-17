@@ -277,7 +277,7 @@ func run(args []string) error {
 		if cmd == "serve" {
 			code = &coderead.Remote{Base: cfg.RunGitURL, Token: coderead.Token(cfg.SecretKey), Client: &http.Client{Timeout: time.Minute}}
 		}
-		engine := &chat.Engine{Model: p, Log: log}
+		engine := &chat.Engine{Model: p, Log: log, LookupRounds: cfg.ChatLookupRounds}
 		knowledge := &chat.Knowledge{
 			Memory: mem, Repos: runSvc, Summaries: ag.Indexer, Catalog: cat, Jira: jiraSvc, Briefings: briefings,
 			Code: code, Cases: chatStore, BaseURL: cfg.BaseURL,
