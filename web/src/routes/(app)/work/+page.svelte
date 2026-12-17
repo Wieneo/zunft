@@ -826,7 +826,7 @@
 																{p.c.title}
 															</span>
 															<span class="block truncate text-xs leading-4 text-muted-foreground">
-																{gateLabels[p.gate.kind]} · {p.c.repos.join(', ') || p.gate.repo}
+																{gateLabels[p.gate.kind]} · {p.gate.repo}
 															</span>
 														</button>
 													</th>
