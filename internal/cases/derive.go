@@ -305,6 +305,8 @@ func deriveReview(rr qa.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage
 		return done, done, "Posted"
 	case "rejected":
 		return done, done, "Not posted"
+	case "withdrawn":
+		return done, done, "Not posted"
 	case "failed":
 		return "post", failed, "Posting failed"
 	case "acked", "running":

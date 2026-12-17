@@ -569,3 +569,35 @@ func (q *Queries) SupersedeReviewOutboxItems(ctx context.Context, arg SupersedeR
 	}
 	return items, nil
 }
+
+const withdrawReviewPosts = `-- name: WithdrawReviewPosts :many
+UPDATE outbox_items SET status = 'withdrawn', reason = $1, finished_at = now()
+WHERE review_request_id = $2 AND kind = 'post_review' AND status = 'pending'
+RETURNING id
+`
+
+type WithdrawReviewPostsParams struct {
+	Reason          string
+	ReviewRequestID *uuid.UUID
+}
+
+// A pull request ended, merged or closed: its pending reviews are withdrawn (D131).
+func (q *Queries) WithdrawReviewPosts(ctx context.Context, arg WithdrawReviewPostsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, withdrawReviewPosts, arg.Reason, arg.ReviewRequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

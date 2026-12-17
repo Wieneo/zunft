@@ -30,7 +30,7 @@ import (
 type Item struct {
 	ID          uuid.UUID  `json:"id"`
 	Kind        string     `json:"kind" enum:"push_change_set,post_review"`
-	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded"`
+	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded,withdrawn"`
 	Title       string     `json:"title" doc:"What the ack does"`
 	Subject     string     `json:"subject" doc:"What it's about, e.g. the task's title"`
 	Target      string     `json:"target" doc:"Where it writes, e.g. the repository"`
@@ -53,7 +53,7 @@ type Item struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	DecidedBy   string     `json:"decidedBy" doc:"Who acked or rejected it"`
 	DecidedAt   *time.Time `json:"decidedAt"`
-	Reason      string     `json:"reason" doc:"Why it was rejected"`
+	Reason      string     `json:"reason" doc:"Why it was rejected or withdrawn"`
 	Result      string     `json:"result"`
 	Error       string     `json:"error"`
 	Attempts    int        `json:"attempts"`

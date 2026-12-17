@@ -3512,7 +3512,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it was rejected",
+            "description": "Why it was rejected or withdrawn",
             "type": "string"
           },
           "result": {
@@ -3538,7 +3538,8 @@
               "done",
               "failed",
               "rejected",
-              "superseded"
+              "superseded",
+              "withdrawn"
             ],
             "type": "string"
           },
@@ -9891,6 +9892,7 @@
                 "failed",
                 "rejected",
                 "superseded",
+                "withdrawn",
                 ""
               ],
               "type": "string"
