@@ -11,6 +11,28 @@ import (
 	"github.com/google/uuid"
 )
 
+const caseByPrefix = `-- name: CaseByPrefix :one
+SELECT id, kind, title, finding_id, status, created_by, created_at, ended_at, closed_by, close_reason FROM cases WHERE id::text LIKE ($1::text || '%') ORDER BY created_at DESC LIMIT 1
+`
+
+func (q *Queries) CaseByPrefix(ctx context.Context, prefix string) (Case, error) {
+	row := q.db.QueryRow(ctx, caseByPrefix, prefix)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Title,
+		&i.FindingID,
+		&i.Status,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.EndedAt,
+		&i.ClosedBy,
+		&i.CloseReason,
+	)
+	return i, err
+}
+
 const caseUserName = `-- name: CaseUserName :one
 SELECT display_name FROM users WHERE id = $1
 `

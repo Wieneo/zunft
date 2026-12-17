@@ -50,6 +50,7 @@ func Handler(c *core.Core, mem *memory.Service, src *Sources, version string, lo
 	addCatalogTools(srv, src, func(context.Context, *mcp.CallToolRequest, string, any, any, error) error { return nil })
 	addRepoTools(srv, src, func(context.Context, *mcp.CallToolRequest, string, any, any, error) error { return nil })
 	addJiraTools(srv, src, func(context.Context, *mcp.CallToolRequest, string, any, any, error) error { return nil })
+	addCaseTools(srv, src, func(context.Context, *mcp.CallToolRequest, string, any, any, error) error { return nil })
 	s.addBriefingTool(srv, src)
 	s.addConsultTools(srv, src)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)

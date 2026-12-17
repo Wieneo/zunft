@@ -279,6 +279,33 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Case, error) {
 	if err != nil {
 		return Case{}, err
 	}
+	return s.read(ctx, r)
+}
+
+// Find returns one case, named by its ID or by the start of it, as a case link or an
+// open-case answer carries it: first 8 characters are enough, and a full ID reaches
+// it exactly.
+func (s *Service) Find(ctx context.Context, id string) (Case, error) {
+	id = strings.TrimPrefix(strings.TrimSpace(id), "zunft/")
+	if len(id) < 8 {
+		return Case{}, core.Invalid("A case is named by its ID, or at least its first 8 characters.")
+	}
+	if u, err := uuid.Parse(id); err == nil {
+		return s.Get(ctx, u)
+	}
+	r, err := s.q.CaseByPrefix(ctx, id[:min(len(id), 36)])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Case{}, core.ErrNotFound
+	}
+	if err != nil {
+		return Case{}, err
+	}
+	return s.read(ctx, r)
+}
+
+// read is a case as people see it: what belongs to it across the agents, its stage and
+// what it waits for. Get and Find share it once the row is read.
+func (s *Service) read(ctx context.Context, r dbq.Case) (Case, error) {
 	p, err := s.pending(ctx)
 	if err != nil {
 		return Case{}, err

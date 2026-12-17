@@ -269,7 +269,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Summaries: ag.Indexer, Jira: jiraSvc}, version, log)
+		internal["/run/mcp"] = mcpserver.RunHandler(ag, mem, tools, &mcpserver.Sources{Catalog: cat, Repos: runSvc, Summaries: ag.Indexer, Jira: jiraSvc, Cases: casesSvc}, version, log)
 
 		// The chat (D116): Zunft's tools in reach of the model, for people's harnesses at /v1/.
 		briefings = &briefing.Builder{Runs: runSvc, Indexer: ag.Indexer, Engineer: ag.Engineer, Catalog: cat, Findings: findingStore, Memory: mem, Jira: jiraSvc, BaseURL: cfg.BaseURL}
@@ -777,7 +777,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 	if svc.ModelEndpoint != nil {
 		r.Handle("/v1/*", svc.ModelEndpoint)
 	}
-	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: svc.Briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira}, version, log))
+	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: svc.Briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira, Cases: svc.Cases}, version, log))
 	// Live updates: the browsers learn which tables changed (live.Hub, from Postgres notifications).
 	hub := live.New(cfg.DatabaseURL, log)
 	go hub.Run(ctx)

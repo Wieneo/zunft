@@ -6,6 +6,9 @@ RETURNING *;
 -- name: GetCase :one
 SELECT * FROM cases WHERE id = @id;
 
+-- name: CaseByPrefix :one
+SELECT * FROM cases WHERE id::text LIKE (@prefix::text || '%') ORDER BY created_at DESC LIMIT 1;
+
 -- name: ListCases :many
 -- Open cases, and those that ended in the last @days days, newest first.
 SELECT * FROM cases

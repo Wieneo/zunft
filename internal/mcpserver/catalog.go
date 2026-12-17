@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/briefing"
+	"zunft/internal/cases"
 	"zunft/internal/catalog"
 	"zunft/internal/consult"
 	"zunft/internal/core"
@@ -29,6 +30,8 @@ type Sources struct {
 	Summaries *indexer.Service
 	// Jira: search_jira and get_jira_issue, over the connected projects' issues.
 	Jira *jira.Service
+	// Cases: get_case, over the case read model (D101).
+	Cases *cases.Service
 }
 
 type briefingIn struct {
