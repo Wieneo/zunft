@@ -181,3 +181,44 @@ func TestOpenPullProposesDespiteTheCase(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The same exception holds on the paths production runs: ProposeCaseChanges (what the check
+// worker and moveReviewed call) and the backstop propose a follow-up fix whose case's other
+// tasks are still at work, so an open pull doesn't wait for its case (D98, D127).
+func TestOpenPullProposesThroughTheWorkerPath(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	one := e.wi
+	// The ticket's change was pushed before: its pull request is open.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO pull_requests (repo_id, number, url, title, head_branch, base_branch, head_sha, state, author, work_item_id)
+		SELECT $1, 1, 'https://github.example.com/example-org/billing-api/pull/1', title, 'zunft/fix', 'main', '', 'open', 'lena', $2
+		FROM work_items WHERE id = $2`,
+		one.Repo.ID, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Another task is at work: it would hold a normal change back.
+	_, twoRun := e.startTask(t, "Set the version", one.CaseID)
+
+	// The worker's path proposes the follow-up fix despite the waiting case.
+	first := e.changeFor(t, one, "fix.go")
+	if err := e.outbox.ProposeCaseChanges(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	if it, err := e.outbox.ForChangeSet(ctx, first.ID); err != nil || it == nil || it.Status != "pending" {
+		t.Fatalf("the worker path proposed no item: %+v, %v", it, err)
+	}
+	// The backstop proposes a later fix of the ticket the same way.
+	second := e.changeFor(t, one, "fix2.go")
+	if err := e.outbox.ProposeWaitingChanges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if it, err := e.outbox.ForChangeSet(ctx, second.ID); err != nil || it == nil || it.Status != "pending" {
+		t.Fatalf("the backstop proposed no item: %+v, %v", it, err)
+	}
+	if n, _ := e.outbox.CountPending(ctx); n != 1 {
+		t.Errorf("pending = %d; a later fix supersedes the older proposal", n)
+	}
+	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+}

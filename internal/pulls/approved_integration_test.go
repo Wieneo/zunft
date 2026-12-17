@@ -29,6 +29,18 @@ func (e *env) openPull(t *testing.T, title string) (engineer.WorkItem, engineer.
 // outbox item, which may have been acked already.
 func (e *env) failAndFix(t *testing.T, wi engineer.WorkItem, sha, file string) (engineer.ChangeSet, outbox.Item) {
 	t.Helper()
+	cs := e.workOnFix(t, wi, sha, file)
+	it, err := e.outbox.ProposeChangeSet(t.Context(), cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs, it
+}
+
+// workOnFix fails CI at a commit and plays the Engineer's follow-up fix, before anyone proposes
+// its push: the caller decides how, as the worker would.
+func (e *env) workOnFix(t *testing.T, wi engineer.WorkItem, sha, file string) engineer.ChangeSet {
+	t.Helper()
 	if err := e.gh.FinishChecks("example-org", "payments-api", sha, map[string]string{"test": "--- FAIL: " + file}); err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +54,7 @@ func (e *env) failAndFix(t *testing.T, wi engineer.WorkItem, sha, file string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := e.engineer(t, run, wi, file)
-	it, err := e.outbox.ProposeChangeSet(t.Context(), cs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cs, it
+	return e.engineer(t, run, wi, file)
 }
 
 // Once a person approved Zunft's pull request on GitHub, its fixes for failing checks go without
@@ -93,6 +100,37 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 	// The fourth waits for an engineer.
 	if _, it := e.failAndFix(t, wi, head, "fix4.go"); it.Status != "pending" || it.ApprovedOnGitHub != "" {
 		t.Fatalf("the fourth fix: %+v", it)
+	}
+}
+
+// The propose-time auto-ack holds on the path production runs: production proposes through
+// ProposeCaseChanges, so an approved fix is acked there too, not only on a direct ProposeChangeSet
+// call (D98).
+func TestApprovedFixAcksThroughTheWorkerPath(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, cs := e.openPull(t, "Show cents")
+	if err := e.gh.Review("example-org", "payments-api", 1, "lena", "APPROVED", "Looks right"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+
+	// The worker proposes through ProposeCaseChanges; with the approval standing, the fix is
+	// acked at propose time all the same.
+	fix := e.workOnFix(t, wi, cs.HeadSHA, "fix.go")
+	if err := e.outbox.ProposeCaseChanges(ctx, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.outbox.ForChangeSet(ctx, fix.ID)
+	if err != nil || it == nil || it.Status != "acked" || it.ApprovedOnGitHub != "lena" {
+		t.Fatalf("the fix proposed through the worker path: %+v, %v", it, err)
+	}
+	// The backstop leaves the acked push standing.
+	if err := e.outbox.ProposeWaitingChanges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ = e.outbox.ForChangeSet(ctx, fix.ID); it.Status != "acked" {
+		t.Fatalf("the backstop disturbed the acked fix: %+v", it)
 	}
 }
 

@@ -156,7 +156,8 @@ var ErrNotLatest = errors.New("the task has a newer change set")
 // until no task of its case still waits to ship, so a case's decisions are proposed together
 // (see proposeCaseChanges). A change whose own ticket has a pull request open was pushed before;
 // a follow-up fix for it proposes as always (D98, D127). An item proposed already is returned,
-// and proposing twice leaves the first standing.
+// and proposing twice leaves the first standing. A fix for failing checks a person approved on
+// GitHub goes without an ack at propose time (D98): the returned item may be acked already.
 func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
 	if cs.Status != "ready" {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
@@ -169,51 +170,51 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		// One case at a time decides where its pushes are proposed. A change whose case still
-		// has a task to ship waits, unless the change's own ticket has a pull request open —
-		// then its change was pushed before (D98, D127) and it proposes as always.
-		wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
+		ok, err := s.proposeNow(ctx, q, cs)
 		if err != nil {
 			return err
 		}
-		if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
-			return err
-		}
-		still, err := q.CaseStillToShip(ctx, wi.CaseID)
-		if err != nil {
-			return err
-		}
-		if still > 0 {
-			open, err := q.WorkItemHasOpenPull(ctx, &cs.WorkItemID)
-			if err != nil {
-				return err
-			}
-			if !open {
-				return nil // the push waits: nothing is proposed
-			}
+		if !ok {
+			return nil // the push waits: nothing is proposed
 		}
 		out, created, err = s.proposeChangeSet(ctx, q, tc)
 		return err
 	})
-	if err != nil || !created || out.ChecksFix == nil {
+	if err != nil || !created {
 		return out, err
 	}
-	// A fix for failing checks of a pull request a person approved on GitHub: maybe no ack (D98).
-	acked, err := s.autoAck(ctx, out, cs)
-	if err != nil {
-		s.log.Warn("outbox: pushing without an ack", "item", out.ID, "err", err)
-		return out, nil // it waits for an ack
-	}
-	if acked != nil {
+	if acked, _ := s.autoAckCovered(ctx, out, cs); acked != nil {
 		return *acked, nil
 	}
 	return out, nil
 }
 
+// proposeNow reports whether a change's push may be proposed now: its case has no task still
+// waiting to ship (implementing or in review), or the change's own ticket has a pull request open
+// — its change was pushed before, so a follow-up fix proposes as always (D98, D127). The caller
+// holds the case's lock, so one run at a time decides where the case's pushes are proposed.
+func (s *Service) proposeNow(ctx context.Context, q *dbq.Queries, cs engineer.ChangeSet) (bool, error) {
+	wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
+		return false, err
+	}
+	still, err := q.CaseStillToShip(ctx, wi.CaseID)
+	if err != nil {
+		return false, err
+	}
+	if still == 0 {
+		return true, nil
+	}
+	return q.WorkItemHasOpenPull(ctx, &cs.WorkItemID)
+}
+
 // ProposeCaseChanges proposes the push of every ready change set of a task's case that has no
 // item yet, in one transaction, once no task of the case still waits to ship: the case's ack
-// decisions then appear together, whichever task was checked last. A change set that isn't its
-// ticket's latest any more is skipped.
+// decisions then appear together, whichever task was checked last (see proposeCaseChanges). A
+// change set that isn't its ticket's latest any more is skipped.
 func (s *Service) ProposeCaseChanges(ctx context.Context, workItemID uuid.UUID) error {
 	wi, err := s.q.GetWorkItem(ctx, workItemID)
 	if err != nil {
@@ -238,11 +239,19 @@ func (s *Service) ProposeWaitingChanges(ctx context.Context) error {
 	return nil
 }
 
-// proposeCaseChanges proposes a case's ready changes that have no item, once no task of it still
-// waits to ship. The case's lock is held, so one run at a time decides; a closed case's changes
-// aren't proposed (ChangeSetsAwaitingPush).
+// proposeCaseChanges proposes a case's ready changes that have no item, in one transaction, once
+// no task of it still waits to ship. A change whose own ticket has a pull request open was
+// pushed before: a follow-up fix proposes even while the case waits (D98, D127). The case's lock
+// is held, so one run at a time decides; a closed case's changes aren't proposed
+// (ChangeSetsAwaitingPush); a change that isn't its ticket's latest any more is skipped. After
+// the transaction, every push a GitHub approval covers is acked at propose time, as in
+// ProposeChangeSet (D98).
 func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var ack []struct {
+		it Item
+		cs engineer.ChangeSet
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if _, err := q.LockCase(ctx, caseID); err != nil {
 			return err
@@ -250,9 +259,6 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 		still, err := q.CaseStillToShip(ctx, caseID)
 		if err != nil {
 			return err
-		}
-		if still > 0 {
-			return nil // the case isn't through: nobody's push is proposed yet
 		}
 		ids, err := q.ChangeSetsAwaitingPush(ctx, caseID)
 		if err != nil {
@@ -263,12 +269,40 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 			if err != nil {
 				return err
 			}
-			if _, _, err := s.proposeChangeSet(ctx, q, tc); err != nil && !errors.Is(err, ErrNotLatest) {
+			// A change whose own ticket has a pull request open was pushed before: it proposes
+			// as always, even while the case's other tasks wait (D98, D127). The rest wait until
+			// no task of the case still ships, so the case's ack decisions come together.
+			if still > 0 {
+				open, err := q.WorkItemHasOpenPull(ctx, &tc.ChangeSet.WorkItemID)
+				if err != nil {
+					return err
+				}
+				if !open {
+					continue // the case isn't through: this push waits
+				}
+			}
+			out, created, err := s.proposeChangeSet(ctx, q, tc)
+			if err != nil && !errors.Is(err, ErrNotLatest) {
 				return err
+			}
+			if created {
+				ack = append(ack, struct {
+					it Item
+					cs engineer.ChangeSet
+				}{out, tc.ChangeSet})
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// Production proposes through here, so a fix for failing checks a person approved on GitHub
+	// is acked at propose time here too, not only in ProposeChangeSet (D98).
+	for _, a := range ack {
+		s.autoAckCovered(ctx, a.it, a.cs)
+	}
+	return nil
 }
 
 // proposeChangeSet inserts the change set's push item in the caller's transaction: superseding older
@@ -300,6 +334,22 @@ func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engin
 	}
 	out = s.itemFrom(ctx, o)
 	return out, true, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+}
+
+// autoAckCovered is the propose-time half of D98: when the push just proposed fixes the failing
+// checks of a pull request a person approved on GitHub, it is acked right away. It returns the
+// acked item, or nil when the fix waits for an ack like any push. Proposing happens through
+// proposeCaseChanges in production now, so both proposal paths end here.
+func (s *Service) autoAckCovered(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
+	if it.ChecksFix == nil {
+		return nil, nil
+	}
+	acked, err := s.autoAck(ctx, it, cs)
+	if err != nil {
+		s.log.Warn("outbox: pushing without an ack", "item", it.ID, "err", err)
+		return nil, nil // it waits for an ack
+	}
+	return acked, nil
 }
 
 // MaxAutoPushes is how many follow-up fixes Zunft pushes onto a pull request without an ack,
