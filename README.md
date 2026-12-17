@@ -40,7 +40,7 @@
 
 🔍 **Finds what's wrong.** Point Zunft at a GitHub organisation or a GitLab group. It summarises every repository, maps how they call, use and deploy each other, and audits each one. Every finding comes with a file and line that Zunft has checked.
 
-🛠️ **Fixes it, end to end.** The Architect plans the fix, the Engineer writes it in a sandbox, QA reviews it, and after your ack Zunft opens a draft pull request. Once it's merged, the Auditor checks the problem is really gone. When the model has nothing else to do, Zunft starts on the open findings by itself.
+🛠️ **Fixes it, end to end.** The Architect plans the fix, the Engineer writes it in a sandbox, QA reviews it, and after your ack Zunft pushes the branch and hands you its pull request to open, filled in. You are its author, so your team's review rules still ask for a second person. Once it's merged, the Auditor checks the problem is really gone. When the model has nothing else to do, Zunft starts on the open findings by itself.
 
 👀 **Reviews your team's pull requests** seconds after they open. You edit the review, ack it, and Zunft posts it.
 
@@ -106,7 +106,7 @@ Everything is at **[zunft-org.github.io/zunft](https://zunft-org.github.io/zunft
 > [!WARNING]
 > **Zunft is vibe coded and has not been tested in production.** Most of its code and documentation was written by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design: read the code before you give it credentials.
 
-**Built:** the six agents, cases and Work, a chat that answers from your code and knowledge, shared memory, the model endpoint for your editor, the model proxy, GitHub, GitLab and Jira Data Center as read-only sources, the GitHub App (draft pull requests, posted reviews, CI fixes), checked web tools, the Helm chart.
+**Built:** the six agents, cases and Work, a chat that answers from your code and knowledge, shared memory, the model endpoint for your editor, the model proxy, GitHub, GitLab and Jira Data Center as read-only sources, the GitHub App (pushes, pull requests ready to open, posted reviews, CI fixes), checked web tools, the Helm chart.
 **Next:** the SRE agent with Mimir, Loki and Alertmanager, the Architect's review mode, and writing to Jira. See the [roadmap](ROADMAP.md).
 
 ## Contributing

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,19 +34,37 @@ func pullFrom(p *github.PullRequest) PullRequest {
 	}
 }
 
-// OpenDraft opens a draft pull request from head into base, or returns the open one from head;
-// created says which. Only the outbox calls it, after an ack.
-func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body string) (PullRequest, bool, error) {
-	gh, err := a.Client(ctx, r, true)
+// OpenFrom is the open pull request from a branch of the repository, nil if there's none; read
+// with a read-only token.
+func (a *App) OpenFrom(ctx context.Context, r Repo, head string) (*PullRequest, error) {
+	gh, err := a.Client(ctx, r, false)
 	if err != nil {
-		return PullRequest{}, false, err
+		return nil, err
 	}
 	open, _, err := gh.PullRequests.List(ctx, r.Owner, r.Name, &github.PullRequestListOptions{State: "open", Head: r.Owner + ":" + head})
 	if err != nil {
-		return PullRequest{}, false, fmt.Errorf("listing pull requests: %w", err)
+		return nil, fmt.Errorf("listing pull requests: %w", err)
 	}
-	if len(open) > 0 {
-		return pullFrom(open[0]), false, nil
+	if len(open) == 0 {
+		return nil, nil
+	}
+	p := pullFrom(open[0])
+	return &p, nil
+}
+
+// OpenDraft opens a draft pull request from head into base, or returns the open one from head;
+// created says which. Only the outbox calls it, after an ack.
+func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body string) (PullRequest, bool, error) {
+	open, err := a.OpenFrom(ctx, r, head)
+	if err != nil {
+		return PullRequest{}, false, err
+	}
+	if open != nil {
+		return *open, false, nil
+	}
+	gh, err := a.Client(ctx, r, true)
+	if err != nil {
+		return PullRequest{}, false, err
 	}
 	p, _, err := gh.PullRequests.Create(ctx, r.Owner, r.Name, github.CreatePullRequest{
 		Title: new(title), Head: head, Base: base, Body: new(body), Draft: new(true),
@@ -54,6 +73,27 @@ func (a *App) OpenDraft(ctx context.Context, r Repo, head, base, title, body str
 		return PullRequest{}, false, fmt.Errorf("opening a pull request: %w", err)
 	}
 	return pullFrom(p), true, nil
+}
+
+// MaxPullURL is how long the address of GitHub's form may get: well under what its servers take
+// in a request line (they answer 414 beyond some 8000 bytes).
+const MaxPullURL = 6000
+
+// NewPullURL is where a person opens a pull request from head into base on GitHub: the compare
+// page with its form open and filled in with a title and a body, both of which they can still
+// change. Whoever calls it keeps the body short enough for MaxPullURL.
+func (a *App) NewPullURL(r Repo, head, base, title, body string) string {
+	return fmt.Sprintf("%s/%s/%s/compare/%s...%s?", a.server.String(), url.PathEscape(r.Owner), url.PathEscape(r.Name), refPath(base), refPath(head)) +
+		url.Values{"quick_pull": {"1"}, "title": {title}, "body": {body}}.Encode()
+}
+
+// refPath is a branch name in a path: its slashes stay.
+func refPath(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
 
 // Comment posts a comment on a pull request. Only the outbox calls it.
@@ -168,21 +208,68 @@ func Unprocessable(err error) bool {
 	return errors.As(err, &e) && e.Response != nil && e.Response.StatusCode == http.StatusUnprocessableEntity
 }
 
-// CheckRun is a check on a commit, as far as Zunft needs it.
+// CheckRun is a check on a commit, as far as Zunft needs it. GitHub has two kinds: check runs,
+// which GitHub Actions and other Apps report, and commit statuses, which CI systems outside
+// GitHub report (Jenkins, Prow and others). Reported marks a commit status: it says only its
+// state, a line of description and a link, and it has no log Zunft could read.
 type CheckRun struct {
 	ID         int64
-	Name       string
-	Status     string // queued, in_progress, completed
-	Conclusion string // success, failure, timed_out, cancelled, neutral, skipped, …
+	Name       string // a commit status's context
+	Status     string // queued, in_progress, completed; a pending commit status is in_progress
+	Conclusion string // success, failure, timed_out, cancelled, neutral, skipped, …; a commit status's state: success, failure, error
 	URL        string
 	App        string // the app that runs it, e.g. github-actions
-	Summary    string
+	Summary    string // a commit status's description
 	Text       string
+	Reported   bool
 }
 
-// Failed says whether a completed check failed: cancelled, skipped and neutral ones didn't.
+// Failed says whether a completed check failed: cancelled, skipped and neutral ones didn't. A
+// commit status in the state error did: its check couldn't run.
 func (c CheckRun) Failed() bool {
-	return c.Conclusion == "failure" || c.Conclusion == "timed_out" || c.Conclusion == "startup_failure"
+	return c.Conclusion == "failure" || c.Conclusion == "timed_out" || c.Conclusion == "startup_failure" || c.Conclusion == "error"
+}
+
+// Checks lists what checks a commit on GitHub: the latest run of each check run, then the latest
+// of each commit status (D126).
+func (a *App) Checks(ctx context.Context, r Repo, sha string) ([]CheckRun, error) {
+	runs, err := a.CheckRuns(ctx, r, sha)
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := a.Statuses(ctx, r, sha)
+	if err != nil {
+		return nil, err
+	}
+	return append(runs, statuses...), nil
+}
+
+// Statuses lists the latest commit status of each context on a commit, with a read-only token.
+func (a *App) Statuses(ctx context.Context, r Repo, sha string) ([]CheckRun, error) {
+	gh, err := a.Client(ctx, r, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []CheckRun
+	opt := &github.ListOptions{PerPage: 100}
+	for page := 0; page < 10; page++ {
+		res, resp, err := gh.Repositories.GetCombinedStatus(ctx, r.Owner, r.Name, sha, opt)
+		if err != nil {
+			return nil, fmt.Errorf("listing the commit statuses: %w", err)
+		}
+		for _, st := range res.Statuses {
+			c := CheckRun{ID: st.GetID(), Name: st.GetContext(), Status: "in_progress", URL: st.GetTargetURL(), Summary: st.GetDescription(), Reported: true}
+			if state := st.GetState(); state != "pending" {
+				c.Status, c.Conclusion = "completed", state
+			}
+			out = append(out, c)
+		}
+		if resp.NextPage == 0 {
+			break
+		}
+		opt.Page = resp.NextPage
+	}
+	return out, nil
 }
 
 // CheckRuns lists the latest check run of each check on a commit, with a read-only token.

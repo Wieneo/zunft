@@ -9,6 +9,10 @@
 	import QuestionAnswer from '#lib/components/runs/QuestionAnswer.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
+	import Markdown from '#lib/components/Markdown.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
+	import { fileMarks } from '#lib/reviews.js';
 	import { timeAgo } from '#lib/format.js';
 	import type { ChangeSet } from '#lib/api/client.js';
 
@@ -28,6 +32,7 @@
 	const fetchCommand = $derived(`git fetch ${file} ${cs.branch}:${cs.branch}`);
 	const added = $derived(cs.files.reduce((n, f) => n + f.added, 0));
 	const deleted = $derived(cs.files.reduce((n, f) => n + f.deleted, 0));
+	const marks = $derived(cs.qa?.review ? fileMarks(cs.qa.review) : {});
 
 	async function copy(text: string) {
 		try {
@@ -39,14 +44,17 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6 text-sm">
+<!-- The first part has no line above it: there is nothing of the view to part it from. -->
+<div
+	class="flex flex-col gap-5 text-sm [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0"
+>
 	{#if !asked}
 		<!-- The question is shown by the decision above. -->
 	{:else if cs.status === 'question'}
 		<div class="flex flex-col gap-4 rounded-lg border border-attention/60 bg-attention/10 p-4">
 			<div>
 				<p class="font-medium">The Engineer needs a decision</p>
-				<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.question}</p>
+				<Markdown text={cs.question ?? ''} dense class="mt-1 max-w-[46rem]" />
 			</div>
 			{#if answerable}
 				<QuestionAnswer changeSetId={cs.id} commits={cs.bundleSize > 0} />
@@ -55,23 +63,22 @@
 	{:else if cs.question}
 		<div class="rounded-lg border p-4">
 			<p class="font-medium">The Engineer asked</p>
-			<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.question}</p>
+			<Markdown text={cs.question} dense class="mt-1 max-w-[46rem]" />
 			{#if cs.answer}
 				<p class="mt-3 font-medium">
 					{cs.answeredBy || 'An engineer'} answered{cs.answeredAt
 						? ` ${timeAgo(cs.answeredAt)}`
 						: ''}
 				</p>
-				<p class="mt-1 leading-relaxed whitespace-pre-wrap">{cs.answer}</p>
+				<p class="mt-1 max-w-[46rem] leading-6 whitespace-pre-wrap">{cs.answer}</p>
 			{/if}
 		</div>
 	{/if}
 
 	{#if summary}
-		<section class="flex flex-col gap-1">
-			<h3 class="font-medium text-muted-foreground">Summary</h3>
-			<p class="leading-relaxed whitespace-pre-wrap">{cs.summary}</p>
-		</section>
+		<Section title="What the Engineer changed">
+			<Prose text={cs.summary} lines={12} />
+		</Section>
 	{/if}
 
 	{#if cs.status === 'pending'}
@@ -108,21 +115,20 @@
 	{/if}
 
 	{#if cs.qa?.review}
-		<section class="flex flex-col gap-2">
-			<h3 class="flex items-center gap-2 font-medium text-muted-foreground">
-				<AgentBadge role="qa" size="sm" /> QA's review before the ack
-				{#if cs.qaRounds}<span class="font-normal">
-						· version {cs.qaRounds + 1}, after {cs.qaRounds}
-						{cs.qaRounds === 1 ? 'revision' : 'revisions'}
-					</span>{/if}
-			</h3>
-			<div class="rounded-lg border p-4"><ReviewView review={cs.qa.review} /></div>
-		</section>
+		<Section title="QA's review before the ack" rule>
+			{#snippet lead()}<AgentBadge role="qa" size="sm" />{/snippet}
+			{#snippet note()}
+				{#if cs.qaRounds}
+					version {cs.qaRounds + 1}, after {cs.qaRounds}
+					{cs.qaRounds === 1 ? 'revision' : 'revisions'}
+				{/if}
+			{/snippet}
+			<ReviewView review={cs.qa.review} draft={false} />
+		</Section>
 	{/if}
 
 	{#if cs.checks.length}
-		<section class="flex flex-col gap-2">
-			<h3 class="font-medium text-muted-foreground">Checks</h3>
+		<Section title="Checks" rule>
 			<ul class="flex flex-col gap-1.5">
 				{#each cs.checks as c (c.name)}
 					<li class="flex gap-2">
@@ -138,13 +144,12 @@
 					</li>
 				{/each}
 			</ul>
-		</section>
+		</Section>
 	{/if}
 
 	<!-- Only change sets from before D83: the runner no longer reruns a test command. -->
 	{#if cs.testCommand}
-		<section class="flex flex-col gap-2">
-			<h3 class="font-medium text-muted-foreground">Tests, rerun by the runner</h3>
+		<Section title="Tests, rerun by the runner" rule>
 			<p class="flex flex-wrap items-center gap-2">
 				<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{cs.testCommand}</code>
 				{#if cs.testExit === 0}
@@ -160,12 +165,11 @@
 						class="mt-2 max-h-80 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{cs.testOutput}</pre>
 				</details>
 			{/if}
-		</section>
+		</Section>
 	{/if}
 
 	{#if cs.bundleSize > 0}
-		<section class="flex flex-col gap-2">
-			<h3 class="font-medium text-muted-foreground">Try it locally</h3>
+		<Section title="Try it locally" rule>
 			<p class="text-muted-foreground">
 				Download the bundle ({Math.ceil(cs.bundleSize / 1024)} KB) and fetch it into your clone:
 			</p>
@@ -189,19 +193,19 @@
 					<Copy class="size-3.5" />
 				</Button>
 			</div>
-		</section>
+		</Section>
 	{/if}
 
 	{#if cs.files.length}
-		<section class="flex flex-col gap-2">
-			<h3 class="font-medium text-muted-foreground">
+		<Section title="The diff" rule>
+			{#snippet note()}
 				{cs.files.length}
-				{cs.files.length === 1 ? 'file' : 'files'} changed ·
-				<span class="text-emerald-700 dark:text-emerald-400">+{added}</span>
-				<span class="text-red-700 dark:text-red-400">−{deleted}</span>
-				· <span class="font-mono">{cs.branch}</span>
-			</h3>
-			{#if cs.diff}<DiffView diff={cs.diff} />{/if}
-		</section>
+				{cs.files.length === 1 ? 'file' : 'files'} ·
+				<span class="font-mono text-xs text-success">+{added}</span>
+				<span class="font-mono text-xs text-destructive">−{deleted}</span>
+				· <span class="font-mono text-xs">{cs.branch}</span>
+			{/snippet}
+			{#if cs.diff}<DiffView diff={cs.diff} {marks} />{/if}
+		</Section>
 	{/if}
 </div>

@@ -92,6 +92,7 @@ export const gateLabels: Record<CaseGate['kind'], string> = {
 	holds: 'A finding still holds',
 	ack: 'Ack a push',
 	fix: 'Ack a fix for failing checks',
+	pull: 'Open a pull request',
 	post: 'Post a review',
 	question: 'Answer a question',
 	dependencies: 'Approve dependencies'

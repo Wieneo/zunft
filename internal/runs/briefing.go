@@ -57,6 +57,14 @@ type DependencyReplay struct {
 	Paths   []string `json:"paths"`
 }
 
+// DependencyBrief is what a briefing says about dependencies: the requests the runner repeats
+// before the agent starts, and what the prompt tells the agent about the commands approved for
+// its repository, so it asks in the words that need no one (D120); "" when there are none.
+type DependencyBrief struct {
+	Replays []DependencyReplay
+	Prompt  string
+}
+
 // toolPrefix is how the harness names an MCP server's tools: OpenCode calls them <server>_<tool>,
 // so the runner registering Zunft's MCP as "zunft" makes search_memory zunft_search_memory in a
 // run. Prompts and reminders use these names, so the agent doesn't have to guess them.
@@ -106,10 +114,12 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	for _, r := range reads {
 		b.Reads = append(b.Reads, r.Name)
 	}
-	if s.replays != nil {
-		if b.Dependencies, err = s.replays(ctx, run); err != nil {
+	if s.dependencies != nil {
+		deps, err := s.dependencies(ctx, run)
+		if err != nil {
 			return b, err
 		}
+		b.Dependencies, d.Vars["Dependencies"] = deps.Replays, deps.Prompt
 	}
 	var prompt bytes.Buffer
 	err = roleTemplates.ExecuteTemplate(&prompt, d.Prompt, d.Vars)

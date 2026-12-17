@@ -20,6 +20,8 @@
 	import ReviewSection from '#lib/components/cases/ReviewSection.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import RunsList from '#lib/components/RunsList.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { api, unwrap, type CaseGate, type CaseStage } from '#lib/api/client.js';
 	import { caseQuery } from '#lib/queries.js';
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
@@ -68,11 +70,11 @@
 		);
 		if (ok) closing = false;
 	}
-	// A task and a review are sections of this page (they have no pages of their own). One opens
-	// by itself when it failed, or when it is the only one and nothing in it waits for a person:
-	// what waits is shown by its decision, and shouldn't be pushed down the page.
-	const opens = (item: { state: string }, count: number) =>
-		item.state === 'failed' || (count === 1 && item.state !== 'you');
+	// A task and a review are sections of this page (they have no pages of their own). Each is
+	// one line that says where it stands, and opens when pressed; only one that failed opens by
+	// itself, since that is what someone came for. The only task of a case used to open whole,
+	// and its ask, runs and summary pushed the stages after it off the screen.
+	const opens = (item: { state: string }) => item.state === 'failed';
 	// A link to one of them (…#task-<id>, …#review-<id>) opens it and brings it into view, once
 	// the case is here.
 	let jumped = false;
@@ -286,7 +288,7 @@
 							{#if s.name === 'audit'}
 								{#if c.finding}
 									{@const f = c.finding}
-									<p class="max-w-[46rem] text-sm leading-6">{f.explanation}</p>
+									<Prose text={f.explanation} lines={3} />
 									{#if f.evidence?.[0]?.path}
 										<p class="font-mono text-xs leading-5 text-muted-foreground">
 											{f.evidence[0].path}{f.evidence[0].line ? `:${f.evidence[0].line}` : ''}
@@ -304,12 +306,12 @@
 								{/if}
 							{:else if s.name === 'design'}
 								{#if design && design.status === 'approved'}
-									<p class="max-w-[46rem] text-sm leading-6">
-										{#if chosen}
-											<b class="font-semibold">{chosen.title}.</b>
-											{chosen.approach}
-										{/if}
-									</p>
+									{#if chosen}
+										<div class="flex flex-col gap-0.5">
+											<p class="text-sm leading-6 font-semibold">{chosen.title}</p>
+											<Prose text={chosen.approach} lines={3} />
+										</div>
+									{/if}
 									<p class="text-[13px] leading-5 text-muted-foreground">
 										{design.versions.at(-1)?.options.length ?? 0} options ·
 										{design.decidedBy
@@ -331,29 +333,32 @@
 								{#if c.tickets.length}
 									<div class="border-t border-border/60">
 										{#each c.tickets as t (t.id)}
-											<TaskSection {t} gates={c.gates} open={opens(t, c.tickets.length)} />
+											<TaskSection {t} gates={c.gates} open={opens(t)} />
 										{/each}
 									</div>
 								{/if}
 							{:else if s.name === 'review'}
 								{#each reviewed as t (t.id)}
 									{@const r = t.changeSet.qa.review}
-									<p class="max-w-[46rem] text-sm leading-6">
-										<b
-											class={cn('font-semibold', r.verdict === 'request_changes' && 'text-warning')}
+									<div class="flex flex-col gap-0.5">
+										<p
+											class={cn(
+												'text-sm leading-6 font-semibold',
+												r.verdict === 'request_changes' && 'text-warning'
+											)}
 										>
 											QA {verdictWords[r.verdict]}
 											{t.repo.name}{t.changeSet.qaRounds
 												? `, after ${t.changeSet.qaRounds} ${t.changeSet.qaRounds === 1 ? 'revision' : 'revisions'}`
-												: ''}.
-										</b>
-										<span class="line-clamp-3">{r.summary}</span>
-									</p>
+												: ''}
+										</p>
+										<Prose text={r.summary} lines={3} />
+									</div>
 								{/each}
 								{#if c.reviews.length}
 									<div class="border-t border-border/60">
 										{#each c.reviews as r (r.id)}
-											<ReviewSection {r} gates={c.gates} open={opens(r, c.reviews.length)} />
+											<ReviewSection {r} gates={c.gates} open={opens(r)} />
 										{/each}
 									</div>
 								{/if}
@@ -402,14 +407,10 @@
 							<!-- The stage's runs that no task and no review lists: the Architect's, the
 							     Auditor's. Each line opens the run's transcript, also while it waits or works. -->
 							{#if s.runs?.length}
-								<section class="flex max-w-[46rem] flex-col gap-1.5">
-									<h3
-										class="text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-									>
-										Runs · {s.runs.length}
-									</h3>
+								<Section title="Runs" class="max-w-[46rem]">
+									{#snippet note()}{s.runs?.length}{/snippet}
 									<RunsList runs={s.runs} />
-								</section>
+								</Section>
 							{/if}
 
 							{@render decisions(gatesOf(s.name))}
@@ -482,11 +483,7 @@
 			aria-label="About the case"
 			class="flex min-w-0 flex-[1_1_16rem] flex-col gap-3 lg:sticky lg:top-40 lg:max-w-80"
 		>
-			<p
-				class="text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-			>
-				This case
-			</p>
+			<p class="text-sm leading-5 font-semibold">This case</p>
 			<dl class="grid grid-cols-[5.75rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px] leading-5">
 				<dt class="text-muted-foreground">Status</dt>
 				<dd class="first-letter:uppercase">

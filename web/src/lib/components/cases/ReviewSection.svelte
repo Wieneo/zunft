@@ -5,6 +5,7 @@
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Ask from '#lib/components/Ask.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import RunsList from '#lib/components/RunsList.svelte';
 	import StateIcon from '#lib/components/cases/StateIcon.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
@@ -64,8 +65,6 @@
 		active: 'text-primary',
 		done: 'text-success'
 	};
-	const label =
-		'text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase';
 </script>
 
 <details id="review-{r.id}" class="group/review scroll-mt-40 border-b border-border/60" bind:open>
@@ -117,8 +116,7 @@
 			</div>
 		{/if}
 
-		<section class="flex flex-col gap-2">
-			<h3 class={label}>The review</h3>
+		<Section title="The review">
 			{#if postWaits}
 				<p class="text-sm leading-6 text-muted-foreground">
 					It waits to be posted: the decision further down shows it, and lets you change it first.
@@ -151,17 +149,17 @@
 			{:else}
 				<p class="text-sm leading-6 text-muted-foreground">QA hasn't started on it yet.</p>
 			{/if}
-		</section>
+		</Section>
 
 		{#if mode === 'split' && r.split}
 			<ReviewSplit item={r.split} requestId={r.id} onAgain={again} {busy} />
 		{/if}
 
 		{#if r.runs?.length}
-			<section class="flex flex-col gap-1.5">
-				<h3 class={label}>Runs · {r.runs.length}</h3>
+			<Section title="Runs">
+				{#snippet note()}{r.runs?.length}{/snippet}
 				<RunsList runs={r.runs} />
-			</section>
+			</Section>
 		{/if}
 
 		{#if mode === 'run'}

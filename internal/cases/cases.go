@@ -174,9 +174,10 @@ type CaseDesign struct {
 }
 
 // CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
-// fix, post), the change set (question) or the dependency request (dependencies).
+// fix, post, and pull: the push whose pull request a person opens), the change set (question) or
+// the dependency request (dependencies).
 type CaseGate struct {
-	Kind      string     `json:"kind" enum:"design,ack,fix,post,question,dependencies,holds"`
+	Kind      string     `json:"kind" enum:"design,ack,fix,pull,post,question,dependencies,holds" doc:"pull: the change is pushed and a person opens its pull request"`
 	ID        uuid.UUID  `json:"id"`
 	TicketID  *uuid.UUID `json:"ticketId"`
 	ReviewID  *uuid.UUID `json:"reviewId"`
@@ -189,18 +190,22 @@ type CaseGate struct {
 
 // pending is what waits for people across all cases, read once per listing.
 type pending struct {
-	pushes    map[uuid.UUID][]outbox.Item // by ticket
-	posts     map[uuid.UUID][]outbox.Item // by review request
-	deps      map[uuid.UUID][]dependencies.DependencyRequest
-	depsByRev map[uuid.UUID][]dependencies.DependencyRequest
-	questions map[uuid.UUID]engineer.EngineerQuestion // by ticket
+	pushes    map[uuid.UUID][]outbox.Item                    // by ticket
+	posts     map[uuid.UUID][]outbox.Item                    // by review request
+	deps      map[uuid.UUID][]dependencies.DependencyRequest // by ticket
+	depsByRev map[uuid.UUID][]dependencies.DependencyRequest // by review request
+	// depsOfCase are those of runs on the case itself, by case: the Architect's on a design, and
+	// the Auditor's that checks the case's finding again.
+	depsOfCase map[uuid.UUID][]dependencies.DependencyRequest
+	questions  map[uuid.UUID]engineer.EngineerQuestion // by ticket
 }
 
 func (s *Service) pending(ctx context.Context) (pending, error) {
 	p := pending{
 		pushes: map[uuid.UUID][]outbox.Item{}, posts: map[uuid.UUID][]outbox.Item{},
 		deps: map[uuid.UUID][]dependencies.DependencyRequest{}, depsByRev: map[uuid.UUID][]dependencies.DependencyRequest{},
-		questions: map[uuid.UUID]engineer.EngineerQuestion{},
+		depsOfCase: map[uuid.UUID][]dependencies.DependencyRequest{},
+		questions:  map[uuid.UUID]engineer.EngineerQuestion{},
 	}
 	items, err := s.outbox.List(ctx, "pending", 200)
 	if err != nil {
@@ -218,13 +223,17 @@ func (s *Service) pending(ctx context.Context) (pending, error) {
 	if err != nil {
 		return p, err
 	}
+	// Every request whose run belongs to a case is a decision of that case: one that no case
+	// showed was counted for people and could be found nowhere (D125). The rest Work lists on
+	// their own.
 	for _, d := range deps {
-		if d.WorkItemID != nil {
+		switch {
+		case d.WorkItemID != nil:
 			p.deps[*d.WorkItemID] = append(p.deps[*d.WorkItemID], d)
-			continue
-		}
-		if r, err := s.runs.Run(ctx, d.RunID); err == nil && r.ReviewRequestID != nil {
-			p.depsByRev[*r.ReviewRequestID] = append(p.depsByRev[*r.ReviewRequestID], d)
+		case d.ReviewRequestID != nil:
+			p.depsByRev[*d.ReviewRequestID] = append(p.depsByRev[*d.ReviewRequestID], d)
+		case d.RunCaseID != nil:
+			p.depsOfCase[*d.RunCaseID] = append(p.depsOfCase[*d.RunCaseID], d)
 		}
 	}
 	qs, err := s.engineer.OpenQuestions(ctx)
@@ -318,6 +327,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
 		c.Design = cd
 	}
+	c.Gates = append(c.Gates, caseGates(r.ID, p)...)
 	wis, err := s.q.WorkItemsForCase(ctx, r.ID)
 	if err != nil {
 		return c, err
@@ -336,7 +346,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 				return c, err
 			}
 		}
-		gates := ticketGates(wi, p)
+		gates := ticketGates(wi, t.Outbox, p, awaitsMerge)
 		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates, awaitsMerge)
 		c.Gates = append(c.Gates, gates...)
 		c.Tickets = append(c.Tickets, t)

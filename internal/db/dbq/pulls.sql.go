@@ -7,12 +7,13 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const checkForRun = `-- name: CheckForRun :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE run_id = $1
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending, updated_at FROM pull_request_checks WHERE run_id = $1
 `
 
 func (q *Queries) CheckForRun(ctx context.Context, runID *uuid.UUID) (PullRequestCheck, error) {
@@ -27,8 +28,25 @@ func (q *Queries) CheckForRun(ctx context.Context, runID *uuid.UUID) (PullReques
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
+		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const clearPullRequestCheckFix = `-- name: ClearPullRequestCheckFix :exec
+UPDATE pull_request_checks SET note = '', run_id = CASE WHEN $1::bool THEN run_id ELSE NULL END WHERE id = $2
+`
+
+type ClearPullRequestCheckFixParams struct {
+	KeepRun bool
+	ID      uuid.UUID
+}
+
+// The failure is gone: so is the note on why no fix started, and a fix that was stopped.
+func (q *Queries) ClearPullRequestCheckFix(ctx context.Context, arg ClearPullRequestCheckFixParams) error {
+	_, err := q.db.Exec(ctx, clearPullRequestCheckFix, arg.KeepRun, arg.ID)
+	return err
 }
 
 const countAutoPush = `-- name: CountAutoPush :one
@@ -151,43 +169,6 @@ func (q *Queries) InsertGitHubEvent(ctx context.Context, arg InsertGitHubEventPa
 	return id, err
 }
 
-const insertPullRequestCheck = `-- name: InsertPullRequestCheck :one
-INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, note)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (pull_request_id, head_sha) DO NOTHING
-RETURNING id, pull_request_id, head_sha, status, failures, run_id, note, created_at
-`
-
-type InsertPullRequestCheckParams struct {
-	PullRequestID uuid.UUID
-	HeadSha       string
-	Status        string
-	Failures      []byte
-	Note          string
-}
-
-func (q *Queries) InsertPullRequestCheck(ctx context.Context, arg InsertPullRequestCheckParams) (PullRequestCheck, error) {
-	row := q.db.QueryRow(ctx, insertPullRequestCheck,
-		arg.PullRequestID,
-		arg.HeadSha,
-		arg.Status,
-		arg.Failures,
-		arg.Note,
-	)
-	var i PullRequestCheck
-	err := row.Scan(
-		&i.ID,
-		&i.PullRequestID,
-		&i.HeadSha,
-		&i.Status,
-		&i.Failures,
-		&i.RunID,
-		&i.Note,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const lastPushedHead = `-- name: LastPushedHead :one
 SELECT cs.head_sha FROM outbox_items o JOIN change_sets cs ON cs.id = o.change_set_id
 WHERE o.work_item_id = $1 AND o.kind = 'push_change_set' AND o.status = 'done'
@@ -203,7 +184,7 @@ func (q *Queries) LastPushedHead(ctx context.Context, workItemID *uuid.UUID) (st
 }
 
 const latestPullRequestCheck = `-- name: LatestPullRequestCheck :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE pull_request_id = $1 ORDER BY created_at DESC LIMIT 1
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending, updated_at FROM pull_request_checks WHERE pull_request_id = $1 ORDER BY updated_at DESC LIMIT 1
 `
 
 func (q *Queries) LatestPullRequestCheck(ctx context.Context, pullRequestID uuid.UUID) (PullRequestCheck, error) {
@@ -218,6 +199,8 @@ func (q *Queries) LatestPullRequestCheck(ctx context.Context, pullRequestID uuid
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -253,7 +236,7 @@ func (q *Queries) LockPullRequest(ctx context.Context, id uuid.UUID) (PullReques
 }
 
 const lockPullRequestCheck = `-- name: LockPullRequestCheck :one
-SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at FROM pull_request_checks WHERE id = $1 FOR UPDATE
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending, updated_at FROM pull_request_checks WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockPullRequestCheck(ctx context.Context, id uuid.UUID) (PullRequestCheck, error) {
@@ -268,8 +251,30 @@ func (q *Queries) LockPullRequestCheck(ctx context.Context, id uuid.UUID) (PullR
 		&i.RunID,
 		&i.Note,
 		&i.CreatedAt,
+		&i.Pending,
+		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const markChecksLooked = `-- name: MarkChecksLooked :exec
+INSERT INTO pull_request_check_looks (pull_request_id, head_sha) VALUES ($1, $2)
+ON CONFLICT (pull_request_id) DO UPDATE SET
+	looked_at = now(), head_sha = EXCLUDED.head_sha,
+	changed_at = CASE WHEN $3::bool OR pull_request_check_looks.head_sha <> EXCLUDED.head_sha THEN now() ELSE pull_request_check_looks.changed_at END
+`
+
+type MarkChecksLookedParams struct {
+	PullRequestID uuid.UUID
+	HeadSha       string
+	Changed       bool
+}
+
+// Zunft looked at a pull request's checks. changed: they aren't as they were, or check runs
+// still run; a new head commit counts as a change too.
+func (q *Queries) MarkChecksLooked(ctx context.Context, arg MarkChecksLookedParams) error {
+	_, err := q.db.Exec(ctx, markChecksLooked, arg.PullRequestID, arg.HeadSha, arg.Changed)
+	return err
 }
 
 const ownPullRequestsAtHead = `-- name: OwnPullRequestsAtHead :many
@@ -322,6 +327,37 @@ func (q *Queries) OwnPullRequestsAtHead(ctx context.Context, arg OwnPullRequests
 	return items, nil
 }
 
+const ownPushedBranch = `-- name: OwnPushedBranch :one
+SELECT cs.work_item_id, cs.head_sha,
+	EXISTS (SELECT 1 FROM reviews rv WHERE rv.change_set_id = cs.id) AS reviewed
+FROM outbox_items o
+JOIN change_sets cs ON cs.id = o.change_set_id
+JOIN work_items wi ON wi.id = cs.work_item_id
+WHERE o.kind = 'push_change_set' AND o.status = 'done' AND wi.repo_id = $1 AND cs.branch = $2
+ORDER BY o.finished_at DESC LIMIT 1
+`
+
+type OwnPushedBranchParams struct {
+	RepoID uuid.UUID
+	Branch string
+}
+
+type OwnPushedBranchRow struct {
+	WorkItemID uuid.UUID
+	HeadSha    string
+	Reviewed   bool
+}
+
+// The task whose change Zunft pushed as this branch of the repository, at its latest push: the
+// commit, and whether QA reviewed that change before the ack. A pull request a person opens from
+// the branch carries the task's change (D124).
+func (q *Queries) OwnPushedBranch(ctx context.Context, arg OwnPushedBranchParams) (OwnPushedBranchRow, error) {
+	row := q.db.QueryRow(ctx, ownPushedBranch, arg.RepoID, arg.Branch)
+	var i OwnPushedBranchRow
+	err := row.Scan(&i.WorkItemID, &i.HeadSha, &i.Reviewed)
+	return i, err
+}
+
 const pullRequestByNumber = `-- name: PullRequestByNumber :one
 SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes FROM pull_requests WHERE repo_id = $1 AND number = $2
 `
@@ -353,6 +389,34 @@ func (q *Queries) PullRequestByNumber(ctx context.Context, arg PullRequestByNumb
 		&i.ApprovedBy,
 		&i.ApprovedAt,
 		&i.AutoPushes,
+	)
+	return i, err
+}
+
+const pullRequestCheckAt = `-- name: PullRequestCheckAt :one
+SELECT id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending, updated_at FROM pull_request_checks WHERE pull_request_id = $1 AND head_sha = $2 FOR UPDATE
+`
+
+type PullRequestCheckAtParams struct {
+	PullRequestID uuid.UUID
+	HeadSha       string
+}
+
+// What Zunft knows of a pull request's checks at a commit, locked for the look that updates it.
+func (q *Queries) PullRequestCheckAt(ctx context.Context, arg PullRequestCheckAtParams) (PullRequestCheck, error) {
+	row := q.db.QueryRow(ctx, pullRequestCheckAt, arg.PullRequestID, arg.HeadSha)
+	var i PullRequestCheck
+	err := row.Scan(
+		&i.ID,
+		&i.PullRequestID,
+		&i.HeadSha,
+		&i.Status,
+		&i.Failures,
+		&i.RunID,
+		&i.Note,
+		&i.CreatedAt,
+		&i.Pending,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -453,6 +517,47 @@ func (q *Queries) PullRequestsForWorkItem(ctx context.Context, workItemID *uuid.
 			&i.ApprovedBy,
 			&i.ApprovedAt,
 			&i.AutoPushes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pullRequestsToLookAt = `-- name: PullRequestsToLookAt :many
+SELECT p.id, p.head_sha, l.looked_at, l.changed_at
+FROM pull_requests p LEFT JOIN pull_request_check_looks l ON l.pull_request_id = p.id AND l.head_sha = p.head_sha
+WHERE p.state = 'open' AND p.work_item_id IS NOT NULL AND p.head_sha <> ''
+ORDER BY l.looked_at NULLS FIRST
+`
+
+type PullRequestsToLookAtRow struct {
+	ID        uuid.UUID
+	HeadSha   string
+	LookedAt  *time.Time
+	ChangedAt *time.Time
+}
+
+// The open pull requests of tasks, with when Zunft last looked at the checks of their head commit
+// and since when those are as they are; never looked at: no times.
+func (q *Queries) PullRequestsToLookAt(ctx context.Context) ([]PullRequestsToLookAtRow, error) {
+	rows, err := q.db.Query(ctx, pullRequestsToLookAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequestsToLookAtRow{}
+	for rows.Next() {
+		var i PullRequestsToLookAtRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.HeadSha,
+			&i.LookedAt,
+			&i.ChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -622,6 +727,48 @@ func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestPa
 		&i.ApprovedBy,
 		&i.ApprovedAt,
 		&i.AutoPushes,
+	)
+	return i, err
+}
+
+const upsertPullRequestCheck = `-- name: UpsertPullRequestCheck :one
+INSERT INTO pull_request_checks (pull_request_id, head_sha, status, failures, pending)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET
+	status = EXCLUDED.status, failures = EXCLUDED.failures, pending = EXCLUDED.pending, updated_at = now()
+RETURNING id, pull_request_id, head_sha, status, failures, run_id, note, created_at, pending, updated_at
+`
+
+type UpsertPullRequestCheckParams struct {
+	PullRequestID uuid.UUID
+	HeadSha       string
+	Status        string
+	Failures      []byte
+	Pending       []string
+}
+
+// What CI says about a pull request at a commit now, over what it said before (D127). The fix's
+// run and the note stay.
+func (q *Queries) UpsertPullRequestCheck(ctx context.Context, arg UpsertPullRequestCheckParams) (PullRequestCheck, error) {
+	row := q.db.QueryRow(ctx, upsertPullRequestCheck,
+		arg.PullRequestID,
+		arg.HeadSha,
+		arg.Status,
+		arg.Failures,
+		arg.Pending,
+	)
+	var i PullRequestCheck
+	err := row.Scan(
+		&i.ID,
+		&i.PullRequestID,
+		&i.HeadSha,
+		&i.Status,
+		&i.Failures,
+		&i.RunID,
+		&i.Note,
+		&i.CreatedAt,
+		&i.Pending,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

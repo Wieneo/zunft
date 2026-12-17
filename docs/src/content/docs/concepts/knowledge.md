@@ -43,7 +43,7 @@ The Indexer reads connections the way a person would: a deployment tool's source
 
 On the map, the layout flows left to right: what deploys or uses something stands to its left. Unconfirmed links are dotted. Pointing at a repository lights up its links; clicking one opens it beside the map with its neighbours around it. The **matrix** view (`?view=matrix`) shows the same links as squares, for when the map gets dense.
 
-A repository's page has **Around this repository**: what calls, uses or deploys it, what it calls, uses or deploys, and how each link was found, with the line as it reads. There engineers confirm or reject unconfirmed links, hide wrong ones and add their own, and link or dismiss the references the Indexer couldn't match. Loose names are never matched automatically: a wrong neighbour misleads more than a missing one.
+A repository's page also lists what holds for its [dependency requests](runs.md#dependencies-on-request) without asking anyone, and takes it back. It has **Around this repository**: what calls, uses or deploys it, what it calls, uses or deploys, and how each link was found, with the line as it reads. There engineers confirm or reject unconfirmed links, hide wrong ones and add their own, and link or dismiss the references the Indexer couldn't match. Loose names are never matched automatically: a wrong neighbour misleads more than a missing one.
 
 The map decides what agents read beyond their own repository: QA, the Engineer, the Architect and the Compactor get their repository's direct neighbours, checked out next to it. The Auditor gets their purpose and summaries.
 

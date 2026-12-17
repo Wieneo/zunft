@@ -6,6 +6,7 @@
 	import EngineerQuestionDetail from '#lib/components/EngineerQuestionDetail.svelte';
 	import DesignView from '#lib/components/cases/DesignView.svelte';
 	import HoldsDetail from '#lib/components/cases/HoldsDetail.svelte';
+	import PullDetail from '#lib/components/cases/PullDetail.svelte';
 	import type { CaseGate, Finding } from '#lib/api/client.js';
 	import {
 		dependencyRequestsQuery,
@@ -15,7 +16,8 @@
 	} from '#lib/queries.js';
 
 	// One decision a case waits for, with what to decide it on: each kind keeps the component it
-	// always had (the push and its diff, the review to post, the question, the dependencies).
+	// always had (the push and its diff, the review to post, the question, the dependencies). A
+	// pushed change whose pull request a person opens (D124) is one too.
 	// `keys` switches on a decision's shortcuts: only where one decision is on screen.
 	let {
 		gate,
@@ -55,6 +57,8 @@
 
 {#if gate.kind === 'holds'}
 	<HoldsDetail {caseId} />
+{:else if gate.kind === 'pull'}
+	<PullDetail {gate} {caseId} />
 {:else if gate.kind === 'design' && design.data}
 	<DesignView design={design.data} />
 {:else if (gate.kind === 'ack' || gate.kind === 'fix') && item}

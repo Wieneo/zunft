@@ -839,10 +839,12 @@
             "type": "string"
           },
           "kind": {
+            "description": "pull: the change is pushed and a person opens its pull request",
             "enum": [
               "design",
               "ack",
               "fix",
+              "pull",
               "post",
               "question",
               "dependencies",
@@ -1607,6 +1609,7 @@
             "type": "string"
           },
           "failures": {
+            "description": "What failed; when the status isn't failed, what had failed before the checks were run again",
             "items": {
               "$ref": "#/components/schemas/CheckFailure"
             },
@@ -1621,6 +1624,13 @@
           "note": {
             "type": "string"
           },
+          "pending": {
+            "description": "Commit statuses that haven't reported",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "runId": {
             "type": [
               "string",
@@ -1628,10 +1638,17 @@
             ]
           },
           "status": {
+            "description": "failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed",
             "enum": [
               "passed",
-              "failed"
+              "failed",
+              "pending"
             ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the checks last changed, as far as Zunft saw",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -1640,9 +1657,11 @@
           "headSha",
           "status",
           "failures",
+          "pending",
           "runId",
           "note",
-          "createdAt"
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -1654,6 +1673,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "noLongerFails": {
+            "description": "The checks were run again since and don't fail any more",
+            "type": "boolean"
           },
           "number": {
             "format": "int64",
@@ -1670,7 +1693,8 @@
           "pullId",
           "number",
           "url",
-          "checks"
+          "checks",
+          "noLongerFails"
         ],
         "type": "object"
       },
@@ -1995,6 +2019,13 @@
           "baseSha": {
             "type": "string"
           },
+          "caseId": {
+            "description": "The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/FileChange"
@@ -2069,6 +2100,13 @@
           "runStatus": {
             "type": "string"
           },
+          "settles": {
+            "description": "The repository's other waiting requests that approving this one settles: those for the same command that then need no one, and those for other commands whose files this one covers",
+            "items": {
+              "$ref": "#/components/schemas/SettledRequest"
+            },
+            "type": "array"
+          },
           "status": {
             "enum": [
               "files",
@@ -2081,7 +2119,8 @@
               "failed",
               "rejected",
               "skipped",
-              "cancelled"
+              "cancelled",
+              "replaced"
             ],
             "type": "string"
           },
@@ -2104,6 +2143,7 @@
           "role",
           "runStatus",
           "workItemId",
+          "caseId",
           "command",
           "paths",
           "reason",
@@ -2113,6 +2153,7 @@
           "baseSha",
           "automatic",
           "commandApproved",
+          "settles",
           "decidedAt",
           "decisionReason",
           "exitCode",
@@ -3383,6 +3424,10 @@
             ],
             "type": "string"
           },
+          "openPullUrl": {
+            "description": "Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open",
+            "type": "string"
+          },
           "reason": {
             "description": "Why it was rejected",
             "type": "string"
@@ -4452,6 +4497,21 @@
         },
         "type": "object"
       },
+      "RemoveDependencyCommandBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "description": "The approved command, exactly as it was asked for",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
       "Repo": {
         "additionalProperties": false,
         "properties": {
@@ -4630,6 +4690,66 @@
         ],
         "type": "object"
       },
+      "RepoCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "approvedBy": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "command",
+          "paths",
+          "approvedBy",
+          "approvedAt"
+        ],
+        "type": "object"
+      },
+      "RepoDecisions": {
+        "additionalProperties": false,
+        "properties": {
+          "commands": {
+            "description": "Commands people approved for the repository, the newest first",
+            "items": {
+              "$ref": "#/components/schemas/RepoCommand"
+            },
+            "type": "array"
+          },
+          "everywhere": {
+            "description": "Commands the deployment approves in every repository",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rejections": {
+            "description": "Rejections that answer the same command with the same files again, the newest first",
+            "items": {
+              "$ref": "#/components/schemas/RepoRejection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands",
+          "everywhere",
+          "rejections"
+        ],
+        "type": "object"
+      },
       "RepoGraph": {
         "additionalProperties": false,
         "properties": {
@@ -4681,6 +4801,45 @@
           "unknown",
           "outside",
           "external"
+        ],
+        "type": "object"
+      },
+      "RepoRejection": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rejectedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejectedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "command",
+          "paths",
+          "reason",
+          "rejectedBy",
+          "rejectedAt"
         ],
         "type": "object"
       },
@@ -5562,6 +5721,39 @@
           "timeZone",
           "targetTtftSeconds",
           "targetTokensPerSecond"
+        ],
+        "type": "object"
+      },
+      "SettledRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "description": "approved: the same command, which then needs no one; replaced: another command, which isn't run",
+            "enum": [
+              "approved",
+              "replaced"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "role",
+          "command",
+          "outcome"
         ],
         "type": "object"
       },
@@ -8004,6 +8196,53 @@
           }
         ],
         "summary": "Approve a dependency request: the command runs with internet, with these files, and is approved for the repository",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
+    "/api/dependency-requests/{id}/forget": {
+      "post": {
+        "operationId": "forget-dependency-rejection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Take back a remembered rejection: the same command with the same files waits for an engineer again",
         "tags": [
           "Dependencies"
         ]
@@ -10486,6 +10725,110 @@
         "summary": "A repository's newest check of its findings against related repositories",
         "tags": [
           "Findings"
+        ]
+      }
+    },
+    "/api/repos/{id}/dependencies": {
+      "get": {
+        "operationId": "repo-dependencies",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "What holds for a repository's dependency requests without asking: approved commands, and remembered rejections",
+        "tags": [
+          "Dependencies"
+        ]
+      }
+    },
+    "/api/repos/{id}/dependencies/remove-command": {
+      "post": {
+        "operationId": "remove-dependency-command",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveDependencyCommandBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoDecisions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Take back a command's approval for a repository: asked for again, it waits for an engineer",
+        "tags": [
+          "Dependencies"
         ]
       }
     },

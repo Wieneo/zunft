@@ -66,6 +66,7 @@ type Repo struct {
 	Installed, Private bool
 	Pulls              []*Pull
 	Checks             []*CheckRun
+	Statuses           []*Status
 }
 
 // Pull is a pull request of the fake.
@@ -79,6 +80,8 @@ type Pull struct {
 	Reviews                 []*Review
 	Comments                []Comment
 	CreatedAt               time.Time
+	// Fork: its head branch is in a fork of the repository, not in the repository itself.
+	Fork bool
 }
 
 type Review struct {
@@ -109,6 +112,16 @@ type CheckRun struct {
 	Conclusion string // success, failure, …
 	Summary    string
 	Log        string
+}
+
+// Status is a commit status, as a CI system outside GitHub reports it: the latest of a context
+// on a commit counts.
+type Status struct {
+	ID          int64
+	Context     string
+	HeadSHA     string
+	State       string // pending, success, failure, error
+	Description string
 }
 
 // Token is an installation token the fake gave out.
@@ -281,6 +294,16 @@ func (s *Server) head(owner, name, branch string) string {
 
 // OpenPull opens a pull request from head into base as user, like a person on GitHub.
 func (s *Server) OpenPull(owner, name, head, base, title, body, user string, draft bool) (*Pull, error) {
+	return s.openPull(owner, name, head, base, title, body, user, draft, false)
+}
+
+// OpenForkPull opens a pull request as user from a branch of their fork: GitHub names the fork as
+// its head's repository. The fake has no forks, so the branch is one of the repository.
+func (s *Server) OpenForkPull(owner, name, head, base, title, body, user string) (*Pull, error) {
+	return s.openPull(owner, name, head, base, title, body, user, false, true)
+}
+
+func (s *Server) openPull(owner, name, head, base, title, body, user string, draft, fork bool) (*Pull, error) {
 	sha := s.head(owner, name, head)
 	if sha == "" {
 		return nil, fmt.Errorf("no branch %s", head)
@@ -293,7 +316,7 @@ func (s *Server) OpenPull(owner, name, head, base, title, body, user string, dra
 	}
 	p := &Pull{
 		Number: len(r.Pulls) + 1, Title: title, Body: body, Head: head, Base: base, HeadSHA: sha, User: user,
-		Draft: draft, State: "open", CreatedAt: time.Now(),
+		Draft: draft, State: "open", CreatedAt: time.Now(), Fork: fork,
 	}
 	r.Pulls = append(r.Pulls, p)
 	ev := s.pullEvent(r, p, "opened", user)
@@ -431,6 +454,30 @@ func (s *Server) FinishChecks(owner, name, sha string, checks map[string]string)
 	return nil
 }
 
+// SetStatus reports a commit status on a commit, as a CI system outside GitHub does: state is
+// pending, success, failure or error.
+func (s *Server) SetStatus(owner, name, sha, context, state, description string) error {
+	if !slices.Contains([]string{"pending", "success", "failure", "error"}, state) {
+		return fmt.Errorf("no such state: %s", state)
+	}
+	s.mu.Lock()
+	r := s.repos[key(owner, name)]
+	if r == nil {
+		s.mu.Unlock()
+		return errors.New("no such repository")
+	}
+	st := &Status{ID: s.id(), Context: context, HeadSHA: sha, State: state, Description: description}
+	r.Statuses = append(r.Statuses, st)
+	j := s.statusJSON(r, st)
+	ev := &github.StatusEvent{
+		ID: j.ID, SHA: new(sha), State: j.State, Context: j.Context, Description: j.Description, TargetURL: j.TargetURL,
+		Repo: s.repoJSON(r), Sender: user2("ci-bot"), Installation: s.installJSON(),
+	}
+	s.mu.Unlock()
+	s.send("status", ev)
+	return nil
+}
+
 // StartCheck adds a check run that's still running on a commit.
 func (s *Server) StartCheck(owner, name, sha, check string) {
 	s.mu.Lock()
@@ -543,11 +590,15 @@ func (s *Server) repoJSON(r *Repo) *github.Repository {
 }
 
 func (s *Server) pullJSON(r *Repo, p *Pull) *github.PullRequest {
+	head := s.repoJSON(r)
+	if p.Fork {
+		head.ID, head.FullName, head.Owner = new(r.ID+1_000_000), new(p.User+"/"+r.Name), user2(p.User)
+	}
 	return &github.PullRequest{
 		Number: new(p.Number), Title: new(p.Title), Body: new(p.Body), State: new(p.State),
 		Draft: new(p.Draft), Merged: new(p.Merged), User: user2(p.User),
 		HTMLURL:   new(fmt.Sprintf("%s/%s/%s/pull/%d", s.BaseURL, r.Owner, r.Name, p.Number)),
-		Head:      &github.PullRequestBranch{Ref: new(p.Head), SHA: new(p.HeadSHA), Repo: s.repoJSON(r)},
+		Head:      &github.PullRequestBranch{Ref: new(p.Head), SHA: new(p.HeadSHA), Repo: head},
 		Base:      &github.PullRequestBranch{Ref: new(p.Base), Repo: s.repoJSON(r)},
 		CreatedAt: &github.Timestamp{Time: p.CreatedAt},
 	}
@@ -580,6 +631,13 @@ func (s *Server) checkJSON(r *Repo, c *CheckRun) *github.CheckRun {
 	return out
 }
 
+func (s *Server) statusJSON(r *Repo, st *Status) *github.RepoStatus {
+	return &github.RepoStatus{
+		ID: new(st.ID), State: new(st.State), Context: new(st.Context), Description: new(st.Description),
+		TargetURL: new(fmt.Sprintf("%s/_fake/ci/%s/%s/%d", s.BaseURL, r.Owner, r.Name, st.ID)),
+	}
+}
+
 // The API.
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
@@ -598,9 +656,11 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/check-runs", s.checkRuns)
+	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/status", s.combinedStatus)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/actions/jobs/{id}/logs", s.jobLogs)
 	m.HandleFunc("GET /_fake/logs/{id}", s.rawLog)
 	m.HandleFunc("GET /{$}", s.page)
+	m.HandleFunc("GET /{owner}/{repo}/compare/{branches...}", s.compare)
 	m.HandleFunc("POST /_fake/{action}", s.act)
 	m.HandleFunc("/{owner}/{repo}/{rest...}", s.gitHTTP)
 	s.mux = m
@@ -805,7 +865,7 @@ func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	out := []*github.PullRequest{}
 	for _, p := range repo.Pulls {
-		if (state == "all" || p.State == state) && (head == "" || strings.EqualFold(head, repo.Owner+":"+p.Head)) {
+		if (state == "all" || p.State == state) && (head == "" || !p.Fork && strings.EqualFold(head, repo.Owner+":"+p.Head)) {
 			out = append(out, s.pullJSON(repo, p))
 		}
 	}
@@ -979,6 +1039,48 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, &github.ListCheckRunsResults{Total: new(len(runs)), CheckRuns: runs})
+}
+
+// combinedStatus is a commit's statuses as GitHub combines them: the latest of each context, and
+// one state for all (failure if one failed or errored, pending if one is pending or there are
+// none, else success).
+func (s *Server) combinedStatus(w http.ResponseWriter, r *http.Request) {
+	repo := s.repoFor(w, r, false)
+	if repo == nil {
+		return
+	}
+	ref := r.PathValue("ref")
+	if sha := s.head(repo.Owner, repo.Name, ref); sha != "" {
+		ref = sha
+	}
+	s.mu.Lock()
+	latest := map[string]*Status{}
+	var contexts []string
+	for _, st := range repo.Statuses {
+		if st.HeadSHA == ref {
+			if latest[st.Context] == nil {
+				contexts = append(contexts, st.Context)
+			}
+			latest[st.Context] = st
+		}
+	}
+	state := "success"
+	if len(contexts) == 0 {
+		state = "pending"
+	}
+	statuses := []*github.RepoStatus{}
+	for _, c := range contexts {
+		st := latest[c]
+		switch {
+		case st.State == "failure" || st.State == "error":
+			state = "failure"
+		case st.State == "pending" && state != "failure":
+			state = "pending"
+		}
+		statuses = append(statuses, s.statusJSON(repo, st))
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, &github.CombinedStatus{State: new(state), SHA: new(ref), TotalCount: new(len(statuses)), Statuses: statuses})
 }
 
 // jobLogs sends a job's log the way GitHub does: a redirect to where it's stored.

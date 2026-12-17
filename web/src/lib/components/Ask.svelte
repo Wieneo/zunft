@@ -10,11 +10,7 @@
 </script>
 
 <section class="flex flex-col gap-1.5">
-	<h2
-		class="text-[11px] leading-[14px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-	>
-		{label}
-	</h2>
+	<h3 class="text-sm leading-5 font-semibold">{label}</h3>
 	<p
 		class={cn(
 			'max-w-[46rem] text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap',

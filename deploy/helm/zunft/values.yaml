@@ -45,15 +45,19 @@ llm:
   maxConcurrentNight: 8
   night: "22:00-06:00"
 
-# The GitHub App (D33): Zunft fetches with its read-only tokens, and after an ack pushes, opens
-# draft pull requests and posts reviews with its tokens that can write. Its webhooks reach the
-# server at /webhooks/github (D36). The App's private key and the webhook's secret are in a Secret
+# The GitHub App (D33): Zunft fetches with its read-only tokens, and after an ack pushes and
+# posts reviews with its tokens that can write. Its webhooks reach the server at /webhooks/github
+# (D36). The App's private key and the webhook's secret are in a Secret
 # of their own: only the worker mounts the key, only the server gets the secret. Name an existing
 # Secret with the keys private-key.pem and webhook-secret, or set them here and the chart creates
 # it. Without appID, Zunft works without the App.
+# pullAuthor: who opens the pull request for a change Zunft pushed (D124). person: an engineer
+# does, from GitHub's form filled in, so they are its author and your review rules ask someone
+# else to review it. app: the App opens a draft as its bot, which one approver can approve alone.
 github:
   appID: ""
   url: https://github.com
+  pullAuthor: person
   existingSecret: ""
   privateKey: ""
   webhookSecret: ""
@@ -139,6 +143,18 @@ runs:
     # A Secret with a key "env": NAME=value lines every fetch's command gets, e.g. GOPRIVATE or an
     # internal package index with its token. The packages' install scripts can read them.
     envSecret: ""
+    # Commands that need no engineer's approval in any repository when the dependency files they
+    # read are unchanged from the base commit (D120). Not set: Zunft's defaults, for the runner
+    # image's toolchains (go mod download, npm ci, npm install, pip install -r requirements.txt,
+    # and the same in a virtual environment). A list replaces them, e.g. with yours for your own
+    # runner image; []: every command needs an engineer once per repository. A command here runs
+    # with internet without anyone looking at it first: list only ones that take nothing from
+    # the agent but the dependency files.
+    commands:
+    # commands:
+    #   - go mod download
+    #   - npm ci
+    #   - uv sync
     # Fetch pods may reach any address but these: the cluster's own networks and the cloud's
     # metadata address. Set them to your cluster's pod, service and node ranges.
     egressExcept:

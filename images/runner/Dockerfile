@@ -1,5 +1,5 @@
 # Zunft's run image: the runner (`zunft run`; `zunft fetch` in fetch sandboxes, D99), OpenCode,
-# git, and the toolchains and language servers agents use: Go with gopls, Python with basedpyright,
+# git, and the toolchains and language servers agents use: Go with gopls, Python with pip and basedpyright,
 # shell with bash-language-server and shellcheck. The agent runs as a user without privileges. Every version is pinned.
 #
 #   make runner-image      (docker build -f images/runner/Dockerfile -t zunft-runner:dev .)
@@ -24,7 +24,7 @@ ARG BASH_LANGUAGE_SERVER_VERSION=5.8.1
 ARG BASEDPYRIGHT_VERSION=1.40.2
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends python3 python3-venv shellcheck ripgrep nodejs npm \
+	&& apt-get install -y --no-install-recommends python3 python3-venv python3-pip shellcheck ripgrep nodejs npm \
 	&& rm -rf /var/lib/apt/lists/*
 
 RUN npm install --global --no-fund --no-audit \
@@ -51,6 +51,10 @@ WORKDIR /home/agent
 # command wrote under the home directory (D99). So tools keep what they download there: Go's
 # module cache (and the toolchains it downloads) too, instead of the base image's /go.
 ENV GOPATH=/home/agent/go \
-	PATH=/home/agent/go/bin:$PATH
+	PATH=/home/agent/go/bin:/home/agent/.local/bin:$PATH
+# pip outside a virtual environment installs into the agent's home too (~/.local, with the scripts
+# of packages in ~/.local/bin). Debian marks its Python as managed by apt, and pip then refuses
+# even that; the agent can't write to the system's packages anyway.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 ENTRYPOINT ["zunft", "run"]

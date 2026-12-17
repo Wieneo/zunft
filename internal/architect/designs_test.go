@@ -2,6 +2,7 @@ package architect
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,29 @@ func TestDecodeDesignInput(t *testing.T) {
 		if r, rel := placeIn(path); r != want[0] || rel != want[1] {
 			t.Errorf("placeIn(%q) = %q, %q; want %q, %q", path, r, rel, want[0], want[1])
 		}
+	}
+}
+
+// The design's summary and each option's approach are held to what a person sees of them
+// without unfolding (D121); a ticket's description, the Engineer's brief, keeps its room.
+func TestDesignLimits(t *testing.T) {
+	in := DesignInput{
+		Summary: strings.Repeat("s", 501),
+		Options: []DesignOption{{
+			Title: "One way", Approach: strings.Repeat("a", 912),
+			Evidence: []DesignEvidence{{Repo: "app", Path: "main.go", Line: 1, Quote: "package main"}},
+		}},
+		Tickets: []DesignTicket{{Title: "Do it", Repo: "app", Description: strings.Repeat("d", 8000), Done: []string{"done"}}},
+	}
+	got := strings.Join(in.Problems([]string{"app"}), "; ")
+	if got != "summary is 501 characters; at most 500; option 0's approach is 912 characters; at most 500" {
+		t.Errorf("problems = %q", got)
+	}
+	in.Summary, in.Options[0].Approach = strings.Repeat("s", 500), strings.Repeat("a", 500)
+	if got := in.Problems([]string{"app"}); len(got) != 0 {
+		t.Errorf("at the limits: %q", got)
+	}
+	if n := strings.Count(string(DesignInputSchema), "at most 500 characters"); n != 2 {
+		t.Errorf("the schema states the limit %d times, want 2 (summary and approach)", n)
 	}
 }

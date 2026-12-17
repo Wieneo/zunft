@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// The fake's own page, to try Zunft's GitHub integration by hand: open a pull request as a
-// person, finish its checks, approve it.
+// The fake's own pages, to try Zunft's GitHub integration by hand: open a pull request as a
+// person, also the one for a change Zunft pushed, finish its checks (check runs, or the commit
+// statuses of a CI system outside GitHub), approve it.
 
 var page = template.Must(template.New("page").Parse(`<!doctype html>
 <html><head><meta charset="utf-8"><title>Fake GitHub</title>
@@ -39,6 +40,10 @@ Add <code>{{.BaseURL}}</code> as a GitHub source in Zunft, organisation <code>ex
     amount_test.go:12: got 9.99, want 10.00
 FAIL
 exit status 1"><button>Checks fail</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="ci/unit-tests"><input type="hidden" name="state" value="success"><input type="hidden" name="description" value="Job succeeded."><button>Status passes</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="ci/unit-tests"><input type="hidden" name="state" value="failure"><input type="hidden" name="description" value="Job failed."><button>Status fails</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="merge-bot"><input type="hidden" name="state" value="pending"><input type="hidden" name="description" value="Needs a review."><button>Merge bot waits</button></form>
+<form method="post" action="{{$.Prefix}}/_fake/status"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="context" value="merge-bot"><input type="hidden" name="state" value="success"><input type="hidden" name="description" value="Ready to merge."><button>Merge bot is content</button></form>
 <form method="post" action="{{$.Prefix}}/_fake/review"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="state" value="APPROVED"><button>Approve as lena</button></form>
 <form method="post" action="{{$.Prefix}}/_fake/dismiss"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><button>Dismiss approvals</button></form>
 {{if .Draft}}<form method="post" action="{{$.Prefix}}/_fake/pull"><input type="hidden" name="repo" value="{{$repo.Owner}}/{{$repo.Name}}"><input type="hidden" name="pull" value="{{.Number}}"><input type="hidden" name="action" value="ready_for_review"><button>Ready for review</button></form>{{end}}
@@ -57,6 +62,49 @@ exit status 1"><button>Checks fail</button></form>
 {{end}}
 </body></html>`))
 
+// GitHub's compare page with its form open, as the address Zunft gives a person for opening a
+// change's pull request leads to it (D124): the title and the body come filled in.
+var compare = template.Must(template.New("compare").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><title>Open a pull request · Fake GitHub</title>
+<style>
+body{font:14px system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#222}
+h1{font-size:1.4rem}.muted{color:#666}input,textarea{font:inherit;width:100%;box-sizing:border-box}
+textarea{height:16rem}
+</style></head><body>
+<h1>Open a pull request</h1>
+<p class="muted">{{.Repo}}: <code>{{.Head}}</code> into <code>{{.Base}}</code>, as lena.</p>
+<form method="post" action="{{.Prefix}}/_fake/compare">
+<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="base" value="{{.Base}}">
+<p><input name="title" value="{{.Title}}" required></p>
+<p><textarea name="body">{{.Body}}</textarea></p>
+<button>Create pull request</button>
+</form>
+</body></html>`))
+
+func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
+	base, head, ok := strings.Cut(r.PathValue("branches"), "...")
+	repo := s.Repo(r.PathValue("owner"), r.PathValue("repo"))
+	if !ok || repo == nil || s.head(repo.Owner, repo.Name, head) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = compare.Execute(w, map[string]any{
+		"Repo": repo.Owner + "/" + repo.Name, "Base": base, "Head": head, "Prefix": s.prefix(),
+		"Title": r.URL.Query().Get("title"), "Body": r.URL.Query().Get("body"),
+	})
+}
+
+// prefix is the path the fake is served under.
+func (s *Server) prefix() string {
+	if i := strings.Index(s.BaseURL, "://"); i >= 0 {
+		if j := strings.Index(s.BaseURL[i+3:], "/"); j >= 0 {
+			return s.BaseURL[i+3+j:]
+		}
+	}
+	return ""
+}
+
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	repos := make([]*Repo, 0, len(s.repos))
@@ -65,12 +113,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	slices.SortFunc(repos, func(a, b *Repo) int { return strings.Compare(a.Owner+"/"+a.Name, b.Owner+"/"+b.Name) })
-	prefix := ""
-	if i := strings.Index(s.BaseURL, "://"); i >= 0 {
-		if j := strings.Index(s.BaseURL[i+3:], "/"); j >= 0 {
-			prefix = s.BaseURL[i+3+j:]
-		}
-	}
+	prefix := s.prefix()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,6 +131,8 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		if _, err = s.Commit(owner, name, branch, "refs/heads/main", map[string]string{r.FormValue("path"): r.FormValue("content")}, r.FormValue("title")); err == nil {
 			_, err = s.OpenPull(owner, name, branch, "main", r.FormValue("title"), "", "lena", false)
 		}
+	case "compare":
+		_, err = s.OpenPull(owner, name, r.FormValue("head"), r.FormValue("base"), r.FormValue("title"), r.FormValue("body"), "lena", false)
 	case "checks":
 		p := s.Pull(owner, name, number)
 		if p == nil {
@@ -95,6 +140,14 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = s.FinishChecks(owner, name, p.HeadSHA, map[string]string{"test": r.FormValue("log")})
+	case "status":
+		// A commit status, as a CI system outside GitHub reports it (D126).
+		p := s.Pull(owner, name, number)
+		if p == nil {
+			http.NotFound(w, r)
+			return
+		}
+		err = s.SetStatus(owner, name, p.HeadSHA, r.FormValue("context"), r.FormValue("state"), r.FormValue("description"))
 	case "review":
 		err = s.Review(owner, name, number, "lena", r.FormValue("state"), "")
 	case "dismiss":

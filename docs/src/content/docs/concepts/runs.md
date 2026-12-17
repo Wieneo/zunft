@@ -58,11 +58,21 @@ Runs clone like from any git server, e.g. `git clone <zunft>/git/example-org/bil
 Runs have no internet, but agents need the libraries a repository uses, to build, run tests and read type definitions. Zunft knows no package format for this: the agent asks for a command, and Zunft runs it somewhere safe.
 
 1. The agent calls `request_dependencies` with a command (`go mod download`, `npm ci`, `uv sync`), the dependency files it reads (`go.mod`, `package-lock.json`, …) and why.
-2. Zunft compares the files with the run's starting commit. **It goes through on its own** when a person approved this command for the repository before and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff.
+2. Zunft compares the files with the run's starting commit. **It goes through on its own** when the command is approved and the files are unchanged, or changed in a way a person approved. **Otherwise it waits for a person** in the run's case, with the command, the reason and each file's diff. A request of a run that belongs to no case (the Indexer's, an audit), or whose case ended, waits in *Work › Needs you* on its own, as *Dependencies for later runs*.
 3. A **fetch sandbox** runs the command: internet, but not the cluster's networks, none of the code but the named files, and no access to the git proxy. What the command wrote comes back into the run.
 4. The run doesn't wait for a person: the Engineer submits what it has, and once the decision is in, a new run continues from its commits with the dependencies in place.
 
-What leaves is the command and the files, both merged code or approved by a person. Install scripts run with internet, as in CI, but see only the dependency files.
+What leaves is the command and the files, both merged code or approved. Install scripts run with internet, as in CI, but see only the dependency files.
+
+**Which commands are approved.** A few common ones need no one in any repository, as long as the files they read are unchanged: `go mod download`, `npm ci`, `npm install`, `pip install -r requirements.txt`, and the last in a virtual environment. Your deployment can [replace the list](../reference/configuration.md#agent-runs) (`ZUNFT_DEPENDENCY_COMMANDS`, or `runs.fetch.commands` in the Helm chart), for example for the tools of your own runner image. An engineer approves any other command once per repository. Unchanged files alone aren't enough: the command is the agent's own text and runs with internet, so someone has to have seen it.
+
+**One decision, not one per run.** Agents word the same install each in their own way, and every run asks for itself. So Zunft tells agents the approved commands, and a decision settles everything it answers:
+
+- **Approving** also lets the repository's other waiting requests for the same command through, and closes those for other commands whose files the approved one covers. Their agents are told to ask with the approved command, and a paused Engineer task continues with it. The decision lists what it settles before you take it.
+- **Rejecting** also rejects the same command with the same files from other runs, and Zunft remembers it: later runs get your reason at once instead of asking you again, until the files change.
+- An agent that asked in its own words and then asks with an approved command withdraws its first request.
+
+**Taking a decision back.** A repository's page (*Knowledge › Repositories*) has **Dependencies**: the commands approved for it, the ones approved everywhere, and the rejections Zunft remembers. *Remove* takes an approval back, and the command waits for an engineer again; *Forget* takes a rejection back, and the next such request reaches you.
 
 ## Change sets
 
@@ -72,7 +82,7 @@ The Engineer commits on its branch `zunft/<task>-<words of its title>`, as the b
 - it contains exactly the run's branch,
 - gitleaks finds no secrets in the lines it adds.
 
-The case shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone: `git fetch cs-42.bundle zunft/…:zunft/…`. After QA and an engineer's ack, the outbox pushes the branch from the worker's repository cache and, with the GitHub App, opens a draft pull request naming the engineer who acked it. It pushes only `zunft/` branches, and only while the branch is still at the commit Zunft checked.
+The case shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone: `git fetch cs-42.bundle zunft/…:zunft/…`. After QA and an engineer's ack, the outbox pushes the branch from the worker's repository cache. With the GitHub App, the case then asks you to open the pull request, from GitHub's form filled in with the task and what the Engineer did. It pushes only `zunft/` branches, and only while the branch is still at the commit Zunft checked.
 
 **One repository per task.** Related repositories are checked out next to the run's own, for reading. If the agent changes one anyway, or says another repository needs a change, Zunft doesn't keep that change: the Architect plans it as a task of its own, in the same case.
 

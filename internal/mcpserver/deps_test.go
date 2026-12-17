@@ -45,12 +45,15 @@ func (checkQueue) EnqueueDependencyFetch(context.Context, pgx.Tx, uuid.UUID) err
 
 // The agent asks for dependencies with a command that's new for the repository: the tool answers
 // as soon as the worker has compared the files, and tells the Engineer not to wait for a person.
+// Its description and its answer name the commands that need no one, so the agent can ask in
+// those words instead (D120).
 func TestRequestDependenciesOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, slog.Default())
 	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
 	svc.Dependencies.Enable(checkQueue{&svc})
+	svc.Dependencies.ApproveEverywhere([]string{"go mod download all", "npm ci"})
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
@@ -90,9 +93,21 @@ func TestRequestDependenciesOverMCP(t *testing.T) {
 		t.Fatalf("answer = %v (error %v)", out, isErr)
 	}
 	note, _ := out["note"].(string)
-	for _, want := range []string{"the command is new for this repository", "Don't wait", "submit_result"} {
+	for _, want := range []string{
+		"the command is new for this repository", "Don't wait", "submit_result",
+		"These need no approval in this repository: `go mod download all`, `npm ci`. If one of them installs what you need, ask with it instead, exactly as written",
+	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q: %s", want, note)
+		}
+	}
+	tools, err := s.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "request_dependencies" && !strings.Contains(tool.Description, "Approved in every repository: `go mod download all`, `npm ci`.") {
+			t.Errorf("the tool's description doesn't name the approved commands: %s", tool.Description)
 		}
 	}
 	if d := time.Since(start); d > 30*time.Second {

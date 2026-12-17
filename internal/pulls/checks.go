@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/google/uuid"
@@ -14,9 +15,12 @@ import (
 	"zunft/internal/runs"
 )
 
-// CI on Zunft's own pull requests (step 5b): when a check finishes on the head of one, the worker
-// looks at all of them a minute later; once all are done, it records what failed with the end of
-// its log, and the Engineer tries a follow-up fix on top of the commit Zunft pushed.
+// CI on the pull requests of Zunft's changes (step 5b). A check is a check run (GitHub Actions and
+// other Apps) or a commit status, which CI systems outside GitHub report (D126). Zunft looks at
+// the checks of a pull request's head commit again and again for as long as it is open, and at
+// once when GitHub reports that one finished; what it finds replaces what it knew, so a check
+// that is run again and passes, or one that fails late, shows on the task (D127). When checks
+// fail on the commit Zunft pushed, the Engineer tries a follow-up fix on top of it.
 
 // ChecksQueue looks at a pull request's checks soon, once per pull request and commit.
 type ChecksQueue interface {
@@ -26,8 +30,46 @@ type ChecksQueue interface {
 // How much of a failed check's log the Engineer reads.
 const logTail = 12000
 
-// checksDone notes that a check finished on a commit: Zunft's pull requests at that commit get
-// their checks looked at.
+// LookEvery is how often Zunft looks at the checks of an open pull request, by how long they
+// have been as they are: often while a commit is fresh, when CI works on it, and seldom on one
+// that has waited for a review for days. A finished check that GitHub reports starts a look
+// right away, whatever the pace.
+func LookEvery(quiet time.Duration) time.Duration {
+	switch {
+	case quiet < time.Hour:
+		return 3 * time.Minute
+	case quiet < 24*time.Hour:
+		return 15 * time.Minute
+	}
+	return time.Hour
+}
+
+// Look is a pull request whose checks are due for a look, at its head commit.
+type Look struct {
+	PullID uuid.UUID
+	SHA    string
+}
+
+// Due lists the open pull requests of tasks whose checks Zunft should look at now.
+func (s *Service) Due(ctx context.Context, now time.Time) ([]Look, error) {
+	if s.app == nil {
+		return nil, nil
+	}
+	rows, err := s.q.PullRequestsToLookAt(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Look
+	for _, r := range rows {
+		if r.LookedAt == nil || r.ChangedAt == nil || now.Sub(*r.LookedAt) >= LookEvery(now.Sub(*r.ChangedAt)) {
+			out = append(out, Look{PullID: r.ID, SHA: r.HeadSha})
+		}
+	}
+	return out, nil
+}
+
+// checksDone notes that a check finished on a commit: the pull requests of tasks at that commit
+// get their checks looked at.
 func (s *Service) checksDone(ctx context.Context, repo *github.Repository, sha string) (string, error) {
 	if s.app == nil || s.checks == nil {
 		return "no GitHub App", nil
@@ -56,40 +98,62 @@ func (s *Service) checksDone(ctx context.Context, repo *github.Repository, sha s
 	return "checks of " + strings.Join(nums, ", ") + " to look at", nil
 }
 
-// Checks looks at the checks of one of Zunft's pull requests at a commit. wait: some still run.
-// Once all are done, it records them, and when some failed on the commit Zunft pushed last,
-// starts the Engineer's follow-up fix; when someone else pushed after Zunft, it leaves the
-// failure to them.
-func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) (wait bool, err error) {
+// Checks looks at the checks of a task's pull request at a commit, its check runs and its commit
+// statuses, and records what they say now over what Zunft knew (D127):
+//
+//   - While check runs still run, nothing changes: they end, so Zunft waits for them.
+//   - A check failed: failed, with what failed. On the commit Zunft pushed last, the Engineer
+//     starts a follow-up fix, once per commit; when someone else pushed after Zunft, the failure
+//     is left to them. A check that fails later is added, and a fix that hasn't started yet
+//     learns of it.
+//   - Nothing failed: pending while commit statuses haven't reported, which are named, else
+//     passed. Nothing waits for a pending status: one can stay so for as long as it waits for
+//     people. A fix for a failure that is gone is stopped if its run hasn't ended.
+func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) error {
 	if s.app == nil {
-		return false, nil
+		return nil
 	}
 	pr, err := s.q.GetPullRequest(ctx, pullID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	if pr.State != "open" || pr.HeadSha != sha || pr.WorkItemID == nil {
-		return false, nil // moved on
+		return nil // moved on
+	}
+	looked := func(changed bool) error {
+		return s.q.MarkChecksLooked(ctx, dbq.MarkChecksLookedParams{PullRequestID: pr.ID, HeadSha: sha, Changed: changed})
 	}
 	repo, err := s.runs.Repo(ctx, pr.RepoID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	r, ok := s.app.Covers(repo.Remote)
 	if !ok {
-		return false, nil
+		return looked(false)
 	}
-	checks, err := s.app.CheckRuns(ctx, r, sha)
-	if err != nil || len(checks) == 0 {
-		return false, err
+	checks, err := s.app.Checks(ctx, r, sha)
+	if err != nil {
+		return err
 	}
+	if len(checks) == 0 {
+		return looked(false)
+	}
+	var pending []string
 	for _, c := range checks {
-		if c.Status != "completed" {
-			return true, nil
+		switch {
+		case c.Status == "completed":
+		case !c.Reported:
+			return looked(true) // a check run still runs
+		default:
+			pending = append(pending, c.Name)
 		}
+	}
+	known, err := s.engineer.ChecksAt(ctx, pr.ID, sha)
+	if err != nil {
+		return err
 	}
 	var failures []runs.CheckFailure
 	for _, c := range checks {
@@ -97,7 +161,11 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) (wai
 			continue
 		}
 		f := runs.CheckFailure{Name: c.Name, Conclusion: c.Conclusion, URL: c.URL, Summary: clip(strings.TrimSpace(c.Summary+"\n\n"+c.Text), 4000)}
-		if c.App == "github-actions" {
+		// A failure Zunft knows already keeps the log it read then: a job that is run again has
+		// a new address.
+		if was := knownFailure(known, f); was != nil {
+			f.Log = was.Log
+		} else if c.App == "github-actions" {
 			if log, err := s.app.JobLog(ctx, r, c.ID, logTail); err == nil {
 				f.Log = log
 			} else {
@@ -106,30 +174,51 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) (wai
 		}
 		failures = append(failures, f)
 	}
-	note := ""
-	if len(failures) > 0 {
-		last, err := s.q.LastPushedHead(ctx, pr.WorkItemID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return false, err
-		}
-		if last != sha {
-			note = "Someone else pushed to the branch after Zunft, so the Engineer leaves the failure to them."
-		}
-	}
-	c, created, err := s.engineer.RecordChecks(ctx, pr.ID, sha, failures, note)
-	if err != nil || !created || c.Status == "passed" || note != "" {
-		return false, err
-	}
-	run, why, err := s.engineer.StartChecksFix(ctx, c.ID)
+	now, before, err := s.engineer.RecordChecks(ctx, pr.ID, sha, failures, pending)
 	if err != nil {
-		return false, err
+		return err
+	}
+	changed := before == nil || before.Status != now.Status || before.UpdatedAt != now.UpdatedAt
+	if err := looked(changed); err != nil {
+		return err
+	}
+	if before != nil && before.Status == "failed" && now.Status != "failed" {
+		s.log.Info("github: the checks don't fail any more", "pull", pr.Number, "stoppedFix", before.RunID != nil && now.RunID == nil)
+	}
+	// A failure nobody tried to fix yet, and for which nothing said why not.
+	if now.Status != "failed" || now.RunID != nil || now.Note != "" {
+		return nil
+	}
+	last, err := s.q.LastPushedHead(ctx, pr.WorkItemID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if last != sha {
+		return s.engineer.NoteChecks(ctx, now.ID, "Someone else pushed to the branch after Zunft, so the Engineer leaves the failure to them.")
+	}
+	run, why, err := s.engineer.StartChecksFix(ctx, now.ID)
+	if err != nil {
+		return err
 	}
 	if run != nil {
 		s.log.Info("github: checks failed, the Engineer tries a fix", "pull", pr.Number, "run", run.ID)
-	} else if why != "" {
+	} else if why != "" && changed {
 		s.log.Info("github: checks failed, no fix started", "pull", pr.Number, "why", why)
 	}
-	return false, nil
+	return nil
+}
+
+// knownFailure is the failure Zunft recorded for the same run of a check, nil if it is new.
+func knownFailure(known *runs.Checks, f runs.CheckFailure) *runs.CheckFailure {
+	if known == nil || known.Status != "failed" {
+		return nil
+	}
+	for i, k := range known.Failures {
+		if k.Name == f.Name && k.URL == f.URL && k.Conclusion == f.Conclusion && k.Summary == f.Summary {
+			return &known.Failures[i]
+		}
+	}
+	return nil
 }
 
 func clip(s string, n int) string {

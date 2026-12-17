@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -61,5 +62,34 @@ func TestLoad(t *testing.T) {
 	t.Setenv("ZUNFT_BASE_URL", "not a url")
 	if _, err := Load(); err == nil {
 		t.Error("an invalid base URL must be rejected")
+	}
+}
+
+func TestDependencyCommandList(t *testing.T) {
+	if got := (Config{}).DependencyCommandList(); !slices.Equal(got, DefaultDependencyCommands) {
+		t.Errorf("unset = %q, want the defaults", got)
+	}
+	if got := (Config{DependencyCommands: " none\n"}).DependencyCommandList(); len(got) != 0 {
+		t.Errorf("none = %q", got)
+	}
+	got := Config{DependencyCommands: "go mod download\n\n# Rust\n  cargo fetch \ngo mod download\n"}.DependencyCommandList()
+	if want := []string{"go mod download", "cargo fetch"}; !slices.Equal(got, want) {
+		t.Errorf("a list = %q, want %q", got, want)
+	}
+}
+
+// A person opens the pull requests for Zunft's changes unless the App is told to (D124).
+func TestGitHubPullAuthor(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.GitHubPullAuthor != "person" {
+		t.Fatalf("unset = %q, %v; want person", cfg.GitHubPullAuthor, err)
+	}
+	t.Setenv("ZUNFT_GITHUB_PULL_AUTHOR", "app")
+	if cfg, err := Load(); err != nil || cfg.GitHubPullAuthor != "app" {
+		t.Errorf("app = %q, %v", cfg.GitHubPullAuthor, err)
+	}
+	t.Setenv("ZUNFT_GITHUB_PULL_AUTHOR", "bot")
+	if _, err := Load(); err == nil {
+		t.Error("a value other than person or app must be rejected")
 	}
 }

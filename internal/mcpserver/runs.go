@@ -25,6 +25,11 @@ import (
 	"zunft/internal/runs"
 )
 
+// shownAsMarkdown ends the description of every tool whose texts people read in the UI, which
+// renders them as Markdown (D121): unquoted, a name like __init__ or a pattern like *.go would
+// come out as bold or italic text.
+const shownAsMarkdown = " People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks."
+
 const runInstructions = `Zunft is the team's AI hub, and you are one of its agents, working on one task.
 - search_memory finds what the team has learned and confirmed about our services, repos and ways of working. Use it before you start.
 - propose_memory suggests a fact for the team's shared memory; an engineer confirms it before agents use it. Never put secrets or personal data into memory.
@@ -125,7 +130,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 	review := func(srv *mcp.Server) {
 		addTool(srv, &mcp.Tool{
 			Name:        "submit_review",
-			Description: "Submit your review of the change. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+			Description: "Submit your review of the change. Call it exactly once, when you're done; it ends your task. Errors say what to fix." + shownAsMarkdown,
 			InputSchema: qa.ReviewInputSchema,
 		}, s.submitReview)
 	}
@@ -141,7 +146,7 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 		runs.KindFindingCheck: func(srv *mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_check",
-				Description: "Say whether the finding still holds. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+				Description: "Say whether the finding still holds. Call it exactly once, when you're done; it ends your task. Errors say what to fix." + shownAsMarkdown,
 			}, s.submitCheck)
 		},
 		runs.KindCompaction:   s.addCompactorTools,
@@ -150,14 +155,14 @@ func (s *runServer) resultTools() map[runs.Kind]func(*mcp.Server) {
 		runs.KindDesign: func(srv *mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_design",
-				Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix.",
+				Description: "Submit your design: options with the evidence in the code each rests on, the one you recommend, the risks and the tickets. Call it exactly once, when you're done; it ends your task. Errors say what to fix." + shownAsMarkdown,
 				InputSchema: architect.DesignInputSchema,
 			}, s.submitDesign)
 		},
 		runs.KindTicket: func(srv *mcp.Server) {
 			addTool(srv, &mcp.Tool{
 				Name:        "submit_result",
-				Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Name in elsewhere what another repository must change for yours to work; you change only your own. Call it exactly once; it ends your task. Errors say what to fix.",
+				Description: "Submit your result once you've committed your change, or ask a question instead if the task is unclear. Name in elsewhere what another repository must change for yours to work; you change only your own. Call it exactly once; it ends your task. Errors say what to fix." + shownAsMarkdown,
 			}, s.submitResult)
 		},
 	}

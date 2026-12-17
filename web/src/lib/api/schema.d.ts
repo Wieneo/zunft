@@ -433,6 +433,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/dependency-requests/{id}/forget': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Take back a remembered rejection: the same command with the same files waits for an engineer again */
+		post: operations['forget-dependency-rejection'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/dependency-requests/{id}/reject': {
 		parameters: {
 			query?: never;
@@ -1210,6 +1227,40 @@ export interface paths {
 		get: operations['get-compaction'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/repos/{id}/dependencies': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** What holds for a repository's dependency requests without asking: approved commands, and remembered rejections */
+		get: operations['repo-dependencies'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/repos/{id}/dependencies/remove-command': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Take back a command's approval for a repository: asked for again, it waits for an engineer */
+		post: operations['remove-dependency-command'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2011,8 +2062,11 @@ export interface components {
 			/** Format: date-time */
 			createdAt: string;
 			id: string;
-			/** @enum {string} */
-			kind: 'design' | 'ack' | 'fix' | 'post' | 'question' | 'dependencies' | 'holds';
+			/**
+			 * @description pull: the change is pushed and a person opens its pull request
+			 * @enum {string}
+			 */
+			kind: 'design' | 'ack' | 'fix' | 'pull' | 'post' | 'question' | 'dependencies' | 'holds';
 			repo: string;
 			reviewId: string | null;
 			/** @description The agent that asks */
@@ -2234,16 +2288,29 @@ export interface components {
 		Checks: {
 			/** Format: date-time */
 			createdAt: string;
+			/** @description What failed; when the status isn't failed, what had failed before the checks were run again */
 			failures: components['schemas']['CheckFailure'][];
 			headSha: string;
 			id: string;
 			note: string;
+			/** @description Commit statuses that haven't reported */
+			pending: string[];
 			runId: string | null;
-			/** @enum {string} */
-			status: 'passed' | 'failed';
+			/**
+			 * @description failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed
+			 * @enum {string}
+			 */
+			status: 'passed' | 'failed' | 'pending';
+			/**
+			 * Format: date-time
+			 * @description When the checks last changed, as far as Zunft saw
+			 */
+			updatedAt: string;
 		};
 		ChecksFix: {
 			checks: string[];
+			/** @description The checks were run again since and don't fail any more */
+			noLongerFails: boolean;
 			/** Format: int64 */
 			number: number;
 			pullId: string;
@@ -2341,6 +2408,8 @@ export interface components {
 			/** @description Went through without a person */
 			automatic: boolean;
 			baseSha: string;
+			/** @description The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own */
+			caseId: string | null;
 			changes: components['schemas']['FileChange'][];
 			command: string;
 			commandApproved: boolean;
@@ -2365,6 +2434,8 @@ export interface components {
 			role: string;
 			runId: string;
 			runStatus: string;
+			/** @description The repository's other waiting requests that approving this one settles: those for the same command that then need no one, and those for other commands whose files this one covers */
+			settles: components['schemas']['SettledRequest'][];
 			/** @enum {string} */
 			status:
 				| 'files'
@@ -2377,7 +2448,8 @@ export interface components {
 				| 'failed'
 				| 'rejected'
 				| 'skipped'
-				| 'cancelled';
+				| 'cancelled'
+				| 'replaced';
 			/** Format: date-time */
 			updatedAt: string;
 			workItemId: string | null;
@@ -2771,6 +2843,8 @@ export interface components {
 			id: string;
 			/** @enum {string} */
 			kind: 'push_change_set' | 'post_review';
+			/** @description Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open */
+			openPullUrl?: string;
 			/** @description Why it was rejected */
 			reason: string;
 			result: string;
@@ -3097,6 +3171,10 @@ export interface components {
 			/** @description Why, for whoever proposed it */
 			note?: string;
 		};
+		RemoveDependencyCommandBodyBody: {
+			/** @description The approved command, exactly as it was asked for */
+			command: string;
+		};
 		Repo: {
 			/** Format: date-time */
 			archivedAt: string | null;
@@ -3153,6 +3231,21 @@ export interface components {
 			/** @description https token for a private repository, stored encrypted; empty for a public one */
 			token?: string;
 		};
+		RepoCommand: {
+			/** Format: date-time */
+			approvedAt: string;
+			approvedBy: string;
+			command: string;
+			paths: string[];
+		};
+		RepoDecisions: {
+			/** @description Commands people approved for the repository, the newest first */
+			commands: components['schemas']['RepoCommand'][];
+			/** @description Commands the deployment approves in every repository */
+			everywhere: string[];
+			/** @description Rejections that answer the same command with the same files again, the newest first */
+			rejections: components['schemas']['RepoRejection'][];
+		};
 		RepoGraph: {
 			links: components['schemas']['Link'][];
 		};
@@ -3164,6 +3257,15 @@ export interface components {
 			outside: components['schemas']['Reference'][];
 			/** @description References the Indexer read that could be ours but match no repository or service, and no engineer answered */
 			unknown: components['schemas']['Reference'][];
+		};
+		RepoRejection: {
+			command: string;
+			id: string;
+			paths: string[];
+			reason: string;
+			/** Format: date-time */
+			rejectedAt: string | null;
+			rejectedBy: string;
 		};
 		RepoSummary: {
 			/** @description The commit of the default branch it describes */
@@ -3398,6 +3500,17 @@ export interface components {
 			timeZone: string;
 			/** @description Host of the model endpoint, "fake", or empty without a model */
 			upstream: string;
+		};
+		SettledRequest: {
+			command: string;
+			id: string;
+			/**
+			 * @description approved: the same command, which then needs no one; replaced: another command, which isn't run
+			 * @enum {string}
+			 */
+			outcome: 'approved' | 'replaced';
+			role: string;
+			runId: string;
 		};
 		ShareInputBody: {
 			/** @enum {string} */
@@ -4588,6 +4701,37 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['DependencyRequest'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'forget-dependency-rejection': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RepoDecisions'];
 				};
 			};
 			/** @description Error */
@@ -6207,6 +6351,72 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['CompactionState'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'repo-dependencies': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RepoDecisions'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'remove-dependency-command': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['RemoveDependencyCommandBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RepoDecisions'];
 				};
 			};
 			/** @description Error */

@@ -1,11 +1,15 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import Markdown from '#lib/components/Markdown.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import QuestionAnswer from '#lib/components/runs/QuestionAnswer.svelte';
 	import type { EngineerQuestion } from '#lib/api/client.js';
 	import { formatDateTime, timeAgo } from '#lib/format.js';
 
 	// A question an Engineer run ended with (D100): the run's commits are kept, and answering
-	// starts a run that continues the task from them.
+	// starts a run that continues the task from them. The answer's field comes right after the
+	// question, so a long account of where the run got to doesn't stand between the two.
 	let { item }: { item: EngineerQuestion } = $props();
 </script>
 
@@ -22,13 +26,12 @@
 			{timeAgo(item.createdAt)}
 		</time>
 	</p>
-	<section class="flex flex-col gap-1">
-		<h3 class="text-xs leading-4 font-semibold text-muted-foreground">The question</h3>
-		<p class="text-base leading-7 font-medium whitespace-pre-wrap">{item.question}</p>
-	</section>
-	<section class="flex flex-col gap-1">
-		<h3 class="text-xs leading-4 font-semibold text-muted-foreground">Where the run got to</h3>
-		<p class="leading-6 whitespace-pre-wrap">{item.summary}</p>
-	</section>
-	<QuestionAnswer changeSetId={item.changeSetId} commits={item.commits} bar />
+	<Section title="The question">
+		<Markdown text={item.question} class="max-w-[46rem] font-medium" />
+	</Section>
+	<QuestionAnswer changeSetId={item.changeSetId} commits={item.commits} bar>
+		<Section title="Where the run got to" rule class="mt-3">
+			<Prose text={item.summary} lines={4} />
+		</Section>
+	</QuestionAnswer>
 </div>

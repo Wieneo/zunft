@@ -208,6 +208,8 @@ type DependencyRequest struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	ReplacedBy     *uuid.UUID
+	ForgottenAt    *time.Time
 }
 
 type Design struct {
@@ -448,6 +450,7 @@ type OutboxItem struct {
 	ReviewID         *uuid.UUID
 	ReviewRequestID  *uuid.UUID
 	ApprovedOnGithub string
+	OpenPullUrl      string
 }
 
 type PullRequest struct {
@@ -480,6 +483,15 @@ type PullRequestCheck struct {
 	RunID         *uuid.UUID
 	Note          string
 	CreatedAt     time.Time
+	Pending       []string
+	UpdatedAt     time.Time
+}
+
+type PullRequestCheckLook struct {
+	PullRequestID uuid.UUID
+	HeadSha       string
+	LookedAt      time.Time
+	ChangedAt     time.Time
 }
 
 type Repo struct {

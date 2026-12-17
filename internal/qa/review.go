@@ -43,39 +43,55 @@ type Comment struct {
 	Path     string `json:"path" jsonschema:"file path in the repository, e.g. internal/api/memory.go"`
 	Line     int    `json:"line" jsonschema:"line number in the new version of the file"`
 	Severity string `json:"severity" jsonschema:"blocker, major, minor or nit"`
-	Body     string `json:"body" jsonschema:"what to change and why"`
+	Body     string `json:"body" jsonschema:"what to change and why, in at most 400 characters"`
 }
 
 // ReviewInput is the submit_review tool's input.
 type ReviewInput struct {
 	Verdict      string    `json:"verdict" jsonschema:"approve, comment or request_changes"`
-	Summary      string    `json:"summary" jsonschema:"what the change does and your main points, in a few sentences"`
+	Summary      string    `json:"summary" jsonschema:"what the change does and your main points, in a few sentences: at most 400 characters"`
 	Comments     []Comment `json:"comments,omitempty" jsonschema:"at most 15, most important first"`
 	MissingTests []string  `json:"missingTests,omitempty" jsonschema:"behaviour that should have a test and doesn't"`
 }
 
 const maxComments = 15
 
+// Limits are how long a review's texts may be, in characters.
+type Limits struct{ Summary, Comment int }
+
+var (
+	// AgentLimits hold QA to what a person sees of a review without unfolding it in the UI (D121).
+	AgentLimits = Limits{Summary: 400, Comment: 400}
+	// PartLimits are for one part of a review in parts: its summary is read by the final run,
+	// not by a person, and names what the other parts depend on; its comments may end up in the
+	// final review as they are.
+	PartLimits = Limits{Summary: 4000, Comment: 400}
+	// PersonLimits are for an engineer's edit of QA's draft: theirs to word.
+	PersonLimits = Limits{Summary: 4000, Comment: 2000}
+)
+
 var severities = map[string]bool{"blocker": true, "major": true, "minor": true, "nit": true}
 
 // Check returns every problem with the input at once, so the agent can fix them in one go.
-func (in ReviewInput) Check() error {
-	if problems := in.Problems(); len(problems) > 0 {
+func (in ReviewInput) Check(l Limits) error {
+	if problems := in.Problems(l); len(problems) > 0 {
 		return core.Invalid("Fix these and call submit_review again: " + strings.Join(problems, "; ") + ".")
 	}
 	return nil
 }
 
 // Problems lists what's wrong with a review: the agent's, or an engineer's edit of it.
-func (in ReviewInput) Problems() []string {
+func (in ReviewInput) Problems(l Limits) []string {
 	var problems []string
 	switch in.Verdict {
 	case "approve", "comment", "request_changes":
 	default:
 		problems = append(problems, "verdict must be approve, comment or request_changes")
 	}
-	if s := strings.TrimSpace(in.Summary); s == "" || len(s) > 4000 {
-		problems = append(problems, "summary must be 1 to 4000 characters")
+	if strings.TrimSpace(in.Summary) == "" {
+		problems = append(problems, "summary is missing")
+	} else if p, long := core.TooLong("summary", strings.TrimSpace(in.Summary), l.Summary); long {
+		problems = append(problems, p)
 	}
 	if len(in.Comments) > maxComments {
 		problems = append(problems, fmt.Sprintf("at most %d comments: keep the most important ones", maxComments))
@@ -91,8 +107,10 @@ func (in ReviewInput) Problems() []string {
 		if !severities[c.Severity] {
 			problems = append(problems, fmt.Sprintf("comment %d: severity must be blocker, major, minor or nit", n))
 		}
-		if b := strings.TrimSpace(c.Body); b == "" || len(b) > 2000 {
-			problems = append(problems, fmt.Sprintf("comment %d: body must be 1 to 2000 characters", n))
+		if strings.TrimSpace(c.Body) == "" {
+			problems = append(problems, fmt.Sprintf("comment %d: body is missing", n))
+		} else if p, long := core.TooLong(fmt.Sprintf("comment %d: body", n), strings.TrimSpace(c.Body), l.Comment); long {
+			problems = append(problems, p)
 		}
 	}
 	if len(in.MissingTests) > 20 {
@@ -125,7 +143,11 @@ func (s *Service) SubmitReview(ctx context.Context, run runs.Run, in ReviewInput
 	if run.Role != runs.RoleQA || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
 		return Review{}, core.Forbidden("Only QA runs submit reviews.")
 	}
-	if err := in.Check(); err != nil {
+	limits := AgentLimits
+	if run.PartID != nil {
+		limits = PartLimits
+	}
+	if err := in.Check(limits); err != nil {
 		return Review{}, err
 	}
 	for i := range in.Comments {
@@ -211,7 +233,7 @@ var ReviewInputSchema = json.RawMessage(`{
 	"required": ["verdict", "summary"],
 	"properties": {
 		"verdict": {"type": "string", "enum": ["approve", "comment", "request_changes"]},
-		"summary": {"type": "string", "description": "What the change does and your main points, in a few sentences."},
+		"summary": {"type": "string", "description": "What the change does and your main points, in a few sentences: at most 400 characters. One part of a review in parts may take up to 4000, since the final run reads it."},
 		"comments": {
 			"type": ["array", "string"],
 			"description": "A list of at most 15 comments, most important first.",
@@ -221,7 +243,7 @@ var ReviewInputSchema = json.RawMessage(`{
 					"path": {"type": "string", "description": "File path in the repository, e.g. stats/stats.go"},
 					"line": {"type": ["integer", "string"], "description": "One line number in the new version of the file"},
 					"severity": {"type": "string", "enum": ["blocker", "major", "minor", "nit"]},
-					"body": {"type": "string", "description": "What to change and why"}
+					"body": {"type": "string", "description": "What to change and why, in at most 400 characters"}
 				}
 			}
 		},

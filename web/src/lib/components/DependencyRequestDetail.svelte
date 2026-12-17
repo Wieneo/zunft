@@ -5,14 +5,18 @@
 	import DiffView from '#lib/components/runs/DiffView.svelte';
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
 	import Ago from '#lib/components/Ago.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { agentOf } from '#lib/agents.js';
 	import type { DependencyRequest } from '#lib/api/client.js';
-	import { decideDependencies, fileDiff, whyWaiting } from '#lib/dependencies.js';
+	import { decideDependencies, fileDiff, settledText, whyWaiting } from '#lib/dependencies.js';
 
 	// One dependency request (D99): an agent asks Zunft to run a command that installs dependencies,
 	// in a sandbox with internet that holds only the files it names. The decision covers exactly
 	// this command with these files; approving also approves the command for the repository, so
-	// later runs with the base commit's files need no one. The decision is on the bar below.
+	// later runs with the base commit's files need no one. Agents word the same install each in
+	// their own way, so a decision also settles the repository's other waiting requests it answers
+	// (D120), which the view names before the decision. The decision is on the bar below.
 	let { item, keys = false }: { item: DependencyRequest; keys?: boolean } = $props();
 	const qc = useQueryClient();
 	let busy = $state(false);
@@ -47,7 +51,6 @@
 			queueMicrotask(() => reasonInput?.focus());
 		}
 	}
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 <svelte:window {onkeydown} />
@@ -59,21 +62,20 @@
 		</span>, <Ago at={item.createdAt} />. {whyWaiting(item)}
 	</p>
 
-	<section class="flex flex-col gap-1.5">
-		<h3 class={label}>The command</h3>
+	<!-- The command and the files are what is approved, so they stand whole; only the agent's
+	     reason is folded. -->
+	<Section title="The command">
 		<pre
 			class="overflow-x-auto rounded-lg bg-muted px-4 py-3 font-mono text-[13px] whitespace-pre-wrap">{item.command}</pre>
-	</section>
+	</Section>
 
 	{#if item.reason}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>Why the agent needs it</h3>
-			<p class="leading-6 whitespace-pre-wrap">{item.reason}</p>
-		</section>
+		<Section title="Why the agent needs it" rule>
+			<Prose text={item.reason} lines={3} />
+		</Section>
 	{/if}
 
-	<section class="flex flex-col gap-2">
-		<h3 class={label}>The files it gets, against the base commit</h3>
+	<Section title="The files it gets, against the base commit" rule>
 		{#if unchanged.length}
 			<p class="text-muted-foreground">Unchanged: {unchanged.map((c) => c.path).join(', ')}</p>
 		{/if}
@@ -94,7 +96,25 @@
 				<code>scripts</code> in package.json).
 			</p>
 		{/if}
-	</section>
+	</Section>
+
+	{#if item.settles.length}
+		<Section title="What approving also settles in {item.repo}" rule>
+			<ul class="flex flex-col gap-1">
+				{#each item.settles as other (other.id)}
+					<li class="leading-6">
+						<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px]">
+							{other.command}
+						</code>
+						<span class="text-muted-foreground">
+							from the {agentOf(other.role).name}
+							{settledText(other)}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		</Section>
+	{/if}
 
 	<p class="text-[13px] leading-5 text-muted-foreground">
 		{#if engineer}
@@ -108,7 +128,8 @@
 	<DecisionBar>
 		{#snippet note()}
 			{#if rejecting}
-				Say why not, if you like. The agent reads it.
+				Say why not, if you like. The agent reads it. This command with these files is then rejected
+				in {item.repo} without asking again; the repository's page lets you take that back.
 			{:else}
 				Approving runs exactly this command with exactly these files, in a sandbox that reaches the
 				internet but holds none of the code. It also approves the command for {item.repo}.

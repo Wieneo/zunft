@@ -27,10 +27,17 @@ const (
 	waiting = "pending"
 )
 
-// ticketGates are the decisions a ticket waits for.
-func ticketGates(wi engineer.WorkItem, p pending) []CaseGate {
+// ticketGates are the decisions a ticket waits for. ob is the outbox item of its latest change,
+// and awaitsMerge as for deriveTicket.
+func ticketGates(wi engineer.WorkItem, ob *outbox.Item, p pending, awaitsMerge bool) []CaseGate {
 	var out []CaseGate
 	id := wi.ID
+	// The change is pushed and a person opens its pull request, so that they are its author
+	// (D124). Zunft hears of it from GitHub and the task has its pull request then; a branch
+	// someone merged without one is done too.
+	if awaitsPull(wi, ob) && awaitsMerge {
+		out = append(out, CaseGate{Kind: "pull", ID: ob.ID, TicketID: &id, Title: "Open the pull request in " + wi.Repo.Name, Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: *ob.FinishedAt})
+	}
 	for _, it := range p.pushes[wi.ID] {
 		g := CaseGate{Kind: "ack", ID: it.ID, TicketID: &id, Title: "Ack the push to " + wi.Repo.Name, Role: runs.RoleEngineer, Stage: "ship", Repo: wi.Repo.Name, CreatedAt: it.CreatedAt}
 		if it.ChecksFix != nil {
@@ -69,6 +76,22 @@ func reviewGates(rr qa.ReviewRequest, p pending) []CaseGate {
 	return out
 }
 
+// caseGates are the decisions on what the Architect and the Auditor asked for while they worked
+// on the case itself: dependencies for a design, or for checking the case's finding again. Their
+// runs went on without them, so where the case stands doesn't change: approved, the case's later
+// runs in the repository get them.
+func caseGates(id uuid.UUID, p pending) []CaseGate {
+	var out []CaseGate
+	for _, d := range p.depsOfCase[id] {
+		stage := "verify"
+		if d.DesignID != nil {
+			stage = "design"
+		}
+		out = append(out, CaseGate{Kind: "dependencies", ID: d.ID, Title: "Approve dependencies: " + d.Command, Role: d.Role, Stage: stage, Repo: d.Repo, CreatedAt: d.CreatedAt})
+	}
+	return out
+}
+
 func hasKind(gates []CaseGate, kinds ...string) bool {
 	for _, g := range gates {
 		for _, k := range kinds {
@@ -78,6 +101,16 @@ func hasKind(gates []CaseGate, kinds ...string) bool {
 		}
 	}
 	return false
+}
+
+// awaitsPull says whether a ticket's pushed change still waits for a person to open its pull
+// request: the push left that to them, neither a pull request nor a merge came since, and the
+// Engineer didn't start on the ticket again.
+func awaitsPull(wi engineer.WorkItem, ob *outbox.Item) bool {
+	cs, run := wi.ChangeSet, wi.LatestRun
+	return ob != nil && ob.Status == "done" && ob.OpenPullURL != "" && ob.FinishedAt != nil &&
+		cs != nil && cs.ID == derefID(ob.ChangeSetID) && cs.MergedAt == nil && run != nil && cs.RunID == run.ID &&
+		wi.PullRequest == nil && len(wi.PullRequests) == 0
 }
 
 // deriveTicket says at which stage a ticket is, its state there, and its status in a few words.
@@ -97,6 +130,8 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "ship", you, "A fix for failing checks waits for your ack"
 	case hasKind(gates, "ack"):
 		return "ship", you, "The change waits for your ack"
+	case hasKind(gates, "pull"):
+		return "ship", you, "Pushed: open the pull request"
 	case run == nil:
 		return "implement", waiting, "Not started"
 	case run.Status == "queued":
@@ -107,6 +142,12 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "implement", active, "The Engineer is at work"
 	}
 	if cs == nil || cs.RunID != run.ID {
+		// A run on top of a pushed change that was stopped, by a person or by Zunft because the
+		// checks it was to fix don't fail any more (D127), leaves the change as it is on GitHub:
+		// its pull request says where the task stands.
+		if prOpen && run.Status == "cancelled" {
+			return shipState(pr)
+		}
 		switch run.Status {
 		case "cancelled":
 			return "implement", failed, "Stopped"
@@ -210,12 +251,30 @@ func shipState(pr *runs.PullRequest) (string, string, string) {
 		return done, done, fmt.Sprintf("#%d closed without merging", pr.Number)
 	}
 	switch {
-	case pr.Checks == nil:
+	// What CI said about an earlier commit says nothing about the head, whose own checks Zunft
+	// hasn't seen done yet (D126).
+	case pr.Checks == nil || pr.Checks.HeadSHA != pr.HeadSHA:
 		return "ship", ci, fmt.Sprintf("#%d waits for CI", pr.Number)
 	case pr.Checks.Status == "failed":
 		return "ship", failed, fmt.Sprintf("Checks failed on #%d", pr.Number)
+	// Nothing failed, and commit statuses haven't reported: the task says which, since one may
+	// wait for a review and not for CI (D127).
+	case pr.Checks.Status == "pending":
+		return "ship", ci, fmt.Sprintf("#%d waits for %s", pr.Number, named(pr.Checks.Pending))
 	}
 	return "ship", ci, fmt.Sprintf("#%d waits for a merge", pr.Number)
+}
+
+// named lists up to two checks by name, and counts the rest.
+func named(checks []string) string {
+	switch n := len(checks); {
+	case n == 0:
+		return "CI"
+	case n <= 2:
+		return strings.Join(checks, " and ")
+	default:
+		return fmt.Sprintf("%s, %s and %d more checks", checks[0], checks[1], n-2)
+	}
 }
 
 // deriveReview says where a review of a person's pull request stands.

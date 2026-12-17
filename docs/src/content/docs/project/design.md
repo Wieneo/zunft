@@ -74,7 +74,7 @@ How the full design takes a feature from Jira to production. Steps marked *plann
 3. **The Architect** drafts a design. *Planned:* if it would help, it drafts generic questions as consults, and revises the design with the answers.
 4. When Zunft finds every quote in the design, its tasks start; otherwise an engineer reviews it. *Planned:* after an ack, the outbox opens a pull request to the docs repository and creates the tasks in Jira.
 5. **The Engineer** implements each task in a sandbox and hands in a change set.
-6. **QA** reviews the case's changes; when it asks for changes, the Engineer revises them, at most twice. An engineer acks, and the outbox pushes a branch and opens a draft pull request.
+6. **QA** reviews the case's changes; when it asks for changes, the Engineer revises them, at most twice. An engineer acks, the outbox pushes a branch, and a person opens its pull request (D124).
 7. **QA** reviews the pull request on GitHub. *Planned:* the **Architect in review mode** reviews it for fit. Large pull requests are split and merged into one review.
 8. A person reviews and merges.
 9. *Planned:* once the rollout shows up in Kubernetes, the **SRE** watches the affected services, and writes a finding if something regresses.

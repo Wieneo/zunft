@@ -104,8 +104,8 @@ type Service struct {
 	reads func(ctx context.Context, repo uuid.UUID, role string) ([]ReadRepo, error)
 	// summaries: what the Indexer wrote about repositories, for briefings; nil: nothing.
 	summaries Summaries
-	// replays: the dependency requests a run repeats before its agent starts (D99); nil: none.
-	replays func(ctx context.Context, run Run) ([]DependencyReplay, error)
+	// dependencies: what a run's briefing says about dependencies (D99, D120); nil: nothing.
+	dependencies func(ctx context.Context, run Run) (DependencyBrief, error)
 }
 
 // WithJira lets briefings carry the Jira issues a task mentions.
@@ -139,10 +139,10 @@ func (s *Service) RepoFacts(ctx context.Context) (map[uuid.UUID]RepoFacts, error
 	return s.summaries.Facts(ctx)
 }
 
-// WithReplays lets a run's briefing name the dependency requests its runner repeats before the
-// agent starts (D99).
-func (s *Service) WithReplays(f func(ctx context.Context, run Run) ([]DependencyReplay, error)) {
-	s.replays = f
+// WithDependencies lets a run's briefing name the dependency requests its runner repeats before
+// the agent starts (D99), and tell the agent which commands are approved for its repository (D120).
+func (s *Service) WithDependencies(f func(ctx context.Context, run Run) (DependencyBrief, error)) {
+	s.dependencies = f
 }
 
 func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Service {
@@ -335,6 +335,21 @@ func (s *Service) Cancel(ctx context.Context, by core.User, id uuid.UUID) (Run, 
 		return s.queue.EnqueueRunEnded(ctx, tx, id)
 	})
 	return out, err
+}
+
+// Stop cancels a run that is queued or running because what it was started for is gone, in the
+// caller's transaction: why is shown as the run's error. false: the run had ended already.
+func (s *Service) Stop(ctx context.Context, tx pgx.Tx, actor core.Actor, id uuid.UUID, why string) (bool, error) {
+	q := s.q.WithTx(tx)
+	if _, err := q.CancelRun(ctx, dbq.CancelRunParams{ID: id, Error: why}); errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := core.WriteAudit(ctx, q, actor, "run.cancel", id.String(), map[string]any{"why": why}); err != nil {
+		return false, err
+	}
+	return true, s.queue.EnqueueRunEnded(ctx, tx, id)
 }
 
 // errNoKind: the run isn't attached to anything Zunft knows how to work on.

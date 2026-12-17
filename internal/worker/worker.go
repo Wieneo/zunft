@@ -306,6 +306,12 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 	if d.Pulls != nil {
 		river.AddWorker(workers, &gitHubEventWorker{pulls: d.Pulls})
 		river.AddWorker(workers, &pullChecksWorker{pulls: d.Pulls})
+		river.AddWorker(workers, &pullChecksSweepWorker{pulls: d.Pulls})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return PullChecksSweepArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 		river.AddWorker(workers, &gitHubPruneWorker{pulls: d.Pulls, log: d.Log})
 		periodic = append(periodic, river.NewPeriodicJob(
 			river.PeriodicInterval(24*time.Hour),

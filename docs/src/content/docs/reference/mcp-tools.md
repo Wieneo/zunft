@@ -46,4 +46,17 @@ Every run gets the memory tools (`search_memory`, `get_memory`, `propose_memory`
 | `submit_check` | Auditor, checking a finding again | Says whether the finding still holds, and where |
 | `judge_finding`, `submit_compaction` | Compactor | Judges one finding against related repositories, ends the run |
 
+### Texts people read
+
+The texts a person reads to decide are held to what the UI shows of them without unfolding (D121). A longer one goes back to the agent with its length ("summary is 1340 characters; at most 800"), to shorten and submit again.
+
+| Text | At most |
+|---|---|
+| Engineer: `summary`, `question` | 800 characters each |
+| Architect: `summary`, an option's `approach` | 500 each |
+| QA: `summary`, a comment's `body` | 400 each; the summary of one part of a review in parts 4,000, since the final run reads it |
+| `request_dependencies`: `reason` | 300 |
+
+The UI renders these texts as Markdown, and the tools say so: names from the code in backticks, a short list for several points, no headings. Titles are shown as plain text. A ticket's `description` in a design stays long (8,000): it is the Engineer's brief.
+
 The web tools are on only when Presidio is configured. In a run, OpenCode names Zunft's tools `zunft_<tool>`.

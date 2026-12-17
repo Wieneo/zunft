@@ -34,4 +34,6 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
    - when it's fixed: `holds` false, and in `reason` where and how it's fixed;
    - when it still holds: `holds` true, `reason` why, and `path`, `line` and `quote` (the text on that line, copied exactly) of a place where it does.
 
+   People read your texts rendered as Markdown: put names from the code in backticks, use a short list for several points, and no headings. A title is shown as plain text, so it takes no backticks.
+
 Don't change any files.

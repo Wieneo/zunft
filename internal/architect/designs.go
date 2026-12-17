@@ -31,6 +31,10 @@ const (
 	maxDesignOptions  = 3
 	maxDesignTickets  = 6
 	maxOptionEvidence = 6
+	// What a person sees of the design's texts without unfolding them in the UI (D121). A
+	// ticket's description stays long: it is the Engineer's brief.
+	maxDesignSummary  = 500
+	maxOptionApproach = 500
 	// planTries is how many runs the Architect gets to plan a case before the Engineer starts
 	// from the task as written.
 	planTries = 2
@@ -102,7 +106,7 @@ type DesignVersion struct {
 
 type DesignOption struct {
 	Title    string           `json:"title" jsonschema:"a few words, e.g. Verify signatures in billing-api"`
-	Approach string           `json:"approach" jsonschema:"what changes where, in a few sentences"`
+	Approach string           `json:"approach" jsonschema:"what changes where, in a few sentences: at most 500 characters"`
 	Pros     []string         `json:"pros,omitempty" jsonschema:"at most 5"`
 	Cons     []string         `json:"cons,omitempty" jsonschema:"at most 5"`
 	Evidence []DesignEvidence `json:"evidence" jsonschema:"1 to 6 places in the code the option rests on"`
@@ -130,7 +134,7 @@ type DesignTicket struct {
 
 // DesignInput is the submit_design tool's input.
 type DesignInput struct {
-	Summary     string         `json:"summary" jsonschema:"the problem and your recommendation, in a few sentences"`
+	Summary     string         `json:"summary" jsonschema:"the problem and your recommendation, in a few sentences: at most 500 characters"`
 	Options     []DesignOption `json:"options" jsonschema:"1 to 3 options"`
 	Recommended int            `json:"recommended" jsonschema:"the option you recommend, counted from 0"`
 	Risks       []string       `json:"risks,omitempty" jsonschema:"at most 6"`
@@ -380,8 +384,10 @@ func (in *DesignInput) Problems(repos []string) []string {
 		return false
 	}
 	in.Summary = strings.TrimSpace(in.Summary)
-	if in.Summary == "" || len(in.Summary) > 4000 {
-		p = append(p, "summary must be 1 to 4000 characters")
+	if in.Summary == "" {
+		p = append(p, "summary is missing")
+	} else if long, ok := core.TooLong("summary", in.Summary, maxDesignSummary); ok {
+		p = append(p, long)
 	}
 	if len(in.Options) < 1 || len(in.Options) > maxDesignOptions {
 		p = append(p, fmt.Sprintf("give 1 to %d options", maxDesignOptions))
@@ -392,8 +398,10 @@ func (in *DesignInput) Problems(repos []string) []string {
 	for i := range in.Options {
 		o := &in.Options[i]
 		o.Title, o.Approach = strings.TrimSpace(o.Title), strings.TrimSpace(o.Approach)
-		if o.Title == "" || len(o.Title) > 200 || o.Approach == "" || len(o.Approach) > 4000 {
-			p = append(p, fmt.Sprintf("option %d needs a title (at most 200 characters) and an approach (at most 4000)", i))
+		if o.Title == "" || len(o.Title) > 200 || o.Approach == "" {
+			p = append(p, fmt.Sprintf("option %d needs a title (at most 200 characters) and an approach", i))
+		} else if long, ok := core.TooLong(fmt.Sprintf("option %d's approach", i), o.Approach, maxOptionApproach); ok {
+			p = append(p, long)
 		}
 		if len(o.Pros) > 5 || len(o.Cons) > 5 {
 			p = append(p, fmt.Sprintf("option %d: at most 5 pros and 5 cons", i))
@@ -892,7 +900,7 @@ var DesignInputSchema = json.RawMessage(`{
 	"type": "object",
 	"required": ["summary", "options", "tickets"],
 	"properties": {
-		"summary": {"type": "string", "description": "The problem and your recommendation, in a few sentences."},
+		"summary": {"type": "string", "description": "The problem and your recommendation, in a few sentences: at most 500 characters."},
 		"options": {
 			"type": ["array", "string"],
 			"description": "1 to 3 options.",
@@ -900,7 +908,7 @@ var DesignInputSchema = json.RawMessage(`{
 				"type": "object",
 				"properties": {
 					"title": {"type": "string", "description": "A few words, e.g. Verify signatures in billing-api"},
-					"approach": {"type": "string", "description": "What changes where, in a few sentences"},
+					"approach": {"type": "string", "description": "What changes where, in a few sentences: at most 500 characters"},
 					"pros": {"type": ["array", "string"], "items": {"type": "string"}},
 					"cons": {"type": ["array", "string"], "items": {"type": "string"}},
 					"evidence": {

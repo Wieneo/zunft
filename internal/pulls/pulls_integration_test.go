@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
@@ -90,6 +91,8 @@ type env struct {
 	outbox *outbox.Service
 	user   core.User
 	repo   runs.Repo
+	pool   *pgxpool.Pool
+	app    *githubapp.App
 }
 
 func setup(t *testing.T) *env {
@@ -122,8 +125,8 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	ob := outbox.New(pool, svc, q, &outbox.GitPusher{Cache: repocache.New(t.TempDir(), nil, time.Minute), GitHub: app}, slog.Default())
-	ob.WithGitHub(app, "https://zunft.example.com")
-	return &env{gh: gh, q: q, svc: pulls.New(pool, svc, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo}
+	ob.WithGitHub(app, "https://zunft.example.com", true)
+	return &env{gh: gh, q: q, svc: pulls.New(pool, svc, slog.Default()).WithGitHub(app, q, ob), runs: svc, outbox: ob, user: u, repo: repo, pool: pool, app: app}
 }
 
 // A person's pull request is reviewed when it's opened, or once a draft is ready; new pushes

@@ -536,20 +536,28 @@ type Need struct {
 // maxNeeds is how many other repositories one result may name.
 const maxNeeds = 5
 
+// What a person sees of the Engineer's texts without unfolding them in the UI (D121).
+const (
+	maxSummary  = 800
+	maxQuestion = 800
+)
+
 // ResultInput is the submit_result tool's input.
 type ResultInput struct {
-	Summary   string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences"`
-	Question  string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
+	Summary   string `json:"summary" jsonschema:"what you changed and why, and how you tested it, in a few sentences: at most 800 characters"`
+	Question  string `json:"question,omitempty" jsonschema:"only if you can't go on because something is unclear: what an engineer should decide, in at most 800 characters. Commit what you have first: a new run continues from your commits with the answer. Leave it out otherwise"`
 	Elsewhere []Need `json:"elsewhere,omitempty" jsonschema:"only if another repository must change for your change to work: which one, and what. You change only your own repository; the Architect plans the rest"`
 }
 
 func (in ResultInput) Check() error {
 	var problems []string
-	if s := strings.TrimSpace(in.Summary); s == "" || len(s) > 4000 {
-		problems = append(problems, "summary must be 1 to 4000 characters")
+	if strings.TrimSpace(in.Summary) == "" {
+		problems = append(problems, "summary is missing")
+	} else if p, long := core.TooLong("summary", strings.TrimSpace(in.Summary), maxSummary); long {
+		problems = append(problems, p)
 	}
-	if len(strings.TrimSpace(in.Question)) > 2000 {
-		problems = append(problems, "question must be at most 2000 characters")
+	if p, long := core.TooLong("question", strings.TrimSpace(in.Question), maxQuestion); long {
+		problems = append(problems, p)
 	}
 	if len(in.Elsewhere) > maxNeeds {
 		problems = append(problems, fmt.Sprintf("elsewhere names at most %d repositories", maxNeeds))

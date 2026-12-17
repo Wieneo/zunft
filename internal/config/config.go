@@ -178,6 +178,11 @@ type Config struct {
 	GitHubAppKey     string `env:"GITHUB_APP_KEY"`
 	GitHubAppKeyFile string `env:"GITHUB_APP_KEY_FILE"`
 	GitHubURL        string `env:"GITHUB_URL" envDefault:"https://github.com"`
+	// Who opens the pull request for a change Zunft pushed (D124). person: Zunft pushes the branch
+	// and a person opens the pull request from a form Zunft fills in, so they are its author and
+	// can't be its only reviewer; app: the App opens a draft pull request as its bot, which anyone
+	// who may approve can then approve alone.
+	GitHubPullAuthor string `env:"GITHUB_PULL_AUTHOR" envDefault:"person"`
 	// The secret GitHub signs its webhooks with (D36), server only. Empty: webhooks are refused.
 	GitHubWebhookSecret string `env:"GITHUB_WEBHOOK_SECRET"`
 	// A fake GitHub on the internal port (/fake-github), with the App installed on a sample
@@ -208,6 +213,10 @@ type Config struct {
 	FetchParallel      int           `env:"FETCH_PARALLEL" envDefault:"2"`
 	FetchEnv           string        `env:"FETCH_ENV"`
 	FetchDockerNetwork string        `env:"FETCH_DOCKER_NETWORK" envDefault:"bridge"`
+	// The commands that need no engineer's approval in any repository when the dependency files
+	// they read are unchanged from the base commit (D120), one per line. Unset: the defaults
+	// (DefaultDependencyCommands); "none": every command needs an engineer once per repository.
+	DependencyCommands string `env:"DEPENDENCY_COMMANDS"`
 	// How many consults the team may approve in 24 hours: many harmless questions can add up
 	// to a picture of our plans (egress.md, aggregation risk).
 	ConsultDailyLimit int `env:"CONSULT_DAILY_LIMIT" envDefault:"20"`
@@ -290,6 +299,9 @@ func Load() (Config, error) {
 	}
 	if cfg.GitHubAppID != 0 && cfg.GitHubAppKey == "" && cfg.GitHubAppKeyFile == "" {
 		return cfg, errors.New("ZUNFT_GITHUB_APP_ID is set without the App's key: set ZUNFT_GITHUB_APP_KEY or ZUNFT_GITHUB_APP_KEY_FILE")
+	}
+	if cfg.GitHubPullAuthor != "person" && cfg.GitHubPullAuthor != "app" {
+		return cfg, fmt.Errorf("invalid ZUNFT_GITHUB_PULL_AUTHOR %q: expected person or app", cfg.GitHubPullAuthor)
 	}
 	if cfg.CookieSecure == nil {
 		secure := strings.HasPrefix(cfg.BaseURL, "https://")
@@ -393,6 +405,39 @@ func withFiles(environ []string) (map[string]string, error) {
 		out[name] = strings.TrimRight(string(b), "\r\n")
 	}
 	return out, nil
+}
+
+// DefaultDependencyCommands are the commands that install what a repository's dependency files
+// name, for the toolchains the runner image has (Go, Node, Python), in the words agents mostly
+// ask for them. Each takes nothing from the agent but the files, so with unchanged files nothing
+// leaves that isn't merged code. pip installs into the agent's home there, or into a virtual
+// environment in the checkout.
+var DefaultDependencyCommands = []string{
+	"go mod download",
+	"npm ci",
+	"npm install",
+	"pip install -r requirements.txt",
+	"python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
+}
+
+// DependencyCommandList returns the commands that need no engineer's approval in any repository:
+// ZUNFT_DEPENDENCY_COMMANDS' lines without blank ones and those starting with #, the defaults
+// when it isn't set, and none for "none".
+func (c Config) DependencyCommandList() []string {
+	switch strings.TrimSpace(c.DependencyCommands) {
+	case "":
+		return slices.Clone(DefaultDependencyCommands)
+	case "none":
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(c.DependencyCommands, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // FetchEnvList returns ZUNFT_FETCH_ENV's settings as NAME=value, one per line; blank lines and

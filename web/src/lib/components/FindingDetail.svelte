@@ -9,6 +9,8 @@
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
 	import HintButton from '#lib/components/HintButton.svelte';
 	import Ago from '#lib/components/Ago.svelte';
+	import Markdown from '#lib/components/Markdown.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { api, unwrap, type Finding } from '#lib/api/client.js';
 	import { findingChoices, findingDoes, type FindingChoice } from '#lib/findings.js';
 	import { openNewCase } from '#lib/new-case.svelte.js';
@@ -108,7 +110,6 @@
 	const category = $derived(f.detector.replace(/^auditor:/, ''));
 	const byAgent = $derived(f.detector.startsWith('auditor'));
 	const open = $derived(f.status === 'new' || f.status === 'acknowledged');
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
 </script>
 
 <div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-6 text-sm">
@@ -165,7 +166,7 @@
 					<span class="font-semibold">{j.evidence?.repo ?? 'a related repository'}</span>
 				</span>
 			</p>
-			<p class="leading-6">{j.reason}</p>
+			<Markdown text={j.reason} dense class="max-w-[46rem]" />
 			{#if j.evidence}<CodeEvidence e={j.evidence} />{/if}
 			<div class="flex flex-wrap gap-2">
 				<Button size="sm" disabled={busy} onclick={() => judge(true)}>
@@ -207,22 +208,21 @@
 		</p>
 	{/if}
 
-	<p class="text-base leading-7">{f.explanation}</p>
+	<!-- The finding is what this pane is about, so its text stands whole, in lines one can read. -->
+	<Markdown text={f.explanation} class="max-w-[46rem]" />
 	{#if f.fix}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>How to fix it</h3>
-			<p class="leading-6">{f.fix}</p>
-		</section>
+		<Section title="How to fix it" rule>
+			<Markdown text={f.fix} dense class="max-w-[46rem]" />
+		</Section>
 	{/if}
 	{#if f.evidence.length}
-		<section class="flex flex-col gap-1.5">
-			<h3 class={label}>Evidence</h3>
+		<Section title="Evidence" rule>
 			<ul class="flex flex-col gap-2">
 				{#each f.evidence as e, i (i)}
 					<li><CodeEvidence {e} /></li>
 				{/each}
 			</ul>
-		</section>
+		</Section>
 	{/if}
 	{#if byAgent}
 		<p class="text-xs text-muted-foreground">

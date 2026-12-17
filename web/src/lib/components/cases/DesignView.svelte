@@ -4,23 +4,33 @@
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
 	import Star from '@lucide/svelte/icons/star';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import DecisionBar from '#lib/components/DecisionBar.svelte';
 	import Ago from '#lib/components/Ago.svelte';
+	import Ask from '#lib/components/Ask.svelte';
+	import Markdown from '#lib/components/Markdown.svelte';
+	import Prose from '#lib/components/Prose.svelte';
+	import Section from '#lib/components/Section.svelte';
 	import { api, unwrap, type Design } from '#lib/api/client.js';
 	import { cn } from '#lib/utils.js';
 
 	// The Architect's design (D103): its options, each with the code it rests on and whether Zunft
 	// found the quote; the risks; the tasks. An engineer approves an option, and the tasks
 	// start, or asks for changes. The case's head stands above it; while it waits, the decision is
-	// on the bar below.
+	// on the bar below. The options stand below one another, each a line that says what speaks
+	// for and against it and how much of its evidence was found: the one picked is open, the
+	// others show two lines, so three long options stay one screen and can be told apart. A task
+	// shows its title and two lines until its line is pressed.
 	let { design: d }: { design: Design } = $props();
 
 	const qc = useQueryClient();
 	const v = $derived(d.versions[0]);
 	let picked = $state<number | null>(null);
 	const option = $derived(picked ?? d.chosen ?? v?.recommended ?? 0);
+	// The tasks whose whole description is shown.
+	let shown = $state<Record<number, boolean>>({});
 	let revising = $state(false);
 	let feedback = $state('');
 	let busy = $state(false);
@@ -66,9 +76,6 @@
 			'The Architect revises the design.'
 		);
 	};
-	const label = 'text-xs leading-4 font-semibold text-muted-foreground';
-	const found = (o: (typeof v.options)[number]) =>
-		o.evidence.filter((e) => e.found).length + ' of ' + o.evidence.length;
 </script>
 
 <div class="flex flex-1 flex-col gap-5 px-(--pad,0px) pt-1">
@@ -86,12 +93,7 @@
 		{/if}
 	</p>
 
-	{#if d.ask}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>What was asked</h3>
-			<p class="text-sm leading-6 whitespace-pre-wrap">{d.ask}</p>
-		</section>
-	{/if}
+	{#if d.ask}<Ask text={d.ask} label="What was asked" />{/if}
 
 	{#if d.status === 'drafting'}
 		<p class="text-sm text-muted-foreground">
@@ -121,139 +123,264 @@
 	{/if}
 
 	{#if v}
-		<section class="flex flex-col gap-1">
-			<h3 class={label}>What the Architect proposes</h3>
-			<p class="text-sm leading-6 whitespace-pre-wrap">{v.summary}</p>
-		</section>
+		<Section title="What the Architect proposes" rule>
+			<Prose text={v.summary} lines={5} />
+		</Section>
 
-		<section
-			aria-label="Options"
-			class="grid gap-3 xl:grid-cols-[repeat(auto-fit,minmax(18rem,1fr))]"
-		>
-			{#each v.options as o, i (i)}
-				<label
-					class={cn(
-						'flex cursor-pointer flex-col gap-2.5 rounded-xl border p-4 text-sm transition-colors',
-						option === i
-							? 'border-agent-architect bg-agent-architect/5 ring-1 ring-agent-architect'
-							: 'hover:bg-muted/50',
-						d.status !== 'proposed' && 'cursor-default'
-					)}
-				>
-					<span class="flex items-start gap-2">
-						{#if d.status === 'proposed'}
-							<input
-								type="radio"
-								name="option-{d.id}"
-								class="mt-1 accent-[var(--agent-architect)]"
-								checked={option === i}
-								onchange={() => (picked = i)}
-							/>
-						{/if}
-						<span class="flex min-w-0 flex-1 flex-col gap-0.5">
-							<span class="font-semibold">{o.title}</span>
-							<span class="flex flex-wrap gap-2 text-xs text-muted-foreground">
+		<Section title={v.options.length === 1 ? 'The option' : `The ${v.options.length} options`} rule>
+			{#snippet note()}
+				{#if v.options.length > 1}
+					{d.status === 'proposed' ? 'Pick one to read it whole' : 'Press one to read it whole'}
+				{/if}
+			{/snippet}
+			<div class="flex flex-col gap-2">
+				{#each v.options as o, i (i)}
+					{@const open = option === i}
+					{@const hits = o.evidence.filter((e) => e.found).length}
+					<div
+						class={cn(
+							'relative rounded-xl border transition-colors',
+							open
+								? 'border-agent-architect bg-agent-architect/5 ring-1 ring-agent-architect'
+								: 'hover:bg-muted/50'
+						)}
+					>
+						<!-- Its line opens an option; pressed anywhere on a closed one, as the line covers it. -->
+						<button
+							type="button"
+							aria-expanded={open}
+							onclick={() => (picked = i)}
+							class={cn(
+								'flex w-full items-start gap-3 px-4 pt-3.5 text-left',
+								open ? 'pb-2' : 'pb-1 after:absolute after:inset-0 after:rounded-xl'
+							)}
+						>
+							{#if d.status === 'proposed'}
+								<span
+									class={cn(
+										'mt-[3px] size-3.5 shrink-0 rounded-full',
+										open
+											? 'border-4 border-agent-architect'
+											: 'border-[1.5px] border-muted-foreground/70'
+									)}
+									aria-hidden="true"
+								></span>
+							{/if}
+							<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+								<span class="text-[15px] leading-5 font-semibold">{o.title}</span>
 								{#if i === v.recommended}
-									<span class="flex items-center gap-1 font-semibold text-agent-architect">
+									<span
+										class="flex items-center gap-1 text-xs leading-5 font-semibold text-agent-architect"
+									>
 										<Star class="size-3" /> recommended
 									</span>
 								{/if}
-								{#if d.chosen === i}<span class="font-semibold text-success">approved</span>{/if}
-								<span>evidence found: {found(o)}</span>
+								{#if d.chosen === i}
+									<span class="text-xs leading-5 font-semibold text-success">approved</span>
+								{/if}
+								<span class="flex-1"></span>
+								<span class="text-xs leading-5 text-muted-foreground">
+									{o.pros?.length ?? 0} for, {o.cons?.length ?? 0} against ·
+									{#if v.checked}
+										<span
+											class={cn(
+												'font-semibold',
+												hits === o.evidence.length ? 'text-success' : 'text-warning'
+											)}
+										>
+											{hits} of {o.evidence.length}
+											{o.evidence.length === 1 ? 'quote' : 'quotes'} found
+										</span>
+									{:else}
+										{o.evidence.length}
+										{o.evidence.length === 1 ? 'quote' : 'quotes'}, not checked yet
+									{/if}
+								</span>
 							</span>
-						</span>
-					</span>
-					<p class="leading-relaxed">{o.approach}</p>
-					{#if o.pros?.length || o.cons?.length}
-						<ul class="flex flex-col gap-1">
-							{#each o.pros ?? [] as p (p)}<li class="flex gap-1.5">
-									<span class="text-success">+</span>{p}
-								</li>{/each}
-							{#each o.cons ?? [] as c (c)}<li class="flex gap-1.5">
-									<span class="text-destructive">−</span>{c}
-								</li>{/each}
-						</ul>
-					{/if}
-					<details class="text-xs" open={d.status === 'proposed' && option === i}>
-						<summary class="cursor-pointer text-muted-foreground hover:text-foreground">
-							What it rests on
-						</summary>
-						<ul class="mt-2 flex flex-col gap-2">
-							{#each o.evidence as e, j (j)}
-								<li class="flex flex-col gap-1">
-									<span class="flex items-center gap-1.5 font-mono">
-										{#if e.found}
-											<Check
-												class="size-3.5 shrink-0 text-success"
-												aria-label="Zunft found the quote"
-											/>
-										{:else}
-											<X
-												class="size-3.5 shrink-0 text-destructive"
-												aria-label="Zunft didn't find the quote"
-											/>
+						</button>
+
+						<div
+							class={cn(
+								'flex flex-col gap-3.5 pr-4 pb-4',
+								d.status === 'proposed' ? 'pl-[2.625rem]' : 'pl-4'
+							)}
+						>
+							<Prose
+								text={o.approach}
+								lines={open ? 0 : 2}
+								press={false}
+								class={open ? '' : 'text-muted-foreground'}
+							/>
+							{#if open}
+								{#if o.pros?.length || o.cons?.length}
+									<div class="grid gap-x-7 gap-y-3 sm:grid-cols-2">
+										{#if o.pros?.length}
+											<div class="flex flex-col gap-1">
+												<h4 class="text-xs leading-4 font-semibold text-success">For it</h4>
+												<ul class="flex flex-col gap-1">
+													{#each o.pros as p (p)}
+														<li class="flex gap-2">
+															<span class="font-semibold text-success" aria-hidden="true">+</span>
+															<Markdown text={p} dense class="min-w-0 flex-1" />
+														</li>
+													{/each}
+												</ul>
+											</div>
 										{/if}
-										{e.repo}/{e.path}:{e.line}
-									</span>
-									<code class="rounded bg-muted px-2 py-1 font-mono break-all">
-										{e.found ? e.excerpt : e.quote}
-									</code>
-									{#if e.note}<span class="text-muted-foreground">{e.note}</span>{/if}
-									{#if !e.found && v.checked}<span class="text-destructive">
-											Not in the file: check this claim yourself.
-										</span>{/if}
-								</li>
-							{/each}
-						</ul>
-					</details>
-				</label>
-			{/each}
-		</section>
+										{#if o.cons?.length}
+											<div class="flex flex-col gap-1">
+												<h4 class="text-xs leading-4 font-semibold text-destructive">Against it</h4>
+												<ul class="flex flex-col gap-1">
+													{#each o.cons as c (c)}
+														<li class="flex gap-2">
+															<span class="font-semibold text-destructive" aria-hidden="true">
+																−
+															</span>
+															<Markdown text={c} dense class="min-w-0 flex-1" />
+														</li>
+													{/each}
+												</ul>
+											</div>
+										{/if}
+									</div>
+								{/if}
+								<div class="flex flex-col gap-1.5">
+									<h4 class="text-xs leading-4 font-semibold text-muted-foreground">
+										The code it rests on
+									</h4>
+									<ul class="flex flex-col border-t border-border/60 text-xs leading-[18px]">
+										{#each o.evidence as e, j (j)}
+											<li
+												class="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 border-b border-border/60 py-1.5 lg:grid-cols-[1rem_minmax(0,5fr)_minmax(0,6fr)]"
+											>
+												{#if e.found}
+													<Check
+														class="mt-0.5 size-3.5 text-success"
+														aria-label="Zunft found the quote"
+													/>
+												{:else}
+													<X
+														class="mt-0.5 size-3.5 text-destructive"
+														aria-label="Zunft didn't find the quote"
+													/>
+												{/if}
+												<span class="min-w-0 font-mono [overflow-wrap:anywhere]">
+													{e.repo}/{e.path}:{e.line}
+													{#if !e.found && v.checked}
+														<span class="font-sans text-destructive">
+															· not in the file: check this claim yourself
+														</span>
+													{:else if e.note}
+														<span class="font-sans text-muted-foreground">· {e.note}</span>
+													{/if}
+												</span>
+												<code
+													class="min-w-0 truncate font-mono text-muted-foreground max-lg:col-start-2"
+													title={e.found ? e.excerpt : e.quote}
+												>
+													{e.found ? e.excerpt : e.quote}
+												</code>
+											</li>
+										{/each}
+									</ul>
+								</div>
+							{/if}
+						</div>
+					</div>
+				{/each}
+			</div>
+		</Section>
 
 		{#if v.risks.length}
-			<section aria-label="Risks" class="flex flex-col gap-1.5 text-sm">
-				<h3 class={label}>Risks</h3>
-				<ul class="list-disc pl-5">
-					{#each v.risks as r (r)}<li>{r}</li>{/each}
+			<Section title={v.risks.length === 1 ? 'A risk' : `${v.risks.length} risks`} rule>
+				<ul class="flex max-w-[46rem] flex-col gap-1">
+					{#each v.risks as r (r)}
+						<li class="flex gap-2">
+							<span class="text-muted-foreground" aria-hidden="true">•</span>
+							<Markdown text={r} dense class="min-w-0 flex-1" />
+						</li>
+					{/each}
 				</ul>
-			</section>
+			</Section>
 		{/if}
 
-		<section aria-label="Tasks" class="flex flex-col gap-2 text-sm">
-			<h3 class={label}>
-				{v.tickets.length === 1 ? 'The task' : `The ${v.tickets.length} tasks`} for the recommended option,
-				in order
-			</h3>
+		<Section
+			title={v.tickets.length === 1 ? 'The task' : `The ${v.tickets.length} tasks, in order`}
+			rule
+		>
+			{#snippet note()}
+				For the recommended option · the Engineer takes {v.tickets.length === 1 ? 'it' : 'each'}
+			{/snippet}
 			<ol class="flex flex-col border-t border-border/60">
 				{#each v.tickets as t, i (i)}
-					<li class="flex gap-3 border-b border-border/60 py-3">
-						<span class="font-semibold text-muted-foreground tabular-nums">{i + 1}</span>
-						<span class="flex min-w-0 flex-1 flex-col gap-1">
-							<span class="font-semibold">{t.title}</span>
-							<span class="text-xs text-muted-foreground">{t.repo}</span>
-							<span class="leading-relaxed text-muted-foreground">{t.description}</span>
-							<ul class="flex flex-col gap-0.5">
-								{#each t.done as c (c)}<li class="flex gap-1.5">
-										<Check class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />{c}
-									</li>{/each}
-							</ul>
-						</span>
+					{@const open = !!shown[i]}
+					<li class="relative border-b border-border/60 pb-2.5">
+						<!-- Its line opens a task: the whole of what the Engineer is told, and what is true when it's done. -->
+						<button
+							type="button"
+							aria-expanded={open}
+							onclick={() => (shown[i] = !open)}
+							class={cn(
+								'flex w-full items-baseline gap-3 pt-2.5 pb-0.5 text-left',
+								!open && 'after:absolute after:inset-0'
+							)}
+						>
+							<span
+								class="w-4 shrink-0 text-sm leading-5 font-semibold text-muted-foreground tabular-nums"
+							>
+								{i + 1}
+							</span>
+							<span class="min-w-0 flex-1 text-sm leading-5 font-semibold">
+								{t.title}
+								<span class="font-mono text-xs font-normal text-muted-foreground">{t.repo}</span>
+							</span>
+							<span
+								class="flex shrink-0 items-center gap-1 text-xs leading-5 text-muted-foreground"
+							>
+								{t.done.length}
+								{t.done.length === 1 ? 'thing' : 'things'} true when done
+								<ChevronRight class={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+							</span>
+						</button>
+						<div class="flex flex-col gap-2 pl-7">
+							<Prose
+								text={t.description}
+								lines={2}
+								whole={open}
+								press={false}
+								class="text-muted-foreground"
+							/>
+							{#if open}
+								<ul class="flex max-w-[46rem] flex-col gap-0.5 text-sm leading-6">
+									{#each t.done as c (c)}
+										<li class="flex gap-2">
+											<Check class="mt-1 size-3.5 shrink-0 text-success" />
+											<Markdown text={c} dense class="min-w-0 flex-1" />
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
 					</li>
 				{/each}
 			</ol>
-		</section>
+		</Section>
 
 		{#if d.versions.length > 1}
-			<details class="text-sm">
-				<summary class="cursor-pointer text-muted-foreground hover:text-foreground">
-					Earlier versions and what was asked
+			<details class="border-t pt-3 text-sm">
+				<summary class="cursor-pointer py-1 font-semibold">
+					Earlier versions
+					<span class="text-[13px] font-normal text-muted-foreground">
+						· {d.versions.length - 1}, with what was asked to change
+					</span>
 				</summary>
-				<ul class="mt-2 flex flex-col gap-2">
+				<ul class="mt-2 flex max-w-[46rem] flex-col gap-3">
 					{#each d.versions.slice(1) as old (old.id)}
-						<li class="rounded-lg bg-muted px-3 py-2">
-							<span class="font-semibold">Version {old.version}</span>: {old.summary}
+						<li class="flex flex-col gap-1 border-l-2 pl-4">
+							<span class="font-semibold">Version {old.version}</span>
+							<Prose text={old.summary} lines={3} />
 							{#if old.feedback}
-								<p class="mt-1 text-muted-foreground">
+								<p class="leading-6 whitespace-pre-wrap text-muted-foreground">
 									{old.feedbackBy || 'An engineer'} asked: {old.feedback}
 								</p>
 							{/if}

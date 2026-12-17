@@ -32,12 +32,12 @@ Zunft authenticates to each repository with that repository's own credential; th
 
 ## The GitHub App
 
-With the App, Zunft opens draft pull requests for its changes, reviews your team's pull requests as they open, and sees CI results on its own pull requests. Without it, reviews are started in Zunft, stay there (ready to copy as Markdown), and changes are pushed as branches with the repository's own token.
+With the App, Zunft pushes its changes and hands you their pull requests to open, reviews your team's pull requests as they open, and sees CI results on the pull requests of its changes. Without it, reviews are started in Zunft, stay there (ready to copy as Markdown), and changes are pushed as branches with the repository's own token.
 
 1. **Create a GitHub App** in your organisation's settings:
    - **Repository permissions:** Contents and Pull requests: read and write; Metadata, Checks, Commit statuses and Actions: read.
    - **Organisation permissions:** Members: read.
-   - **Webhook:** URL `https://<your Zunft>/webhooks/github`, a long random secret, and the events *Pull request*, *Pull request review*, *Push*, *Check run*, *Check suite* and *Workflow run*.
+   - **Webhook:** URL `https://<your Zunft>/webhooks/github`, a long random secret, and the events *Pull request*, *Pull request review*, *Push*, *Check run*, *Check suite*, *Status* and *Workflow run*.
    - No *Workflows* permission, so Zunft can't change CI workflow files.
 2. **Generate a private key** for the App, and install it on the repositories Zunft should work on.
 3. **Give Zunft the App,** in the Helm values:
@@ -50,6 +50,30 @@ With the App, Zunft opens draft pull requests for its changes, reviews your team
    ```
 
    Or set `github.privateKey` and `github.webhookSecret` and the chart creates the Secret. Only the worker mounts the key; only the server gets the webhook secret.
+
+### Who opens the pull request
+
+After the ack, Zunft pushes the branch as the App's bot and opens nothing. The case shows a decision, **Open the pull request**: it leads to GitHub's form, filled in with the task's title, what the Engineer did and who acked the push. Whoever submits it is the pull request's author, and Zunft links it to the task when GitHub tells of it. CI failures on it reach the Engineer as before.
+
+The reason is your review rule. GitHub's required approvals and Prow's `/lgtm` both count the author out, so a change needs a second person. If the bot were the author, the engineer who asked for the change and acked it would be just another reviewer and could approve it alone.
+
+Teams without such a rule can let the App open a draft pull request itself, as it did before:
+
+```yaml
+github:
+  pullAuthor: app   # default: person
+```
+
+### Which CI Zunft sees
+
+GitHub has two kinds of checks on a commit, and Zunft reads both on the pull requests of its changes: **check runs**, which GitHub Actions and other Apps report, and **commit statuses**, which CI systems outside GitHub report (Jenkins, Prow and others). When one fails on the commit Zunft pushed, the task shows it and the Engineer tries a fix.
+
+- For a failed GitHub Actions job the Engineer reads the end of its log. A commit status has only its name, one line and a link to the CI system's own page, so the Engineer finds out what the check runs and runs it in its sandbox.
+- Zunft keeps looking at the checks of a pull request's head commit for as long as it is open: every 3 minutes while they change, every 15 minutes after a quiet hour, hourly after a quiet day, and at once when GitHub reports that a check finished. What it finds replaces what the task showed. A check that is run again and passes takes its failure off the task; one that fails late is added.
+- Nothing waits for a commit status that is pending, since one can stay so for as long as it waits for people, like a merge bot's that waits for a review. A failure counts at once, and while nothing failed the task says which statuses it waits for. Check runs are waited for: they end.
+- When a failure is gone because its check was run again, the Engineer's fix for it is stopped if its run hasn't ended. A fix that is finished stays, marked, for you to ack or reject, and is not pushed on a GitHub approval alone.
+
+The *Status* event tells Zunft of a finished commit status at once. An App without it, created before Zunft read commit statuses, still sees them at its next look; add the event in the App's settings under *Permissions & events* to make that quicker. The permission was asked for from the start.
 
 The App needs the [ingress](deploy.md#install) to route `/webhooks/github` to Zunft. Every delivery is checked against the secret; unsigned requests are refused. What the App does is described under [The agents](../concepts/agents.md#qa) and [Cases and Work](../concepts/cases-and-work.md#decisions).
 

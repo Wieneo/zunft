@@ -15,6 +15,7 @@
 	import Ago from '#lib/components/Ago.svelte';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import ReviewView from '#lib/components/runs/ReviewView.svelte';
+	import Prose from '#lib/components/Prose.svelte';
 	import Verdict from '#lib/components/runs/Verdict.svelte';
 	import ChangeSetStatus from '#lib/components/runs/ChangeSetStatus.svelte';
 	import ChangeSetView from '#lib/components/runs/ChangeSetView.svelte';
@@ -256,7 +257,7 @@
 							{r.review.comments.length === 1 ? 'comment' : 'comments'}
 						</span>
 					</div>
-					<p class="max-w-[46rem] text-sm leading-6 whitespace-pre-wrap">{r.review.summary}</p>
+					<Prose text={r.review.summary} lines={4} />
 					<details class="group/result">
 						<summary class={fold}>
 							<ChevronRight class="size-3.5 transition-transform group-open/result:rotate-90" />
@@ -282,9 +283,7 @@
 							</span>
 						{/if}
 					</div>
-					<p class="max-w-[46rem] text-sm leading-6 whitespace-pre-wrap">
-						{r.changeSet.question || r.changeSet.summary}
-					</p>
+					<Prose text={r.changeSet.question || r.changeSet.summary} lines={12} />
 					<details class="group/result">
 						<summary class={fold}>
 							<ChevronRight class="size-3.5 transition-transform group-open/result:rotate-90" />
