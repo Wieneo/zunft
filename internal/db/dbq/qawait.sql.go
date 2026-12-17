@@ -35,6 +35,58 @@ func (q *Queries) CaseImplementing(ctx context.Context, caseID uuid.UUID) (int32
 	return column_1, err
 }
 
+const caseStillToShip = `-- name: CaseStillToShip :one
+SELECT count(*)::int FROM work_items wi
+LEFT JOIN LATERAL (
+	SELECT r.id FROM runs r WHERE r.work_item_id = wi.id ORDER BY r.created_at DESC LIMIT 1
+) run ON true
+LEFT JOIN change_sets cs ON cs.run_id = run.id
+WHERE wi.case_id = $1
+	AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = wi.id AND p.state = 'open')
+	AND (run.id IS NULL OR cs.id IS NULL OR cs.status NOT IN ('ready', 'empty'))
+`
+
+// How many of a case's tasks still wait for their push to be decided: not started, or their
+// latest run has handed in nothing yet (queued, at work, or ended without a change), or a
+// change that isn't checked, isn't ready, failed its checks, waits for an answer or a decision,
+// is being revised, or is still being reviewed. A task with an open pull request is past that:
+// its change was pushed before. The same for the case's pushes as CaseImplementing for its
+// reviews (D113), but a change in review still waits for the push it must be decided with.
+func (q *Queries) CaseStillToShip(ctx context.Context, caseID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, caseStillToShip, caseID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const casesAwaitingPush = `-- name: CasesAwaitingPush :many
+SELECT DISTINCT wi.case_id FROM change_sets cs
+JOIN work_items wi ON wi.id = cs.work_item_id
+JOIN cases c ON c.id = wi.case_id AND c.status <> 'closed'
+WHERE cs.status = 'ready' AND NOT EXISTS (SELECT 1 FROM outbox_items o WHERE o.change_set_id = cs.id)
+`
+
+// The cases with a ready change whose push isn't proposed: the worker's backstop looks at each.
+func (q *Queries) CasesAwaitingPush(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, casesAwaitingPush)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var case_id uuid.UUID
+		if err := rows.Scan(&case_id); err != nil {
+			return nil, err
+		}
+		items = append(items, case_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const casesAwaitingReview = `-- name: CasesAwaitingReview :many
 SELECT DISTINCT wi.case_id FROM change_sets cs
 JOIN work_items wi ON wi.id = cs.work_item_id
@@ -56,6 +108,37 @@ func (q *Queries) CasesAwaitingReview(ctx context.Context) ([]uuid.UUID, error) 
 			return nil, err
 		}
 		items = append(items, case_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const changeSetsAwaitingPush = `-- name: ChangeSetsAwaitingPush :many
+SELECT cs.id FROM change_sets cs
+JOIN work_items wi ON wi.id = cs.work_item_id
+JOIN cases c ON c.id = wi.case_id AND c.status <> 'closed'
+WHERE wi.case_id = $1 AND cs.status = 'ready'
+	AND NOT EXISTS (SELECT 1 FROM outbox_items o WHERE o.change_set_id = cs.id)
+ORDER BY cs.created_at
+`
+
+// A case's ready changes whose push isn't proposed yet, so the case's decisions come together.
+// A closed case's stay as they are.
+func (q *Queries) ChangeSetsAwaitingPush(ctx context.Context, caseID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, changeSetsAwaitingPush, caseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -106,4 +189,17 @@ func (q *Queries) LockCase(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const workItemHasOpenPull = `-- name: WorkItemHasOpenPull :one
+SELECT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = $1 AND p.state = 'open')
+`
+
+// Whether the change's own ticket has a pull request open: its change was pushed before, so a
+// follow-up fix proposes regardless of the case's other tasks (D98, D127).
+func (q *Queries) WorkItemHasOpenPull(ctx context.Context, workItemID *uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, workItemHasOpenPull, workItemID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

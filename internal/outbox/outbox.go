@@ -152,18 +152,14 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 // ErrNotLatest: the task has a newer change set, so this one isn't proposed.
 var ErrNotLatest = errors.New("the task has a newer change set")
 
-// ProposeChangeSet proposes pushing a checked change set, the latest of its ticket. It
-// supersedes older pending proposals for the same ticket; proposing twice returns the first.
+// ProposeChangeSet proposes pushing a checked change set, the latest of its ticket: it waits
+// until no task of its case still waits to ship, so a case's decisions are proposed together
+// (see proposeCaseChanges). A change whose own ticket has a pull request open was pushed before;
+// a follow-up fix for it proposes as always (D98, D127). An item proposed already is returned,
+// and proposing twice leaves the first standing.
 func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
 	if cs.Status != "ready" {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
-	}
-	latest, err := s.q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
-	if err != nil {
-		return Item{}, err
-	}
-	if latest.ID != cs.ID {
-		return Item{}, ErrNotLatest
 	}
 	tc, err := s.engineer.ChangeSetToCheck(ctx, cs.ID)
 	if err != nil {
@@ -173,23 +169,31 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
-			Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
-			ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			o, err = q.OutboxItemForChangeSet(ctx, &cs.ID) // proposed already
-			out = s.itemFrom(ctx, o)
-			return err
-		}
+		// One case at a time decides where its pushes are proposed. A change whose case still
+		// has a task to ship waits, unless the change's own ticket has a pull request open —
+		// then its change was pushed before (D98, D127) and it proposes as always.
+		wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
 		if err != nil {
 			return err
 		}
-		if _, err := q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
+		if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
 			return err
 		}
-		out, created = s.itemFrom(ctx, o), true
-		return core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+		still, err := q.CaseStillToShip(ctx, wi.CaseID)
+		if err != nil {
+			return err
+		}
+		if still > 0 {
+			open, err := q.WorkItemHasOpenPull(ctx, &cs.WorkItemID)
+			if err != nil {
+				return err
+			}
+			if !open {
+				return nil // the push waits: nothing is proposed
+			}
+		}
+		out, created, err = s.proposeChangeSet(ctx, q, tc)
+		return err
 	})
 	if err != nil || !created || out.ChecksFix == nil {
 		return out, err
@@ -204,6 +208,98 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 		return *acked, nil
 	}
 	return out, nil
+}
+
+// ProposeCaseChanges proposes the push of every ready change set of a task's case that has no
+// item yet, in one transaction, once no task of the case still waits to ship: the case's ack
+// decisions then appear together, whichever task was checked last. A change set that isn't its
+// ticket's latest any more is skipped.
+func (s *Service) ProposeCaseChanges(ctx context.Context, workItemID uuid.UUID) error {
+	wi, err := s.q.GetWorkItem(ctx, workItemID)
+	if err != nil {
+		return err
+	}
+	return s.proposeCaseChanges(ctx, wi.CaseID)
+}
+
+// ProposeWaitingChanges is the backstop for proposeCaseChanges: it proposes the pushes of every
+// open case with a ready change that has no item, through proposeCaseChanges again. A case whose
+// last task needed no change (nothing to check, so its worker never ran) is met here.
+func (s *Service) ProposeWaitingChanges(ctx context.Context) error {
+	ids, err := s.q.CasesAwaitingPush(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.proposeCaseChanges(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// proposeCaseChanges proposes a case's ready changes that have no item, once no task of it still
+// waits to ship. The case's lock is held, so one run at a time decides; a closed case's changes
+// aren't proposed (ChangeSetsAwaitingPush).
+func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockCase(ctx, caseID); err != nil {
+			return err
+		}
+		still, err := q.CaseStillToShip(ctx, caseID)
+		if err != nil {
+			return err
+		}
+		if still > 0 {
+			return nil // the case isn't through: nobody's push is proposed yet
+		}
+		ids, err := q.ChangeSetsAwaitingPush(ctx, caseID)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			tc, err := s.engineer.ChangeSetToCheck(ctx, id)
+			if err != nil {
+				return err
+			}
+			if _, _, err := s.proposeChangeSet(ctx, q, tc); err != nil && !errors.Is(err, ErrNotLatest) {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// proposeChangeSet inserts the change set's push item in the caller's transaction: superseding older
+// pending proposals for the same ticket, writing the audit that proposes it, and returning it
+// with whether this call made it. A change set that isn't its ticket's latest isn't proposed
+// (ErrNotLatest), and one proposed already is returned as is. The caller holds the case's lock.
+func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engineer.ToCheck) (out Item, created bool, err error) {
+	cs := tc.ChangeSet
+	latest, err := q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
+	if err != nil {
+		return Item{}, false, err
+	}
+	if latest.ID != cs.ID {
+		return Item{}, false, ErrNotLatest
+	}
+	o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
+		Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
+		ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		o, err = q.OutboxItemForChangeSet(ctx, &cs.ID) // proposed already
+		return s.itemFrom(ctx, o), false, err
+	}
+	if err != nil {
+		return Item{}, false, err
+	}
+	if _, err := q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
+		return Item{}, false, err
+	}
+	out = s.itemFrom(ctx, o)
+	return out, true, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
 }
 
 // MaxAutoPushes is how many follow-up fixes Zunft pushes onto a pull request without an ack,
