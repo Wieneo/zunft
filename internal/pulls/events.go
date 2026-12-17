@@ -142,6 +142,18 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	if err != nil {
 		return "", err
 	}
+	// A pull request that ended — merged, or closed without merging — retires the pending posts
+	// of its review: nothing is left to post them on (D131).
+	if row.State != "open" && row.ReviewRequestID != nil && s.outbox != nil {
+		ended := "closed without merging"
+		if row.State == "merged" {
+			ended = "merged"
+		}
+		reason := fmt.Sprintf("pull request #%d %s", row.Number, ended)
+		if err := s.outbox.WithdrawReviewPosts(ctx, *row.ReviewRequestID, reason); err != nil {
+			return "", err
+		}
+	}
 	action := e.GetAction()
 	switch {
 	case action != "opened" && action != "reopened" && action != "ready_for_review":

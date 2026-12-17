@@ -252,6 +252,81 @@ func TestReviewPullRequest(t *testing.T) {
 	}
 }
 
+// A pull request that ends — merged, or closed without merging — retires the pending post of its
+// review: the item is withdrawn, with the pull request in the reason (D131).
+func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "refs/heads/main", map[string]string{
+		"amount.go": "package main\n\nfunc Format(c int64) string {\n\treturn fmt.Sprint(c / 100)\n}\n",
+	}, "Format euros"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.gh.Commit("example-org", "payments-api", "lena/cents", "refs/heads/main", map[string]string{
+		"cent.go": "package main\n\nfunc Cents(c int64) int64 {\n\treturn c % 100\n}\n",
+	}, "Show cents"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.gh.OpenPull("example-org", "payments-api", "lena/rounding", "main", "Format euros", "Shows amounts in euros.", "lena", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.gh.OpenPull("example-org", "payments-api", "lena/cents", "main", "Show cents", "Shows the cents.", "lena", false); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	if len(e.q.reviews) != 2 {
+		t.Fatalf("reviews start: %v", e.q.reviews)
+	}
+	// review reviews the pull request and returns its pending post.
+	review := func(rrID uuid.UUID, verdict, summary string) *outbox.Item {
+		t.Helper()
+		if err := e.runs.QA.StartReview(ctx, rrID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+			t.Fatal(err)
+		}
+		rr, err := e.runs.QA.ReviewRequest(ctx, rrID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, _, err := e.runs.Runs.Start(ctx, rr.LatestRun.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: verdict, Summary: summary}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+			t.Fatal(err)
+		}
+		it, err := e.outbox.ProposeReview(ctx, rrID)
+		if err != nil || it == nil || it.Status != "pending" {
+			t.Fatalf("proposed: %+v, %v", it, err)
+		}
+		return it
+	}
+
+	// Merged: the pending post is withdrawn, naming the pull request.
+	merged := review(e.q.reviews[0], "request_changes", "Formats euros but drops the cents.")
+	if err := e.gh.SetPull("example-org", "payments-api", 1, "merged"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	got, err := e.outbox.Get(ctx, merged.ID)
+	if err != nil || got.Status != "withdrawn" || got.FinishedAt == nil || !strings.Contains(got.Reason, "pull request #1 merged") {
+		t.Fatalf("merged: %+v, %v", got, err)
+	}
+
+	// Closed without merging: the pending post is withdrawn too, naming the pull request.
+	closed := review(e.q.reviews[1], "comment", "Fine.")
+	if err := e.gh.SetPull("example-org", "payments-api", 2, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	e.q.handled(t, e.svc)
+	got, err = e.outbox.Get(ctx, closed.ID)
+	if err != nil || got.Status != "withdrawn" || !strings.Contains(got.Reason, "pull request #2 closed without merging") {
+		t.Fatalf("closed: %+v, %v", got, err)
+	}
+}
+
 // Webhooks without the secret's signature are refused; a redelivery is stored once.
 func TestReceiverChecksSignature(t *testing.T) {
 	pool := testdb.New(t)

@@ -225,6 +225,12 @@ func run(args []string) error {
 	if app != nil {
 		outboxSvc.WithGitHub(app, cfg.BaseURL, cfg.GitHubPullAuthor == "app")
 	}
+	pullsSvc := pulls.New(pool, ag, log)
+	if app != nil {
+		// The App's webhook events: checks looked at soon, and a pull request that ends
+		// withdrawing the pending posts of its review (D131).
+		pullsSvc.WithGitHub(app, worker.RunQueue{Client: queue}, outboxSvc)
+	}
 
 	g, ctx := errgroup.WithContext(ctx)
 	names := egress.NewStore(pool)
@@ -346,7 +352,7 @@ func run(args []string) error {
 				ApplyDesign:     (&architect.Recorder{Designs: ag.Architect, Cache: cache, Log: log}).Record,
 				Planner:         planner,
 				ApplyCompaction: (&compactor.Recorder{Compactor: ag.Compactor, Runs: runSvc, Findings: findingStore, Cache: cache, Log: log}).Record,
-				Pulls:           pulls.New(pool, ag, log),
+				Pulls:           pullsSvc,
 				Fixer: &fixer.Service{
 					Architect: ag.Architect, Engineer: ag.Engineer, Relations: links, Idle: llm.NewReports(pool, proxySettings(cfg)).Idle,
 					Parallel: cfg.FixParallel, CompactorOn: runSvc.RoleOn(runs.RoleCompactor), Log: log,

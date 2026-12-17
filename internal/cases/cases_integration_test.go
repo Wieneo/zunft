@@ -33,6 +33,7 @@ type env struct {
 	findings *findings.Store
 	runs     agents.Set
 	cases    *cases.Service
+	outbox   *outbox.Service
 	user     core.User
 	repo     runs.Repo
 	other    runs.Repo
@@ -64,7 +65,7 @@ func setup(t *testing.T) env {
 	}
 	ob := outbox.New(pool, svc, queue{}, nil, slog.Default())
 	store := findings.New(pool)
-	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
+	return env{pool: pool, findings: store, runs: svc, cases: cases.New(pool, svc, ob, store, slog.Default()), outbox: ob, user: u, repo: repo("billing-api"), other: repo("platform-gitops")}
 }
 
 func (e env) only(t *testing.T) cases.Case {
@@ -348,6 +349,81 @@ func TestReviewCase(t *testing.T) {
 	}
 	if len(c.Stages) != 2 || c.Stages[0].Name != "review" || c.Stages[1].Name != "post" {
 		t.Errorf("stages = %+v", c.Stages)
+	}
+}
+
+// A review's post that waits in the Inbox is withdrawn when its pull request ends (D131): the
+// case shows the review as not posted, its timeline says why, and settling ends the case.
+func TestReviewPostWithdrawn(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	rr, err := e.runs.QA.CreateReviewRequest(ctx, e.user, qa.ReviewRequestInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Base: "main", Head: "cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// QA reviewed it; the post waits in the Inbox.
+	if err := e.runs.QA.StartReview(ctx, rr.ID, uuid.Nil, time.Now().Add(-time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	rr, err = e.runs.QA.ReviewRequest(ctx, rr.ID)
+	if err != nil || rr.LatestRun == nil {
+		t.Fatalf("started: %+v, %v", rr, err)
+	}
+	run, _, err := e.runs.Runs.Start(ctx, rr.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: "request_changes", Summary: "Formats euros but drops the cents."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		t.Fatal(err)
+	}
+	rr, err = e.runs.QA.ReviewRequest(ctx, rr.ID)
+	if err != nil || rr.Review == nil {
+		t.Fatalf("reviewed: %+v, %v", rr, err)
+	}
+	// The post was proposed, as the outbox does for a pull request on GitHub (step 5b).
+	var item uuid.UUID
+	if err := e.pool.QueryRow(ctx, `INSERT INTO outbox_items (kind, status, title, target, review_id, review_request_id, run_id)
+		VALUES ('post_review', 'pending', 'Post QA''s review on billing-api#12', 'billing-api', $1, $2, $3) RETURNING id`,
+		rr.Review.ID, rr.ID, run.ID).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if v := c.Reviews[0]; v.Stage != "post" || v.State != "you" || v.Status != "QA's review waits to be posted" {
+		t.Fatalf("waiting: %s, %s, %q", v.Stage, v.State, v.Status)
+	}
+	if len(c.Gates) != 1 || c.Gates[0].Kind != "post" || c.Gates[0].ID != item {
+		t.Fatalf("gates: %+v", c.Gates)
+	}
+
+	// The pull request merged: the pending post is withdrawn, and the case can end.
+	if err := e.outbox.WithdrawReviewPosts(ctx, rr.ID, "pull request #12 merged"); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if v := c.Reviews[0]; v.Stage != "done" || v.State != "done" || v.Status != "Not posted" {
+		t.Fatalf("withdrawn: %s, %s, %q", v.Stage, v.State, v.Status)
+	}
+	if len(c.Gates) != 0 || c.State != "done" || c.Column != "done" {
+		t.Fatalf("after the withdrawal: gates %+v, state %s, column %s", c.Gates, c.State, c.Column)
+	}
+	d := e.everyRunListed(t, c.ID)
+	seen := false
+	for _, ev := range d.Timeline {
+		if ev.Text == "didn't post QA's review" && ev.Detail == "pull request #12 merged" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Errorf("the timeline doesn't say why the review wasn't posted: %+v", d.Timeline)
+	}
+	if err := e.cases.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.cases.Get(ctx, rr.CaseID); err != nil || c.Status != "done" || c.EndedAt == nil {
+		t.Errorf("the case didn't end: %s, %v", c.Status, err)
 	}
 }
 

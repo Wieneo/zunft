@@ -2905,14 +2905,14 @@ export interface components {
 			kind: 'push_change_set' | 'post_review';
 			/** @description Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open */
 			openPullUrl?: string;
-			/** @description Why it was rejected */
+			/** @description Why it was rejected or withdrawn */
 			reason: string;
 			result: string;
 			reviewId?: string;
 			reviewRequestId?: string;
 			runId: string | null;
 			/** @enum {string} */
-			status: 'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded';
+			status: 'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded' | 'withdrawn';
 			/** @description What it's about, e.g. the task's title */
 			subject: string;
 			/** @description Where it writes, e.g. the repository */
@@ -5800,7 +5800,7 @@ export interface operations {
 			query?: {
 				/** @description Only items with this status */
 				status?:
-					'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded' | '';
+					'pending' | 'acked' | 'running' | 'done' | 'failed' | 'rejected' | 'superseded' | 'withdrawn' | '';
 				limit?: number;
 			};
 			header?: never;
