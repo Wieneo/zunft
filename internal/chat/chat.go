@@ -28,8 +28,8 @@ import (
 // defaultLookupRounds is how many times in one answer the model may look things up before it has
 // to answer, when the engine's LookupRounds is 0. Past the last round it is told to answer with
 // what it found and to ask the one question that would let it finish; a model that still asks
-// has its answer closed for it. (D116)
-const defaultLookupRounds = 15
+// after an explicit instruction to answer has its answer closed for it. (D116)
+const defaultLookupRounds = 25
 
 // lookedUpEnough is the result of a call of Zunft's tool past the answer's last lookup round:
 // the model must answer then, with what it found and what it could not check, so the answer ends
@@ -182,9 +182,10 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 	// A reply with nothing in it (small models sometimes end on their thinking) is asked for
 	// once more, with a word that it was empty. The word isn't kept in the conversation.
 	nudged := false
-	// A call past the last lookup round is denied (lookedUpEnough); a call after such a denial
-	// ends the answer, so a model that never stops can't hold the call.
-	redirected := false
+	// A call past the last lookup round is denied (lookedUpEnough), and the round after that gets
+	// an explicit instruction to answer (enoughNudge); a call past that ends the answer, so a
+	// model that never stops can't hold the call.
+	refusals := 0
 	for round := 0; ; round++ {
 		// Past the last round Zunft's tools are no longer on offer.
 		tools := callerTools
@@ -200,6 +201,8 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 		conversation := append(append([]json.RawMessage{}, messages...), res.Messages...)
 		if nudged {
 			conversation = append(conversation, emptyNudge)
+		} else if refusals > 0 {
+			conversation = append(conversation, enoughNudge)
 		}
 		body["messages"], _ = json.Marshal(conversation)
 		raw, err := json.Marshal(body)
@@ -276,9 +279,13 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			res.Finish = "tool_calls"
 			return res, nil
 		}
-		if refused && redirected {
-			// It asked again although it was told to answer, and the tools are gone: close the
-			// answer for it, so the conversation ends on an answer and not on a question to a tool.
+		if refused {
+			refusals++
+		}
+		if refused && refusals > 1 {
+			// It asked again although the denial and then an explicit instruction to answer were
+			// already in the conversation, and the tools are gone: close the answer for it, so
+			// the conversation ends on an answer and not on a question to a tool.
 			note := "I stopped looking things up here: this took more steps than one answer gets. What I found is kept; ask again, more narrowly, and I'll go on from it."
 			sink.Text(note)
 			msg, _ := json.Marshal(map[string]any{"role": "assistant", "content": note})
@@ -286,7 +293,6 @@ func (e *Engine) Run(ctx context.Context, req Request, sink Sink) (Result, error
 			res.Finish = "stop"
 			return res, nil
 		}
-		redirected = redirected || refused
 	}
 }
 
@@ -333,6 +339,13 @@ func isRefusal(err error) bool {
 var emptyNudge, _ = json.Marshal(map[string]string{
 	"role":    "user",
 	"content": "(Zunft: your last reply was empty. Answer now, in text, with what you found so far.)",
+})
+
+// enoughNudge follows a call of a denied tool: the model must answer with what it has, even
+// when the answer is partial, and ask the one question that would let it finish.
+var enoughNudge, _ = json.Marshal(map[string]string{
+	"role":    "user",
+	"content": "(Zunft: the lookups for this answer are used up. Answer now, in text, with the best answer you can, what you could not check, and the one question whose answer would let you finish the rest. What you found is kept: a new question starts with a fresh set of lookups.)",
 })
 
 // maxNamed is how many tools the answer to a wrong name lists at most.

@@ -287,8 +287,9 @@ func TestAToolThatFailsAnswersTheModel(t *testing.T) {
 	}
 }
 
-// A model that keeps asking past the last lookup round: its first call past it is denied with
-// the redirect to answer, and one that asks again has its answer closed for it.
+// A model that keeps asking past the last lookup round: the first call past it is denied with
+// the redirect to answer, the next gets an explicit instruction to do so, and one after that
+// has its answer closed for it.
 func TestTheRoundsEnd(t *testing.T) {
 	const rounds = 2
 	m := &scripted{}
@@ -302,9 +303,21 @@ func TestTheRoundsEnd(t *testing.T) {
 	if m.tools(t, rounds-1) != "zunft_echo" || m.tools(t, rounds) != "" {
 		t.Errorf("tools in the last rounds: %q, %q", m.tools(t, rounds-1), m.tools(t, rounds))
 	}
-	// The denial reached the model in the call after the last round.
+	// The denial reached the model in the call after the last round, and the explicit
+	// instruction to answer in the one after that.
 	if got := join(m.messages(t, rounds+1)); !strings.Contains(got, lookedUpEnough) {
 		t.Errorf("the denial past the last round didn't reach the model: %s", got)
+	}
+	var raw []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(m.requests[rounds+1]["messages"], &raw); err != nil {
+		t.Fatal(err)
+	}
+	nudge := raw[len(raw)-1]
+	if nudge.Role != "user" || !strings.Contains(nudge.Content, "the lookups for this answer are used up") {
+		t.Errorf("the instruction to answer isn't the last word: %+v", nudge)
 	}
 	last := s.log[len(s.log)-1]
 	if !strings.HasPrefix(last, "text:I stopped looking things up") || res.Finish != "stop" {
