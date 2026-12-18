@@ -48,6 +48,18 @@ UPDATE outbox_items SET status = @status, result = @result, error = @error, open
 WHERE id = @id AND status = 'running'
 RETURNING *;
 
+-- name: WithdrawMovedPush :one
+-- Someone else pushed to the branch a push goes onto while it waited for an ack: Zunft takes the
+-- push back, and notes where the branch is (D139). Not one a person decided meanwhile.
+UPDATE outbox_items SET status = 'withdrawn', reason = @reason, moved_to = @moved_to, finished_at = now()
+WHERE id = @id AND kind = 'push_change_set' AND status = 'pending'
+RETURNING *;
+
+-- name: IsChangeOfWorkItem :one
+-- Whether a commit is the head of a change Zunft holds for a task: a branch found there was
+-- pushed by Zunft, not by someone else (D139).
+SELECT EXISTS (SELECT 1 FROM change_sets WHERE work_item_id = @work_item_id AND head_sha = @head_sha::text AND bundle_size > 0);
+
 -- name: InsertReviewOutboxItem :one
 INSERT INTO outbox_items (kind, status, title, target, review_id, review_request_id, run_id)
 VALUES ('post_review', 'pending', @title, @target, @review_id, @review_request_id, sqlc.narg('run_id'))

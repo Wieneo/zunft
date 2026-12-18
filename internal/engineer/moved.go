@@ -22,6 +22,9 @@ import (
 // Engineer resolves what doesn't apply, and the result goes through Zunft's checks, QA and the
 // ack like any change, onto that head only.
 //
+// Zunft doesn't wait for the ack to find the branch moved: it looks at the branches of the pushes
+// that wait, and takes back the push of one that moved (D139). What follows is the same.
+//
 // Zunft starts that run itself for a change a person's input asked for (D136). A fix for failed
 // checks is left as it is: once someone else pushed, the failure is theirs (D127). So is a
 // rebase of the branch (D133): its commits don't start where the branch was, so they can't be
@@ -32,10 +35,10 @@ import (
 // MovedActor is the one who starts the run that puts a change on top of a branch that moved.
 var MovedActor = core.Actor{Kind: "system", ID: "branch-moved", Name: "Branch moved"}
 
-// CarryOver starts the Engineer on the task of a change whose push was refused because someone
-// else pushed to its branch, which is at head now: to put the change's commits on top of head.
-// Once per refused push, and none while another Engineer run of the task is queued or running.
-// why says why none started.
+// CarryOver starts the Engineer on the task of a change whose push was refused, or taken back
+// before its ack, because someone else pushed to its branch, which is at head now: to put the
+// change's commits on top of head. Once per such push, and none while another Engineer run of
+// the task is queued or running. why says why none started.
 func (s *Service) CarryOver(ctx context.Context, changeSetID uuid.UUID, head string) (*runs.Run, string, error) {
 	if !s.runs.RoleOn(runs.RoleEngineer) {
 		return nil, "The Engineer is switched off.", nil
@@ -102,8 +105,9 @@ func (s *Service) CarryOver(ctx context.Context, changeSetID uuid.UUID, head str
 	return out, why, err
 }
 
-// refusedAt is where the branch was found when the push of a change set was refused because
-// someone else pushed to it; empty when its push wasn't refused for that, or it has none.
+// refusedAt is where the branch was found when the push of a change set was refused, or taken
+// back before its ack, because someone else pushed to it; empty when that didn't happen to its
+// push, or it has none.
 func (s *Service) refusedAt(ctx context.Context, q *dbq.Queries, changeSetID uuid.UUID) (string, error) {
 	ob, err := q.OutboxItemForChangeSet(ctx, &changeSetID)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -213,8 +213,9 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "couldn't carry out " + what, Detail: clip(ob.Error, 300)})
 	}
 	if ob.FinishedAt != nil && ob.Status == enum.OutboxWithdrawn {
-		// A review of a pull request that ended (D131), or a push whose task went back to the
-		// Engineer with a person's input (D136).
+		// A review of a pull request that ended (D131), a push whose task went back to the
+		// Engineer with a person's input (D136), or one whose branch someone else pushed to
+		// while it waited (D139).
 		text := "didn't post " + what
 		if ob.Kind == enum.OutboxPushChangeSet {
 			text = "took back " + what

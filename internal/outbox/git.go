@@ -53,6 +53,43 @@ func (g *GitPusher) refused(ctx context.Context, repo runs.Repo, clone, header, 
 	return &Moved{Branch: branch, From: lease, To: now}
 }
 
+// Moved asks a repository where branches are now. at names, for each branch, the commit a
+// waiting push goes on top of; the answer has the branches that are at another commit, with
+// that commit. A branch that is gone is left out. Where one moved, the repo cache is fetched,
+// for the run that goes on from the branch's new head (D137).
+func (g *GitPusher) Moved(ctx context.Context, repo runs.Repo, at map[string]string) (map[string]string, error) {
+	if len(at) == 0 {
+		return nil, nil
+	}
+	header, err := g.header(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"ls-remote", repo.Remote}
+	for branch := range at {
+		args = append(args, "refs/heads/"+branch)
+	}
+	out, err := gitx.Output(ctx, "", header, args...)
+	if err != nil {
+		return nil, err
+	}
+	moved := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		branch := strings.TrimPrefix(f[1], "refs/heads/")
+		if want, ok := at[branch]; ok && f[0] != want {
+			moved[branch] = f[0]
+		}
+	}
+	if len(moved) > 0 && g.Cache != nil {
+		_, _ = g.Cache.Sync(ctx, repocache.Repo{ID: repo.ID, Remote: repo.Remote, DefaultBranch: repo.DefaultBranch})
+	}
+	return moved, nil
+}
+
 // header is the credential for pushing to a repository.
 func (g *GitPusher) header(ctx context.Context, repo runs.Repo) (string, error) {
 	if g.GitHub != nil {

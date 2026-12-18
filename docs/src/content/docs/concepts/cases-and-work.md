@@ -50,15 +50,15 @@ A review of a pull request has two stages: QA reviews it, then an engineer acks 
 
 Input is refused while Zunft checks a change the Engineer just handed in, while a push is being carried out, and once the change is merged or its pull request is closed: what should change then is a new case. A run on your input that fails is tried again on that input.
 
-**When someone else pushes to the branch.** A change your input asked for on a pushed branch waits for QA and your ack, and a colleague may push to the branch meanwhile. Zunft then doesn't push over their commit: the push fails and says so. The change isn't lost:
+**When someone else pushes to the branch.** A change your input asked for on a pushed branch waits for QA and your ack, and a colleague may push to the branch meanwhile. Zunft never pushes over their commit, and you don't have to ack to find that out: once a minute it looks where the branch of each push that waits for an ack is, and takes back the push of one that moved, with that as its reason. The change isn't lost:
 
 - The Engineer starts on its own and puts the change on top of what is on the branch now. The commits that couldn't be pushed are replayed onto the branch's new head; where one doesn't apply, the Engineer resolves it.
-- The result is checked, reviewed by QA and waits for your ack again, and is pushed onto that head only.
+- The result is checked, reviewed by QA and waits for your ack, and is pushed onto that head only.
 - If you send the task back instead, that run does the same first, then what you ask for.
 
-This costs one more run and one more trip through QA. A fix for failing checks whose push is refused this way is left as it is: once someone else pushed, the checks of their commit count.
+This costs one more run and one more trip through QA, and that run starts before you have looked at the change. A fix for failing checks whose branch moved is taken back and left at that: once someone else pushed, the checks of their commit count, and the task stands where its pull request stands. A colleague's push in the minute between the look and your ack is caught at the push itself, which fails and says so; what follows is the same.
 
-**Starting a task again.** *Run the Engineer again* makes the Engineer do the task from its base, not from the branch: the old attempt is thrown away. Once the change is pushed, the new one replaces the branch after your ack, but only what Zunft pushed there. If someone else pushed to the branch since, the push fails and their commit stays. A redo can't be put on top of the old attempt, so nothing happens on its own then: send the task back, and the Engineer goes on from the branch as it is, with their commit and without the redo. To keep what is on the branch and change it, *Send back* is the way from the start.
+**Starting a task again.** *Run the Engineer again* makes the Engineer do the task from its base, not from the branch: the old attempt is thrown away. Once the change is pushed, the new one replaces the branch after your ack, but only what Zunft pushed there. If someone else pushed to the branch since, the push is taken back, or fails if you acked it in that minute, and their commit stays. A redo can't be put on top of the old attempt, so nothing happens on its own then: send the task back, and the Engineer goes on from the branch as it is, with their commit and without the redo. To keep what is on the branch and change it, *Send back* is the way from the start.
 
 A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason. A case with a decision waiting is never done: it waits for you, whatever else goes on in it.
 

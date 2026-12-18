@@ -449,7 +449,9 @@ func (w *caseSettleWorker) Work(ctx context.Context, _ *river.Job[CaseSettleArgs
 }
 
 // QASweepArgs moves on the change sets QA reviewed before the ack whose runs ended without that
-// following (D102): the backstop for the run-ended job.
+// following (D102): the backstop for the run-ended job. The same look, once a minute, proposes
+// the pushes that waited for their case, and takes back those that wait for an ack while someone
+// else pushed to their branch (D139).
 type QASweepArgs struct{}
 
 func (QASweepArgs) Kind() string { return "qa_sweep" }
@@ -480,6 +482,11 @@ func (w *qaSweepWorker) Work(ctx context.Context, _ *river.Job[QASweepArgs]) err
 	// change, so there was nothing for a check worker to run.
 	if err := w.outbox.ProposeWaitingChanges(ctx); err != nil {
 		w.log.Warn("qa: propose the case's pushes", "err", err)
+	}
+	// A push that waits for its ack while someone else pushes to its branch is taken back, and
+	// the change put on top of their commits where Zunft does that on its own (D139).
+	if _, err := w.outbox.TakeBackMoved(ctx); err != nil {
+		w.log.Warn("qa: the waiting pushes whose branch moved", "err", err)
 	}
 	return nil
 }

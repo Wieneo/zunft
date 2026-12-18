@@ -390,6 +390,8 @@ A test next to each fails when a kind is missing: the one in `internal/agents` c
 
 **Every push to a branch Zunft pushed before has a lease** (D138; `outbox.pushedLast`). A change that starts on the branch carries its own, as above. Any other is the task done again from its base, started by a person or by the retry of a failed run: it replaces the branch, and its lease is the head of the task's last push that was carried out. So it replaces what Zunft pushed and nothing else; where the branch is gone, it is pushed without a lease and makes it anew. Refused, it fails with the commit recorded like any moved branch, and isn't replayed: it doesn't start on the branch.
 
+**A push that waits for an ack is checked against its branch once a minute** (D139; `outbox.TakeBackMoved`, run by the `qa_sweep` job). For each pending push with a lease, grouped by repository, the pusher asks the remote where the branches are (one `git ls-remote` per repository). A branch at another commit than the lease means someone else pushed: the item becomes `withdrawn` with the reason and `moved_to`, and `engineer.CarryOver` is called as after a refused push, so a change that goes back to a person's input starts its `moved` run at once. Any other change stays `ready` and unpushed, and its task stands where its pull request stands (`pipeline.Push.Moved`). A branch that is gone, and a branch Zunft pushes for the first time, are left to the push. The lease at the push stays the guard: the look only finds earlier what the push would find. A repository that can't be asked is asked again at the next look.
+
 ## One package per agent
 
 `internal/runs` is the core every run shares, and knows no agent. Each agent's code is a package of its own that builds on the core (D107):

@@ -60,6 +60,9 @@ type Item struct {
 	Error       string     `json:"error"`
 	Attempts    int        `json:"attempts"`
 	FinishedAt  *time.Time `json:"finishedAt"`
+	// movedTo: where the branch was found when someone else had pushed to it, so that the push
+	// was refused (D137) or taken back before its ack (D139).
+	movedTo string
 }
 
 // ChecksFix is the pull request whose failing checks a change fixes, and which failed.
@@ -83,6 +86,10 @@ type Enqueuer interface {
 // isn't there any more fails with *Moved.
 type Pusher interface {
 	Push(ctx context.Context, repo runs.Repo, cs engineer.ChangeSet, bundle []byte, lease string) (string, error)
+	// Moved says which of a repository's branches are no longer at the commit a waiting push
+	// goes on top of (at: branch to that commit), with where each is now. One that is gone is
+	// left out.
+	Moved(ctx context.Context, repo runs.Repo, at map[string]string) (map[string]string, error)
 }
 
 type Service struct {
@@ -124,6 +131,7 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 		}
 	}
 	it.ReviewID, it.ReviewRequestID, it.ApprovedOnGitHub, it.OpenPullURL = o.ReviewID, o.ReviewRequestID, o.ApprovedOnGithub, o.OpenPullUrl
+	it.movedTo = o.MovedTo
 	if o.ReviewRequestID != nil {
 		if rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID); err == nil {
 			it.Subject = rr.Title
@@ -511,7 +519,7 @@ func (it *Item) Push() *pipeline.Push {
 	if it == nil {
 		return nil
 	}
-	return &pipeline.Push{Status: it.Status, Fix: it.ChecksFix != nil, OpenPull: it.OpenPullURL != ""}
+	return &pipeline.Push{Status: it.Status, Fix: it.ChecksFix != nil, OpenPull: it.OpenPullURL != "", Moved: it.movedTo != ""}
 }
 
 func (s *Service) CountPending(ctx context.Context) (int, error) {
@@ -701,17 +709,127 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	// The change a person's input asked for goes onto what is on the branch now (D137): the
 	// Engineer puts it there, and it comes back for an ack. The push stays failed, which it did.
 	if movedTo != "" && o.ChangeSetID != nil {
-		run, why, cerr := s.engineer.CarryOver(bg, *o.ChangeSetID, movedTo)
-		switch {
-		case cerr != nil:
-			s.log.Warn("outbox: carrying the change over to the branch's new head", "item", id, "err", cerr)
-		case run != nil:
-			s.log.Info("outbox: the Engineer puts the change on top of what was pushed to the branch", "item", id, "run", run.ID)
-		case why != "":
-			s.log.Info("outbox: the change isn't carried over to the branch's new head", "item", id, "why", why)
-		}
+		s.carryOver(bg, id, *o.ChangeSetID, movedTo)
 	}
 	return nil
+}
+
+// carryOver has the Engineer put a change that can't be pushed onto a branch someone else
+// pushed to on top of where the branch is now, where Zunft does that on its own (D137).
+func (s *Service) carryOver(ctx context.Context, item, changeSetID uuid.UUID, movedTo string) {
+	run, why, err := s.engineer.CarryOver(ctx, changeSetID, movedTo)
+	switch {
+	case err != nil:
+		s.log.Warn("outbox: carrying the change over to the branch's new head", "item", item, "err", err)
+	case run != nil:
+		s.log.Info("outbox: the Engineer puts the change on top of what was pushed to the branch", "item", item, "run", run.ID)
+	case why != "":
+		s.log.Info("outbox: the change isn't carried over to the branch's new head", "item", item, "why", why)
+	}
+}
+
+// lease is the commit a push goes on top of, and only while its branch is still there: the one
+// its change starts from on a pushed branch (engineer.PushedFrom), or, for a change that replaces
+// the branch, the one Zunft pushed there last (pushedLast, D138). Empty for a branch Zunft
+// pushes for the first time.
+func (s *Service) lease(ctx context.Context, o dbq.OutboxItem, runID uuid.UUID, branch string) (lease string, replaces bool, err error) {
+	if lease, err = s.engineer.PushedFrom(ctx, runID); err != nil || lease != "" {
+		return lease, false, err
+	}
+	lease, err = s.pushedLast(ctx, o, branch)
+	return lease, lease != "", err
+}
+
+// A push that waits for an ack goes onto one commit of its branch only (lease). While it waits,
+// someone else may push to that branch: acking it then can only fail. Zunft doesn't leave that
+// to be found at the ack (D139). Once a minute it asks each repository where the branches of its
+// waiting pushes are, and takes back the push of one that moved, with where the branch is now.
+// What follows is what follows a push that was refused for it (D137): the Engineer puts a
+// change a person's input asked for on top of the branch's new head, and it comes back for one
+// ack; any other change stays as it is, not pushed.
+
+// TakeBackMoved takes back each push that waits for an ack and whose branch someone else pushed
+// to since, and starts the Engineer where the change is put on top of their commits. It returns
+// how many it took back. A repository that can't be asked is asked again at the next look.
+func (s *Service) TakeBackMoved(ctx context.Context) (int, error) {
+	items, err := s.q.PendingOutboxItems(ctx)
+	if err != nil {
+		return 0, err
+	}
+	type waiting struct {
+		item  dbq.OutboxItem
+		cs    dbq.ChangeSet
+		lease string
+	}
+	byRepo := map[uuid.UUID][]waiting{}
+	for _, o := range items {
+		if o.Kind != enum.OutboxPushChangeSet || o.ChangeSetID == nil {
+			continue
+		}
+		cs, err := s.q.GetChangeSet(ctx, *o.ChangeSetID)
+		if err != nil {
+			return 0, err
+		}
+		if cs.BundleSize == 0 || cs.Status != enum.ChangeSetReady {
+			continue // nothing to push
+		}
+		lease, _, err := s.lease(ctx, o, cs.RunID, cs.Branch)
+		if err != nil {
+			return 0, err
+		}
+		if lease == "" {
+			continue // the branch's first push
+		}
+		wi, err := s.q.GetWorkItem(ctx, cs.WorkItemID)
+		if err != nil {
+			return 0, err
+		}
+		byRepo[wi.RepoID] = append(byRepo[wi.RepoID], waiting{o, cs, lease})
+	}
+	taken := 0
+	for repoID, ws := range byRepo {
+		repo, err := s.runs.Repo(ctx, repoID)
+		if err != nil {
+			return taken, err
+		}
+		at := map[string]string{}
+		for _, w := range ws {
+			at[w.cs.Branch] = w.lease
+		}
+		moved, err := s.push.Moved(ctx, repo, at)
+		if err != nil {
+			s.log.Warn("outbox: where the branches of the waiting pushes are", "repo", repo.Name, "err", err)
+			continue
+		}
+		for _, w := range ws {
+			to := moved[w.cs.Branch]
+			if to == "" {
+				continue
+			}
+			// At a commit of the task's own, the branch was pushed by Zunft: an earlier change
+			// of the task whose push was carried out while this look was under way, or reached
+			// the repository and failed after. That is nobody else's commit.
+			if own, err := s.q.IsChangeOfWorkItem(ctx, dbq.IsChangeOfWorkItemParams{WorkItemID: w.cs.WorkItemID, HeadSha: to}); err != nil {
+				return taken, err
+			} else if own {
+				continue
+			}
+			reason := fmt.Sprintf("Someone else pushed to %s after %s.", w.cs.Branch, short(w.lease))
+			o, err := s.q.WithdrawMovedPush(ctx, dbq.WithdrawMovedPushParams{ID: w.item.ID, Reason: reason, MovedTo: to})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue // acked or rejected meanwhile: the push itself finds the branch moved
+			}
+			if err != nil {
+				return taken, err
+			}
+			taken++
+			if err := core.WriteAudit(ctx, s.q, core.SystemActor(), "outbox.withdraw", o.ID.String(), map[string]any{"reason": reason, "from": w.lease, "movedTo": to}); err != nil {
+				s.log.Warn("outbox: audit", "item", o.ID, "err", err)
+			}
+			s.carryOver(ctx, o.ID, w.cs.ID, to)
+		}
+	}
+	return taken, nil
 }
 
 // pushedLast is the commit Zunft pushed last to a task's branch: the head of the change of the
@@ -760,22 +878,15 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 		// only while it is still at the head that conflicted (D133); a change a person's input
 		// asked for on a pushed branch, only onto the head it started from (D136). The same
 		// holds for a change that revises one of those.
-		lease, err := s.engineer.PushedFrom(ctx, tc.ChangeSet.RunID)
+		// Any other change doesn't start on the branch: it is the task done again from its base,
+		// and replaces what Zunft pushed for it before. Only that: where someone else pushed to
+		// the branch since, it stays as it is (D138).
+		lease, replaces, err := s.lease(ctx, o, tc.ChangeSet.RunID, tc.ChangeSet.Branch)
 		if err != nil {
 			return "", "", err
 		}
 		if len(tc.Bundle) == 0 {
 			return "", "", nil
-		}
-		// Any other change doesn't start on the branch: it is the task done again from its base,
-		// and replaces what Zunft pushed for it before. Only that: where someone else pushed to
-		// the branch since, it stays as it is (D138).
-		replaces := false
-		if lease == "" {
-			if lease, err = s.pushedLast(ctx, o, tc.ChangeSet.Branch); err != nil {
-				return "", "", err
-			}
-			replaces = lease != ""
 		}
 		// A retry pushes the same commits again.
 		result, err := s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, lease)

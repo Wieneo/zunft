@@ -121,6 +121,9 @@ type Push struct {
 	// OpenPull: Zunft pushed the branch and a person opens the pull request, so that they are its
 	// author (D124).
 	OpenPull bool
+	// Moved: someone else pushed to the branch, so the push was refused (D137), or taken back
+	// while it waited for its ack (D139).
+	Moved bool
 }
 
 // Pushed says whether a change of the task is on GitHub already, in a pull request that is open.
@@ -313,6 +316,11 @@ func (t Task) shipping() Standing {
 	case enum.OutboxRejected:
 		return Standing{StageDone, StateDone, "The push was rejected"}
 	case enum.OutboxSuperseded, enum.OutboxWithdrawn:
+		// Zunft took the push back because someone else pushed to the branch (D139): the change
+		// isn't pushed, and the task stands where its pull request stands, with their commits.
+		if p.Moved && len(t.Pulls) > 0 {
+			return t.onGitHub()
+		}
 		return Standing{StageDone, StateDone, "Not pushed"}
 	}
 	if len(t.Pulls) > 0 {

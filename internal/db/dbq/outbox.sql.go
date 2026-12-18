@@ -302,6 +302,24 @@ func (q *Queries) InsertReviewOutboxItem(ctx context.Context, arg InsertReviewOu
 	return i, err
 }
 
+const isChangeOfWorkItem = `-- name: IsChangeOfWorkItem :one
+SELECT EXISTS (SELECT 1 FROM change_sets WHERE work_item_id = $1 AND head_sha = $2::text AND bundle_size > 0)
+`
+
+type IsChangeOfWorkItemParams struct {
+	WorkItemID uuid.UUID
+	HeadSha    string
+}
+
+// Whether a commit is the head of a change Zunft holds for a task: a branch found there was
+// pushed by Zunft, not by someone else (D139).
+func (q *Queries) IsChangeOfWorkItem(ctx context.Context, arg IsChangeOfWorkItemParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isChangeOfWorkItem, arg.WorkItemID, arg.HeadSha)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listOutboxItems = `-- name: ListOutboxItems :many
 SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items
 WHERE ($1::text IS NULL OR status = $1)
@@ -680,6 +698,49 @@ func (q *Queries) SupersedeReviewOutboxItems(ctx context.Context, arg SupersedeR
 		return nil, err
 	}
 	return items, nil
+}
+
+const withdrawMovedPush = `-- name: WithdrawMovedPush :one
+UPDATE outbox_items SET status = 'withdrawn', reason = $1, moved_to = $2, finished_at = now()
+WHERE id = $3 AND kind = 'push_change_set' AND status = 'pending'
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+`
+
+type WithdrawMovedPushParams struct {
+	Reason  string
+	MovedTo string
+	ID      uuid.UUID
+}
+
+// Someone else pushed to the branch a push goes onto while it waited for an ack: Zunft takes the
+// push back, and notes where the branch is (D139). Not one a person decided meanwhile.
+func (q *Queries) WithdrawMovedPush(ctx context.Context, arg WithdrawMovedPushParams) (OutboxItem, error) {
+	row := q.db.QueryRow(ctx, withdrawMovedPush, arg.Reason, arg.MovedTo, arg.ID)
+	var i OutboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Title,
+		&i.Target,
+		&i.ChangeSetID,
+		&i.WorkItemID,
+		&i.RunID,
+		&i.CreatedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.Reason,
+		&i.Result,
+		&i.Error,
+		&i.Attempts,
+		&i.FinishedAt,
+		&i.ReviewID,
+		&i.ReviewRequestID,
+		&i.ApprovedOnGithub,
+		&i.OpenPullUrl,
+		&i.MovedTo,
+	)
+	return i, err
 }
 
 const withdrawPushes = `-- name: WithdrawPushes :many
