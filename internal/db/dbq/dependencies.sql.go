@@ -136,6 +136,38 @@ func (q *Queries) CancelDependencyFilesOfEndedRuns(ctx context.Context) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const cancelDependencyRequestsOfWorkItem = `-- name: CancelDependencyRequestsOfWorkItem :many
+UPDATE dependency_requests d SET status = 'cancelled', updated_at = now()
+FROM runs r LEFT JOIN change_sets cs ON cs.id = r.change_set_id
+WHERE d.run_id = r.id AND d.status IN ('files', 'checking', 'waiting')
+  AND coalesce(r.work_item_id, cs.work_item_id) = $1::uuid
+RETURNING d.id
+`
+
+// A person sent the task back to the Engineer (D136): what its runs asked for and nobody decided
+// yet ends with them, the Engineer's runs and QA's on its changes. The run that goes on asks for
+// what it needs. One that is decided is left: its command is approved or rejected for the
+// repository either way.
+func (q *Queries) CancelDependencyRequestsOfWorkItem(ctx context.Context, workItemID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cancelDependencyRequestsOfWorkItem, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countWaitingDependencyRequests = `-- name: CountWaitingDependencyRequests :one
 SELECT count(*) FROM dependency_requests WHERE status = 'waiting'
 `

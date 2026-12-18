@@ -273,7 +273,8 @@ const (
 	DependencyRejected DependencyStatus = "rejected"
 	// DependencySkipped: a repeat that would need a person.
 	DependencySkipped DependencyStatus = "skipped"
-	// DependencyCancelled: the run ended before the files came.
+	// DependencyCancelled: the run ended before the files came, or a person sent its task back
+	// to the Engineer before anyone decided the request (D136).
 	DependencyCancelled DependencyStatus = "cancelled"
 	// DependencyReplaced: an approved command covers its files (D120).
 	DependencyReplaced DependencyStatus = "replaced"

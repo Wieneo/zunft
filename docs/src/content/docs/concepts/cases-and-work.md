@@ -42,6 +42,7 @@ A review of a pull request has two stages: QA reviews it, then an engineer acks 
 **Your input.** Once the Engineer has started on a task, you can send it back at any time: open the task on the case's page, write what should be different, and click **Send back**. What happens then:
 
 - A run that is working on the task is stopped, the Engineer's or QA's. A push of its change that waits for an ack is taken back.
+- What the task's runs asked to fetch and nobody decided yet is cancelled, so the task doesn't wait for a decision on dependencies of work it no longer does. The new run asks for what it needs.
 - A new run goes on from the task's commits, with your text. Before the push, those are the commits Zunft keeps. Once the change is pushed, the run starts from the head of its branch (the pull request's, if one is open), and its change goes on top of that commit only: Zunft doesn't push over what someone else pushed since.
 - The change it hands in is checked, reviewed by QA and waits for an ack like any other. QA's count of rounds starts again.
 - More input while that run works stops it too, and the next run is told both.

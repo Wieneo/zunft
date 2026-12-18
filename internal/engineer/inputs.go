@@ -68,7 +68,8 @@ type SendBack struct {
 
 // SendBack starts the Engineer on a task again with a person's input, in the caller's
 // transaction, which holds the case's lock. It stops the runs that are at work on the task (the
-// Engineer's, and QA's on its changes), and the new run goes on from the task's commits:
+// Engineer's, and QA's on its changes), cancels what the task's runs asked to fetch that nobody
+// decided yet, and the new run goes on from the task's commits:
 //
 //   - where the change is pushed, from the head of its branch: the pull request's while one is
 //     open, else the commit Zunft pushed. Its change goes on top of that commit only.
@@ -150,6 +151,13 @@ func (s *Service) SendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by co
 			return runs.Run{}, err
 		}
 	}
+	// What those runs, or earlier ones, asked to fetch and nobody decided yet ends with them: the
+	// task doesn't wait for a decision on dependencies of work it no longer does. The run that
+	// goes on asks for what it needs.
+	dropped, err := q.CancelDependencyRequestsOfWorkItem(ctx, wi.ID)
+	if err != nil {
+		return runs.Run{}, err
+	}
 	// The change it replaces goes no further: a later run takes the task on. One that is pushed
 	// stays what it is, the change on the branch.
 	if latest != nil && (pushed == nil || pushed.ID != latest.ID) {
@@ -191,7 +199,7 @@ func (s *Service) SendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by co
 	if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
 		return runs.Run{}, err
 	}
-	data := map[string]any{"text": text, "run": next.ID.String(), "stopped": len(active)}
+	data := map[string]any{"text": text, "run": next.ID.String(), "stopped": len(active), "dependencyRequestsCancelled": len(dropped)}
 	if in.Rejected != nil {
 		data["rejectedPush"] = in.Rejected.String()
 	}

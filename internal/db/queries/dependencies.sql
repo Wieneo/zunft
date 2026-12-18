@@ -160,6 +160,17 @@ UPDATE dependency_requests d SET status = 'cancelled', updated_at = now()
 FROM runs r
 WHERE d.run_id = r.id AND d.status = 'files' AND r.status NOT IN ('queued', 'running');
 
+-- name: CancelDependencyRequestsOfWorkItem :many
+-- A person sent the task back to the Engineer (D136): what its runs asked for and nobody decided
+-- yet ends with them, the Engineer's runs and QA's on its changes. The run that goes on asks for
+-- what it needs. One that is decided is left: its command is approved or rejected for the
+-- repository either way.
+UPDATE dependency_requests d SET status = 'cancelled', updated_at = now()
+FROM runs r LEFT JOIN change_sets cs ON cs.id = r.change_set_id
+WHERE d.run_id = r.id AND d.status IN ('files', 'checking', 'waiting')
+  AND coalesce(r.work_item_id, cs.work_item_id) = @work_item_id::uuid
+RETURNING d.id;
+
 -- name: FailStuckDependencyFetches :many
 -- Fetches whose worker stopped before the sandbox sent its result.
 UPDATE dependency_requests SET status = 'failed', fetch_token_hash = NULL,

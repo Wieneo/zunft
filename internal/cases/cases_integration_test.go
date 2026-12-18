@@ -715,6 +715,73 @@ func TestInputInTheCase(t *testing.T) {
 	}
 }
 
+// Sending a task back ends what its runs asked to fetch and nobody decided yet (D136): the task
+// doesn't wait for a decision on dependencies of work it no longer does, the Engineer's or QA's.
+// A request that is decided stays as it is.
+func TestInputCancelsUndecidedDependencies(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Cache exchange rates", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := e.runs.Runs.Start(ctx, wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Caches them."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{
+		Branch: engineer.BranchName(wi.ID, wi.Title), BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	full, err := e.runs.Engineer.ChangeSet(ctx, cs.ID)
+	if err != nil || full.QA == nil {
+		t.Fatalf("QA = %+v, %v", full.QA, err)
+	}
+	// The Engineer's run and QA's on its change each ask for something nobody decided; one of
+	// the Engineer's is approved already.
+	mine, qas := e.asks(t, run.ID, "go mod vendor"), e.asks(t, full.QA.RunID, "go mod download")
+	decided := e.asks(t, run.ID, "go mod tidy")
+	if _, err := e.pool.Exec(ctx, `UPDATE dependency_requests SET status = 'approved', decided_by = $2, decided_at = now() WHERE id = $1`, decided, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := e.only(t)
+	if c.State != "you" || c.Summary != "Approve dependencies: go mod vendor, and 1 more" || len(c.Gates) != 2 {
+		t.Fatalf("before the input: state %s, summary %q, gates %+v", c.State, c.Summary, c.Gates)
+	}
+
+	if _, err := e.outbox.SendBack(ctx, e.user, wi.ID, "Cache them for an hour, not a day."); err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if c.Summary != "Waits for a model slot, to go on with Lena Hoffmann's input" || len(c.Gates) != 0 || c.State == "you" {
+		t.Errorf("after the input: state %s, summary %q, gates %+v", c.State, c.Summary, c.Gates)
+	}
+	status := func(id uuid.UUID) (s string) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, `SELECT status FROM dependency_requests WHERE id = $1`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if a, b, d := status(mine), status(qas), status(decided); a != "cancelled" || b != "cancelled" || d != "approved" {
+		t.Errorf("the requests: the Engineer's %s, QA's %s, the decided one %s; want cancelled, cancelled, approved", a, b, d)
+	}
+	if _, err := e.runs.Dependencies.DecideDependencies(ctx, e.user, mine, true, ""); err == nil {
+		t.Error("a cancelled request can still be decided")
+	}
+}
+
 // A case with the Architect's design whose quote Zunft didn't find: it waits in its Design stage,
 // then for an engineer's approval, and the approved design's tickets carry it on (D103, D112).
 func TestDesignCase(t *testing.T) {
