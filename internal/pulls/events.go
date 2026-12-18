@@ -53,10 +53,13 @@ func (s *Service) WithCache(c *repocache.Cache) *Service {
 	return s
 }
 
-// WithGitHub has the service read checks with the App, looking at them through queue, and tell
-// the outbox about approvals.
+// WithGitHub has the service read checks with the App, looking at them through queue, and say
+// on a pull request what the outbox pushed onto it without an ack (D140).
 func (s *Service) WithGitHub(app *githubapp.App, queue ChecksQueue, ob *outbox.Service) *Service {
 	s.app, s.checks, s.outbox = app, queue, ob
+	if ob != nil {
+		ob.TellPulls(s.ownPush)
+	}
 	return s
 }
 
@@ -200,8 +203,8 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	return fmt.Sprintf("#%d %s: QA reviews it", row.Number, action), nil
 }
 
-// review keeps track of people's approvals: one that stands lets Zunft push follow-up fixes for
-// failing checks without an ack (D98), and a fix waiting in the Inbox goes right away.
+// review keeps track of people's approvals, which the task's pull request shows. An approval no
+// longer decides whether a fix goes without an ack (D140).
 func (s *Service) review(ctx context.Context, e *github.PullRequestReviewEvent) (string, error) {
 	repo, err := s.repoFor(ctx, e.GetRepo())
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -233,15 +236,6 @@ func (s *Service) review(ctx context.Context, e *github.PullRequestReviewEvent) 
 	}
 	if !approved {
 		return fmt.Sprintf("#%d: %s's approval went", row.Number, login), nil
-	}
-	if s.outbox != nil && row.WorkItemID != nil {
-		it, err := s.outbox.Approved(ctx, row.ID)
-		if err != nil {
-			return "", err
-		}
-		if it != nil {
-			return fmt.Sprintf("#%d approved by %s: the waiting fix goes without an ack", row.Number, login), nil
-		}
 	}
 	return fmt.Sprintf("#%d approved by %s", row.Number, login), nil
 }

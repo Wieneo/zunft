@@ -71,7 +71,7 @@ Everything that waits for a person is a decision inside its case. Each shows exa
 | **Approve a design** | A plan where Zunft didn't find every quote, or one an engineer asked to change | Its tasks start, the Engineer on each; or a new Architect run revises it |
 | **Ack a push** | A change that passed Zunft's checks and QA | Zunft pushes the branch |
 | **Open a pull request** | A change Zunft pushed to a repository on GitHub | GitHub's form opens, filled in with the task and what the Engineer did. You open the pull request and are its author; Zunft links it to the task |
-| **Ack a fix for failing checks** | The Engineer's fix for CI that failed on Zunft's pull request | Zunft pushes it onto the same pull request |
+| **Ack a fix for failing checks** | The Engineer's fix for CI that failed on Zunft's pull request, once Zunft has made its 3 pushes without an ack there (below) | Zunft pushes it onto the same pull request |
 | **Post a review** | QA's review of a person's pull request | Zunft posts it on GitHub as a review that only comments |
 | **Answer a question** | The Engineer couldn't go on without a decision | A new run continues from its commits, with the answer |
 | **Approve dependencies** | A command that installs dependencies, new for the repository or with changed files | A sandbox with internet fetches them, and the task goes on. The decision also settles the repository's other requests it answers ([how](runs.md#dependencies-on-request)) |
@@ -82,7 +82,15 @@ The rules:
 - **Any engineer on the team** can decide, including whoever started the case.
 - **One ack covers one bundle:** a whole change, or a whole review.
 - **Rejecting asks for a short reason,** which stays with the item. For the push of a change you choose what follows: **Send back to the Engineer**, who goes on from the change's commits and does what your reason asks, or **Drop the change**, which ends it.
-- After a person approved Zunft's pull request on GitHub, Zunft may push up to 3 fixes for failing checks on it without a second ack, each named in a comment on the pull request. Not a fix whose checks pass again since they were run again: that one waits for an ack.
+
+**After your ack, Zunft keeps the pull request green and mergeable on its own.** You ack a change once. What its pull request needs after that, Zunft pushes without another ack, up to 3 times per pull request:
+
+- **A fix for failing checks,** while a check still fails on the commit Zunft pushed.
+- **A rebase,** when the branch can't be merged any more and every commit on it is Zunft's. A rebase replaces the branch's commits, so with someone else's commit on the branch it waits for an ack.
+
+Each such change is checked and reviewed by QA like any other, and is pushed only while the branch is where Zunft left it. Zunft says what it pushed in the comment it keeps on the pull request, which it edits in place: one about the checks, one about the merge. After 3 pushes, fixes and rebases together, the next one waits for an ack again. A fix whose checks pass again since they were run again waits too.
+
+The price: the reviewer on GitHub is the first person to read those commits, and CI runs them before anyone looked. Nothing merges without the review your repository asks for.
 
 ## Work
 

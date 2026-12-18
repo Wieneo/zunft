@@ -41,12 +41,19 @@
 		</span>
 	</p>
 	{#if pr.approvedBy}
-		<!-- A person's approval on GitHub lets fixes for failing checks go without an ack (D98). -->
 		<p class="flex flex-wrap items-center gap-x-1.5">
 			<Check class="size-4 text-success" />Approved by @{pr.approvedBy} on GitHub.
-			<span class="text-muted-foreground">
-				Fixes for failing checks go without an ack: {pr.autoPushes} of 3 so far.
-			</span>
+		</p>
+	{/if}
+	{#if pr.state === 'open' && pr.autoPushes > 0}
+		<!-- Fixes for failing checks and rebases of a branch only Zunft pushed to go without an
+		     ack, a few per pull request (D140). -->
+		<p class="text-muted-foreground">
+			Zunft pushed here without an ack {pr.autoPushes}
+			{pr.autoPushes === 1 ? 'time' : 'times'}, of at most 3: fixes for failing checks and rebases.{pr.autoPushes >=
+			3
+				? ' The next push waits for an ack.'
+				: ''}
 		</p>
 	{/if}
 	{#if pr.checks}
@@ -117,9 +124,9 @@
 						class="text-primary hover:underline"
 					>
 						its run
-					</a>. {pr.approvedBy && pr.autoPushes < 3
-						? 'With the approval on GitHub, the fix goes without an ack.'
-						: 'The fix waits in Work like any change.'}
+					</a>. {pr.autoPushes < 3
+						? 'Once it is checked and reviewed, the fix is pushed without an ack.'
+						: 'Zunft made its 3 pushes without an ack here, so the fix waits in Work like any change.'}
 				</p>
 			{:else if ck.note}
 				<p class="text-muted-foreground">{ck.note}</p>

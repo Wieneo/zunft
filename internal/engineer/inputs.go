@@ -287,36 +287,90 @@ func (s *Service) PushedFrom(ctx context.Context, runID uuid.UUID) (string, erro
 
 // pushedFrom is PushedFrom with what set the commit: the reason of the run that started on it.
 func (s *Service) pushedFrom(ctx context.Context, runID uuid.UUID) (string, enum.RunReason, error) {
+	o, err := s.origin(ctx, runID)
+	return o.head, o.reason, err
+}
+
+// origin is what a run's change goes on top of on a pushed branch, and what set that: the run
+// that started on it, which the run may continue (after QA asked for changes, or an answer).
+type origin struct {
+	head   string
+	reason enum.RunReason
+	// The record the run was started for: failed checks (D97), or a branch that can't merge (D133).
+	check    *dbq.PullRequestCheck
+	conflict *dbq.PullRequestConflict
+}
+
+func (s *Service) origin(ctx context.Context, runID uuid.UUID) (origin, error) {
 	for seen := 0; seen < 50; seen++ {
 		if c, err := s.q.CheckForRun(ctx, &runID); err == nil {
-			return c.HeadSha, enum.RunChecks, nil
+			return origin{head: c.HeadSha, reason: enum.RunChecks, check: &c}, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", err
+			return origin{}, err
 		}
 		if c, err := s.q.ConflictForRun(ctx, &runID); err == nil {
-			return c.HeadSha, enum.RunConflict, nil
+			return origin{head: c.HeadSha, reason: enum.RunConflict, conflict: &c}, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", err
+			return origin{}, err
 		}
 		if in, err := s.q.InputForRun(ctx, runID); err == nil && in.HeadSha != "" {
-			return in.HeadSha, enum.RunInput, nil
+			return origin{head: in.HeadSha, reason: enum.RunInput}, nil
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", err
+			return origin{}, err
 		}
 		r, err := s.q.GetRun(ctx, runID)
 		if err != nil {
-			return "", "", err
+			return origin{}, err
 		}
 		if r.Reason == enum.RunMoved {
 			head, err := s.movedTo(ctx, r.ID, r.ContinuesRunID)
-			return head, enum.RunMoved, err
+			return origin{head: head, reason: enum.RunMoved}, err
 		}
 		if r.ContinuesRunID == nil {
-			return "", "", nil
+			return origin{}, nil
 		}
 		runID = *r.ContinuesRunID
 	}
-	return "", "", fmt.Errorf("run %s: its chain of continued runs doesn't end", runID)
+	return origin{}, fmt.Errorf("run %s: its chain of continued runs doesn't end", runID)
+}
+
+// ChecksFixed is the record of a pull request's failed checks that the change of a run fixes:
+// of the run the failure started, or one that continues it. nil for any other change.
+func (s *Service) ChecksFixed(ctx context.Context, runID uuid.UUID) (*dbq.PullRequestCheck, error) {
+	o, err := s.origin(ctx, runID)
+	return o.check, err
+}
+
+// Rebased is the record of a pull request that couldn't merge and whose branch the change of a
+// run rebases: of the run the conflict started, or one that continues it. nil for any other.
+func (s *Service) Rebased(ctx context.Context, runID uuid.UUID) (*dbq.PullRequestConflict, error) {
+	o, err := s.origin(ctx, runID)
+	return o.conflict, err
+}
+
+// OnlyZunftPushed says whether every commit on a task's pushed branch, which is at head, is
+// Zunft's: head is a change Zunft pushed, and so is each commit a change of it went on top of,
+// back to the change that made the branch from the task's base. A change put on top of someone
+// else's commit (D136, D137) breaks that, and so does a head nobody at Zunft pushed.
+func (s *Service) OnlyZunftPushed(ctx context.Context, workItemID uuid.UUID, head string) (bool, error) {
+	for seen := 0; seen < 50; seen++ {
+		cs, err := s.q.PushedChangeAt(ctx, dbq.PushedChangeAtParams{WorkItemID: workItemID, HeadSha: head})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		from, _, err := s.pushedFrom(ctx, cs.RunID)
+		if err != nil {
+			return false, err
+		}
+		if from == "" {
+			return true, nil // the task done from its base: the branch is this change
+		}
+		head = from
+	}
+	return false, nil
 }
 
 // inputText tells a run what the person asks for, and where the task's commits stand. replayed:

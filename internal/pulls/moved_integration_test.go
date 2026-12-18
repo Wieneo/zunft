@@ -144,6 +144,8 @@ func TestAWaitingFixIsTakenBackWhenOthersPush(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
 	wi, cs := e.openPull(t, "Show cents")
+	// The pull request has had the pushes Zunft makes on its own, so the fix waits for an ack.
+	e.used(t, wi)
 	fix, it := e.failAndFix(t, wi, cs.HeadSHA, "fix.go")
 	if it.Status != enum.OutboxPending {
 		t.Fatalf("the fix's push: %s", it.Status)

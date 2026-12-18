@@ -61,7 +61,7 @@
 |  |  |
 |---|---|
 | 🔒 **Your model, your network** | Any OpenAI-compatible endpoint you run: LiteLLM, vLLM, Ollama. Agents work in sandboxes without internet, and their web searches pass checks for secrets, internal names and your own code. Nothing calls an external model. |
-| ✋ **Nothing written without an ack** | Agents hold no write credentials, so this doesn't depend on a prompt. Pushes, reviews and shared memory wait for an engineer. |
+| ✋ **No change leaves without an ack** | Agents hold no write credentials, so this doesn't depend on a prompt. Changes, reviews and shared memory wait for an engineer. After the ack, Zunft keeps the pull request green and mergeable with at most 3 pushes of its own. |
 | 🔎 **Evidence, not vibes** | Every finding's file and line, every quote in a plan, every commit in a change is checked against the code before you see it. |
 | ⚖️ **Your engineers come first** | One queue in front of your model that backs off when it slows down, so the team's own tools keep their share. |
 

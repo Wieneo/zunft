@@ -85,15 +85,25 @@ SELECT * FROM outbox_items WHERE review_id = @review_id AND kind = 'post_review'
 SELECT * FROM outbox_items WHERE id = @id FOR UPDATE;
 
 -- name: AutoAckOutboxItem :one
--- Zunft acks a follow-up fix itself: a person approved the pull request on GitHub (D98).
-UPDATE outbox_items SET status = 'acked', decided_at = now(), approved_on_github = @approved_on_github
+-- Zunft acks a push itself: a fix for a pull request's failing checks or a rebase of its branch,
+-- of the few it pushes on its own (D140).
+UPDATE outbox_items SET status = 'acked', decided_at = now(), auto_acked = true
 WHERE id = @id AND status = 'pending'
 RETURNING *;
 
--- name: PendingPushForWorkItem :one
+-- name: OwnPushesOfWorkItem :many
+-- The pushes of a task's changes that Zunft acked itself and carried out, oldest first (D140).
 SELECT * FROM outbox_items
-WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND status = 'pending'
-ORDER BY created_at DESC LIMIT 1;
+WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND auto_acked AND status = 'done'
+ORDER BY finished_at;
+
+-- name: PushedChangeAt :one
+-- The change of a task that Zunft pushed and whose head is a commit: a branch found there was
+-- last pushed by Zunft.
+SELECT cs.* FROM change_sets cs JOIN outbox_items o ON o.change_set_id = cs.id
+WHERE cs.work_item_id = @work_item_id AND cs.head_sha = @head_sha::text AND cs.bundle_size > 0
+	AND o.kind = 'push_change_set' AND o.status = 'done'
+ORDER BY o.finished_at DESC LIMIT 1;
 
 -- name: PushesForWorkItem :many
 -- The pushes proposed for a task's changes, newest first.

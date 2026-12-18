@@ -87,22 +87,19 @@ func TestFailureGoneStopsTheFix(t *testing.T) {
 	}
 }
 
-// A fix that is finished when its checks pass after all stays for a person to decide on, marked,
-// and a person's approval on GitHub doesn't push it (D127, D98). Once the checks fail again, it
-// does.
+// A fix whose checks pass after all isn't pushed unasked (D127): GitHub is asked when the fix is
+// proposed, so it waits even before Zunft's own look saw the checks pass. It stays for a person
+// to decide on, marked, also when the check fails once more.
 func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	const owner, name = "example-org", "payments-api"
 	e := setup(t)
 	ctx := t.Context()
 	wi, cs := e.openPull(t, "Show cents")
-	_, it := e.failAndFix(t, wi, cs.HeadSHA, "fix.go")
-	if it.Status != enum.OutboxPending || it.ChecksFix == nil || it.ChecksFix.NoLongerFails {
-		t.Fatalf("the fix: %+v, %+v", it, it.ChecksFix)
-	}
+	fix := e.workOnFix(t, wi, cs.HeadSHA, "fix.go")
 	fixRun := *e.checks(t, wi).RunID
 
-	// The job is run again and passes. Before Zunft has looked, Lena approves the pull request:
-	// GitHub says that nothing fails, so the fix isn't pushed.
+	// The job is run again and passes. The fix is proposed before Zunft has looked: GitHub says
+	// that nothing fails, so Zunft doesn't push it on its own.
 	if err := e.gh.FinishChecks(owner, name, cs.HeadSHA, map[string]string{"test": ""}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +107,9 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	events := e.q.events
 	e.q.events = nil
 	e.q.mu.Unlock()
-	if err := e.gh.Review(owner, name, 1, "lena", "APPROVED", ""); err != nil {
-		t.Fatal(err)
-	}
-	e.q.handled(t, e.svc)
-	if got, _ := e.outbox.Get(ctx, it.ID); got.Status != enum.OutboxPending || got.ChecksFix.NoLongerFails {
-		t.Fatalf("an approval pushed a fix before Zunft saw the checks pass: %+v, %+v", got, got.ChecksFix)
+	it := e.waits(t, fix)
+	if it.WithoutAck || it.ChecksFix == nil || it.ChecksFix.NoLongerFails {
+		t.Fatalf("a fix was pushed unasked before Zunft saw the checks pass: %+v, %+v", it, it.ChecksFix)
 	}
 	// Now the check's event is handled, and Zunft looks.
 	e.q.mu.Lock()
@@ -130,16 +124,8 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.ChecksFix == nil || !it.ChecksFix.NoLongerFails || !slices.Equal(it.ChecksFix.Checks, []string{"test"}) {
 		t.Fatalf("the fix after the checks passed: %+v, %+v", it, it.ChecksFix)
 	}
-	// Jonas approves the pull request too: the fix still waits.
-	if err := e.gh.Review(owner, name, 1, "jonas", "APPROVED", ""); err != nil {
-		t.Fatal(err)
-	}
-	e.q.handled(t, e.svc)
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.ApprovedOnGitHub != "" {
-		t.Fatalf("an approval pushed a fix for checks that pass: %+v", it)
-	}
 
-	// The check fails once more: the same fix stands, and the next approval lets it go.
+	// The check fails once more: the same fix stands, and still waits for a person.
 	if err := e.gh.FinishChecks(owner, name, cs.HeadSHA, map[string]string{"test": "--- FAIL: again"}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +134,8 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	if ck := e.checks(t, wi); ck.Status != enum.CheckFailed || ck.RunID == nil || *ck.RunID != fixRun || !strings.Contains(ck.Failures[0].Log, "FAIL: again") {
 		t.Fatalf("after it failed again: %+v", ck)
 	}
-	if err := e.gh.Review(owner, name, 1, "mira", "APPROVED", ""); err != nil {
-		t.Fatal(err)
-	}
-	e.q.handled(t, e.svc)
-	// (GitHub names Lena, whose approval stands and came first.)
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxAcked || it.ApprovedOnGitHub != "lena" || it.ChecksFix.NoLongerFails {
-		t.Fatalf("after one more approval: %+v, %+v", it, it.ChecksFix)
+	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.WithoutAck || it.ChecksFix.NoLongerFails {
+		t.Fatalf("after it failed again: %+v, %+v", it, it.ChecksFix)
 	}
 }
 

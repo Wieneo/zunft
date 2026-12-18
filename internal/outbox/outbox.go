@@ -43,9 +43,9 @@ type Item struct {
 	ReviewRequestID *uuid.UUID `json:"reviewRequestId,omitempty"`
 	// ChecksFix: the change fixes the failing checks of the ticket's pull request (step 5b).
 	ChecksFix *ChecksFix `json:"checksFix,omitempty"`
-	// ApprovedOnGitHub: Zunft acked the fix itself, because this person approved the pull request
-	// on GitHub (D98).
-	ApprovedOnGitHub string `json:"approvedOnGitHub,omitempty" doc:"GitHub login of the person whose approval let Zunft push without an ack (D98)"`
+	// WithoutAck: Zunft acked it itself. It is a fix for the failing checks of the task's pull
+	// request (ChecksFix), or else a rebase of its branch, of the few Zunft pushes on its own (D140).
+	WithoutAck bool `json:"withoutAck" doc:"Zunft acked the push itself: a fix for failing checks, or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140)"`
 	// OpenPullURL: the change is pushed and waits for a person to open its pull request there, so
 	// that they are its author (D124).
 	OpenPullURL string     `json:"openPullUrl,omitempty" doc:"Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open"`
@@ -72,7 +72,7 @@ type ChecksFix struct {
 	URL    string    `json:"url"`
 	Checks []string  `json:"checks"`
 	// NoLongerFails: the checks were run again since, and don't fail any more (D127). The fix
-	// stays for a person to decide on, and isn't pushed on a GitHub approval alone.
+	// stays for a person to decide on: Zunft doesn't push it on its own.
 	NoLongerFails bool `json:"noLongerFails" doc:"The checks were run again since and don't fail any more"`
 }
 
@@ -105,6 +105,8 @@ type Service struct {
 	github   *githubapp.App
 	baseURL  string
 	appOpens bool
+	// tell updates Zunft's comment on a pull request after a push without an ack (TellPulls).
+	tell func(ctx context.Context, pullID, item uuid.UUID)
 }
 
 // WithGitHub has each push to a repository the App is installed on followed by its pull request,
@@ -130,7 +132,7 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 			it.DecidedBy = u.DisplayName
 		}
 	}
-	it.ReviewID, it.ReviewRequestID, it.ApprovedOnGitHub, it.OpenPullURL = o.ReviewID, o.ReviewRequestID, o.ApprovedOnGithub, o.OpenPullUrl
+	it.ReviewID, it.ReviewRequestID, it.WithoutAck, it.OpenPullURL = o.ReviewID, o.ReviewRequestID, o.AutoAcked, o.OpenPullUrl
 	it.movedTo = o.MovedTo
 	if o.ReviewRequestID != nil {
 		if rr, err := s.q.GetReviewRequest(ctx, *o.ReviewRequestID); err == nil {
@@ -138,7 +140,9 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 		}
 	}
 	if o.RunID != nil && o.Kind == enum.OutboxPushChangeSet {
-		if c, err := s.q.CheckForRun(ctx, o.RunID); err == nil {
+		// Of the run the failure started, or one that continues it: a fix QA asked changes for
+		// is still the fix.
+		if c, err := s.engineer.ChecksFixed(ctx, *o.RunID); err == nil && c != nil {
 			if pr, err := s.q.GetPullRequest(ctx, c.PullRequestID); err == nil {
 				var failures []struct {
 					Name string `json:"name"`
@@ -166,8 +170,8 @@ var ErrNotLatest = errors.New("the task has a newer change set")
 // until no task of its case still waits to ship, so a case's decisions are proposed together
 // (see proposeCaseChanges). A change whose own ticket has a pull request open was pushed before;
 // a follow-up fix for it proposes as always (D98, D127). An item proposed already is returned,
-// and proposing twice leaves the first standing. A fix for failing checks a person approved on
-// GitHub goes without an ack at propose time (D98): the returned item may be acked already.
+// and proposing twice leaves the first standing. A push Zunft makes on its own goes without an ack
+// at propose time (D140): the returned item may be acked already.
 func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
 	if cs.Status != enum.ChangeSetReady {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
@@ -193,7 +197,7 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	if err != nil || !created {
 		return out, err
 	}
-	if acked, _ := s.autoAckCovered(ctx, out, cs); acked != nil {
+	if acked := s.ackItself(ctx, out, cs); acked != nil {
 		return *acked, nil
 	}
 	return out, nil
@@ -248,8 +252,8 @@ func (s *Service) ProposeWaitingChanges(ctx context.Context) error {
 // pushed before: a follow-up fix proposes even while the case waits (D98, D127). The case's lock
 // is held, so one run at a time decides; a closed case's changes aren't proposed
 // (ChangeSetsAwaitingPush); a change that isn't its ticket's latest any more is skipped. After
-// the transaction, every push a GitHub approval covers is acked at propose time, as in
-// ProposeChangeSet (D98).
+// the transaction, every push Zunft makes on its own is acked at propose time, as in
+// ProposeChangeSet (D140).
 func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) error {
 	var ack []struct {
 		it Item
@@ -295,10 +299,10 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 	if err != nil {
 		return err
 	}
-	// Production proposes through here, so a fix for failing checks a person approved on GitHub
-	// is acked at propose time here too, not only in ProposeChangeSet (D98).
+	// Production proposes through here, so a push Zunft makes on its own is acked at propose time
+	// here too, not only in ProposeChangeSet (D140).
 	for _, a := range ack {
-		s.autoAckCovered(ctx, a.it, a.cs)
+		s.ackItself(ctx, a.it, a.cs)
 	}
 	return nil
 }
@@ -334,40 +338,61 @@ func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engin
 	return out, true, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
 }
 
-// autoAckCovered is the propose-time half of D98: when the push just proposed fixes the failing
-// checks of a pull request a person approved on GitHub, it is acked right away. It returns the
-// acked item, or nil when the fix waits for an ack like any push. Proposing happens through
-// proposeCaseChanges in production now, so both proposal paths end here.
-func (s *Service) autoAckCovered(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
-	if it.ChecksFix == nil {
-		return nil, nil
-	}
+// After the ack of a task's change, Zunft keeps its pull request green and mergeable on its own
+// (D140): a fix for the pull request's failing checks (D97), and a rebase of a branch that
+// can't be merged any more (D133), are pushed without another ack. At most MaxAutoPushes per
+// pull request, so that a loop of failing fixes doesn't run unattended; each is told on the pull
+// request, in the comment Zunft keeps there. Every one is checked and reviewed by QA like any
+// change, and goes only onto the commit it starts from.
+
+// MaxAutoPushes is how many pushes Zunft makes onto a pull request without an ack: fixes for
+// failing checks and rebases together (D140).
+const MaxAutoPushes = 3
+
+// ackItself acks the push just proposed if it is one Zunft makes on its own. It returns the
+// acked item, or nil when the push waits for an ack like any other.
+func (s *Service) ackItself(ctx context.Context, it Item, cs engineer.ChangeSet) *Item {
 	acked, err := s.autoAck(ctx, it, cs)
 	if err != nil {
 		s.log.Warn("outbox: pushing without an ack", "item", it.ID, "err", err)
-		return nil, nil // it waits for an ack
+		return nil // it waits for an ack
 	}
-	return acked, nil
+	return acked
 }
 
-// MaxAutoPushes is how many follow-up fixes Zunft pushes onto a pull request without an ack,
-// because a person approved it on GitHub (D98, decided 2026-12-11).
-const MaxAutoPushes = 3
-
-// autoAck acks a follow-up fix for failing checks itself when a person's approval of the pull
-// request stands on GitHub, the branch is still at the commit that failed, the checks still fail
-// there as far as Zunft saw (D127), and fewer than MaxAutoPushes fixes went that way. Otherwise
-// the fix waits for an ack.
+// autoAck acks a push itself when its change is a fix for the failing checks of the task's pull
+// request, or a rebase of its branch, the pull request is open and fewer than MaxAutoPushes
+// went that way. GitHub is asked at that moment: the branch must still be at the commit the
+// change goes on top of. For a fix, a check must still fail there (D127): one that was run
+// again and passed gets no fix pushed unasked. For a rebase, which replaces the branch's
+// commits, every one of them must be Zunft's. Otherwise the push waits for an ack.
 func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (*Item, error) {
-	if s.github == nil {
+	if s.github == nil || it.Kind != enum.OutboxPushChangeSet || cs.BundleSize == 0 {
 		return nil, nil
 	}
-	c, err := s.q.CheckForRun(ctx, &cs.RunID)
-	if err != nil || c.Status != enum.CheckFailed {
+	check, err := s.engineer.ChecksFixed(ctx, cs.RunID)
+	if err != nil {
 		return nil, err
 	}
-	pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
-	if err != nil || pr.State != enum.PullOpen || pr.AutoPushes >= MaxAutoPushes {
+	conflict, err := s.engineer.Rebased(ctx, cs.RunID)
+	if err != nil {
+		return nil, err
+	}
+	var pullID uuid.UUID
+	onto := ""
+	switch {
+	case check != nil:
+		if check.Status != enum.CheckFailed || cs.BaseSHA != check.HeadSha {
+			return nil, nil
+		}
+		pullID, onto = check.PullRequestID, check.HeadSha
+	case conflict != nil:
+		pullID, onto = conflict.PullRequestID, conflict.HeadSha
+	default:
+		return nil, nil
+	}
+	pr, err := s.q.GetPullRequest(ctx, pullID)
+	if err != nil || pr.State != enum.PullOpen || pr.AutoPushes >= MaxAutoPushes || pr.WorkItemID == nil || *pr.WorkItemID != cs.WorkItemID {
 		return nil, err
 	}
 	repo, err := s.runs.Repo(ctx, pr.RepoID)
@@ -380,17 +405,19 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 	}
 	// What GitHub says now, not what the webhooks said.
 	live, err := s.github.Pull(ctx, r, int(pr.Number))
-	if err != nil || live.State != "open" || live.HeadSHA != c.HeadSha || cs.BaseSHA != c.HeadSha {
+	if err != nil || live.State != "open" || live.HeadSHA != onto {
 		return nil, err
 	}
-	approver, err := s.github.Approval(ctx, r, int(pr.Number))
-	if err != nil || approver == "" {
-		return nil, err
-	}
-	// A check still fails there, as GitHub says now: one that was run again since Zunft's last
-	// look, or is running again, gets no fix pushed unasked (D127).
-	checks, err := s.github.Checks(ctx, r, c.HeadSha)
-	if err != nil || !slices.ContainsFunc(checks, githubapp.CheckRun.Failed) {
+	if check != nil {
+		// A check still fails there, as GitHub says now: one that was run again since Zunft's
+		// last look, or is running again, gets no fix pushed unasked (D127).
+		checks, err := s.github.Checks(ctx, r, onto)
+		if err != nil || !slices.ContainsFunc(checks, githubapp.CheckRun.Failed) {
+			return nil, err
+		}
+	} else if own, err := s.engineer.OnlyZunftPushed(ctx, cs.WorkItemID, onto); err != nil || !own {
+		// Someone else's commit is on the branch, under Zunft's: replacing it is for a person
+		// to decide.
 		return nil, err
 	}
 	var out *Item
@@ -403,15 +430,15 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 		if err != nil {
 			return err
 		}
-		o, err := q.AutoAckOutboxItem(ctx, dbq.AutoAckOutboxItemParams{ID: it.ID, ApprovedOnGithub: approver})
+		o, err := q.AutoAckOutboxItem(ctx, it.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errAlreadyDecided // an engineer was quicker
 		}
 		if err != nil {
 			return err
 		}
-		if err := core.WriteAudit(ctx, q, githubActor, "outbox.ack", o.ID.String(), map[string]any{
-			"title": o.Title, "approvedOnGitHub": approver, "withoutAck": n, "of": MaxAutoPushes,
+		if err := core.WriteAudit(ctx, q, core.SystemActor(), "outbox.ack", o.ID.String(), map[string]any{
+			"title": o.Title, "withoutAck": n, "of": MaxAutoPushes, "rebase": conflict != nil, "pullRequest": pr.Number,
 		}); err != nil {
 			return err
 		}
@@ -425,35 +452,48 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 	return out, err
 }
 
-// Approved is told that a person approved one of Zunft's pull requests on GitHub: a fix for its
-// failing checks that waits in the Inbox goes without an ack, if it may (D98).
-func (s *Service) Approved(ctx context.Context, pullID uuid.UUID) (*Item, error) {
-	pr, err := s.q.GetPullRequest(ctx, pullID)
-	if err != nil || pr.WorkItemID == nil {
-		return nil, err
-	}
-	o, err := s.q.PendingPushForWorkItem(ctx, pr.WorkItemID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+// OwnPush is a push Zunft made onto a task's pull request without an ack (D140).
+type OwnPush struct {
+	Item uuid.UUID
+	// N counts the pull request's pushes without an ack, from 1.
+	N    int
+	Head string
+	// Rebase: it replaced the branch with its commits on the current default branch. Else it is
+	// a fix for the failing Checks.
+	Rebase  bool
+	Checks  []string
+	Summary string
+}
+
+// OwnPushes lists the pushes Zunft made for a task without an ack, oldest first.
+func (s *Service) OwnPushes(ctx context.Context, workItemID uuid.UUID) ([]OwnPush, error) {
+	rows, err := s.q.OwnPushesOfWorkItem(ctx, &workItemID)
 	if err != nil {
 		return nil, err
 	}
-	it := s.itemFrom(ctx, o)
-	if it.ChecksFix == nil || it.ChecksFix.PullID != pr.ID || o.ChangeSetID == nil {
-		return nil, nil
+	var out []OwnPush
+	for i, o := range rows {
+		if o.ChangeSetID == nil {
+			continue
+		}
+		cs, err := s.q.GetChangeSet(ctx, *o.ChangeSetID)
+		if err != nil {
+			return nil, err
+		}
+		p := OwnPush{Item: o.ID, N: i + 1, Head: cs.HeadSha, Summary: cs.Summary, Rebase: true}
+		if fix := s.itemFrom(ctx, o).ChecksFix; fix != nil {
+			p.Rebase, p.Checks = false, fix.Checks
+		}
+		out = append(out, p)
 	}
-	cs, err := s.engineer.ChangeSet(ctx, *o.ChangeSetID)
-	if err != nil {
-		return nil, err
-	}
-	return s.autoAck(ctx, it, cs)
+	return out, nil
 }
 
 var errAlreadyDecided = errors.New("decided already")
 
-// githubActor acks follow-up fixes a person's approval on GitHub covers (D98).
-var githubActor = core.Actor{Kind: "system", ID: "github", Name: "GitHub approval"}
+// TellPulls has a pull request told about each push Zunft made onto it without an ack: tell
+// updates the comment Zunft keeps on it, where the outbox adds no comment of its own.
+func (s *Service) TellPulls(tell func(ctx context.Context, pullID, item uuid.UUID)) { s.tell = tell }
 
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	o, err := s.q.GetOutboxItem(ctx, id)
@@ -710,6 +750,23 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	// Engineer puts it there, and it comes back for an ack. The push stays failed, which it did.
 	if movedTo != "" && o.ChangeSetID != nil {
 		s.carryOver(bg, id, *o.ChangeSetID, movedTo)
+	}
+	// A push Zunft made on its own is told on the pull request, once it is there (D140).
+	if status == enum.OutboxDone && o.AutoAcked && o.RunID != nil && s.tell != nil {
+		if pull := s.pullOf(bg, *o.RunID); pull != nil {
+			s.tell(bg, *pull, id)
+		}
+	}
+	return nil
+}
+
+// pullOf is the pull request a run's change is a fix or a rebase for, nil for any other change.
+func (s *Service) pullOf(ctx context.Context, runID uuid.UUID) *uuid.UUID {
+	if c, err := s.engineer.ChecksFixed(ctx, runID); err == nil && c != nil {
+		return &c.PullRequestID
+	}
+	if c, err := s.engineer.Rebased(ctx, runID); err == nil && c != nil {
+		return &c.PullRequestID
 	}
 	return nil
 }
@@ -976,20 +1033,14 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		}
 		pr = *open
 	}
-	if !created {
+	// A push an engineer acked is told in a comment of its own. One Zunft made on its own is told
+	// in the comment Zunft keeps on the pull request, which is edited in place, once the push
+	// is recorded (Execute, D140).
+	if !created && !it.WithoutAck {
 		msg := fmt.Sprintf("Zunft pushed a new version of this change (%s); %s approved it in Zunft.", short(cs.HeadSHA), it.DecidedBy)
 		if it.ChecksFix != nil {
 			msg = fmt.Sprintf("Zunft pushed a fix for the failing checks %s (%s); %s approved it in Zunft.",
 				strings.Join(it.ChecksFix.Checks, ", "), short(cs.HeadSHA), it.DecidedBy)
-			if it.ApprovedOnGitHub != "" {
-				n := 0
-				if p, err := s.q.GetPullRequest(ctx, it.ChecksFix.PullID); err == nil {
-					n = int(p.AutoPushes)
-				}
-				msg = fmt.Sprintf("Zunft pushed a fix for the failing checks %s (%s) without an ack in Zunft, because @%s approved "+
-					"this pull request: %d of at most %d such fixes. Later ones wait for an engineer in Zunft.",
-					strings.Join(it.ChecksFix.Checks, ", "), short(cs.HeadSHA), it.ApprovedOnGitHub, n, MaxAutoPushes)
-			}
 		}
 		if cs.Summary != "" {
 			msg += "\n\n" + quote(cs.Summary)

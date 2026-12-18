@@ -2952,8 +2952,6 @@ export interface components {
 			type: string;
 		};
 		Item: {
-			/** @description GitHub login of the person whose approval let Zunft push without an ack (D98) */
-			approvedOnGitHub?: string;
 			/** Format: int64 */
 			attempts: number;
 			/** @description Zunft made the task from the finding on its own (D95) */
@@ -2998,6 +2996,8 @@ export interface components {
 			target: string;
 			/** @description What the ack does */
 			title: string;
+			/** @description Zunft acked the push itself: a fix for failing checks, or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140) */
+			withoutAck: boolean;
 			workItemId: string | null;
 		};
 		Judged: {
@@ -3237,7 +3237,10 @@ export interface components {
 			approvedBy: string;
 			/** @description The GitHub user who opened it */
 			author: string;
-			/** Format: int64 */
+			/**
+			 * Format: int64
+			 * @description How many pushes Zunft made onto the pull request without an ack, of at most 3 (D140)
+			 */
 			autoPushes: number;
 			baseBranch: string;
 			checks: components['schemas']['Checks'];

@@ -197,8 +197,13 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 	}
 	if ob.DecidedAt != nil {
 		switch {
-		case ob.ApprovedOnGitHub != "":
-			add(CaseEvent{At: *ob.DecidedAt, Role: "zunft", Who: "Zunft", Text: "let " + what + " go without an ack: @" + ob.ApprovedOnGitHub + " approved the pull request"})
+		case ob.WithoutAck:
+			// One of the few pushes Zunft makes onto a pull request on its own (D140).
+			why := "A rebase of the pull request's branch, which only Zunft pushed to."
+			if ob.ChecksFix != nil {
+				why = "A fix for the pull request's failing checks."
+			}
+			add(CaseEvent{At: *ob.DecidedAt, Role: "zunft", Who: "Zunft", Text: "let " + what + " go without an ack", Detail: why})
 		case ob.Status == enum.OutboxRejected:
 			add(CaseEvent{At: *ob.DecidedAt, Role: "person", Who: cmp.Or(ob.DecidedBy, "Someone"), Text: "rejected " + what, Detail: ob.Reason})
 		default:

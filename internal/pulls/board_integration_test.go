@@ -83,10 +83,11 @@ func TestAFixMakesTheTripAgain(t *testing.T) {
 	at("implement, implement: The Engineer fixes failed checks on #1")
 	fixCS := e.engineer(t, fix, wi, "cents_fix.go")
 	at("ship, ship: Proposing the push")
-	if _, err := e.outbox.ProposeChangeSet(ctx, fixCS); err != nil {
-		t.Fatal(err)
+	// Zunft pushes the fix on its own: nobody is asked (D140).
+	if it, err := e.outbox.ProposeChangeSet(ctx, fixCS); err != nil || !it.WithoutAck {
+		t.Fatalf("the fix's push: %+v, %v", it, err)
 	}
-	at("ship, ship: A fix for failing checks waits for your ack")
+	at("ship, ship: Pushing")
 	e.push(t, fixCS)
 	e.q.handled(t, e.svc)
 	at("ship, ship: #1 waits for CI")

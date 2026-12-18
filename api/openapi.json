@@ -3496,10 +3496,6 @@
       "Item": {
         "additionalProperties": false,
         "properties": {
-          "approvedOnGitHub": {
-            "description": "GitHub login of the person whose approval let Zunft push without an ack (D98)",
-            "type": "string"
-          },
           "attempts": {
             "format": "int64",
             "type": "integer"
@@ -3604,6 +3600,10 @@
             "description": "What the ack does",
             "type": "string"
           },
+          "withoutAck": {
+            "description": "Zunft acked the push itself: a fix for failing checks, or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140)",
+            "type": "boolean"
+          },
           "workItemId": {
             "type": [
               "string",
@@ -3620,6 +3620,7 @@
           "target",
           "changeSetId",
           "workItemId",
+          "withoutAck",
           "automatic",
           "runId",
           "createdAt",
@@ -4374,6 +4375,7 @@
             "type": "string"
           },
           "autoPushes": {
+            "description": "How many pushes Zunft made onto the pull request without an ack, of at most 3 (D140)",
             "format": "int64",
             "type": "integer"
           },

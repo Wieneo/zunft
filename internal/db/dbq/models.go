@@ -442,27 +442,27 @@ type NameKind struct {
 }
 
 type OutboxItem struct {
-	ID               uuid.UUID
-	Kind             enum.OutboxKind
-	Status           enum.OutboxStatus
-	Title            string
-	Target           string
-	ChangeSetID      *uuid.UUID
-	WorkItemID       *uuid.UUID
-	RunID            *uuid.UUID
-	CreatedAt        time.Time
-	DecidedBy        *uuid.UUID
-	DecidedAt        *time.Time
-	Reason           string
-	Result           string
-	Error            string
-	Attempts         int32
-	FinishedAt       *time.Time
-	ReviewID         *uuid.UUID
-	ReviewRequestID  *uuid.UUID
-	ApprovedOnGithub string
-	OpenPullUrl      string
-	MovedTo          string
+	ID              uuid.UUID
+	Kind            enum.OutboxKind
+	Status          enum.OutboxStatus
+	Title           string
+	Target          string
+	ChangeSetID     *uuid.UUID
+	WorkItemID      *uuid.UUID
+	RunID           *uuid.UUID
+	CreatedAt       time.Time
+	DecidedBy       *uuid.UUID
+	DecidedAt       *time.Time
+	Reason          string
+	Result          string
+	Error           string
+	Attempts        int32
+	FinishedAt      *time.Time
+	ReviewID        *uuid.UUID
+	ReviewRequestID *uuid.UUID
+	OpenPullUrl     string
+	MovedTo         string
+	AutoAcked       bool
 }
 
 type PullRequest struct {

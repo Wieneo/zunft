@@ -71,7 +71,7 @@ GitHub has two kinds of checks on a commit, and Zunft reads both on the pull req
 - For a failed GitHub Actions job the Engineer reads the end of its log. A commit status has only its name, one line and a link to the CI system's own page, so the Engineer finds out what the check runs and runs it in its sandbox.
 - Zunft keeps looking at the checks of a pull request's head commit for as long as it is open: every 3 minutes while they change, every 15 minutes after a quiet hour, hourly after a quiet day, and at once when GitHub reports that a check finished. What it finds replaces what the task showed. A check that is run again and passes takes its failure off the task; one that fails late is added.
 - Nothing waits for a commit status that is pending, since one can stay so for as long as it waits for people, like a merge bot's that waits for a review. A failure counts at once, and while nothing failed the task says which statuses it waits for. Check runs are waited for: they end.
-- When a failure is gone because its check was run again, the Engineer's fix for it is stopped if its run hasn't ended. A fix that is finished stays, marked, for you to ack or reject, and is not pushed on a GitHub approval alone.
+- When a failure is gone because its check was run again, the Engineer's fix for it is stopped if its run hasn't ended. A fix that is finished stays, marked, for you to ack or reject: Zunft doesn't push it on its own.
 
 The *Status* event tells Zunft of a finished commit status at once. An App without it, created before Zunft read commit statuses, still sees them at its next look; add the event in the App's settings under *Permissions & events* to make that quicker. The permission was asked for from the start.
 

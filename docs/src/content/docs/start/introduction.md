@@ -50,7 +50,7 @@ A run reaches nothing but Zunft: the model goes through Zunft's model proxy, cod
 
 1. **Internal first.** Only models you run process your code, data and knowledge.
 2. **Nothing leaves unless you'd publish it under your organisation's name.**
-3. **A human acks every write.** Agents hold no write credentials.
+3. **A human acks what leaves Zunft.** Agents hold no write credentials. After the ack of a change, Zunft pushes at most 3 fixes or rebases onto its pull request on its own.
 4. **Evidence decides, the LLM explains.** Zunft checks what agents claim against the code before anyone sees it.
 5. **Context beats model size.** A good briefing matters more than a bigger model.
 6. **Split big work, never squeeze it.**

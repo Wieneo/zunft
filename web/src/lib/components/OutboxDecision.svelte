@@ -44,10 +44,11 @@
 		}
 		busy = false;
 	}
-	// Who let it go: an engineer's ack, or a person's approval of the pull request on GitHub (D98).
+	// Who let it go: an engineer's ack, or Zunft itself, which pushes a few fixes for failing
+	// checks and rebases onto a pull request on its own (D140).
 	const ackedBy = $derived(
-		item.approvedOnGitHub
-			? `No ack needed: @${item.approvedOnGitHub} approved the pull request on GitHub`
+		item.withoutAck
+			? `No ack needed: Zunft pushes a few ${item.checksFix ? 'fixes for failing checks' : 'rebases of its own branch'} itself`
 			: `Acked by ${item.decidedBy}`
 	);
 </script>

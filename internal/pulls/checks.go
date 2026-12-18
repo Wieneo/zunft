@@ -189,6 +189,10 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 		if pr.CheckNoticeCommentID != 0 {
 			s.notice(ctx, pr, noticeChecks, checksGreen(pr, sha))
 		}
+	} else if now.Status == enum.CheckPassed && (before == nil || before.Status != enum.CheckPassed) && pr.CheckNoticeCommentID != 0 {
+		// A later commit passes, such as the fix Zunft pushed: the notice about the failure
+		// before it says so, instead of "CI runs on it now" for good.
+		s.notice(ctx, pr, noticeChecks, checksGreen(pr, sha))
 	}
 	// A failure nobody tried to fix yet, and for which nothing said why not.
 	if now.Status != enum.CheckFailed || now.RunID != nil || now.Note != "" {

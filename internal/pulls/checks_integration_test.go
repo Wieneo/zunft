@@ -79,8 +79,11 @@ func (e *env) push(t *testing.T, cs engineer.ChangeSet) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
-		t.Fatal(err)
+	// A push Zunft makes on its own is acked already (D140).
+	if it.Status == enum.OutboxPending {
+		if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
 		t.Fatal(err)

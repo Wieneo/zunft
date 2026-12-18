@@ -13,19 +13,15 @@ import (
 )
 
 const autoAckOutboxItem = `-- name: AutoAckOutboxItem :one
-UPDATE outbox_items SET status = 'acked', decided_at = now(), approved_on_github = $1
-WHERE id = $2 AND status = 'pending'
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+UPDATE outbox_items SET status = 'acked', decided_at = now(), auto_acked = true
+WHERE id = $1 AND status = 'pending'
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
-type AutoAckOutboxItemParams struct {
-	ApprovedOnGithub string
-	ID               uuid.UUID
-}
-
-// Zunft acks a follow-up fix itself: a person approved the pull request on GitHub (D98).
-func (q *Queries) AutoAckOutboxItem(ctx context.Context, arg AutoAckOutboxItemParams) (OutboxItem, error) {
-	row := q.db.QueryRow(ctx, autoAckOutboxItem, arg.ApprovedOnGithub, arg.ID)
+// Zunft acks a push itself: a fix for a pull request's failing checks or a rebase of its branch,
+// of the few it pushes on its own (D140).
+func (q *Queries) AutoAckOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem, error) {
+	row := q.db.QueryRow(ctx, autoAckOutboxItem, id)
 	var i OutboxItem
 	err := row.Scan(
 		&i.ID,
@@ -46,9 +42,9 @@ func (q *Queries) AutoAckOutboxItem(ctx context.Context, arg AutoAckOutboxItemPa
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -67,7 +63,7 @@ func (q *Queries) CountPendingOutbox(ctx context.Context) (int64, error) {
 const decideOutboxItem = `-- name: DecideOutboxItem :one
 UPDATE outbox_items SET status = $1, decided_by = $2, decided_at = now(), reason = $3, error = ''
 WHERE id = $4 AND (status = 'pending' OR (status = 'failed' AND $1::text = 'acked'))
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 type DecideOutboxItemParams struct {
@@ -105,9 +101,9 @@ func (q *Queries) DecideOutboxItem(ctx context.Context, arg DecideOutboxItemPara
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -116,7 +112,7 @@ const finishOutboxItem = `-- name: FinishOutboxItem :one
 UPDATE outbox_items SET status = $1, result = $2, error = $3, open_pull_url = $4,
   moved_to = coalesce(nullif($5::text, ''), moved_to), finished_at = now()
 WHERE id = $6 AND status = 'running'
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 type FinishOutboxItemParams struct {
@@ -160,15 +156,15 @@ func (q *Queries) FinishOutboxItem(ctx context.Context, arg FinishOutboxItemPara
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
 
 const getOutboxItem = `-- name: GetOutboxItem :one
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE id = $1
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE id = $1
 `
 
 func (q *Queries) GetOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem, error) {
@@ -193,9 +189,9 @@ func (q *Queries) GetOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem, 
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -204,7 +200,7 @@ const insertOutboxItem = `-- name: InsertOutboxItem :one
 INSERT INTO outbox_items (kind, status, title, target, change_set_id, work_item_id, run_id)
 VALUES ($1, 'pending', $2, $3, $4, $5, $6)
 ON CONFLICT DO NOTHING
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 type InsertOutboxItemParams struct {
@@ -245,9 +241,9 @@ func (q *Queries) InsertOutboxItem(ctx context.Context, arg InsertOutboxItemPara
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -256,7 +252,7 @@ const insertReviewOutboxItem = `-- name: InsertReviewOutboxItem :one
 INSERT INTO outbox_items (kind, status, title, target, review_id, review_request_id, run_id)
 VALUES ('post_review', 'pending', $1, $2, $3, $4, $5)
 ON CONFLICT DO NOTHING
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 type InsertReviewOutboxItemParams struct {
@@ -295,9 +291,9 @@ func (q *Queries) InsertReviewOutboxItem(ctx context.Context, arg InsertReviewOu
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -321,7 +317,7 @@ func (q *Queries) IsChangeOfWorkItem(ctx context.Context, arg IsChangeOfWorkItem
 }
 
 const listOutboxItems = `-- name: ListOutboxItems :many
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items
 WHERE ($1::text IS NULL OR status = $1)
 ORDER BY created_at DESC LIMIT $2
 `
@@ -359,9 +355,9 @@ func (q *Queries) ListOutboxItems(ctx context.Context, arg ListOutboxItemsParams
 			&i.FinishedAt,
 			&i.ReviewID,
 			&i.ReviewRequestID,
-			&i.ApprovedOnGithub,
 			&i.OpenPullUrl,
 			&i.MovedTo,
+			&i.AutoAcked,
 		); err != nil {
 			return nil, err
 		}
@@ -374,7 +370,7 @@ func (q *Queries) ListOutboxItems(ctx context.Context, arg ListOutboxItemsParams
 }
 
 const lockOutboxItem = `-- name: LockOutboxItem :one
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE id = $1 FOR UPDATE
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem, error) {
@@ -399,15 +395,15 @@ func (q *Queries) LockOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem,
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
 
 const outboxItemForChangeSet = `-- name: OutboxItemForChangeSet :one
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE change_set_id = $1
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE change_set_id = $1
 `
 
 func (q *Queries) OutboxItemForChangeSet(ctx context.Context, changeSetID *uuid.UUID) (OutboxItem, error) {
@@ -432,15 +428,15 @@ func (q *Queries) OutboxItemForChangeSet(ctx context.Context, changeSetID *uuid.
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
 
 const outboxItemForReview = `-- name: OutboxItemForReview :one
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE review_id = $1 AND kind = 'post_review'
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE review_id = $1 AND kind = 'post_review'
 `
 
 func (q *Queries) OutboxItemForReview(ctx context.Context, reviewID *uuid.UUID) (OutboxItem, error) {
@@ -465,15 +461,64 @@ func (q *Queries) OutboxItemForReview(ctx context.Context, reviewID *uuid.UUID) 
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
 
+const ownPushesOfWorkItem = `-- name: OwnPushesOfWorkItem :many
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items
+WHERE work_item_id = $1 AND kind = 'push_change_set' AND auto_acked AND status = 'done'
+ORDER BY finished_at
+`
+
+// The pushes of a task's changes that Zunft acked itself and carried out, oldest first (D140).
+func (q *Queries) OwnPushesOfWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]OutboxItem, error) {
+	rows, err := q.db.Query(ctx, ownPushesOfWorkItem, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OutboxItem{}
+	for rows.Next() {
+		var i OutboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.Title,
+			&i.Target,
+			&i.ChangeSetID,
+			&i.WorkItemID,
+			&i.RunID,
+			&i.CreatedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.Reason,
+			&i.Result,
+			&i.Error,
+			&i.Attempts,
+			&i.FinishedAt,
+			&i.ReviewID,
+			&i.ReviewRequestID,
+			&i.OpenPullUrl,
+			&i.MovedTo,
+			&i.AutoAcked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pendingOutboxItems = `-- name: PendingOutboxItems :many
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE status = 'pending' ORDER BY created_at
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE status = 'pending' ORDER BY created_at
 `
 
 // Every item that waits for a decision, oldest first.
@@ -505,9 +550,9 @@ func (q *Queries) PendingOutboxItems(ctx context.Context) ([]OutboxItem, error) 
 			&i.FinishedAt,
 			&i.ReviewID,
 			&i.ReviewRequestID,
-			&i.ApprovedOnGithub,
 			&i.OpenPullUrl,
 			&i.MovedTo,
+			&i.AutoAcked,
 		); err != nil {
 			return nil, err
 		}
@@ -519,43 +564,55 @@ func (q *Queries) PendingOutboxItems(ctx context.Context) ([]OutboxItem, error) 
 	return items, nil
 }
 
-const pendingPushForWorkItem = `-- name: PendingPushForWorkItem :one
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items
-WHERE work_item_id = $1 AND kind = 'push_change_set' AND status = 'pending'
-ORDER BY created_at DESC LIMIT 1
+const pushedChangeAt = `-- name: PushedChangeAt :one
+SELECT cs.id, cs.run_id, cs.work_item_id, cs.status, cs.summary, cs.question, cs.branch, cs.base_sha, cs.head_sha, cs.bundle_size, cs.test_command, cs.test_exit, cs.test_output, cs.files, cs.checks, cs.created_at, cs.uploaded_at, cs.checked_at, cs.answer, cs.answered_by, cs.answered_at, cs.qa_rounds, cs.merged_at, cs.pr_title, cs.pr_body FROM change_sets cs JOIN outbox_items o ON o.change_set_id = cs.id
+WHERE cs.work_item_id = $1 AND cs.head_sha = $2::text AND cs.bundle_size > 0
+	AND o.kind = 'push_change_set' AND o.status = 'done'
+ORDER BY o.finished_at DESC LIMIT 1
 `
 
-func (q *Queries) PendingPushForWorkItem(ctx context.Context, workItemID *uuid.UUID) (OutboxItem, error) {
-	row := q.db.QueryRow(ctx, pendingPushForWorkItem, workItemID)
-	var i OutboxItem
+type PushedChangeAtParams struct {
+	WorkItemID uuid.UUID
+	HeadSha    string
+}
+
+// The change of a task that Zunft pushed and whose head is a commit: a branch found there was
+// last pushed by Zunft.
+func (q *Queries) PushedChangeAt(ctx context.Context, arg PushedChangeAtParams) (ChangeSet, error) {
+	row := q.db.QueryRow(ctx, pushedChangeAt, arg.WorkItemID, arg.HeadSha)
+	var i ChangeSet
 	err := row.Scan(
 		&i.ID,
-		&i.Kind,
-		&i.Status,
-		&i.Title,
-		&i.Target,
-		&i.ChangeSetID,
-		&i.WorkItemID,
 		&i.RunID,
+		&i.WorkItemID,
+		&i.Status,
+		&i.Summary,
+		&i.Question,
+		&i.Branch,
+		&i.BaseSha,
+		&i.HeadSha,
+		&i.BundleSize,
+		&i.TestCommand,
+		&i.TestExit,
+		&i.TestOutput,
+		&i.Files,
+		&i.Checks,
 		&i.CreatedAt,
-		&i.DecidedBy,
-		&i.DecidedAt,
-		&i.Reason,
-		&i.Result,
-		&i.Error,
-		&i.Attempts,
-		&i.FinishedAt,
-		&i.ReviewID,
-		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
-		&i.OpenPullUrl,
-		&i.MovedTo,
+		&i.UploadedAt,
+		&i.CheckedAt,
+		&i.Answer,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.QaRounds,
+		&i.MergedAt,
+		&i.PrTitle,
+		&i.PrBody,
 	)
 	return i, err
 }
 
 const pushesForWorkItem = `-- name: PushesForWorkItem :many
-SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to FROM outbox_items WHERE work_item_id = $1 AND kind = 'push_change_set' ORDER BY created_at DESC
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items WHERE work_item_id = $1 AND kind = 'push_change_set' ORDER BY created_at DESC
 `
 
 // The pushes proposed for a task's changes, newest first.
@@ -587,9 +644,9 @@ func (q *Queries) PushesForWorkItem(ctx context.Context, workItemID *uuid.UUID) 
 			&i.FinishedAt,
 			&i.ReviewID,
 			&i.ReviewRequestID,
-			&i.ApprovedOnGithub,
 			&i.OpenPullUrl,
 			&i.MovedTo,
+			&i.AutoAcked,
 		); err != nil {
 			return nil, err
 		}
@@ -604,7 +661,7 @@ func (q *Queries) PushesForWorkItem(ctx context.Context, workItemID *uuid.UUID) 
 const startOutboxItem = `-- name: StartOutboxItem :one
 UPDATE outbox_items SET status = 'running', attempts = attempts + 1
 WHERE id = $1 AND status IN ('acked', 'running')
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 func (q *Queries) StartOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem, error) {
@@ -629,9 +686,9 @@ func (q *Queries) StartOutboxItem(ctx context.Context, id uuid.UUID) (OutboxItem
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
@@ -703,7 +760,7 @@ func (q *Queries) SupersedeReviewOutboxItems(ctx context.Context, arg SupersedeR
 const withdrawMovedPush = `-- name: WithdrawMovedPush :one
 UPDATE outbox_items SET status = 'withdrawn', reason = $1, moved_to = $2, finished_at = now()
 WHERE id = $3 AND kind = 'push_change_set' AND status = 'pending'
-RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url, moved_to
+RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked
 `
 
 type WithdrawMovedPushParams struct {
@@ -736,9 +793,9 @@ func (q *Queries) WithdrawMovedPush(ctx context.Context, arg WithdrawMovedPushPa
 		&i.FinishedAt,
 		&i.ReviewID,
 		&i.ReviewRequestID,
-		&i.ApprovedOnGithub,
 		&i.OpenPullUrl,
 		&i.MovedTo,
+		&i.AutoAcked,
 	)
 	return i, err
 }
