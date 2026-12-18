@@ -105,8 +105,9 @@ type Service struct {
 	github   *githubapp.App
 	baseURL  string
 	appOpens bool
-	// tell updates Zunft's comment on a pull request after a push without an ack (TellPulls).
-	tell func(ctx context.Context, pullID, item uuid.UUID)
+	// tell updates Zunft's comment on a pull request when the push of a fix or a rebase waits,
+	// is carried out or ends otherwise (TellPulls).
+	tell func(ctx context.Context, p PullPush, news PushNews)
 }
 
 // WithGitHub has each push to a repository the App is installed on followed by its pull request,
@@ -181,6 +182,7 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 		return Item{}, err
 	}
 	var out Item
+	var replaced []uuid.UUID
 	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -191,11 +193,14 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 		if !ok {
 			return nil // the push waits: nothing is proposed
 		}
-		out, created, err = s.proposeChangeSet(ctx, q, tc)
+		out, created, replaced, err = s.proposeChangeSet(ctx, q, tc)
 		return err
 	})
 	if err != nil || !created {
 		return out, err
+	}
+	for _, id := range replaced {
+		s.told(ctx, id, PushReplaced)
 	}
 	if acked := s.ackItself(ctx, out, cs); acked != nil {
 		return *acked, nil
@@ -259,6 +264,7 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 		it Item
 		cs engineer.ChangeSet
 	}
+	var replaced []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if _, err := q.LockCase(ctx, caseID); err != nil {
@@ -283,10 +289,11 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 			if !pipeline.PushMayBeProposed(tasks, tc.ChangeSet.WorkItemID) {
 				continue // the case isn't through: this push waits
 			}
-			out, created, err := s.proposeChangeSet(ctx, q, tc)
+			out, created, older, err := s.proposeChangeSet(ctx, q, tc)
 			if err != nil && !errors.Is(err, ErrNotLatest) {
 				return err
 			}
+			replaced = append(replaced, older...)
 			if created {
 				ack = append(ack, struct {
 					it Item
@@ -299,6 +306,9 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 	if err != nil {
 		return err
 	}
+	for _, id := range replaced {
+		s.told(ctx, id, PushReplaced)
+	}
 	// Production proposes through here, so a push Zunft makes on its own is acked at propose time
 	// here too, not only in ProposeChangeSet (D140).
 	for _, a := range ack {
@@ -309,16 +319,17 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 
 // proposeChangeSet inserts the change set's push item in the caller's transaction: superseding older
 // pending proposals for the same ticket, writing the audit that proposes it, and returning it
-// with whether this call made it. A change set that isn't its ticket's latest isn't proposed
-// (ErrNotLatest), and one proposed already is returned as is. The caller holds the case's lock.
-func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engineer.ToCheck) (out Item, created bool, err error) {
+// with whether this call made it, and the proposals it replaced. A change set that isn't its
+// ticket's latest isn't proposed (ErrNotLatest), and one proposed already is returned as is. The
+// caller holds the case's lock.
+func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engineer.ToCheck) (out Item, created bool, replaced []uuid.UUID, err error) {
 	cs := tc.ChangeSet
 	latest, err := q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
 	if err != nil {
-		return Item{}, false, err
+		return Item{}, false, nil, err
 	}
 	if latest.ID != cs.ID {
-		return Item{}, false, ErrNotLatest
+		return Item{}, false, nil, ErrNotLatest
 	}
 	o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
 		Kind: enum.OutboxPushChangeSet, Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
@@ -326,16 +337,16 @@ func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engin
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		o, err = q.OutboxItemForChangeSet(ctx, &cs.ID) // proposed already
-		return s.itemFrom(ctx, o), false, err
+		return s.itemFrom(ctx, o), false, nil, err
 	}
 	if err != nil {
-		return Item{}, false, err
+		return Item{}, false, nil, err
 	}
-	if _, err := q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
-		return Item{}, false, err
+	if replaced, err = q.SupersedeOutboxItems(ctx, dbq.SupersedeOutboxItemsParams{WorkItemID: &cs.WorkItemID, Keep: o.ID}); err != nil {
+		return Item{}, false, nil, err
 	}
 	out = s.itemFrom(ctx, o)
-	return out, true, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
+	return out, true, replaced, core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
 }
 
 // After the ack of a task's change, Zunft keeps its pull request green and mergeable on its own
@@ -350,12 +361,16 @@ func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engin
 const MaxAutoPushes = 3
 
 // ackItself acks the push just proposed if it is one Zunft makes on its own. It returns the
-// acked item, or nil when the push waits for an ack like any other.
+// acked item, or nil when the push waits for an ack like any other: then the pull request of a
+// fix or a rebase is told that it waits (D141).
 func (s *Service) ackItself(ctx context.Context, it Item, cs engineer.ChangeSet) *Item {
 	acked, err := s.autoAck(ctx, it, cs)
 	if err != nil {
 		s.log.Warn("outbox: pushing without an ack", "item", it.ID, "err", err)
-		return nil // it waits for an ack
+		acked = nil // it waits for an ack
+	}
+	if acked == nil {
+		s.told(ctx, it.ID, PushWaits)
 	}
 	return acked
 }
@@ -452,48 +467,188 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 	return out, err
 }
 
-// OwnPush is a push Zunft made onto a task's pull request without an ack (D140).
-type OwnPush struct {
-	Item uuid.UUID
-	// N counts the pull request's pushes without an ack, from 1.
-	N    int
-	Head string
-	// Rebase: it replaced the branch with its commits on the current default branch. Else it is
-	// a fix for the failing Checks.
-	Rebase  bool
-	Checks  []string
-	Summary string
-}
-
-// OwnPushes lists the pushes Zunft made for a task without an ack, oldest first.
-func (s *Service) OwnPushes(ctx context.Context, workItemID uuid.UUID) ([]OwnPush, error) {
+// OwnPushes lists the pushes Zunft made for a task without an ack, oldest first (D140).
+func (s *Service) OwnPushes(ctx context.Context, workItemID uuid.UUID) ([]PullPush, error) {
 	rows, err := s.q.OwnPushesOfWorkItem(ctx, &workItemID)
 	if err != nil {
 		return nil, err
 	}
-	var out []OwnPush
-	for i, o := range rows {
-		if o.ChangeSetID == nil {
-			continue
-		}
-		cs, err := s.q.GetChangeSet(ctx, *o.ChangeSetID)
+	var out []PullPush
+	for _, o := range rows {
+		p, err := s.pullPush(ctx, o)
 		if err != nil {
 			return nil, err
 		}
-		p := OwnPush{Item: o.ID, N: i + 1, Head: cs.HeadSha, Summary: cs.Summary, Rebase: true}
-		if fix := s.itemFrom(ctx, o).ChecksFix; fix != nil {
-			p.Rebase, p.Checks = false, fix.Checks
+		if p != nil {
+			out = append(out, *p)
 		}
-		out = append(out, p)
 	}
 	return out, nil
 }
 
 var errAlreadyDecided = errors.New("decided already")
 
-// TellPulls has a pull request told about each push Zunft made onto it without an ack: tell
-// updates the comment Zunft keeps on it, where the outbox adds no comment of its own.
-func (s *Service) TellPulls(tell func(ctx context.Context, pullID, item uuid.UUID)) { s.tell = tell }
+// PushNews is what became of the push of a fix or a rebase, as its pull request is told.
+type PushNews int
+
+const (
+	// PushWaits: it was proposed and waits for an engineer's ack.
+	PushWaits PushNews = iota
+	// PushDone: it was carried out, acked by an engineer or by Zunft itself.
+	PushDone
+	// PushFailed: carrying it out failed.
+	PushFailed
+	// PushDropped: an engineer rejected it, and the change ends there.
+	PushDropped
+	// PushSentBack: an engineer sent it back to the Engineer with input.
+	PushSentBack
+	// PushTakenBack: someone else pushed to its branch while it waited (D139).
+	PushTakenBack
+	// PushReplaced: a newer change of the task replaced it while it waited.
+	PushReplaced
+)
+
+// WhyWaits is why a push that Zunft could have made on its own waits for an ack (D140).
+type WhyWaits int
+
+const (
+	// WaitsUnsaid: nothing Zunft holds says why.
+	WaitsUnsaid WhyWaits = iota
+	// WaitsChecksPass: the checks the fix is for were run again and don't fail any more (D127).
+	WaitsChecksPass
+	// WaitsBranchMoved: the branch isn't at the commit the push goes on top of any more.
+	WaitsBranchMoved
+	// WaitsPushesUsed: Zunft made its MaxAutoPushes pushes without an ack on the pull request.
+	WaitsPushesUsed
+	// WaitsOthersCommits: the branch carries someone else's commit, which a rebase replaces.
+	WaitsOthersCommits
+)
+
+// PullPush is the push of a fix for a pull request's failing checks, or of a rebase of its
+// branch, as the comment Zunft keeps on the pull request tells it (D140, D141).
+type PullPush struct {
+	Item uuid.UUID
+	Pull uuid.UUID
+	// Rebase: it replaces the branch with its commits on the current default branch. Else it is
+	// a fix for the failing Checks.
+	Rebase bool
+	Checks []string
+	// Onto is the pull request's commit it goes on top of or replaces; Head is its own.
+	Onto, Head string
+	Summary    string
+	// By is the engineer who acked it; empty for a push Zunft made on its own.
+	By string
+	// Moved: someone else pushed to its branch, so it wasn't pushed or was taken back.
+	Moved bool
+	// Because is why it waits for an ack, while it does.
+	Because WhyWaits
+	// Link opens the task in Zunft; empty where Zunft doesn't know its own address.
+	Link string
+}
+
+// TellPulls has a pull request told what becomes of each push of a fix or a rebase onto it:
+// tell updates the comment Zunft keeps on it, where the outbox adds no comment of its own.
+func (s *Service) TellPulls(tell func(ctx context.Context, p PullPush, news PushNews)) { s.tell = tell }
+
+// told tells an item's pull request the news, if the item is the push of a fix or a rebase.
+func (s *Service) told(ctx context.Context, item uuid.UUID, news PushNews) {
+	if s.tell == nil {
+		return
+	}
+	o, err := s.q.GetOutboxItem(ctx, item)
+	if err != nil {
+		s.log.Warn("outbox: telling a pull request of a push", "item", item, "err", err)
+		return
+	}
+	p, err := s.pullPush(ctx, o)
+	if err != nil {
+		s.log.Warn("outbox: telling a pull request of a push", "item", item, "err", err)
+		return
+	}
+	if p != nil {
+		s.tell(ctx, *p, news)
+	}
+}
+
+// WaitingPush is the push of a fix or a rebase that waits for an ack on a task, if one does.
+func (s *Service) WaitingPush(ctx context.Context, workItemID uuid.UUID) (*PullPush, error) {
+	o, err := s.q.WaitingPushOfWorkItem(ctx, &workItemID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.pullPush(ctx, o)
+}
+
+// pullPush describes an item for its pull request's comment. nil when the item isn't the push
+// of a fix for failing checks or of a rebase. Why a waiting one waits is said as things stand
+// now, by what Zunft holds: the rule that lets one go asks GitHub too (autoAck).
+func (s *Service) pullPush(ctx context.Context, o dbq.OutboxItem) (*PullPush, error) {
+	if o.Kind != enum.OutboxPushChangeSet || o.RunID == nil || o.ChangeSetID == nil || o.WorkItemID == nil {
+		return nil, nil
+	}
+	check, err := s.engineer.ChecksFixed(ctx, *o.RunID)
+	if err != nil {
+		return nil, err
+	}
+	conflict, err := s.engineer.Rebased(ctx, *o.RunID)
+	if err != nil {
+		return nil, err
+	}
+	p := PullPush{Item: o.ID}
+	switch {
+	case check != nil:
+		p.Pull, p.Onto = check.PullRequestID, check.HeadSha
+		var failures []struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(check.Failures, &failures)
+		for _, f := range failures {
+			p.Checks = append(p.Checks, f.Name)
+		}
+	case conflict != nil:
+		p.Pull, p.Onto, p.Rebase = conflict.PullRequestID, conflict.HeadSha, true
+	default:
+		return nil, nil
+	}
+	cs, err := s.q.GetChangeSet(ctx, *o.ChangeSetID)
+	if err != nil {
+		return nil, err
+	}
+	p.Head, p.Summary, p.Moved = cs.HeadSha, cs.Summary, o.MovedTo != ""
+	if !o.AutoAcked && o.DecidedBy != nil {
+		if u, err := s.q.GetUser(ctx, *o.DecidedBy); err == nil {
+			p.By = u.DisplayName
+		}
+	}
+	if s.baseURL != "" {
+		p.Link = fmt.Sprintf("%s/work/tasks/%s", s.baseURL, *o.WorkItemID)
+	}
+	if o.Status != enum.OutboxPending {
+		return &p, nil
+	}
+	pr, err := s.q.GetPullRequest(ctx, p.Pull)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case check != nil && check.Status != enum.CheckFailed:
+		p.Because = WaitsChecksPass
+	case pr.HeadSha != p.Onto:
+		p.Because = WaitsBranchMoved
+	case pr.AutoPushes >= MaxAutoPushes:
+		p.Because = WaitsPushesUsed
+	case p.Rebase:
+		if own, err := s.engineer.OnlyZunftPushed(ctx, *o.WorkItemID, p.Onto); err != nil {
+			return nil, err
+		} else if !own {
+			p.Because = WaitsOthersCommits
+		}
+	}
+	return &p, nil
+}
 
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	o, err := s.q.GetOutboxItem(ctx, id)
@@ -610,6 +765,7 @@ func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason
 		return Item{}, core.Invalid("A reason of 1 to 1000 characters is required.")
 	}
 	var out Item
+	var taken []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if sendBack {
@@ -644,10 +800,22 @@ func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason
 		if !sendBack {
 			return nil
 		}
-		_, err = s.sendBack(ctx, tx, q, by, *o.WorkItemID, reason, &o.ID)
+		_, taken, err = s.sendBack(ctx, tx, q, by, *o.WorkItemID, reason, &o.ID)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	// The pull request of a fix or a rebase says what became of it (D141).
+	news := PushDropped
+	if sendBack {
+		news = PushSentBack
+	}
+	for _, id := range taken {
+		s.told(ctx, id, PushSentBack)
+	}
+	s.told(ctx, id, news)
+	return out, nil
 }
 
 // SendBack sends a task back to the Engineer with a person's input, wherever the task stands
@@ -661,41 +829,48 @@ func (s *Service) SendBack(ctx context.Context, by core.User, workItemID uuid.UU
 		return s.engineer.AnswerQuestion(ctx, by, *q, text)
 	}
 	var next runs.Run
+	var taken []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		next, err = s.sendBack(ctx, tx, s.q.WithTx(tx), by, workItemID, text, nil)
+		next, taken, err = s.sendBack(ctx, tx, s.q.WithTx(tx), by, workItemID, text, nil)
 		return err
 	})
-	return next, err
+	if err != nil {
+		return next, err
+	}
+	for _, id := range taken {
+		s.told(ctx, id, PushSentBack)
+	}
+	return next, nil
 }
 
 // sendBack does the outbox's part of sending a task back, under the case's lock, and hands the
 // rest to the Engineer's service: a change that is being pushed can't be called back; the pushes
 // that wait for an ack, or failed, are withdrawn; and the change that is on the server already
 // is named, since the new run starts on top of it. rejected is the push the text rejects, if it
-// is the reason for rejecting one.
-func (s *Service) sendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by core.User, workItemID uuid.UUID, text string, rejected *uuid.UUID) (runs.Run, error) {
+// is the reason for rejecting one. It returns the pushes it took back with the run.
+func (s *Service) sendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by core.User, workItemID uuid.UUID, text string, rejected *uuid.UUID) (runs.Run, []uuid.UUID, error) {
 	wi, err := q.GetWorkItem(ctx, workItemID)
 	if err != nil {
-		return runs.Run{}, core.NotFound(err)
+		return runs.Run{}, nil, core.NotFound(err)
 	}
 	if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
-		return runs.Run{}, err
+		return runs.Run{}, nil, err
 	}
 	if c, err := q.GetCase(ctx, wi.CaseID); err != nil {
-		return runs.Run{}, err
+		return runs.Run{}, nil, err
 	} else if c.Status == enum.CaseClosed {
-		return runs.Run{}, core.Invalid("The task's case is closed.")
+		return runs.Run{}, nil, core.Invalid("The task's case is closed.")
 	}
 	pushes, err := q.PushesForWorkItem(ctx, &workItemID)
 	if err != nil {
-		return runs.Run{}, err
+		return runs.Run{}, nil, err
 	}
 	var pushed *uuid.UUID
 	for _, p := range pushes {
 		switch p.Status {
 		case enum.OutboxAcked, enum.OutboxRunning:
-			return runs.Run{}, core.Invalid("The task's change is being pushed. Give your input once it is.")
+			return runs.Run{}, nil, core.Invalid("The task's change is being pushed. Give your input once it is.")
 		case enum.OutboxDone:
 			if pushed == nil {
 				pushed = p.ChangeSetID
@@ -705,14 +880,15 @@ func (s *Service) sendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by co
 	why := by.DisplayName + " sent the task back to the Engineer."
 	withdrawn, err := q.WithdrawPushes(ctx, dbq.WithdrawPushesParams{WorkItemID: &workItemID, Reason: why})
 	if err != nil {
-		return runs.Run{}, err
+		return runs.Run{}, nil, err
 	}
 	for _, id := range withdrawn {
 		if err := core.WriteAudit(ctx, q, core.UserActor(by), "outbox.withdraw", id.String(), map[string]any{"reason": why}); err != nil {
-			return runs.Run{}, err
+			return runs.Run{}, nil, err
 		}
 	}
-	return s.engineer.SendBack(ctx, tx, q, by, engineer.SendBack{WorkItem: workItemID, Text: text, Rejected: rejected, Pushed: pushed})
+	next, err := s.engineer.SendBack(ctx, tx, q, by, engineer.SendBack{WorkItem: workItemID, Text: text, Rejected: rejected, Pushed: pushed})
+	return next, withdrawn, err
 }
 
 // Execute carries out an acked item. An error asks for another attempt; on the last attempt
@@ -751,24 +927,24 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	if movedTo != "" && o.ChangeSetID != nil {
 		s.carryOver(bg, id, *o.ChangeSetID, movedTo)
 	}
-	// A push Zunft made on its own is told on the pull request, once it is there (D140).
-	if status == enum.OutboxDone && o.AutoAcked && o.RunID != nil && s.tell != nil {
-		if pull := s.pullOf(bg, *o.RunID); pull != nil {
-			s.tell(bg, *pull, id)
-		}
+	// The push of a fix or a rebase is told in the comment Zunft keeps on the pull request, once
+	// it is there or has failed, whoever acked it (D140, D141).
+	if status == enum.OutboxDone {
+		s.told(bg, id, PushDone)
+	} else {
+		s.told(bg, id, PushFailed)
 	}
 	return nil
 }
 
-// pullOf is the pull request a run's change is a fix or a rebase for, nil for any other change.
-func (s *Service) pullOf(ctx context.Context, runID uuid.UUID) *uuid.UUID {
-	if c, err := s.engineer.ChecksFixed(ctx, runID); err == nil && c != nil {
-		return &c.PullRequestID
+// tells reports whether an item's push is told in the comment Zunft keeps on its pull request:
+// that of a fix or a rebase, where something keeps that comment.
+func (s *Service) tells(ctx context.Context, o dbq.OutboxItem) bool {
+	if s.tell == nil {
+		return false
 	}
-	if c, err := s.engineer.Rebased(ctx, runID); err == nil && c != nil {
-		return &c.PullRequestID
-	}
-	return nil
+	p, err := s.pullPush(ctx, o)
+	return err == nil && p != nil
 }
 
 // carryOver has the Engineer put a change that can't be pushed onto a branch someone else
@@ -883,6 +1059,7 @@ func (s *Service) TakeBackMoved(ctx context.Context) (int, error) {
 			if err := core.WriteAudit(ctx, s.q, core.SystemActor(), "outbox.withdraw", o.ID.String(), map[string]any{"reason": reason, "from": w.lease, "movedTo": to}); err != nil {
 				s.log.Warn("outbox: audit", "item", o.ID, "err", err)
 			}
+			s.told(ctx, o.ID, PushTakenBack)
 			s.carryOver(ctx, o.ID, w.cs.ID, to)
 		}
 	}
@@ -1033,10 +1210,10 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 		}
 		pr = *open
 	}
-	// A push an engineer acked is told in a comment of its own. One Zunft made on its own is told
-	// in the comment Zunft keeps on the pull request, which is edited in place, once the push
-	// is recorded (Execute, D140).
-	if !created && !it.WithoutAck {
+	// A new version of the change that an engineer acked is told in a comment of its own. A fix
+	// for failing checks and a rebase are told in the comment Zunft keeps on the pull request,
+	// which is edited in place once the push is recorded, whoever acked it (Execute; D140, D141).
+	if !created && !it.WithoutAck && !s.tells(ctx, o) {
 		msg := fmt.Sprintf("Zunft pushed a new version of this change (%s); %s approved it in Zunft.", short(cs.HeadSHA), it.DecidedBy)
 		if it.ChecksFix != nil {
 			msg = fmt.Sprintf("Zunft pushed a fix for the failing checks %s (%s); %s approved it in Zunft.",

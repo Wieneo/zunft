@@ -111,6 +111,10 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	if it.WithoutAck || it.ChecksFix == nil || it.ChecksFix.NoLongerFails {
 		t.Fatalf("a fix was pushed unasked before Zunft saw the checks pass: %+v, %+v", it, it.ChecksFix)
 	}
+	// The pull request's comment says that the fix waits (D141). Why, Zunft says once it has
+	// looked itself.
+	waits := "**A fix by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed"
+	e.said(t, []string{"Checks failed on `" + cs.Branch + "` at `" + cs.HeadSHA[:8] + "`: `test`.", waits + ". [Open the task in Zunft]"}, "is fixing them")
 	// Now the check's event is handled, and Zunft looks.
 	e.q.mu.Lock()
 	e.q.events = events
@@ -124,6 +128,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.ChecksFix == nil || !it.ChecksFix.NoLongerFails || !slices.Equal(it.ChecksFix.Checks, []string{"test"}) {
 		t.Fatalf("the fix after the checks passed: %+v, %+v", it, it.ChecksFix)
 	}
+	e.said(t, []string{"Checks pass on `" + cs.Branch + "` at `" + cs.HeadSHA[:8] + "`.", waits + ", because the checks were run again and don't fail any more."}, "Checks failed")
 
 	// The check fails once more: the same fix stands, and still waits for a person.
 	if err := e.gh.FinishChecks(owner, name, cs.HeadSHA, map[string]string{"test": "--- FAIL: again"}); err != nil {
@@ -137,6 +142,8 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.WithoutAck || it.ChecksFix.NoLongerFails {
 		t.Fatalf("after it failed again: %+v, %+v", it, it.ChecksFix)
 	}
+	// The comment doesn't go on saying that the checks pass, or that this is why the fix waits.
+	e.said(t, []string{"Checks failed on `" + cs.Branch + "` at `" + cs.HeadSHA[:8] + "`: `test`.", waits + ". [Open the task in Zunft]"}, "Checks pass", "don't fail any more")
 }
 
 // Zunft looks at the checks of an open pull request often while its commit is fresh, and less

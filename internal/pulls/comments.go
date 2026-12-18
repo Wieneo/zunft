@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"zunft/internal/db/dbq"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
@@ -16,8 +14,9 @@ import (
 // noticeKind is which of a pull request's two notices a comment belongs to: the one about its
 // failing checks, or the one about a merge conflict (D97, D133). Each pull request keeps one
 // comment of each, edited in place, so a new failure or a new conflict never adds one. What
-// Zunft does on the pull request on its own is said there too (D140): a fix it pushed without
-// an ack in the one about checks, a rebase in the one about conflicts.
+// becomes of Zunft's fix or rebase is said there too (D140, D141): that it waits for an ack and
+// why, that it was pushed, with or without an ack, or why it wasn't; a fix in the one about
+// checks, a rebase in the one about conflicts.
 type noticeKind int
 
 const (
@@ -28,7 +27,8 @@ const (
 // notice posts or updates a pull request's comment of a kind, with the GitHub App, where it
 // covers the repository. The pull request's row carries the comment's id: the first notice posts
 // the comment and keeps the id, later ones edit it. Only Zunft's own pull requests reach it. A
-// refusal is only logged — the task shows the same, and the next look tries again. Every notice
+// refusal is only logged — the task shows the same, and the next look tries again. After its
+// first lines, every notice says whether a push of its kind waits for an ack (waiting), and
 // ends with the pushes of its kind that Zunft made without an ack (ownPushes).
 func (s *Service) notice(ctx context.Context, pr dbq.PullRequest, kind noticeKind, body string) {
 	if s.app == nil {
@@ -39,7 +39,7 @@ func (s *Service) notice(ctx context.Context, pr dbq.PullRequest, kind noticeKin
 	if now, err := s.q.GetPullRequest(ctx, pr.ID); err == nil {
 		pr = now
 	}
-	body += s.ownPushes(ctx, pr, kind)
+	body += s.waiting(ctx, pr, kind) + s.ownPushes(ctx, pr, kind)
 	id := pr.CheckNoticeCommentID
 	if kind == noticeConflicts {
 		id = pr.ConflictNoticeCommentID
@@ -133,40 +133,119 @@ func conflictCleared(pr dbq.PullRequest) string {
 	return fmt.Sprintf("The branch can be merged into `%s` again.", pr.BaseBranch)
 }
 
-// ownPush tells a pull request that Zunft pushed onto it without an ack (D140): the notice the
-// push belongs to is edited to say what was pushed, with the Engineer's summary. The outbox
-// calls it once the push is recorded.
-func (s *Service) ownPush(ctx context.Context, pullID, item uuid.UUID) {
-	pr, err := s.q.GetPullRequest(ctx, pullID)
-	if err != nil || pr.WorkItemID == nil || s.outbox == nil {
+// pushTold edits the notice that the push of a fix or a rebase belongs to, to say what became
+// of the push (D140, D141): that it waits for an ack, that it was pushed and who acked it, or
+// why it wasn't pushed. The outbox calls it at each of those, so the notice never goes on
+// saying that a push waits.
+func (s *Service) pushTold(ctx context.Context, p outbox.PullPush, news outbox.PushNews) {
+	pr, err := s.q.GetPullRequest(ctx, p.Pull)
+	if err != nil || pr.WorkItemID == nil {
 		return
 	}
-	pushes, err := s.outbox.OwnPushes(ctx, *pr.WorkItemID)
-	if err != nil {
-		s.log.Warn("github: the pushes Zunft made without an ack", "pull", pr.Number, "err", err)
-		return
+	kind := noticeChecks
+	if p.Rebase {
+		kind = noticeConflicts
 	}
-	for _, p := range pushes {
-		if p.Item != item {
-			continue
-		}
-		kind, body := noticeChecks, fixPushed(pr, p)
+	s.notice(ctx, pr, kind, pushNews(pr, p, news))
+}
+
+// pushNews is a notice's first lines after its push changed. For a push that waits they say
+// what is wrong with the pull request; that a fix or a rebase waits follows (waiting).
+func pushNews(pr dbq.PullRequest, p outbox.PullPush, news outbox.PushNews) string {
+	the := "the fix for the failing checks " + codeList(p.Checks)
+	if p.Rebase {
+		the = fmt.Sprintf("the rebase of `%s` onto `%s`", pr.HeadBranch, pr.BaseBranch)
+	}
+	switch news {
+	case outbox.PushWaits:
 		if p.Rebase {
-			kind, body = noticeConflicts, rebasePushed(pr, p)
+			return fmt.Sprintf("The default branch moved, and `%s` can no longer be merged into `%s`.", pr.HeadBranch, pr.BaseBranch)
 		}
-		s.notice(ctx, pr, kind, body)
+		return checksFailed(pr, p.Onto, p.Checks)
+	case outbox.PushDone:
+		if p.Rebase {
+			return rebasePushed(pr, p)
+		}
+		return fixPushed(pr, p)
+	case outbox.PushFailed:
+		if p.Moved {
+			return fmt.Sprintf("Someone else pushed to `%s`, so Zunft didn't push %s over their commits.", pr.HeadBranch, the)
+		}
+		return fmt.Sprintf("Zunft couldn't push %s. It stays in Zunft, where an engineer can have it pushed again.", the)
+	case outbox.PushDropped:
+		return fmt.Sprintf("An engineer dropped %s in Zunft. Nothing was pushed.", the)
+	case outbox.PushSentBack:
+		return fmt.Sprintf("An engineer sent %s back to Zunft's Engineer with new input. What comes of it is pushed once an engineer acks it.", the)
+	case outbox.PushTakenBack:
+		return fmt.Sprintf("Someone else pushed to `%s`, so Zunft took back %s, which waited for an ack.", pr.HeadBranch, the)
+	default:
+		return fmt.Sprintf("A newer version of the change replaces %s, which waited for an ack.", the)
 	}
 }
 
-// fixPushed is what the checks comment says once Zunft pushed a fix without an ack.
-func fixPushed(pr dbq.PullRequest, p outbox.OwnPush) string {
-	return fmt.Sprintf("Zunft pushed a fix for the failing checks %s to `%s` as `%s`. CI runs on it now.", codeList(p.Checks), pr.HeadBranch, cut(p.Head, 8)) + quoted(p.Summary)
+// checksFailed says which checks failed on a commit, where nobody is fixing them right now.
+func checksFailed(pr dbq.PullRequest, sha string, names []string) string {
+	if len(names) == 0 {
+		return fmt.Sprintf("Checks failed on `%s` at `%s`.", pr.HeadBranch, cut(sha, 8))
+	}
+	return fmt.Sprintf("Checks failed on `%s` at `%s`: %s.", pr.HeadBranch, cut(sha, 8), codeList(names))
 }
 
-// rebasePushed is what the conflicts comment says once Zunft pushed the rebased branch without
-// an ack.
-func rebasePushed(pr dbq.PullRequest, p outbox.OwnPush) string {
-	return fmt.Sprintf("Zunft rebased `%s` onto the current `%s` and pushed it as `%s`. Its commits replace the ones that were here.", pr.HeadBranch, pr.BaseBranch, cut(p.Head, 8)) + quoted(p.Summary)
+// acked names the engineer who acked a push, as part of the sentence that says it was pushed.
+// Empty for a push Zunft made on its own, which the list at the notice's end names.
+func acked(p outbox.PullPush) string {
+	if p.By == "" {
+		return ""
+	}
+	return fmt.Sprintf("; %s acked it in Zunft", p.By)
+}
+
+// fixPushed is what the checks comment says once a fix was pushed.
+func fixPushed(pr dbq.PullRequest, p outbox.PullPush) string {
+	return fmt.Sprintf("Zunft pushed a fix for the failing checks %s to `%s` as `%s`%s. CI runs on it now.", codeList(p.Checks), pr.HeadBranch, cut(p.Head, 8), acked(p)) + quoted(p.Summary)
+}
+
+// rebasePushed is what the conflicts comment says once the rebased branch was pushed.
+func rebasePushed(pr dbq.PullRequest, p outbox.PullPush) string {
+	return fmt.Sprintf("Zunft rebased `%s` onto the current `%s` and pushed it as `%s`%s. Its commits replace the ones that were here.", pr.HeadBranch, pr.BaseBranch, cut(p.Head, 8), acked(p)) + quoted(p.Summary)
+}
+
+// waiting is what a notice says, after its first lines, while the push of a fix or a rebase
+// of its kind waits for an engineer's ack: that it does, why Zunft didn't push it on its own
+// where it knows, and where to decide (D141). It is read anew at every edit of the notice, so
+// a look at the checks that rewrites the notice keeps it, and it goes with the push.
+func (s *Service) waiting(ctx context.Context, pr dbq.PullRequest, kind noticeKind) string {
+	if s.outbox == nil || pr.WorkItemID == nil {
+		return ""
+	}
+	p, err := s.outbox.WaitingPush(ctx, *pr.WorkItemID)
+	if err != nil {
+		s.log.Warn("github: the push that waits for an ack", "pull", pr.Number, "err", err)
+		return ""
+	}
+	if p == nil || p.Pull != pr.ID || p.Rebase != (kind == noticeConflicts) {
+		return ""
+	}
+	what := "A fix"
+	if p.Rebase {
+		what = "A rebase"
+	}
+	text := fmt.Sprintf("\n\n**%s by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed", what)
+	switch p.Because {
+	case outbox.WaitsChecksPass:
+		text += ", because the checks were run again and don't fail any more"
+	case outbox.WaitsBranchMoved:
+		text += fmt.Sprintf(", because someone else pushed to `%s` since", pr.HeadBranch)
+	case outbox.WaitsPushesUsed:
+		text += fmt.Sprintf(", because Zunft made its %d pushes without an ack on this pull request", outbox.MaxAutoPushes)
+	case outbox.WaitsOthersCommits:
+		text += fmt.Sprintf(", because `%s` carries commits that aren't Zunft's, and a rebase replaces them", pr.HeadBranch)
+	}
+	text += "."
+	if p.Link != "" {
+		text += fmt.Sprintf(" [Open the task in Zunft](%s)", p.Link)
+	}
+	return text
 }
 
 // ownPushes is how a notice ends: the pushes of its kind that Zunft made onto the pull request

@@ -193,6 +193,14 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 		// A later commit passes, such as the fix Zunft pushed: the notice about the failure
 		// before it says so, instead of "CI runs on it now" for good.
 		s.notice(ctx, pr, noticeChecks, checksGreen(pr, sha))
+	} else if before != nil && before.Status != enum.CheckFailed && now.Status == enum.CheckFailed && now.RunID != nil && pr.CheckNoticeCommentID != 0 {
+		// It fails again after it was run again, and its fix was made already: the notice
+		// doesn't go on saying that the checks pass.
+		names := make([]string, len(failures))
+		for i, f := range failures {
+			names[i] = f.Name
+		}
+		s.notice(ctx, pr, noticeChecks, checksFailed(pr, sha, names))
 	}
 	// A failure nobody tried to fix yet, and for which nothing said why not.
 	if now.Status != enum.CheckFailed || now.RunID != nil || now.Note != "" {

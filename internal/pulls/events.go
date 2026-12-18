@@ -58,7 +58,7 @@ func (s *Service) WithCache(c *repocache.Cache) *Service {
 func (s *Service) WithGitHub(app *githubapp.App, queue ChecksQueue, ob *outbox.Service) *Service {
 	s.app, s.checks, s.outbox = app, queue, ob
 	if ob != nil {
-		ob.TellPulls(s.ownPush)
+		ob.TellPulls(s.pushTold)
 	}
 	return s
 }

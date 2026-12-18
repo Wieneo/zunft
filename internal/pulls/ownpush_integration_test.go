@@ -172,10 +172,12 @@ func TestFixesGoWithoutAck(t *testing.T) {
 	if _, it := e.failAndFix(t, wi, head, "fix4.go"); it.Status != enum.OutboxPending || it.WithoutAck {
 		t.Fatalf("the fourth fix: %+v", it)
 	}
-	notes := e.notices(t)
-	if len(notes) != 1 || !strings.Contains(notes[0], "Checks failed on") || !strings.Contains(notes[0], "Zunft has made its 3 such pushes on this pull request, fixes for failing checks and rebases together. The next push waits for an engineer's ack in Zunft.") {
-		t.Errorf("the notice after the third push: %q", notes)
-	}
+	e.said(t, []string{
+		"Checks failed on `" + cs.Branch + "` at `" + head[:8] + "`: `test`.",
+		"**A fix by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed, because Zunft made its 3 pushes without an ack on this pull request.",
+		"(push 3 of at most 3)",
+		"Zunft has made its 3 such pushes on this pull request, fixes for failing checks and rebases together. The next push waits for an engineer's ack in Zunft.",
+	}, "is fixing them")
 }
 
 // Once the fix's commit passes CI, the notice says so and keeps what Zunft pushed.
@@ -256,12 +258,9 @@ func TestAFixNeverPushesOverOthers(t *testing.T) {
 	if c, err := e.runs.Engineer.ChangeSet(ctx, fix.ID); err != nil || c.Status != enum.ChangeSetReady {
 		t.Errorf("the refused fix: %+v, %v", c.Status, err)
 	}
-	// Nothing is said on the pull request about a push that didn't happen.
-	for _, n := range e.notices(t) {
-		if strings.Contains(n, "Zunft pushed a fix") || strings.Contains(n, "Pushed by Zunft") {
-			t.Errorf("the notice tells of a push that was refused: %s", n)
-		}
-	}
+	// The pull request is told that the fix wasn't pushed, not of a push that didn't happen.
+	e.said(t, []string{"Someone else pushed to `" + fix.Branch + "`, so Zunft didn't push the fix for the failing checks `test` over their commits."},
+		"Zunft pushed a fix", "Pushed by Zunft", "is fixing them")
 }
 
 // A fix that someone pushed after is not acked by Zunft: it waits, and is taken back at the next
@@ -363,6 +362,12 @@ func TestARebaseOverSomeoneElsesCommitWaits(t *testing.T) {
 	redone := e.engineer(t, rebase, wi, "rebased.go")
 	if it := e.waits(t, redone); it.WithoutAck {
 		t.Fatalf("the rebase's push: %+v", it)
+	}
+	// The comment about the merge says that the rebase waits, and why (D141).
+	notes := e.notices(t)
+	want := "**A rebase by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed, because `" + cs.Branch + "` carries commits that aren't Zunft's, and a rebase replaces them."
+	if last := notes[len(notes)-1]; !strings.Contains(last, want) {
+		t.Errorf("the comment about the merge lacks %q:\n%s", want, last)
 	}
 }
 

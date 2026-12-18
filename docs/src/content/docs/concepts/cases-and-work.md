@@ -90,6 +90,8 @@ The rules:
 
 Each such change is checked and reviewed by QA like any other, and is pushed only while the branch is where Zunft left it. Zunft says what it pushed in the comment it keeps on the pull request, which it edits in place: one about the checks, one about the merge. After 3 pushes, fixes and rebases together, the next one waits for an ack again. A fix whose checks pass again since they were run again waits too.
 
+**A fix or a rebase that waits says so on the pull request.** The same comment then says that it waits for an engineer's ack in Zunft, why Zunft didn't push it on its own, and links to the task. Afterwards it says what became of it: pushed, and who acked it; dropped; sent back to the Engineer; or taken back because someone else pushed. Such a push gets no comment of its own. GitHub sends no notification for an edited comment, so this is for whoever opens the pull request; the decision itself is in Work, as always.
+
 The price: the reviewer on GitHub is the first person to read those commits, and CI runs them before anyone looked. Nothing merges without the review your repository asks for.
 
 ## Work

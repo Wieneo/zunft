@@ -757,6 +757,42 @@ func (q *Queries) SupersedeReviewOutboxItems(ctx context.Context, arg SupersedeR
 	return items, nil
 }
 
+const waitingPushOfWorkItem = `-- name: WaitingPushOfWorkItem :one
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, open_pull_url, moved_to, auto_acked FROM outbox_items
+WHERE work_item_id = $1 AND kind = 'push_change_set' AND status = 'pending'
+ORDER BY created_at DESC LIMIT 1
+`
+
+// The push of a task's change that waits for an ack: one at most, since a newer one replaces it.
+func (q *Queries) WaitingPushOfWorkItem(ctx context.Context, workItemID *uuid.UUID) (OutboxItem, error) {
+	row := q.db.QueryRow(ctx, waitingPushOfWorkItem, workItemID)
+	var i OutboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Title,
+		&i.Target,
+		&i.ChangeSetID,
+		&i.WorkItemID,
+		&i.RunID,
+		&i.CreatedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.Reason,
+		&i.Result,
+		&i.Error,
+		&i.Attempts,
+		&i.FinishedAt,
+		&i.ReviewID,
+		&i.ReviewRequestID,
+		&i.OpenPullUrl,
+		&i.MovedTo,
+		&i.AutoAcked,
+	)
+	return i, err
+}
+
 const withdrawMovedPush = `-- name: WithdrawMovedPush :one
 UPDATE outbox_items SET status = 'withdrawn', reason = $1, moved_to = $2, finished_at = now()
 WHERE id = $3 AND kind = 'push_change_set' AND status = 'pending'

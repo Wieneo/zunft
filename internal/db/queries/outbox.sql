@@ -97,6 +97,12 @@ SELECT * FROM outbox_items
 WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND auto_acked AND status = 'done'
 ORDER BY finished_at;
 
+-- name: WaitingPushOfWorkItem :one
+-- The push of a task's change that waits for an ack: one at most, since a newer one replaces it.
+SELECT * FROM outbox_items
+WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND status = 'pending'
+ORDER BY created_at DESC LIMIT 1;
+
 -- name: PushedChangeAt :one
 -- The change of a task that Zunft pushed and whose head is a commit: a branch found there was
 -- last pushed by Zunft.
