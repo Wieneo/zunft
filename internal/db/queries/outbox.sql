@@ -41,7 +41,10 @@ RETURNING *;
 
 -- name: FinishOutboxItem :one
 -- open_pull_url: where a person opens the pull request for what the item pushed (D124).
-UPDATE outbox_items SET status = @status, result = @result, error = @error, open_pull_url = @open_pull_url, finished_at = now()
+-- moved_to: where the branch was found when the push was refused because someone else pushed to
+-- it (D137). It stays once it is known: the run that puts the change on top of it starts there.
+UPDATE outbox_items SET status = @status, result = @result, error = @error, open_pull_url = @open_pull_url,
+  moved_to = coalesce(nullif(@moved_to::text, ''), moved_to), finished_at = now()
 WHERE id = @id AND status = 'running'
 RETURNING *;
 

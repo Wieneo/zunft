@@ -677,20 +677,38 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 		return err
 	}
 	result, openPull, err := s.perform(ctx, o)
-	if err != nil && !lastAttempt {
+	// A branch that someone else pushed to stays where it is: another attempt changes nothing.
+	var moved *Moved
+	if err != nil && !lastAttempt && !errors.As(err, &moved) {
 		s.log.Warn("outbox: attempt failed, retrying", "item", id, "err", err)
 		return err
 	}
-	status, msg := enum.OutboxDone, ""
+	status, msg, movedTo := enum.OutboxDone, "", ""
 	if err != nil {
 		status, msg, openPull = enum.OutboxFailed, err.Error(), ""
+		if errors.As(err, &moved) {
+			movedTo = moved.To
+		}
 	}
 	bg := context.WithoutCancel(ctx)
-	if _, ferr := s.q.FinishOutboxItem(bg, dbq.FinishOutboxItemParams{ID: id, Status: status, Result: result, Error: msg, OpenPullUrl: openPull}); ferr != nil {
+	if _, ferr := s.q.FinishOutboxItem(bg, dbq.FinishOutboxItemParams{ID: id, Status: status, Result: result, Error: msg, OpenPullUrl: openPull, MovedTo: movedTo}); ferr != nil {
 		return ferr
 	}
 	if werr := core.WriteAudit(bg, s.q, core.SystemActor(), "outbox."+string(status), id.String(), map[string]any{"result": result, "error": msg}); werr != nil {
 		s.log.Warn("outbox: audit", "item", id, "err", werr)
+	}
+	// The change a person's input asked for goes onto what is on the branch now (D137): the
+	// Engineer puts it there, and it comes back for an ack. The push stays failed, which it did.
+	if movedTo != "" && o.ChangeSetID != nil {
+		run, why, cerr := s.engineer.CarryOver(bg, *o.ChangeSetID, movedTo)
+		switch {
+		case cerr != nil:
+			s.log.Warn("outbox: carrying the change over to the branch's new head", "item", id, "err", cerr)
+		case run != nil:
+			s.log.Info("outbox: the Engineer puts the change on top of what was pushed to the branch", "item", id, "run", run.ID)
+		case why != "":
+			s.log.Info("outbox: the change isn't carried over to the branch's new head", "item", id, "why", why)
+		}
 	}
 	return nil
 }

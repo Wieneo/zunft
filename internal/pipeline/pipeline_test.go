@@ -78,6 +78,11 @@ func TestWhereATaskStands(t *testing.T) {
 		{"on input", Task{Run: run(enum.RunRunning, enum.RunInput), InputBy: "Lena"}, Standing{StageImplement, StateActive, "The Engineer goes on with Lena's input"}},
 		{"on input of someone gone", Task{Run: run(enum.RunRunning, enum.RunInput)}, Standing{StageImplement, StateActive, "The Engineer goes on with an engineer's input"}},
 		{"input on a pushed change", Task{Run: run(enum.RunRunning, enum.RunInput), InputBy: "Lena", Pulls: []runs.PullRequest{open}}, Standing{StageImplement, StateActive, "The Engineer goes on with Lena's input"}},
+		// Someone else pushed to the branch, so the push was refused (D137): the Engineer puts the
+		// change on top of their commits.
+		{"onto others' commits, waiting", Task{Run: run(enum.RunQueued, enum.RunMoved), Pulls: []runs.PullRequest{open}}, Standing{StageImplement, StatePending, "Waits for a model slot, to put the change on top of what was pushed to #12 since"}},
+		{"onto others' commits", Task{Run: run(enum.RunRunning, enum.RunMoved), Pulls: []runs.PullRequest{open}}, Standing{StageImplement, StateActive, "The Engineer puts the change on top of what was pushed to #12 since"}},
+		{"onto others' commits, no pull request", Task{Run: run(enum.RunRunning, enum.RunMoved)}, Standing{StageImplement, StateActive, "The Engineer puts the change on top of what was pushed to the branch since"}},
 		{"a run on input failed on a pushed change", Task{Run: run(enum.RunFailed, enum.RunInput), InputBy: "Lena", Pulls: []runs.PullRequest{open}}, Standing{StageShip, StateCI, "#12 waits for a merge"}},
 		{"after dependencies", Task{Run: run(enum.RunRunning, enum.RunDependencies)}, Standing{StageImplement, StateActive, "The Engineer goes on, now that its dependencies are decided"}},
 

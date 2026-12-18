@@ -174,4 +174,13 @@ func TestApprovalLetsWaitingFixGo(t *testing.T) {
 	if p := e.gh.Pull("example-org", "payments-api", 1); p.HeadSHA == fix.HeadSHA {
 		t.Fatal("Zunft pushed over it")
 	}
+	// The fix is left there: once someone else pushed, the failure is theirs (D127). Only a
+	// change a person's input asked for is put on top of what they pushed (D137).
+	got, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
+	if err != nil || got.LatestRun == nil || got.LatestRun.ID != fix.RunID {
+		t.Fatalf("after the refused fix the task's latest run is %+v, %v; want the fix's own", got.LatestRun, err)
+	}
+	if c, err := e.runs.Engineer.ChangeSet(ctx, fix.ID); err != nil || c.Status != enum.ChangeSetReady {
+		t.Errorf("the refused fix: %+v, %v", c.Status, err)
+	}
 }

@@ -37,7 +37,7 @@ These are the five lanes of Work's **Pipeline**, and the stage rail on each case
 
 A review of a pull request has two stages: QA reviews it, then an engineer acks posting the review.
 
-**Going back.** A task moves back only when the Engineer is started on it again, and its card says what for: QA asked for changes, CI failed on its pull request, its branch can't be merged any more, an answer or a decision on dependencies came, an engineer gave input on it, or an engineer started it again. The new change then makes the same trip: Implement, Review, Ship. While a pushed change is fixed, the case's other tasks don't wait for it.
+**Going back.** A task moves back only when the Engineer is started on it again, and its card says what for: QA asked for changes, CI failed on its pull request, its branch can't be merged any more, an answer or a decision on dependencies came, an engineer gave input on it, someone else pushed to its branch, or an engineer started it again. The new change then makes the same trip: Implement, Review, Ship. While a pushed change is fixed, the case's other tasks don't wait for it.
 
 **Your input.** Once the Engineer has started on a task, you can send it back at any time: open the task on the case's page, write what should be different, and click **Send back**. What happens then:
 
@@ -49,6 +49,14 @@ A review of a pull request has two stages: QA reviews it, then an engineer acks 
 - Where the Engineer asks a question, your input is the answer.
 
 Input is refused while Zunft checks a change the Engineer just handed in, while a push is being carried out, and once the change is merged or its pull request is closed: what should change then is a new case. A run on your input that fails is tried again on that input.
+
+**When someone else pushes to the branch.** A change your input asked for on a pushed branch waits for QA and your ack, and a colleague may push to the branch meanwhile. Zunft then doesn't push over their commit: the push fails and says so. The change isn't lost:
+
+- The Engineer starts on its own and puts the change on top of what is on the branch now. The commits that couldn't be pushed are replayed onto the branch's new head; where one doesn't apply, the Engineer resolves it.
+- The result is checked, reviewed by QA and waits for your ack again, and is pushed onto that head only.
+- If you send the task back instead, that run does the same first, then what you ask for.
+
+This costs one more run and one more trip through QA. A fix for failing checks whose push is refused this way is left as it is: once someone else pushed, the checks of their commit count.
 
 A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason. A case with a decision waiting is never done: it waits for you, whatever else goes on in it.
 

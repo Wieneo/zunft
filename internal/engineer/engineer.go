@@ -276,9 +276,10 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
 			return err
 		}
-		// A run on a person's input that handed nothing in is tried again on that input (D136).
+		// A run on a person's input that handed nothing in is tried again on that input (D136),
+		// and one that was to put a change on top of what someone else pushed, on that (D137).
 		if len(prior) > 0 {
-			if next, ok, err := s.repeatInput(ctx, tx, q, &by.ID, core.UserActor(by), wi, prior[0]); err != nil || ok {
+			if next, ok, err := s.repeat(ctx, tx, q, &by.ID, core.UserActor(by), wi, prior[0]); err != nil || ok {
 				out = next
 				return err
 			}
@@ -319,9 +320,13 @@ func (s *Service) queueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 // of failed checks, the commit that failed (step 5b); for a conflict fix, the default branch's
 // head the branch was merged against and the branch's own head to rebase (D133); for a run that
 // continues a paused task, where the paused change started (D99); for a run on a person's input,
-// the head of the pushed branch, or where the change it goes on from started (D136).
+// the head of the pushed branch, or where the change it goes on from started (D136); for a run
+// that puts a change on top of what someone else pushed, the branch's new head (D137).
 func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	switch {
+	case run.Reason == enum.RunMoved:
+		head, err := s.movedTo(ctx, run.ID, run.ContinuesRunID)
+		return head, head, err
 	case run.Reason == enum.RunConflict:
 		c, err := s.q.ConflictForRun(ctx, &run.ID)
 		return c.BaseSha, c.HeadSha, err
@@ -385,13 +390,24 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 		}
 		b.Rebase = c.HeadSha
 		b.Vars["Pull"], b.Vars["Conflicts"] = fmt.Sprint(pr.Number), conflictBriefing(c)
-	case run.Reason == enum.RunInput:
-		// A person sent the task back with their input (D136): on the task's commits, which are
-		// the pushed branch's head, an earlier run's, or none yet.
-		if _, b.Continue, err = s.continuedBase(ctx, run); err != nil {
+	case run.Reason == enum.RunMoved:
+		// The change couldn't be pushed because someone else pushed to the branch (D137): its
+		// commits are replayed onto the branch's new head, where the run starts.
+		if _, err := s.replay(ctx, run, b); err != nil {
 			return err
 		}
-		if b.Vars["Input"], err = s.inputText(ctx, run, wi); err != nil {
+		if b.Vars["Moved"], err = s.movedText(ctx, run, wi, b.Base); err != nil {
+			return err
+		}
+	case run.Reason == enum.RunInput:
+		// A person sent the task back with their input (D136): on the task's commits, which are
+		// the pushed branch's head, an earlier run's, or none yet. Commits that couldn't be
+		// pushed because someone else pushed to the branch are replayed onto its head (D137).
+		replayed, err := s.replay(ctx, run, b)
+		if err != nil {
+			return err
+		}
+		if b.Vars["Input"], err = s.inputText(ctx, run, wi, replayed); err != nil {
 			return err
 		}
 	case run.Reason.Continues():
@@ -1028,14 +1044,15 @@ func (s *Service) RetryTickets(ctx context.Context, r runs.Retry) (int, error) {
 			if by == nil {
 				by = it.TicketBy
 			}
-			// A run on a person's input is tried again on that input (D136); any other does
-			// the task from the start.
+			// A run on a person's input is tried again on that input (D136), and one that was
+			// to put a change on top of what someone else pushed, on that (D137); any other
+			// does the task from the start.
 			var run runs.Run
 			last, err := q.LatestRunForWorkItem(ctx, &wi.ID)
 			if err != nil {
 				return err
 			}
-			run, again, err := s.repeatInput(ctx, tx, q, by, runs.RetryActor, wi, last)
+			run, again, err := s.repeat(ctx, tx, q, by, runs.RetryActor, wi, last)
 			if err != nil {
 				return err
 			}

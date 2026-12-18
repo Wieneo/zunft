@@ -253,7 +253,8 @@ func (r *runner) postJSON(path string, body, out any) error {
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-// continueChange puts the commits of the paused change this run continues on its branch.
+// continueChange puts the commits of the change this run continues on its branch. A run that
+// replays them onto another commit (Rebase, D137) only fetches them here: rebase does the rest.
 func (r *runner) continueChange(ctx context.Context, dir, repo string, b Briefing) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.env.URL+"/run/v1/previous-change", nil)
 	if err != nil {
@@ -286,8 +287,21 @@ func (r *runner) continueChange(ctx context.Context, dir, repo string, b Briefin
 	if !shaPattern(head) {
 		return errors.New("the previous change has no head commit")
 	}
+	// A change that is replayed onto another commit starts from one the clone may not have
+	// yet, when the branch it was on was rewritten: the bundle needs it.
+	if b.RebaseFrom != "" {
+		if _, err := gitx.Resolve(ctx, repo, "Authorization: Bearer "+r.env.Token, b.RebaseFrom); err != nil {
+			return fmt.Errorf("the commit the previous change starts from: %w", err)
+		}
+	}
 	if err := runGit(ctx, repo, "fetch", "--quiet", bundle, "+refs/heads/*:refs/zunft/previous/*"); err != nil {
 		return err
+	}
+	if b.Rebase != "" {
+		if head != b.Rebase {
+			return errors.New("the previous change isn't the one to replay")
+		}
+		return nil
 	}
 	if err := runGit(ctx, repo, "reset", "--quiet", "--hard", head); err != nil {
 		return err

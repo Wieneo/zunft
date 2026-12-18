@@ -44,6 +44,12 @@ Where your change touches what these repositories call or use (an API, an event,
 
 {{.Input}}
 {{- end}}
+{{- if .Moved}}
+
+## The branch moved
+
+{{.Moved}}
+{{- end}}
 {{- if .Checks}}
 
 ## The checks that failed

@@ -208,6 +208,10 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 	if ob.FinishedAt != nil && ob.Status == enum.OutboxDone {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "carried out " + what, Detail: ob.Result})
 	}
+	if ob.FinishedAt != nil && ob.Status == enum.OutboxFailed {
+		// Why, in the push's own words: a branch someone else pushed to, for one (D137).
+		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "couldn't carry out " + what, Detail: clip(ob.Error, 300)})
+	}
 	if ob.FinishedAt != nil && ob.Status == enum.OutboxWithdrawn {
 		// A review of a pull request that ended (D131), or a push whose task went back to the
 		// Engineer with a person's input (D136).

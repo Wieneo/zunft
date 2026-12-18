@@ -5458,7 +5458,7 @@
             ]
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that",
             "enum": [
               "start",
               "checks",
@@ -5466,7 +5466,8 @@
               "dependencies",
               "answer",
               "revision",
-              "input"
+              "input",
+              "moved"
             ],
             "type": "string"
           },
@@ -5650,7 +5651,7 @@
             "type": "array"
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that",
             "enum": [
               "start",
               "checks",
@@ -5658,7 +5659,8 @@
               "dependencies",
               "answer",
               "revision",
-              "input"
+              "input",
+              "moved"
             ],
             "type": "string"
           },
@@ -6204,7 +6206,7 @@
             ]
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that",
             "enum": [
               "start",
               "checks",
@@ -6212,7 +6214,8 @@
               "dependencies",
               "answer",
               "revision",
-              "input"
+              "input",
+              "moved"
             ],
             "type": "string"
           },

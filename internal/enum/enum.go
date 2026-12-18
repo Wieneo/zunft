@@ -50,13 +50,16 @@ const (
 	// RunInput: the Engineer goes on with a person's input on the task, or their reason for
 	// rejecting its push (D136): from the task's commits, wherever they are.
 	RunInput RunReason = "input"
+	// RunMoved: the Engineer puts a change on top of what someone else pushed to the task's
+	// branch after the commit the change starts from, which is why its push was refused (D137).
+	RunMoved RunReason = "moved"
 )
 
 // Continues reports whether a run for this reason always goes on from an earlier run's commits,
 // not from the task's base. A run on a person's input does when the task's commits aren't pushed:
 // its ContinuesRunID says so.
 func (r RunReason) Continues() bool {
-	return r == RunDependencies || r == RunAnswer || r == RunRevision
+	return r == RunDependencies || r == RunAnswer || r == RunRevision || r == RunMoved
 }
 
 // ChangeSetStatus is where the change of one Engineer run stands (change_sets.status). The moves

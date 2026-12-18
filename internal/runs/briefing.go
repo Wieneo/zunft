@@ -52,8 +52,13 @@ type Briefing struct {
 	Continue bool `json:"continue,omitempty"`
 	// Rebase: the change another branch brings, replayed onto Base when the run starts (D133).
 	// Set on a conflict fix: the branch is rebased onto the repository's current default branch,
-	// conflicts unresolved, so the Engineer works them out in the working tree.
+	// conflicts unresolved, so the Engineer works them out in the working tree. With Continue,
+	// it is the head of the previous change, whose commits couldn't be pushed because someone
+	// else pushed to the branch: they are replayed onto the branch's new head, Base (D137).
 	Rebase string `json:"rebase,omitempty"`
+	// RebaseFrom: the commit the change to replay starts from; what comes after it is replayed.
+	// Empty: where Rebase left Base's history.
+	RebaseFrom string `json:"rebaseFrom,omitempty"`
 }
 
 // DependencyReplay is a request the runner repeats before the agent starts.

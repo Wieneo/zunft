@@ -3533,10 +3533,18 @@ export interface components {
 			id: string;
 			partId: string | null;
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
+			reason:
+				| 'start'
+				| 'checks'
+				| 'conflict'
+				| 'dependencies'
+				| 'answer'
+				| 'revision'
+				| 'input'
+				| 'moved';
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */
@@ -3588,10 +3596,18 @@ export interface components {
 			/** @description The other repositories the run may read (D90, D91) */
 			reads?: components['schemas']['ReadRepo'][];
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
+			reason:
+				| 'start'
+				| 'checks'
+				| 'conflict'
+				| 'dependencies'
+				| 'answer'
+				| 'revision'
+				| 'input'
+				| 'moved';
 			repo: string;
 			repoId: string;
 			/** @description The run's result, for QA runs that submitted */
@@ -3755,10 +3771,18 @@ export interface components {
 			id: string;
 			partId: string | null;
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input; moved: it puts a change on top of what someone else pushed to the task's branch, after its push was refused for that
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
+			reason:
+				| 'start'
+				| 'checks'
+				| 'conflict'
+				| 'dependencies'
+				| 'answer'
+				| 'revision'
+				| 'input'
+				| 'moved';
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */

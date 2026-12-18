@@ -86,8 +86,13 @@ type Briefing struct {
 	Continue bool `json:"continue"`
 	// Rebase: the change another branch brings, replayed onto the base when the run starts
 	// (D133). A conflict fix sets it: the branch is rebased onto the repository's current
-	// default branch, conflicts left unresolved for the agent to work out.
+	// default branch, conflicts left unresolved for the agent to work out. With Continue, it is
+	// the head of the previous change, whose commits are replayed onto the base: the head of
+	// the pushed branch, which someone else pushed to (D137).
 	Rebase string `json:"rebase"`
+	// RebaseFrom: the commit the change to replay starts from; empty: where Rebase left the
+	// base's history.
+	RebaseFrom string `json:"rebaseFrom"`
 }
 
 // state is what Zunft knows about the run: whether the agent submitted, and whether the
@@ -157,10 +162,8 @@ func (r *runner) run(ctx context.Context) error {
 	if b.Branch != "" {
 		r.markNeighbours(ctx, dir, b) // a run that changes files: to see what it changed elsewhere
 	}
-	if b.Continue {
-		if err := r.continueChange(ctx, dir, repo, b); err != nil {
-			return fmt.Errorf("the previous run's commits: %w", err)
-		}
+	if err := r.startingTree(ctx, dir, repo, b); err != nil {
+		return err
 	}
 	if b.Branch != "" {
 		r.note(fmt.Sprintf("Cloned %s; %s checked out on the branch %s.", b.Repo, b.Base, b.Branch))
@@ -273,25 +276,43 @@ func (r *runner) clone(ctx context.Context, b Briefing, repo string) error {
 				return err
 			}
 		}
-		if b.Rebase != "" {
-			if err := r.rebase(ctx, repo, b, base); err != nil {
-				return err
-			}
-		}
 	} else if _, err := gitx.Git(ctx, repo, "", "checkout", "--quiet", "-B", "zunft-head", head); err != nil {
 		return err
 	}
+	return nil
+}
+
+// startingTree makes the clone's working tree what the agent starts on: the commits of the
+// change the run continues, and a rebase where the run starts with one.
+func (r *runner) startingTree(ctx context.Context, dir, repo string, b Briefing) error {
+	if b.Continue {
+		if err := r.continueChange(ctx, dir, repo, b); err != nil {
+			return fmt.Errorf("the previous run's commits: %w", err)
+		}
+	}
+	if b.Branch != "" && b.Rebase != "" {
+		if err := r.rebase(ctx, repo, b); err != nil {
+			return fmt.Errorf("clone: %w", err)
+		}
+	}
 	// A repository could configure the harness itself (other providers, MCP servers): only the
-	// runner's configuration counts.
+	// runner's configuration counts. Last, once the working tree is what the agent starts on:
+	// the commits a run continues, or a rebase, could bring such a file back.
 	stripHarnessConfig(repo, r.note)
 	return nil
 }
 
-// rebase replays the change another branch brings onto the base, for a conflict fix (D133): the
-// run starts with the branch rebased onto the repository's current default branch. What the
+// rebase replays the change another branch brings onto the base. For a conflict fix (D133) the
+// run starts with the branch rebased onto the repository's current default branch. For a change
+// that couldn't be pushed because someone else pushed to its branch (D137), the commits of that
+// change, which continueChange fetched, are replayed onto the branch's new head. What the
 // rebase can't merge cleanly is stopped on, in the working tree, for the Engineer to work out;
 // the branch ends where the resolved rebase goes, which `pack` picks up.
-func (r *runner) rebase(ctx context.Context, repo string, b Briefing, base string) error {
+func (r *runner) rebase(ctx context.Context, repo string, b Briefing) error {
+	base, err := gitx.Git(ctx, repo, "", "rev-parse", "zunft-base")
+	if err != nil {
+		return err
+	}
 	// A conflict stops the rebase; `git rebase --continue` would open an editor. The replayed
 	// commit's own message is what's wanted, so no editor ever opens.
 	if _, err := gitx.Git(ctx, repo, "", "config", "core.editor", "true"); err != nil {
@@ -300,9 +321,13 @@ func (r *runner) rebase(ctx context.Context, repo string, b Briefing, base strin
 	if _, err := gitx.Git(ctx, repo, "", "config", "sequence.editor", "true"); err != nil {
 		return err
 	}
-	up, err := gitx.Git(ctx, repo, "", "merge-base", base, b.Rebase)
-	if err != nil {
-		return err
+	// What is replayed: the commits after the one the change starts from, where that is known;
+	// else what the branch has that the base's history hasn't.
+	up := b.RebaseFrom
+	if up == "" {
+		if up, err = gitx.Git(ctx, repo, "", "merge-base", base, b.Rebase); err != nil {
+			return err
+		}
 	}
 	out, err := gitx.Git(ctx, repo, "", "rebase", "--onto", base, up, b.Rebase)
 	if err != nil {

@@ -1,8 +1,13 @@
 package pulls_test
 
 import (
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"zunft/internal/cases"
+	"zunft/internal/findings"
 
 	"github.com/google/uuid"
 
@@ -175,12 +180,106 @@ func TestInputSendsATaskBack(t *testing.T) {
 	}
 }
 
-// A change someone else pushed onto since isn't pushed over: the change a person's input asked
-// for goes onto the head it started from only, and so does a change that revises it.
-func TestAnInputsChangeDoesNotPushOverOthers(t *testing.T) {
+// replays hands in the change of a run that starts on the head of a branch someone else pushed
+// to, as the runner makes it (D137): the commits of prev, which couldn't be pushed, replayed onto
+// that head, with one more file when the run was also asked for something.
+func (e *env) replays(t *testing.T, run runs.Run, wi engineer.WorkItem, prev engineer.ChangeSet, file string) engineer.ChangeSet {
+	t.Helper()
+	ctx := t.Context()
+	if run.Status == enum.RunQueued {
+		started, _, err := e.runs.Runs.Start(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = started
+	}
+	b, err := e.runs.Runs.Briefing(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.Continue || b.Rebase != prev.HeadSHA || b.RebaseFrom != prev.BaseSHA {
+		t.Fatalf("the run replays %s from %s (continue %v), want the commits of the change that couldn't be pushed, %s from %s", b.Rebase, b.RebaseFrom, b.Continue, prev.HeadSHA, prev.BaseSHA)
+	}
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Put the change on top of the branch."}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := e.runs.Engineer.Bundle(ctx, prev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(t.TempDir(), "previous.bundle")
+	if err := os.WriteFile(previous, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(t.TempDir(), "work")
+	git(t, "", "clone", "-q", e.repo.Remote, work)
+	git(t, work, "fetch", "-q", "origin", b.Base)
+	git(t, work, "checkout", "-q", "-B", b.Branch, "FETCH_HEAD")
+	base := git(t, work, "rev-parse", "HEAD")
+	git(t, work, "fetch", "-q", previous, "+refs/heads/*:refs/zunft/previous/*")
+	git(t, work, "rebase", "-q", "--onto", base, b.RebaseFrom, b.Rebase)
+	git(t, work, "branch", "-f", b.Branch, "HEAD")
+	git(t, work, "checkout", "-q", b.Branch)
+	if file != "" {
+		if err := os.WriteFile(filepath.Join(work, file), []byte("package main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, work, "add", "-A")
+		git(t, work, "commit", "-q", "-m", "add "+file)
+	}
+	bundle := filepath.Join(t.TempDir(), "b.bundle")
+	git(t, work, "bundle", "create", "-q", bundle, base+".."+b.Branch)
+	packed, _ := os.ReadFile(bundle)
+	cs, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: b.Branch, BaseSHA: base, HeadSHA: git(t, work, "rev-parse", b.Branch), Bundle: packed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs, err = e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+// refused acks the push of a change after a colleague pushed to its branch: Zunft doesn't push
+// over their commit, which is returned.
+func (e *env) refused(t *testing.T, cs engineer.ChangeSet, theirFile string) string {
+	t.Helper()
+	ctx := t.Context()
+	theirs, err := e.gh.Commit("example-org", "payments-api", cs.Branch, cs.Branch, map[string]string{theirFile: "package main\n"}, "theirs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.outbox.ProposeChangeSet(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Not the last attempt: a branch someone else pushed to isn't tried again.
+	if err := e.outbox.Execute(ctx, it.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxFailed || !strings.Contains(it.Error, "someone else pushed") {
+		t.Fatalf("the push over a colleague's commit: %s, %q", it.Status, it.Error)
+	}
+	if p := e.gh.Pull("example-org", "payments-api", 1); p.HeadSHA != theirs {
+		t.Fatalf("the branch is at %s, want the colleague's commit %s", p.HeadSHA, theirs)
+	}
+	return theirs
+}
+
+// A change that a person's input asked for is pushed only onto the commit it starts from. When a
+// colleague pushed to the branch meanwhile, Zunft doesn't push over their commit, and the change
+// isn't lost (D137): the Engineer puts it on top of what is on the branch now, and it makes the
+// trip again, onto that head only. A run that fails at it is tried again at it.
+func TestAChangeIsPutOnTopOfWhatOthersPushed(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
-	wi, run, _ := e.started(t, "Show cents")
+	wi, run, at := e.started(t, "Show cents")
 	cs1 := e.engineer(t, run, wi, "cents.go")
 	e.push(t, cs1)
 	e.q.handled(t, e.svc)
@@ -189,34 +288,194 @@ func TestAnInputsChangeDoesNotPushOverOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs2 := e.engineer(t, next, wi, "format_cents.go")
-	// A colleague pushes to the branch before the ack.
-	if _, err := e.gh.Commit("example-org", "payments-api", cs1.Branch, cs1.Branch, map[string]string{"theirs.go": "package main\n"}, "theirs"); err != nil {
-		t.Fatal(err)
+	theirs := e.refused(t, cs2, "theirs.go")
+	e.q.handled(t, e.svc)
+
+	// The Engineer is started on it, for nobody, and the card says what for.
+	got, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
+	if err != nil || got.LatestRun == nil {
+		t.Fatalf("the task: %+v, %v", got, err)
 	}
-	it, err := e.outbox.ProposeChangeSet(ctx, cs2)
+	carry := *got.LatestRun
+	if carry.Reason != enum.RunMoved || carry.ContinuesRunID == nil || *carry.ContinuesRunID != next.ID || carry.Status != enum.RunQueued {
+		t.Fatalf("the run after the refused push: %+v", carry)
+	}
+	at("implement, implement: Waits for a model slot, to put the change on top of what was pushed to #1 since")
+	if cs := e.changeSet(t, cs2.ID); cs.Status != enum.ChangeSetContinued {
+		t.Errorf("the change that couldn't be pushed: %s", cs.Status)
+	}
+	// The case's story says why the push didn't happen.
+	d, err := cases.New(e.pool, e.runs, e.outbox, findings.New(e.pool), slog.Default()).Detail(ctx, wi.CaseID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
-		t.Fatal(err)
+	told := false
+	for _, ev := range d.Timeline {
+		told = told || (ev.Text == "couldn't carry out the push to example-org/payments-api" && strings.Contains(ev.Detail, "someone else pushed"))
 	}
-	if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
-		t.Fatal(err)
+	if !told {
+		t.Errorf("the timeline doesn't say that the push was refused: %+v", d.Timeline)
 	}
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxFailed || !strings.Contains(it.Error, "someone else pushed") {
-		t.Fatalf("the push over a colleague's commit: %s, %q", it.Status, it.Error)
-	}
-	// More input on the change that couldn't be pushed: it goes on from that change's commits,
-	// and still only onto the head the first input started from.
-	again, err := e.outbox.SendBack(ctx, e.user, wi.ID, "Keep their file.")
+	b, err := e.runs.Runs.Briefing(ctx, carry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.ContinuesRunID == nil || *again.ContinuesRunID != next.ID {
-		t.Fatalf("it goes on from %v, want the commits of %s", again.ContinuesRunID, next.ID)
+	if b.Base != theirs {
+		t.Errorf("the run starts at %s, want the branch's new head %s", b.Base, theirs)
 	}
-	if from, err := e.runs.Engineer.PushedFrom(ctx, again.ID); err != nil || from != cs1.HeadSHA {
-		t.Errorf("its change goes onto %q, %v; want only onto %s", from, err, cs1.HeadSHA)
+	for _, want := range []string{"## The branch moved", "someone else pushed to the branch of this ticket's pull request #1", "replayed your commits onto the branch's new head, " + theirs[:8], "Added format_cents.go", "git rebase --continue"} {
+		if !strings.Contains(b.Prompt, want) {
+			t.Errorf("the briefing lacks %q:\n%s", want, b.Prompt)
+		}
+	}
+
+	// The run fails: the next one is for the same thing, not the task from its start.
+	if carry, _, err = e.runs.Runs.Start(ctx, carry.ID); err != nil {
+		t.Fatal(err)
+	}
+	at("implement, implement: The Engineer puts the change on top of what was pushed to #1 since")
+	if _, err := e.runs.Runs.Finish(ctx, carry.ID, enum.RunFailed, "The model didn't answer."); err != nil {
+		t.Fatal(err)
+	}
+	again, err := e.runs.Engineer.StartEngineer(ctx, e.user, wi.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Reason != enum.RunMoved || again.ContinuesRunID == nil || *again.ContinuesRunID != next.ID {
+		t.Fatalf("the run after the failed one: %+v", again)
+	}
+
+	// Its change is the commits that couldn't be pushed, on top of the colleague's, and goes
+	// onto their commit only.
+	cs3 := e.replays(t, again, wi, cs2, "")
+	if cs3.BaseSHA != theirs {
+		t.Errorf("the change starts at %s, want %s", cs3.BaseSHA, theirs)
+	}
+	if from, err := e.runs.Engineer.PushedFrom(ctx, cs3.RunID); err != nil || from != theirs {
+		t.Errorf("its change goes onto %q, %v; want only onto %s", from, err, theirs)
+	}
+	e.push(t, cs3)
+	e.q.handled(t, e.svc)
+	at("ship, ship: #1 waits for CI")
+	if p := e.gh.Pull("example-org", "payments-api", 1); p.HeadSHA != cs3.HeadSHA {
+		t.Errorf("the pull request is at %s, want the change %s", p.HeadSHA, cs3.HeadSHA)
+	}
+	remote := e.gh.GitDir("example-org", "payments-api")
+	for _, f := range []string{"cents.go", "format_cents.go", "theirs.go"} {
+		git(t, remote, "cat-file", "-e", cs3.HeadSHA+":"+f)
+	}
+}
+
+// Input on a task whose latest commits couldn't be pushed because a colleague pushed to the
+// branch: the run starts on the branch's new head with those commits replayed onto it, and is
+// told so with the input (D137). It takes the place of the run Zunft started on its own.
+func TestInputOnAMovedBranch(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, run, at := e.started(t, "Show cents")
+	cs1 := e.engineer(t, run, wi, "cents.go")
+	e.push(t, cs1)
+	e.q.handled(t, e.svc)
+	next, err := e.outbox.SendBack(ctx, e.user, wi.ID, "Call it FormatCents.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs2 := e.engineer(t, next, wi, "format_cents.go")
+	theirs := e.refused(t, cs2, "theirs.go")
+	e.q.handled(t, e.svc)
+	got, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
+	if err != nil || got.LatestRun == nil || got.LatestRun.Reason != enum.RunMoved {
+		t.Fatalf("the task: %+v, %v", got, err)
+	}
+	carry := *got.LatestRun
+
+	third, err := e.outbox.SendBack(ctx, e.user, wi.ID, "Keep their file, and add a test.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := e.run(t, carry.ID); r.Status != enum.RunCancelled {
+		t.Errorf("the run Zunft started on its own: %s", r.Status)
+	}
+	if third.Reason != enum.RunInput || third.ContinuesRunID == nil || *third.ContinuesRunID != next.ID {
+		t.Fatalf("the run on the input: %+v", third)
+	}
+	at("implement, implement: Waits for a model slot, to go on with Lena Hoffmann's input")
+	b, err := e.runs.Runs.Briefing(ctx, third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Base != theirs {
+		t.Errorf("the run starts at %s, want the branch's new head %s", b.Base, theirs)
+	}
+	for _, want := range []string{"## What an engineer asks for now", "couldn't be pushed: someone else pushed to the branch of this ticket's pull request #1", "Finish the replay first, then do what is asked for here.", "Keep their file, and add a test.", "Added format_cents.go"} {
+		if !strings.Contains(b.Prompt, want) {
+			t.Errorf("the briefing lacks %q:\n%s", want, b.Prompt)
+		}
+	}
+	if strings.Contains(b.Prompt, "## The branch moved") {
+		t.Errorf("the briefing tells of the moved branch twice:\n%s", b.Prompt)
+	}
+	cs3 := e.replays(t, third, wi, cs2, "cents_test.go")
+	if from, err := e.runs.Engineer.PushedFrom(ctx, cs3.RunID); err != nil || from != theirs {
+		t.Errorf("its change goes onto %q, %v; want only onto %s", from, err, theirs)
+	}
+	e.push(t, cs3)
+	remote := e.gh.GitDir("example-org", "payments-api")
+	for _, f := range []string{"cents.go", "format_cents.go", "theirs.go", "cents_test.go"} {
+		git(t, remote, "cat-file", "-e", cs3.HeadSHA+":"+f)
+	}
+}
+
+// A rebase of the branch whose push is refused because a colleague pushed isn't put on top of
+// their commits: it doesn't start where the branch was, so it can't be replayed, and Zunft
+// starts nothing over someone else's commits there (D133). Input on the task then starts on the
+// branch's new head without the rebase.
+func TestARefusedRebaseIsNotReplayed(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	wi, run, _ := e.started(t, "Show cents")
+	cs1 := e.engineer(t, run, wi, "cents.go")
+	e.push(t, cs1)
+	e.q.handled(t, e.svc)
+	// Main moves so that the branch can't merge, and the Engineer rebases it.
+	if _, err := e.gh.Commit("example-org", "payments-api", "main", "", map[string]string{"cents.go": "package main\n\nconst cents = 0\n"}, "Move cents"); err != nil {
+		t.Fatal(err)
+	}
+	e.cacheSync(t)
+	if err := e.svc.Conflicts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.runs.Engineer.WorkItem(ctx, wi.ID)
+	if err != nil || got.LatestRun == nil || got.LatestRun.Reason != enum.RunConflict {
+		t.Fatalf("the rebase: %+v, %v", got.LatestRun, err)
+	}
+	rebase := *got.LatestRun
+	cs2 := e.engineer(t, rebase, wi, "rebased.go")
+	theirs := e.refused(t, cs2, "theirs.go")
+	e.q.handled(t, e.svc)
+	if got, err = e.runs.Engineer.WorkItem(ctx, wi.ID); err != nil || got.LatestRun == nil || got.LatestRun.ID != rebase.ID {
+		t.Fatalf("after the refused rebase the task's latest run is %+v, %v; want the rebase's own", got.LatestRun, err)
+	}
+
+	next, err := e.outbox.SendBack(ctx, e.user, wi.ID, "Keep their file.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.ContinuesRunID != nil {
+		t.Errorf("the run on the input goes on from %v, want the branch's head without the rebase", next.ContinuesRunID)
+	}
+	b, err := e.runs.Runs.Briefing(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Base != theirs || b.Continue || b.Rebase != "" {
+		t.Errorf("the run starts at %s (continue %v, rebase %q), want the branch's new head %s as it is", b.Base, b.Continue, b.Rebase, theirs)
+	}
+	if !strings.Contains(b.Prompt, "is pushed as pull request #1") || strings.Contains(b.Prompt, "replayed") {
+		t.Errorf("the briefing:\n%s", b.Prompt)
+	}
+	if from, err := e.runs.Engineer.PushedFrom(ctx, next.ID); err != nil || from != theirs {
+		t.Errorf("its change goes onto %q, %v; want only onto %s", from, err, theirs)
 	}
 }
 

@@ -73,7 +73,9 @@ type SendBack struct {
 //
 //   - where the change is pushed, from the head of its branch: the pull request's while one is
 //     open, else the commit Zunft pushed. Its change goes on top of that commit only.
-//   - else from the commits of the task's latest change, which are with Zunft.
+//   - else from the commits of the task's latest change, which are with Zunft. Where their push
+//     was refused because someone else pushed to the branch, they are replayed onto the
+//     branch's new head (D137).
 //   - else, when no run committed anything yet, from the task's base.
 //
 // It refuses a task the Engineer never started on, one whose change is merged or whose pull
@@ -186,6 +188,21 @@ func (s *Service) SendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by co
 		head = pushed.HeadSha
 	case commits != nil:
 		continues = &commits.RunID
+		// Their push was refused because someone else pushed to the branch since (D137): the run
+		// starts on what is on the branch now, with these commits replayed onto it. A rebase
+		// of the branch can't be replayed, so the run starts on the branch's head without it.
+		moved, err := s.refusedAt(ctx, q, commits.ID)
+		if err != nil {
+			return runs.Run{}, err
+		}
+		if moved != "" {
+			head = moved
+			if from, _, err := s.pushedFrom(ctx, commits.RunID); err != nil {
+				return runs.Run{}, err
+			} else if from != commits.BaseSha {
+				continues = nil
+			}
+		}
 	}
 	next, err := s.queueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi, enum.RunInput, continues)
 	if err != nil {
@@ -223,6 +240,16 @@ func (s *Service) OpenQuestion(ctx context.Context, workItemID uuid.UUID) (*uuid
 	return &cs.ID, nil
 }
 
+// repeat starts the Engineer again on what the task's last run was started for, when that run
+// ended and handed nothing in and it was on a person's input (D136) or was to put a change on
+// top of what someone else pushed (D137). false: it was neither, or it handed in a change.
+func (s *Service) repeat(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem, last dbq.Run) (runs.Run, bool, error) {
+	if next, ok, err := s.repeatInput(ctx, tx, q, by, actor, wi, last); err != nil || ok {
+		return next, ok, err
+	}
+	return s.repeatMoved(ctx, tx, q, by, actor, wi, last)
+}
+
 // repeatInput starts the Engineer again on the input a run worked on, when that run ended and
 // handed nothing in: for the same reason, from the same commits, and the input is the new
 // run's. false: the run wasn't on an input, or it handed in a change.
@@ -251,38 +278,51 @@ func (s *Service) repeatInput(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by
 // PushedFrom is the commit on a task's pushed branch that the change of a run goes on top of,
 // and the only one it may be pushed onto; empty for a change that is the branch's first. It is
 // what started the run, or the run it continues: failed checks at a commit (D97), a branch at
-// the head that conflicted (D133), or a person's input on a pushed change (D136).
+// the head that conflicted (D133), a person's input on a pushed change (D136), or the head of a
+// branch that someone else pushed to, which the change was put on top of (D137).
 func (s *Service) PushedFrom(ctx context.Context, runID uuid.UUID) (string, error) {
+	sha, _, err := s.pushedFrom(ctx, runID)
+	return sha, err
+}
+
+// pushedFrom is PushedFrom with what set the commit: the reason of the run that started on it.
+func (s *Service) pushedFrom(ctx context.Context, runID uuid.UUID) (string, enum.RunReason, error) {
 	for seen := 0; seen < 50; seen++ {
 		if c, err := s.q.CheckForRun(ctx, &runID); err == nil {
-			return c.HeadSha, nil
+			return c.HeadSha, enum.RunChecks, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", "", err
 		}
 		if c, err := s.q.ConflictForRun(ctx, &runID); err == nil {
-			return c.HeadSha, nil
+			return c.HeadSha, enum.RunConflict, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", "", err
 		}
 		if in, err := s.q.InputForRun(ctx, runID); err == nil && in.HeadSha != "" {
-			return in.HeadSha, nil
+			return in.HeadSha, enum.RunInput, nil
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", "", err
 		}
 		r, err := s.q.GetRun(ctx, runID)
 		if err != nil {
-			return "", err
+			return "", "", err
+		}
+		if r.Reason == enum.RunMoved {
+			head, err := s.movedTo(ctx, r.ID, r.ContinuesRunID)
+			return head, enum.RunMoved, err
 		}
 		if r.ContinuesRunID == nil {
-			return "", nil
+			return "", "", nil
 		}
 		runID = *r.ContinuesRunID
 	}
-	return "", fmt.Errorf("run %s: its chain of continued runs doesn't end", runID)
+	return "", "", fmt.Errorf("run %s: its chain of continued runs doesn't end", runID)
 }
 
-// inputText tells a run what the person asks for, and where the task's commits stand.
-func (s *Service) inputText(ctx context.Context, run runs.Run, wi dbq.WorkItem) (string, error) {
+// inputText tells a run what the person asks for, and where the task's commits stand. replayed:
+// the commits it goes on from couldn't be pushed, and the runner replays them onto the head of
+// the branch, which someone else pushed to (D137).
+func (s *Service) inputText(ctx context.Context, run runs.Run, wi dbq.WorkItem, replayed bool) (string, error) {
 	inputs, err := s.q.OpenInputsForRun(ctx, run.ID)
 	if err != nil {
 		return "", err
@@ -300,6 +340,16 @@ func (s *Service) inputText(ctx context.Context, run runs.Run, wi dbq.WorkItem) 
 	var b strings.Builder
 	// Where the branch stands.
 	switch {
+	case replayed:
+		b.WriteString(s.replayedText(ctx, wi, mine.HeadSha))
+		b.WriteString(" Finish the replay first, then do what is asked for here.")
+		if cs, err := s.q.ChangeSetForRun(ctx, *run.ContinuesRunID); err == nil {
+			if sum := strings.TrimSpace(cs.Summary); sum != "" {
+				fmt.Fprintf(&b, " Your summary of those commits was:\n\n%s", sum)
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
 	case mine.HeadSha != "":
 		where := "is pushed"
 		if pr, err := s.q.PullRequestForWorkItem(ctx, &wi.ID); err == nil && pr.State == enum.PullOpen {
@@ -347,9 +397,12 @@ func (s *Service) inputText(ctx context.Context, run runs.Run, wi dbq.WorkItem) 
 	}
 	b.WriteString("\n\nDo what it asks, on the branch as before. It comes from a person on the team and takes precedence over what you decided earlier; " +
 		"where it leaves something open, keep what the ticket asks for. Run the tests, and submit a summary of ")
-	if mine.HeadSha != "" {
+	switch {
+	case replayed:
+		b.WriteString("what your commits on top of the branch's head change.")
+	case mine.HeadSha != "":
 		b.WriteString("what you changed in this run.")
-	} else {
+	default:
 		b.WriteString("the whole change as it now is, not only of what you did in this run.")
 	}
 	b.WriteString(" If you can't do what it asks, submit a `question` saying why.")

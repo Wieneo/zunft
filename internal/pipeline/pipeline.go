@@ -8,8 +8,9 @@
 // A task moves forward as its work is handed on: the Engineer's change is checked, QA reviews it,
 // it is pushed and merged. It moves back only when a run is started on it again, and that run says
 // why (enum.RunReason): failed checks, a branch that can't merge, QA's request for changes, an
-// answer, a decision on dependencies, or a person who started it again. Such a run makes the trip
-// every change makes, through Implement, Review and Ship.
+// answer, a decision on dependencies, a person's input, a branch someone else pushed to, or a
+// person who started it again. Such a run makes the trip every change makes, through Implement,
+// Review and Ship.
 package pipeline
 
 import (
@@ -200,6 +201,8 @@ func (t Task) atWork() string {
 		return "The Engineer goes on, now that its dependencies are decided"
 	case enum.RunInput:
 		return "The Engineer goes on with " + t.input()
+	case enum.RunMoved:
+		return "The Engineer puts the change on top of what was pushed" + t.toPull()
 	}
 	return "The Engineer is at work"
 }
@@ -223,6 +226,8 @@ func (t Task) purpose() string {
 		return ", to go on now that its dependencies are decided"
 	case enum.RunInput:
 		return ", to go on with " + t.input()
+	case enum.RunMoved:
+		return ", to put the change on top of what was pushed" + t.toPull()
 	}
 	return ""
 }
@@ -233,6 +238,14 @@ func (t Task) input() string {
 		return "an engineer's input"
 	}
 	return t.InputBy + "'s input"
+}
+
+// toPull names where someone else pushed: the task's pull request, or its branch.
+func (t Task) toPull() string {
+	if pr := t.openPull(); pr != nil {
+		return fmt.Sprintf(" to #%d since", pr.Number)
+	}
+	return " to the branch since"
 }
 
 func (t Task) onPull() string {
