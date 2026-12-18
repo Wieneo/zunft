@@ -60,11 +60,11 @@ type Config struct {
 	ReasoningEffort string
 	// Large reviews (work-organizer.md): the most diff one run reviews (default: a quarter of the
 	// context window), the most parts a review may have, how many run at once, and the tokens
-	// all of a case's runs may use together.
-	ReviewPartTokens int
-	ReviewMaxParts   int
-	ReviewParallel   int
-	CaseTokenBudget  int
+	// all of a split review's runs may use together.
+	ReviewPartTokens  int
+	ReviewMaxParts    int
+	ReviewParallel    int
+	ReviewTokenBudget int
 	// Repository summaries (D77): an Indexer run's token budget and time limit, and how many
 	// run at once (at least 1).
 	SummaryTokenBudget int
@@ -159,8 +159,8 @@ func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Serv
 	if cfg.ReviewParallel <= 0 {
 		cfg.ReviewParallel = 3
 	}
-	if cfg.CaseTokenBudget <= 0 {
-		cfg.CaseTokenBudget = 10_000_000
+	if cfg.ReviewTokenBudget <= 0 {
+		cfg.ReviewTokenBudget = 10_000_000
 	}
 	if cfg.SummaryTokenBudget <= 0 {
 		// Reading a repository costs at least as much as reviewing a change: every step resends

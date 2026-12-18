@@ -51,8 +51,8 @@ type ReviewRequest struct {
 	Base        string    `json:"base" doc:"Branch, tag or commit the change starts from"`
 	Head        string    `json:"head" doc:"Branch, tag or commit with the change"`
 	CreatedAt   time.Time `json:"createdAt"`
-	// The latest run of its own, the latest case (a review split into parts) and the latest
-	// review, if any. Neither run nor case: the worker is planning the review.
+	// The latest run of its own, the latest split (a review in parts) and the latest
+	// review, if any. Neither run nor split: the worker is planning the review.
 	LatestRun *runs.Run `json:"latestRun"`
 	Split     *Split    `json:"split"`
 	Review    *Review   `json:"review"`
@@ -346,7 +346,7 @@ func (s *Service) reviewAgain(ctx context.Context, by core.User, run runs.Run) (
 }
 
 // RetryReviews starts the reviews again whose newest run failed, as r allows (D86). Parts of a
-// large review are retried within their case. It returns how many it started.
+// large review are retried within their split. It returns how many it started.
 func (s *Service) RetryReviews(ctx context.Context, r runs.Retry) (int, error) {
 	if !s.runs.RoleOn(runs.RoleQA) || r.Times <= 0 {
 		return 0, nil

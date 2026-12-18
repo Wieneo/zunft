@@ -28,7 +28,7 @@ type RunArgs struct {
 func (RunArgs) Kind() string { return "run" }
 
 // A run that fails isn't retried by River: an engineer starts it again, or the work organizer
-// retries a case's part. Runs have a queue of their own: they hold a worker slot for up to an
+// retries a split review's part. Runs have a queue of their own: they hold a worker slot for up to an
 // hour, and mustn't hold up the heartbeat, syncs and checks.
 func (RunArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{MaxAttempts: 1, Queue: QueueRuns}

@@ -10,7 +10,7 @@
 	import { formatDuration } from '#lib/format.js';
 	import { cn } from '#lib/utils.js';
 
-	// The work organizer's case file of a review in parts: the plan, each part's run and result,
+	// The work organizer's job file of a review in parts: the plan, each part's run and result,
 	// the synthesis, and the cost so far (work-organizer.md).
 	let {
 		item,
@@ -19,8 +19,8 @@
 		busy = false
 	}: { item: ReviewSplit; requestId: string; onAgain: () => void; busy?: boolean } = $props();
 	const qc = useQueryClient();
-	const parts = $derived(item.tasks.filter((t) => t.kind === 'part'));
-	const hasOCR = $derived(item.tasks.some((t) => t.kind === 'ocr'));
+	const parts = $derived(item.parts.filter((t) => t.kind === 'part'));
+	const hasOCR = $derived(item.parts.some((t) => t.kind === 'ocr'));
 	let cancelling = $state(false);
 
 	const n = (v: number) => v.toLocaleString('en');
@@ -108,16 +108,16 @@
 			<p class="leading-6 [overflow-wrap:anywhere] text-destructive">{item.error}</p>
 		{/if}
 
-		{#if item.tasks.length}
+		{#if item.parts.length}
 			<ol class="flex flex-col divide-y divide-border/60 border-y border-border/60">
-				{#each item.tasks as t (t.id)}
+				{#each item.parts as t (t.id)}
 					{@const s = taskState(t)}
 					<li class="flex flex-col gap-2 py-2.5">
 						<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 							<span class="min-w-0">
 								<span class="font-medium">
 									{t.kind === 'part'
-										? `Part ${item.tasks.indexOf(t) + 1}`
+										? `Part ${item.parts.indexOf(t) + 1}`
 										: t.kind === 'synthesis'
 											? 'Synthesis'
 											: 'OpenCodeReview pass'}

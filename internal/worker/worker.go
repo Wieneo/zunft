@@ -232,7 +232,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		}
 		river.AddWorker(workers, expire)
 		river.AddWorker(workers, &reviewStartWorker{qa: d.QA, cache: d.Cache, log: d.Log})
-		river.AddWorker(workers, &caseSweepWorker{qa: d.QA, log: d.Log})
+		river.AddWorker(workers, &splitSweepWorker{qa: d.QA, log: d.Log})
 		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{audit: d.Audit, limits: d.Audits, log: d.Log})
 		river.AddWorker(workers, &retrySweepWorker{qa: d.QA, engineer: d.Engineer, retry: d.Retry, log: d.Log})
@@ -253,7 +253,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(time.Minute),
-				func() (river.JobArgs, *river.InsertOpts) { return CaseSweepArgs{}, nil },
+				func() (river.JobArgs, *river.InsertOpts) { return SplitSweepArgs{}, nil },
 				&river.PeriodicJobOpts{RunOnStart: true},
 			),
 			river.NewPeriodicJob(

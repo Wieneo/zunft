@@ -368,10 +368,10 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	rr, err := e.runs.QA.ReviewRequest(ctx, rrID)
-	if err != nil || rr.Split == nil || len(rr.Split.Tasks) != 3 {
+	if err != nil || rr.Split == nil || len(rr.Split.Parts) != 3 {
 		t.Fatalf("a PR review with the pass is a part, the pass and a synthesis: %+v, %v", rr, err)
 	}
-	tasks := rr.Split.Tasks
+	tasks := rr.Split.Parts
 	if tasks[0].Kind != "part" || tasks[1].Kind != "ocr" || tasks[2].Kind != "synthesis" {
 		t.Fatalf("task kinds: %v", []string{tasks[0].Kind, tasks[1].Kind, tasks[2].Kind})
 	}
@@ -421,7 +421,7 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 	rr, _ = e.runs.QA.ReviewRequest(ctx, rrID)
 
 	// The synthesis folds both reviews into one.
-	syn := rr.Split.Tasks[2]
+	syn := rr.Split.Parts[2]
 	synRun, err := e.runs.Runs.Run(ctx, *syn.RunID)
 	if err != nil {
 		t.Fatal(err)

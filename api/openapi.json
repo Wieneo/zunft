@@ -6016,6 +6016,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array"
+          },
           "plan": {
             "$ref": "#/components/schemas/Plan"
           },
@@ -6031,18 +6037,12 @@
           "summary": {
             "type": "string"
           },
-          "tasks": {
-            "items": {
-              "$ref": "#/components/schemas/Part"
-            },
-            "type": "array"
-          },
           "tokenBudget": {
             "format": "int64",
             "type": "integer"
           },
           "tokensUsed": {
-            "description": "By all of the case's runs, retries included",
+            "description": "By all of the split's runs, retries included",
             "format": "int64",
             "type": "integer"
           }
@@ -6053,7 +6053,7 @@
           "plan",
           "summary",
           "error",
-          "tasks",
+          "parts",
           "tokensUsed",
           "tokenBudget",
           "parallel",

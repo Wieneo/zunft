@@ -324,7 +324,7 @@ PostgreSQL holds everything except Mem0's internals.
 | Identity | `users`, `sessions` (scs), `api_tokens`, `worker_heartbeats` |
 | Sources | `sources`, `repos`, `repo_docs`, `jira_projects`, `jira_issues`, `github_events`, `pull_requests`, `pull_request_checks` |
 | Knowledge | `repo_summaries`, `repo_connections`, `repo_links`, `services`, `service_facts`, `repo_audits`, `findings`, `finding_checks`, `finding_judgements`, `compactions` |
-| Work | `cases`, `case_tasks`, `work_items` (tasks), `review_requests`, `reviews`, `designs`, `design_versions`, `runs`, `run_events` (transcript, tool calls), `run_repos`, `run_web_urls` |
+| Work | `cases`, `work_items` (tasks), `review_splits`, `review_parts`, `review_requests`, `reviews`, `designs`, `design_versions`, `runs`, `run_events` (transcript, tool calls), `run_repos`, `run_web_urls` |
 | Output | `change_sets`, `change_set_bundles`, `change_set_diffs`, `change_set_repos`, `outbox_items`, `dependency_requests`, `dependency_commands` |
 | Model | `llm_calls`, `llm_slots`, `llm_gate`, `llm_limit_changes` |
 | Memory | `memory_entries` (Mem0 ID, scope, status, provenance, expiry) |

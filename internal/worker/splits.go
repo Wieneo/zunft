@@ -17,7 +17,7 @@ import (
 	"zunft/internal/repocache"
 )
 
-// ReviewStartArgs plans and starts a review: one QA run, or a case of parts for a large change
+// ReviewStartArgs plans and starts a review: one QA run, or a split into parts for a large change
 // (work-organizer.md). The worker plans it, because it has the repo cache to count the change.
 type ReviewStartArgs struct {
 	ReviewRequestID uuid.UUID `json:"reviewRequestId"`
@@ -69,7 +69,7 @@ func (w *reviewStartWorker) Work(ctx context.Context, job *river.Job[ReviewStart
 			}
 			w.log.Info("review: planned", "reviewRequest", rr.ID, "files", len(files), "tokens", p.Tokens, "parts", len(p.Parts))
 			if len(p.Parts) == 0 && w.qa.ReviewOCR() && p.Tokens > 0 {
-				// The OpenCodeReview pass runs beside QA (D134), so a small change is a case
+				// The OpenCodeReview pass runs beside QA (D134), so a small change is a split
 				// of one part, the pass's, and a synthesis that merges both.
 				p = wholePlan(p)
 			}
@@ -110,33 +110,33 @@ func reviewedFiles(p organizer.Plan) []string {
 	return out
 }
 
-// wholePlan turns a change that fits one run into a case of one part, because the
+// wholePlan turns a change that fits one run into a split of one part, because the
 // OpenCodeReview pass runs beside QA's part and the synthesis merges both (D134).
 func wholePlan(p organizer.Plan) organizer.Plan {
 	p.Parts = []organizer.PlanPart{{Title: "the change", Files: reviewedFiles(p), Tokens: p.Tokens}}
 	return p
 }
 
-// CaseSweepArgs advances every running case: a backstop for runs that ended without the run
-// worker advancing their case (cancelled in the UI, past their deadline, a worker that died).
-type CaseSweepArgs struct{}
+// SplitSweepArgs advances every running split: a backstop for runs that ended without the run
+// worker advancing their split (cancelled in the UI, past their deadline, a worker that died).
+type SplitSweepArgs struct{}
 
-func (CaseSweepArgs) Kind() string { return "case_sweep" }
+func (SplitSweepArgs) Kind() string { return "split_sweep" }
 
-type caseSweepWorker struct {
-	river.WorkerDefaults[CaseSweepArgs]
+type splitSweepWorker struct {
+	river.WorkerDefaults[SplitSweepArgs]
 	qa  *qa.Service
 	log *slog.Logger
 }
 
-func (w *caseSweepWorker) Work(ctx context.Context, _ *river.Job[CaseSweepArgs]) error {
+func (w *splitSweepWorker) Work(ctx context.Context, _ *river.Job[SplitSweepArgs]) error {
 	ids, err := w.qa.RunningSplits(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		if err := w.qa.AdvanceSplit(ctx, id); err != nil {
-			w.log.Warn("case: advance", "case", id, "err", err)
+			w.log.Warn("split: advance", "split", id, "err", err)
 		}
 	}
 	return nil

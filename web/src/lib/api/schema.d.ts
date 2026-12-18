@@ -3664,16 +3664,16 @@ export interface components {
 			 * @description How many parts run at once
 			 */
 			parallel: number;
+			parts: components['schemas']['Part'][];
 			plan: components['schemas']['Plan'];
 			/** @enum {string} */
 			status: 'running' | 'done' | 'failed' | 'cancelled';
 			summary: string;
-			tasks: components['schemas']['Part'][];
 			/** Format: int64 */
 			tokenBudget: number;
 			/**
 			 * Format: int64
-			 * @description By all of the case's runs, retries included
+			 * @description By all of the split's runs, retries included
 			 */
 			tokensUsed: number;
 		};
