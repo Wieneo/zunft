@@ -31,10 +31,7 @@ var casePlan = organizer.Plan{
 // startCase creates a review request and starts it with casePlan, two parts at a time.
 func startCase(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 	t.Helper()
-	svc := agents.New(e.Pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: 15 * time.Minute,
-		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2,
-	}, e.Queue, slog.Default())
+	svc := agents.New(e.Pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, ContextWindow: 32000}, QA: qa.Config{Timeout: 15 * time.Minute, MaxParts: 10, Parallel: 2, SplitTokenBudget: 10_000_000}}, e.Queue, slog.Default())
 	rr, err := svc.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)
@@ -58,10 +55,7 @@ func startCase(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 // startCaseOCR is startCase with the OpenCodeReview pass on (D134).
 func startCaseOCR(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 	t.Helper()
-	svc := agents.New(e.Pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: 15 * time.Minute,
-		AllowLocalRepos: true, ContextWindow: 32000, ReviewParallel: 2, ReviewOCR: true,
-	}, e.Queue, slog.Default())
+	svc := agents.New(e.Pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, ContextWindow: 32000}, QA: qa.Config{Timeout: 15 * time.Minute, MaxParts: 10, Parallel: 2, SplitTokenBudget: 10_000_000, OpenCodeReview: true}}, e.Queue, slog.Default())
 	rr, err := svc.QA.CreateReviewRequest(t.Context(), e.User, qa.ReviewRequestInput{RepoID: e.Repo.ID, Title: "Rework storage", Base: "main", Head: "main"})
 	if err != nil {
 		t.Fatal(err)

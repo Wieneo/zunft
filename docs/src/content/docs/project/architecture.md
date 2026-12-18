@@ -58,7 +58,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 
 | Package | Responsibility |
 |---|---|
-| `cmd/zunft` | The one binary: `serve`, `work`, `dev`, `run`, `migrate`, `openapi`, `version` |
+| `cmd/zunft` | The one binary: `serve`, `work`, `dev`, `run`, `migrate`, `openapi`, `version`. `main.go` has the commands and the listeners; `wiring.go` puts every service together once (`build`) and says what a server and a worker run on them |
 | `internal/config` | Configuration from `ZUNFT_*` variables |
 | `internal/db` | goose migrations, sqlc queries (`dbq`) |
 | `internal/api` | REST API with Huma (OpenAPI) |
@@ -96,7 +96,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/egress`, `internal/codeprint`, `internal/consult` | The checks for everything outbound, code fingerprints, consults |
 | `internal/web` | The web tools' requests: SearXNG or Brave, Sourcegraph, pages as Markdown |
 | `internal/secretbox` | Encryption of the secrets Zunft keeps in its database |
-| `internal/worker` | River job workers |
+| `internal/worker` | River job workers, and what follows a fetch of a repository (`synced.go`) |
 | `internal/testdb` | A throwaway Postgres for integration tests |
 
 ## Integrations as adapters
@@ -180,7 +180,7 @@ Zunft model proxy (any server replica)
 | Forward and stream | Passes the answer through as it streams. If the caller hangs up, the call to LiteLLM is cancelled. | Harnesses behave exactly as they would against LiteLLM |
 | Record | Records tokens and timings per call (`llm_calls`, kept 90 days) and feeds errors and slow calls back into the limiter. A caller that gives up while waiting for a slot is recorded too, as an error with its wait. Prompts and answers aren't kept there: Mem0's prompts contain people's personal memory. Run transcripts go into `run_events`. | The capacity page, metrics, and the input the adaptive limit needs |
 
-**Priorities**, highest first (`internal/llm/limiter.go`, `rolePriorities` in `cmd/zunft/main.go`): alert investigation (planned), Mem0's fact extraction (an engineer's tool waits for it), QA runs and the egress judge, Architect, Engineer and Compactor runs, work organizer jobs (unused), and Indexer and Auditor runs with the worker's own calls.
+**Priorities**, highest first (`internal/llm/limiter.go`, `rolePriorities` in `cmd/zunft/wiring.go`): alert investigation (planned), Mem0's fact extraction (an engineer's tool waits for it), QA runs and the egress judge, Architect, Engineer and Compactor runs, work organizer jobs (unused), and Indexer and Auditor runs with the worker's own calls.
 
 **The adaptive limit** uses the AIMD algorithm from go-concurrency-limits; the priority queue around it is Zunft's own, since the library has none. It starts at `ZUNFT_LLM_START_CONCURRENT` (2) when the gate is first set up, and is kept across restarts. It adds one when a call was fast while every slot was busy, and halves when a call fails, is rate limited, or is slow: its first token takes longer than 10 s, or its output comes slower than 15 tokens per second. It never exceeds the hard cap (4 by day, 8 at night). When the cap drops in the morning, the limit drops with it.
 
@@ -371,14 +371,16 @@ A role can do several kinds of work: the Auditor audits a repository and checks 
 
 | Where | Says per kind |
 |---|---|
-| `kinds` in `internal/runs/kinds.go` | The facts that need no code: the role, the prompt, the submit tool and the reminder to call it, whether it changes files, reads related repositories and gets Jira issues, its token budget and time limit |
-| `runs.Work`, registered by the agent's package in its `New` | The commit it starts from, its part of the briefing, how its work is started again, and whether its runner uploads something |
+| `kinds` in `internal/runs/kinds.go` | The facts that need no code: the role, the prompt, the submit tool and the reminder to call it, whether it changes files, reads related repositories and gets Jira issues |
+| `runs.Work`, registered by the agent's package in its `New` | The commit it starts from, its part of the briefing, how its work is started again, whether its runner uploads something, and its token budget and time limit, from the agent's settings |
 | `resultTools` in `internal/mcpserver/runs.go` | The tools its agent reports and submits with |
 | `followUps` in `internal/worker/ended.go` | What follows when a run of it ended |
 
 A test next to each fails when a kind is missing: the one in `internal/agents` checks that every kind has a package that registered its work. One more checks that the roles in the API are the roles in `runs.Roles`.
 
 **Every result is stored through `runs.Submit`.** It refuses a run of another kind, marks the run submitted and stores the result in one transaction, and writes the entry in the audit log, so "submitted" means the same for every agent. A test fails when other code marks a run submitted.
+
+**Each agent's package has its own settings.** `runs.Config` holds only what every run shares: the backend, the model, the token budget, the commits' author. What one agent's runs need is a `Config` in that agent's package (`qa.Config`, `engineer.Config`, …), which only that package reads, and `agents.Config` is all of them together. A kind's limits are registered with its work (`runs.Work`: `Tokens`, `Time`), so the core starts a run of any kind without knowing whose time limit it gets. The defaults are in `internal/config` and nowhere else: it refuses a time limit of 0 at start, and the agents take what they are given. A test fails when a setting an agent declares isn't filled from the configuration.
 
 **Why a run was started is stored with it** (`runs.reason`, `enum.RunReason`). An Engineer run on a task does its work from the start, fixes failed checks, rebases a branch that can't merge, or goes on from an earlier run's commits after a decision on dependencies, an answer, or QA's request for changes. The code that starts the run says which, and the run's starting commit and briefing follow from that.
 

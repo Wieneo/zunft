@@ -53,8 +53,9 @@ const HarnessOCR = "ocr"
 // Kind is what a run does. A role can do several kinds of work: the Auditor audits a repository
 // and checks one finding again; QA reviews a person's change and one of Zunft's own.
 //
-// What Zunft knows about a kind is in one place each: here its role, prompt, limits and
-// briefing (kinds); in mcpserver the tools its runs get; in worker what follows when one ends.
+// What Zunft knows about a kind is in one place each: here its role, prompt and briefing
+// (kinds); in its agent's package its limits and its work (Work); in mcpserver the tools its
+// runs get; in worker what follows when one ends.
 // A test in each of those packages checks that its table names every kind, so a new kind is a
 // new entry in each of the three, and nothing else has to know about it.
 type Kind string
@@ -127,8 +128,6 @@ type kindInfo struct {
 	reads bool
 	// issues: the briefing carries the Jira issues its task mentions.
 	issues bool
-	// limits are a run's token budget and its working time.
-	limits func(Config) (tokens int, work time.Duration)
 }
 
 // kinds holds every kind of run. What a kind's runs work on and what their briefings say comes
@@ -137,42 +136,34 @@ var kinds = map[Kind]kindInfo{
 	KindSummary: {
 		role: RoleIndexer, prompt: "indexer.md", submit: "submit_summary",
 		reminder: `You haven't submitted the summary yet. Call the %[1]ssubmit_summary tool now, once. Its arguments look like this: {"purpose": "What the repository is for, in 2 to 4 sentences.", "kind": "service", "languages": ["Go"], "build": "make build", "test": "go test ./...", "structure": [{"path": "cmd/api", "description": "the server's main"}], "offers": ["HTTP API /v1/invoices"], "uses": ["Postgres"], "services": [{"name": "billing-api", "workloads": ["payments/Deployment/billing-api"], "images": ["ghcr.io/example-org/billing-api"], "evidence": ["deploy/billing.yaml"]}], "connections": [{"to": "payments/ledger", "kind": "calls", "path": "deploy/billing.yaml", "line": 14, "quote": "http://ledger.payments.svc:8080", "note": "LEDGER_URL points at the ledger service."}], "unmatched": []}. Lists are lists of strings, except structure, services, connections and unmatched.`,
-		limits:   func(c Config) (int, time.Duration) { return c.SummaryTokenBudget, c.SummaryTimeout },
 	},
 	KindAudit: {
 		role: RoleAuditor, prompt: "auditor.md", submit: "submit_audit",
 		reminder: `You haven't submitted the audit yet. Report each problem you found with %[1]sreport_finding if you haven't, then call the %[1]ssubmit_audit tool now, once. Its arguments look like this: {"note": "What you looked at, and what you didn't get to."}.`,
-		limits:   func(c Config) (int, time.Duration) { return c.AuditTokenBudget, c.AuditTimeout },
 	},
 	KindFindingCheck: {
 		role: RoleAuditor, prompt: "auditor-check.md", submit: "submit_check",
 		reminder: `You haven't said yet whether the finding still holds. Call the %[1]ssubmit_check tool now, once. Its arguments look like this: {"holds": false, "reason": "The handler checks the signature before parsing (internal/webhooks/handler.go:44)."}, or, when it still holds: {"holds": true, "reason": "Why it still holds.", "path": "internal/webhooks/handler.go", "line": 42, "quote": "body, _ := io.ReadAll(r.Body)"}.`,
-		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.AuditTimeout },
 	},
 	KindCompaction: {
 		role: RoleCompactor, prompt: "compactor.md", submit: "submit_compaction",
 		reminder: `You haven't submitted the check yet. Judge each finding with %[1]sjudge_finding if you haven't, then call the %[1]ssubmit_compaction tool now, once. Its arguments look like this: {"note": "Which repositories you read, and what you couldn't check."}.`,
-		limits:   func(c Config) (int, time.Duration) { return c.CompactorTokenBudget, c.CompactorTimeout },
 	},
 	KindDesign: {
 		role: RoleArchitect, prompt: "architect.md", submit: "submit_design", reads: true, issues: true,
 		reminder: `You haven't submitted the design yet. Call the %[1]ssubmit_design tool now, once. Its arguments look like this: {"summary": "The problem and what you recommend.", "options": [{"title": "Verify in billing-api", "approach": "What changes where.", "pros": ["…"], "cons": ["…"], "evidence": [{"repo": "billing-api", "path": "internal/webhooks/handler.go", "line": 42, "quote": "func (h *Handler) Receive(", "note": "where webhooks come in"}]}], "recommended": 0, "risks": ["…"], "tickets": [{"title": "Verify webhook signatures", "repo": "billing-api", "description": "What the Engineer changes.", "done": ["Unsigned webhooks get a 401"]}]}.`,
-		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.ArchitectTimeout },
 	},
 	KindReview: {
 		role: RoleQA, prompt: "qa.md", submit: "submit_review", reads: true, issues: true,
 		reminder: qaReminder,
-		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
 	},
 	KindChangeReview: {
 		role: RoleQA, prompt: "qa-change.md", submit: "submit_review", reads: true, issues: true,
 		reminder: qaReminder,
-		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.QATimeout },
 	},
 	KindTicket: {
 		role: RoleEngineer, prompt: "engineer.md", submit: "submit_result", writes: true, reads: true, issues: true,
 		reminder: `You haven't submitted your result yet. Commit your change (git add -A && git commit -m "…"), then call the %[1]ssubmit_result tool now, once. Its arguments look like this: {"summary": "What you changed and why, and how you tested it."}. If the ticket is unclear, add "question": "What an engineer should decide." If another repository must change for your change to work, add "elsewhere": [{"repo": "its-name", "change": "What must change there."}]`,
-		limits:   func(c Config) (int, time.Duration) { return c.TokenBudget, c.EngineerTimeout },
 	},
 }
 
@@ -205,6 +196,10 @@ type Work struct {
 	// Uploads reports whether a run that has submitted still has to upload what it made. Nil:
 	// runs of the kind upload nothing.
 	Uploads func(ctx context.Context, run Run) (bool, error)
+	// Tokens is the model tokens a run of the kind may use; 0: what every run may
+	// (Config.TokenBudget). Time is its working time. Both are its agent's settings.
+	Tokens int
+	Time   time.Duration
 }
 
 // Draft is a briefing being written: the briefing, the variables of its prompt, and the template
@@ -243,6 +238,16 @@ func (s *Service) workOf(run Run) (Work, error) {
 	return w, nil
 }
 
+// Limits are the model tokens a run of a kind may use and its working time, as the kind's
+// package registered them: its own budget, or what every run may use.
+func (s *Service) Limits(k Kind) (tokens int, work time.Duration) {
+	w := s.work[k]
+	if w.Tokens > 0 {
+		return w.Tokens, w.Time
+	}
+	return s.cfg.TokenBudget, w.Time
+}
+
 // NewRun is a run to queue: what it does, in which repository, and what it's attached to.
 type NewRun struct {
 	Kind Kind
@@ -272,7 +277,10 @@ func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun
 	if !ok {
 		return Run{}, fmt.Errorf("no kind of run is called %q", n.Kind)
 	}
-	tokens, work := k.limits(s.cfg)
+	if _, ok := s.work[n.Kind]; !ok {
+		return Run{}, fmt.Errorf("no package handles runs of the kind %q", n.Kind)
+	}
+	tokens, work := s.Limits(n.Kind)
 	harness := n.Harness
 	if harness == "" {
 		harness = s.cfg.Harness

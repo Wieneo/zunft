@@ -62,7 +62,7 @@ func TestCompactor(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, CompactorParallel: 1}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Compactor: compactor.Config{Parallel: 1}}, noQueue{}, slog.Default())
 	add := func(name string, files map[string]string) (runs.Repo, string, string) {
 		t.Helper()
 		dir, head := gitRepo(t, files)

@@ -31,14 +31,35 @@ type Service struct {
 	pool  *pgxpool.Pool
 	q     *dbq.Queries
 	runs  *runs.Service
-	cfg   runs.Config
+	cfg   Config
 	queue Queue
 }
 
+// Config is QA's settings.
+type Config struct {
+	// Timeout is a run's working time.
+	Timeout time.Duration
+	// OpenCodeReview: run alibaba/open-code-review (native mode) beside QA's review of a pull
+	// request, and merge its findings into QA's review before it is posted (D134). Needs the ocr
+	// CLI and config/ocr in the runner image (and your laptop's runner, when working on it).
+	OpenCodeReview bool
+	// Large reviews: PartTokens is the most diff one run reviews (0: a quarter of the context
+	// window, at least 8000), MaxParts the most parts a review may have, Parallel how many of
+	// them run at once, and SplitTokenBudget the tokens all of a split review's runs may use
+	// together.
+	PartTokens       int
+	MaxParts         int
+	Parallel         int
+	SplitTokenBudget int
+}
+
 // New makes the service and registers QA's kind of run on a review request.
-func New(pool *pgxpool.Pool, rs *runs.Service, queue Queue) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config(), queue: queue}
-	rs.Handle(runs.KindReview, runs.Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain})
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config, queue Queue) *Service {
+	if cfg.PartTokens <= 0 {
+		cfg.PartTokens = max(rs.Config().ContextWindow/4, 8000)
+	}
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: cfg, queue: queue}
+	rs.Handle(runs.KindReview, runs.Work{Change: s.reviewChange, Brief: s.briefReview, Again: s.reviewAgain, Time: cfg.Timeout})
 	return s
 }
 

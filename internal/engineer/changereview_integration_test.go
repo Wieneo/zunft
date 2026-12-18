@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/agents"
 	"zunft/internal/engineer"
 	"zunft/internal/enum"
 	"zunft/internal/qa"
@@ -80,7 +81,7 @@ func (e *env) latestRun(t *testing.T, workItem uuid.UUID) runs.Run {
 // QA reviews the Engineer's change before the ack; its requests for changes go back to the
 // Engineer twice at most, then the change waits for the ack with QA's review (D102).
 func TestQABeforeAck(t *testing.T) {
-	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.QABeforeAck = true })
+	e := setupWith(t, 1_000_000, func(c *agents.Config) { c.Engineer.QABeforeAck = true })
 	run := e.EngineerRun(t, "Add Median")
 	cs := e.change(t, run, "Added Median with tests.")
 
@@ -166,7 +167,7 @@ func TestQABeforeAck(t *testing.T) {
 // QA approves: the change waits for the ack. A QA run that ends without a review is tried once
 // more; when that fails too, the change waits for the ack without a review.
 func TestQAApprovesOrFails(t *testing.T) {
-	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.QABeforeAck = true })
+	e := setupWith(t, 1_000_000, func(c *agents.Config) { c.Engineer.QABeforeAck = true })
 	cs := e.change(t, e.EngineerRun(t, "Add Median"), "Added Median with tests.")
 	e.review(t, cs, "approve")
 	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != enum.ChangeSetReady {

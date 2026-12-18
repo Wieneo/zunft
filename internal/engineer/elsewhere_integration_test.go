@@ -25,7 +25,7 @@ import (
 // the run changed there anyway, which isn't kept. A repository Zunft doesn't know, and whatever
 // goes beyond a case's few plans, is left to people.
 func TestNeedsElsewhere(t *testing.T) {
-	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.ArchitectTimeout = time.Hour })
+	e := setupWith(t, 1_000_000, func(c *agents.Config) { c.Architect.Timeout = time.Hour })
 	ctx := t.Context()
 	repos := map[string]runs.Repo{}
 	for _, name := range []string{"platform", "gateway", "docs", "charts", "infra"} {
@@ -153,8 +153,7 @@ func TestNeedsElsewhere(t *testing.T) {
 	}
 
 	// Where the Architect doesn't run, every need is left to people.
-	alone := agents.New(e.Pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
-		Roles: []string{runs.RoleEngineer}}, e.Queue, slog.Default())
+	alone := agents.New(e.Pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer}}, Engineer: engineer.Config{Timeout: time.Hour}}, e.Queue, slog.Default())
 	lone, err := alone.Engineer.CreateWorkItem(ctx, e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "Tidy up", Start: true})
 	if err != nil {
 		t.Fatal(err)

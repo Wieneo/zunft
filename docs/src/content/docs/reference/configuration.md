@@ -78,6 +78,8 @@ The capacity page shows these settings and what the proxy measured.
 
 ## Agent runs
 
+Zunft doesn't start with a time limit of 0, or with 0 for `ZUNFT_RUN_TOKEN_BUDGET`, `ZUNFT_REVIEW_TOKEN_BUDGET`, `ZUNFT_REVIEW_MAX_PARTS` or `ZUNFT_REVIEW_PARALLEL`: leave a variable out to get its default.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `ZUNFT_RUN_BACKEND` | `docker` | Where runs execute. `kubernetes`: a Job per run in `ZUNFT_RUN_NAMESPACE` ([Agent runs in Kubernetes](../guides/runs-in-kubernetes.md)). `docker`: a container per run on a network without internet. `process`: `zunft run` on the worker's machine, without a sandbox, for working on the runner. `none`: runs are off |

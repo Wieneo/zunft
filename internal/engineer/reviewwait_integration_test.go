@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zunft/internal/agents"
 	"zunft/internal/engineer"
 	"zunft/internal/enum"
 	"zunft/internal/runs"
@@ -39,7 +40,7 @@ func (e *env) qaOf(t *testing.T, id uuid.UUID) *engineer.ChangeSetQA {
 // again; one that needed no change counts as finished; and a task added meanwhile is waited for
 // too, since no review has started yet.
 func TestQAWaitsForTheCase(t *testing.T) {
-	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.QABeforeAck = true })
+	e := setupWith(t, 1_000_000, func(c *agents.Config) { c.Engineer.QABeforeAck = true })
 	ctx := t.Context()
 	// A case with two tasks: the service, and the chart that deploys it.
 	first := e.EngineerRun(t, "Read GREETING in the service")

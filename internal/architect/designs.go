@@ -59,10 +59,16 @@ type Service struct {
 	engineer *engineer.Service
 }
 
+// Config is the Architect's settings (D103).
+type Config struct {
+	// Timeout is a run's working time.
+	Timeout time.Duration
+}
+
 // New makes the service and registers the Architect's kind of run.
-func New(pool *pgxpool.Pool, rs *runs.Service, eng *engineer.Service) *Service {
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config, eng *engineer.Service) *Service {
 	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, engineer: eng}
-	rs.Handle(runs.KindDesign, runs.Work{Brief: s.briefDesign})
+	rs.Handle(runs.KindDesign, runs.Work{Brief: s.briefDesign, Time: cfg.Timeout})
 	eng.PlanWith(s.planFollowUp)
 	return s
 }

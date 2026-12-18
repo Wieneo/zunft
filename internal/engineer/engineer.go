@@ -38,7 +38,7 @@ type Service struct {
 	q     *dbq.Queries
 	runs  *runs.Service
 	deps  *dependencies.Service
-	cfg   runs.Config
+	cfg   Config
 	queue Queue
 	log   *slog.Logger
 	// plan gives what a ticket needs in another repository to the Architect (PlanWith); nil: it
@@ -96,13 +96,26 @@ func (s *Service) followUp(ctx context.Context, tx pgx.Tx, q *dbq.Queries, f Fol
 	return s.plan(ctx, tx, q, f)
 }
 
+// Config is the Engineer's settings.
+type Config struct {
+	// Timeout is a run's working time.
+	Timeout time.Duration
+	// QABeforeAck: QA reviews each checked change set before it waits for the ack (D102).
+	QABeforeAck bool
+	// ReviewTimeout is the working time of QA's run on such a change. That kind of run is this
+	// package's, which knows change sets; the time is QA's.
+	ReviewTimeout time.Duration
+	// MaxChangeSetBytes is the largest git bundle a run may upload.
+	MaxChangeSetBytes int64
+}
+
 // New makes the service and registers the kinds of run on tickets and change sets: the
 // Engineer's, and QA's review of a change. It continues a paused ticket when the decisions on
 // its run's dependency requests are in.
-func New(pool *pgxpool.Pool, rs *runs.Service, deps *dependencies.Service, queue Queue, log *slog.Logger) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, deps: deps, cfg: rs.Config(), queue: queue, log: log}
-	rs.Handle(runs.KindTicket, runs.Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads})
-	rs.Handle(runs.KindChangeReview, runs.Work{Change: s.changeReviewChange, Brief: s.briefChangeReview})
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config, deps *dependencies.Service, queue Queue, log *slog.Logger) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, deps: deps, cfg: cfg, queue: queue, log: log}
+	rs.Handle(runs.KindTicket, runs.Work{Change: s.ticketChange, Brief: s.briefTicket, Again: s.engineerAgain, Uploads: s.ticketUploads, Time: cfg.Timeout})
+	rs.Handle(runs.KindChangeReview, runs.Work{Change: s.changeReviewChange, Brief: s.briefChangeReview, Time: cfg.ReviewTimeout})
 	deps.WhenSettled(s.ContinueAfterDependencies)
 	return s
 }
@@ -323,7 +336,7 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 	}
 	b.Title = wi.Title
 	b.Branch = BranchName(wi.ID, wi.Title)
-	b.GitAuthorName, b.GitAuthorEmail = s.cfg.GitAuthorName, s.cfg.GitAuthorEmail
+	b.GitAuthorName, b.GitAuthorEmail = s.runs.Config().GitAuthorName, s.runs.Config().GitAuthorEmail
 	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Branch"] = wi.Title, wi.Description, b.Base, b.Branch
 	switch {
 	case run.Reason == enum.RunChecks:

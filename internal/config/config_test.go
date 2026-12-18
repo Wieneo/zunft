@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,36 @@ func TestGitHubPullAuthor(t *testing.T) {
 	t.Setenv("ZUNFT_GITHUB_PULL_AUTHOR", "bot")
 	if _, err := Load(); err == nil {
 		t.Error("a value other than person or app must be rejected")
+	}
+}
+
+// The runs' limits have their defaults here only: the agents take what they are given, so a
+// limit of 0 is refused where it is read, and not replaced by a second default further down.
+func TestRunLimits(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SummaryTimeout <= 0 || cfg.AuditTimeout <= 0 || cfg.CompactorTimeout <= 0 || cfg.RunQATimeout <= 0 || cfg.RunEngineerTimeout <= 0 || cfg.RunArchitectTimeout <= 0 {
+		t.Errorf("a time limit has no default: %+v", cfg)
+	}
+	if cfg.ReviewMaxParts < 1 || cfg.ReviewParallel < 1 || cfg.ReviewTokenBudget < 1 || cfg.RunTokenBudget < 1 {
+		t.Errorf("a review limit has no default: %+v", cfg)
+	}
+	for _, name := range []string{
+		"ZUNFT_RUN_QA_TIMEOUT", "ZUNFT_RUN_ENGINEER_TIMEOUT", "ZUNFT_RUN_ARCHITECT_TIMEOUT", "ZUNFT_SUMMARY_TIMEOUT", "ZUNFT_AUDIT_TIMEOUT",
+		"ZUNFT_COMPACTOR_TIMEOUT", "ZUNFT_RUN_TOKEN_BUDGET", "ZUNFT_REVIEW_TOKEN_BUDGET", "ZUNFT_REVIEW_MAX_PARTS", "ZUNFT_REVIEW_PARALLEL",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "0")
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=0: %v", name, err)
+			}
+		})
+	}
+	// A budget of its own is optional for an agent: 0 means what every run gets.
+	t.Setenv("ZUNFT_SUMMARY_TOKEN_BUDGET", "0")
+	if _, err := Load(); err != nil {
+		t.Errorf("ZUNFT_SUMMARY_TOKEN_BUDGET=0: %v", err)
 	}
 }

@@ -58,9 +58,7 @@ func newServer(t *testing.T) *server {
 	}
 	insecure := false
 	sm := auth.NewSessionManager(pool, config.Config{SessionTTL: time.Hour, SessionIdle: time.Hour, CookieSecure: &insecure})
-	runSvc := agents.New(pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
-	}, runstest.NoQueue{}, slog.Default())
+	runSvc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Engineer: engineer.Config{Timeout: time.Hour}}, runstest.NoQueue{}, slog.Default())
 	ob := outbox.New(pool, runSvc, runstest.NoQueue{}, nil, slog.Default())
 	store := findings.New(pool)
 	key := make([]byte, 32)

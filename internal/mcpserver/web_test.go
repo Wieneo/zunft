@@ -19,6 +19,7 @@ import (
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
+	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/testdb"
 	"zunft/internal/web"
@@ -32,7 +33,11 @@ func TestWebTools(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
-	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{
+		Runs:     runs.Config{TokenBudget: 1000, AllowLocalRepos: true},
+		Engineer: engineer.Config{Timeout: time.Hour},
+		QA:       qa.Config{Timeout: time.Hour},
+	}, noQueue{}, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {

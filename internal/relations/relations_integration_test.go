@@ -57,7 +57,7 @@ func TestRelations(t *testing.T) {
 		catalog.Found{Service: "ledger-api", Kind: "repo", Value: "payments/payments-deploy", Agent: true, Path: "ledger.yaml"},
 		catalog.Found{Service: "ledger-api", Kind: "workload", Value: "payments/Deployment/ledger-api", Agent: true, Path: "ledger.yaml"})
 
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000}, queue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000}}, queue{}, slog.Default())
 	links := relations.New(pool, cat, svc.Runs)
 	// billing-api uses the shared HTTP client; checkout-web's summary names the ledger's address.
 	if err := links.RecordGoModule(ctx, lib, []byte("module example.com/platform/go-httpclient\n\ngo 1.26\n")); err != nil {

@@ -36,9 +36,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := agents.New(pool, runs.Config{
-		Backend: "kubernetes", Harness: "opencode", TokenBudget: 1000, ArchitectTimeout: time.Hour, AllowLocalRepos: true,
-	}, worker.RunQueue{Client: insert}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "kubernetes", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Architect: architect.Config{Timeout: time.Hour}}, worker.RunQueue{Client: insert}, slog.Default())
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatal(string(out))

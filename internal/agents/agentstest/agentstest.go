@@ -16,8 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zunft/internal/agents"
+	"zunft/internal/audit"
+	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/indexer"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
@@ -73,11 +76,11 @@ type Env struct {
 // Setup makes an Env whose runs have the given token budget.
 func Setup(t *testing.T, budget int) *Env {
 	t.Helper()
-	return SetupWith(t, budget, func(*runs.Config) {})
+	return SetupWith(t, budget, func(*agents.Config) {})
 }
 
 // SetupWith is Setup with the configuration changed first.
-func SetupWith(t *testing.T, budget int, change func(*runs.Config)) *Env {
+func SetupWith(t *testing.T, budget int, change func(*agents.Config)) *Env {
 	t.Helper()
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
@@ -86,10 +89,16 @@ func SetupWith(t *testing.T, budget int, change func(*runs.Config)) *Env {
 		t.Fatal(err)
 	}
 	q := &Queue{}
-	cfg := runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: budget, QATimeout: 15 * time.Minute,
-		EngineerTimeout: 30 * time.Minute, MaxChangeSetBytes: 1 << 20, GitAuthorName: "Zunft", GitAuthorEmail: "zunft@localhost",
-		AllowLocalRepos: true, Model: "qwen", ContextWindow: 32000,
+	cfg := agents.Config{
+		Runs: runs.Config{
+			Backend: "process", Harness: "opencode", TokenBudget: budget, GitAuthorName: "Zunft", GitAuthorEmail: "zunft@localhost",
+			AllowLocalRepos: true, Model: "qwen", ContextWindow: 32000,
+		},
+		Indexer:   indexer.Config{Timeout: 30 * time.Minute},
+		Audit:     audit.Config{Timeout: 45 * time.Minute},
+		Compactor: compactor.Config{Timeout: 45 * time.Minute},
+		Engineer:  engineer.Config{Timeout: 30 * time.Minute, MaxChangeSetBytes: 1 << 20},
+		QA:        qa.Config{Timeout: 15 * time.Minute, MaxParts: 10, Parallel: 3, SplitTokenBudget: 10_000_000},
 	}
 	change(&cfg)
 	set := agents.New(pool, cfg, q, slog.Default())

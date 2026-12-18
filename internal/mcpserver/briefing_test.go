@@ -12,6 +12,7 @@ import (
 	"zunft/internal/briefing"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
+	"zunft/internal/engineer"
 	"zunft/internal/findings"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
@@ -25,7 +26,7 @@ func TestBriefingOverMCP(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "none", AllowLocalRepos: true, EngineerTimeout: time.Hour}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "none", AllowLocalRepos: true}, Engineer: engineer.Config{Timeout: time.Hour}}, noQueue{}, slog.Default())
 	repo, err := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "billing-api", Remote: "https://example.com/billing-api.git"})
 	if err != nil {
 		t.Fatal(err)

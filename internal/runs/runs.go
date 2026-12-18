@@ -32,24 +32,13 @@ import (
 // TokenPrefix marks run tokens, so they're never mistaken for personal tokens.
 const TokenPrefix = "zrt_"
 
-// Config holds the settings for runs, the agents' included: each agent's package reads its own
-// from here.
+// Config holds the settings every run shares. What only one agent's runs need (its time limit,
+// how many run at once) is in that agent's package, which reads its own.
 type Config struct {
-	Backend         string        // where runs execute: "process" (the runner on this machine)
-	Harness         string        // "opencode"
-	TokenBudget     int           // model tokens per run
-	QATimeout       time.Duration // time limit of a QA run
-	EngineerTimeout time.Duration // time limit of an Engineer run
-	// QABeforeAck: QA reviews each checked change set before it waits for the ack (D102).
-	QABeforeAck bool
-	// ArchitectTimeout is the time limit of an Architect run (D103).
-	ArchitectTimeout time.Duration
-	// OpenCodeReview: run alibaba/open-code-review (native mode) in parallel to QA's review of a
-	// pull request, and merge its findings into QA's review before it is posted (D134). Needs
-	// the ocr CLI and config/ocr in the runner image (and your laptop's runner, when working on it).
-	ReviewOCR bool
-	// The largest git bundle an Engineer run may upload.
-	MaxChangeSetBytes int64
+	Backend string // where runs execute: "process" (the runner on this machine)
+	Harness string // "opencode"
+	// TokenBudget is the model tokens a run may use, unless its kind has a budget of its own.
+	TokenBudget int
 	// Author and committer of the commits runs make, e.g. the GitHub App's bot.
 	GitAuthorName  string
 	GitAuthorEmail string
@@ -59,28 +48,6 @@ type Config struct {
 	Model           string
 	ContextWindow   int
 	ReasoningEffort string
-	// Large reviews (work-organizer.md): the most diff one run reviews (default: a quarter of the
-	// context window), the most parts a review may have, how many run at once, and the tokens
-	// all of a split review's runs may use together.
-	ReviewPartTokens  int
-	ReviewMaxParts    int
-	ReviewParallel    int
-	ReviewTokenBudget int
-	// Repository summaries (D77): an Indexer run's token budget and time limit, and how many
-	// run at once (at least 1).
-	SummaryTokenBudget int
-	SummaryTimeout     time.Duration
-	SummaryParallel    int
-	// Audits (D81): an Auditor run's token budget and time limit, and how many run at once (at
-	// least 1).
-	AuditTokenBudget int
-	AuditTimeout     time.Duration
-	AuditParallel    int
-	// The Compactor (D90): a run's token budget and time limit, and how many run at once (at
-	// least 1).
-	CompactorTokenBudget int
-	CompactorTimeout     time.Duration
-	CompactorParallel    int
 	// Roles: the agents whose runs may start (ZUNFT_RUN_ROLES); empty: all.
 	Roles []string
 }
@@ -151,41 +118,10 @@ func (s *Service) WithDependencies(f func(ctx context.Context, run Run) (Depende
 }
 
 func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Service {
-	if cfg.ReviewPartTokens <= 0 {
-		cfg.ReviewPartTokens = max(cfg.ContextWindow/4, 8000)
-	}
-	if cfg.ReviewMaxParts <= 0 {
-		cfg.ReviewMaxParts = 10
-	}
-	if cfg.ReviewParallel <= 0 {
-		cfg.ReviewParallel = 3
-	}
-	if cfg.ReviewTokenBudget <= 0 {
-		cfg.ReviewTokenBudget = 10_000_000
-	}
-	if cfg.SummaryTokenBudget <= 0 {
-		// Reading a repository costs at least as much as reviewing a change: every step resends
-		// everything read so far.
-		cfg.SummaryTokenBudget = cfg.TokenBudget
-	}
-	if cfg.SummaryTimeout <= 0 {
-		cfg.SummaryTimeout = 30 * time.Minute
-	}
-	if cfg.AuditTokenBudget <= 0 {
-		cfg.AuditTokenBudget = cfg.TokenBudget
-	}
-	if cfg.AuditTimeout <= 0 {
-		cfg.AuditTimeout = 45 * time.Minute
-	}
-	if cfg.CompactorTokenBudget <= 0 {
-		cfg.CompactorTokenBudget = cfg.TokenBudget
-	}
-	if cfg.CompactorTimeout <= 0 {
-		cfg.CompactorTimeout = 45 * time.Minute
-	}
 	return &Service{pool: pool, q: dbq.New(pool), cfg: cfg, queue: queue, log: log, work: map[Kind]Work{}}
 }
 
+// Config is the settings every run shares.
 func (s *Service) Config() Config { return s.cfg }
 
 // ErrRunsOff: this deployment doesn't run agents (ZUNFT_RUN_BACKEND=none).

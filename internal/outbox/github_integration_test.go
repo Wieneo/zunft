@@ -42,7 +42,7 @@ func setupGitHub(t *testing.T) (*env, *githubtest.Server) {
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
 	q := &queue{}
-	svc := agents.New(pool, runs.Config{TokenBudget: 1000, EngineerTimeout: time.Hour, MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true}, q, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{TokenBudget: 1000, AllowLocalRepos: true}, Engineer: engineer.Config{Timeout: time.Hour, MaxChangeSetBytes: 1 << 20}}, q, slog.Default())
 	remote := gh.CloneURL("example-org", "stats")
 	repo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "example-org/stats", Remote: remote})
 	if err != nil {

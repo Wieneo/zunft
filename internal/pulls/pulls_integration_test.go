@@ -101,7 +101,7 @@ type env struct {
 func setup(t *testing.T) *env { return setupWith(t, nil) }
 
 // setupWith is setup with the run configuration changed first.
-func setupWith(t *testing.T, change func(*runs.Config)) *env {
+func setupWith(t *testing.T, change func(*agents.Config)) *env {
 	pool := testdb.New(t)
 	q := &queue{}
 	gh, err := githubtest.New(t.TempDir())
@@ -125,7 +125,7 @@ func setupWith(t *testing.T, change func(*runs.Config)) *env {
 	}
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena Hoffmann"})
-	cfg := runs.Config{TokenBudget: 1000, QATimeout: time.Hour, AllowLocalRepos: true}
+	cfg := agents.Config{Runs: runs.Config{TokenBudget: 1000, AllowLocalRepos: true}, QA: qa.Config{Timeout: time.Hour, MaxParts: 10, Parallel: 3, SplitTokenBudget: 10_000_000}}
 	if change != nil {
 		change(&cfg)
 	}
@@ -342,7 +342,7 @@ func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
 // synthesis merges both into one review, and the review posted after the ack carries both
 // reviews' comments.
 func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
-	e := setupWith(t, func(c *runs.Config) { c.ReviewOCR = true })
+	e := setupWith(t, func(c *agents.Config) { c.QA.OpenCodeReview = true })
 	ctx := t.Context()
 	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "refs/heads/main", map[string]string{
 		"amount.go": "package main\n\nfunc Format(c int64) string {\n\treturn fmt.Sprint(c / 100)\n}\n",

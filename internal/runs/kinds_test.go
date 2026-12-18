@@ -37,9 +37,6 @@ func TestKindsAreComplete(t *testing.T) {
 		if info.submit == "" || !strings.Contains(info.reminder, "%[1]s"+info.submit) {
 			t.Errorf("%s: its reminder doesn't name its submit tool %q", k, info.submit)
 		}
-		if info.limits == nil {
-			t.Errorf("%s: no limits", k)
-		}
 	}
 	for role, used := range roles {
 		if !used {

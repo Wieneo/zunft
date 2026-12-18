@@ -58,7 +58,7 @@ func TestGitProxy(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{TokenBudget: 1000, QATimeout: time.Minute, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{TokenBudget: 1000, AllowLocalRepos: true}, QA: qa.Config{Timeout: time.Minute}}, noQueue{}, slog.Default())
 	demo, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: repoWithCommit(t, "demo.txt")})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestGitProxyCompactor(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Compactor: compactor.Config{Timeout: time.Hour}}, noQueue{}, slog.Default())
 	repo := func(name string) runs.Repo {
 		r, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: name, Remote: repoWithCommit(t, name+".txt")})
 		if err != nil {

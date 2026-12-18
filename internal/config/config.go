@@ -295,6 +295,19 @@ func Load() (Config, error) {
 	if !slices.Contains([]string{"kubernetes", "docker", "process", "none"}, cfg.RunBackend) {
 		return cfg, fmt.Errorf("invalid ZUNFT_RUN_BACKEND %q: expected kubernetes, docker, process or none", cfg.RunBackend)
 	}
+	// The runs' limits have their defaults here and nowhere else: the agents take what they are
+	// given. A run without working time would be stopped as it starts, so none may be 0.
+	for name, limit := range map[string]time.Duration{
+		"ZUNFT_RUN_QA_TIMEOUT": cfg.RunQATimeout, "ZUNFT_RUN_ENGINEER_TIMEOUT": cfg.RunEngineerTimeout, "ZUNFT_RUN_ARCHITECT_TIMEOUT": cfg.RunArchitectTimeout,
+		"ZUNFT_SUMMARY_TIMEOUT": cfg.SummaryTimeout, "ZUNFT_AUDIT_TIMEOUT": cfg.AuditTimeout, "ZUNFT_COMPACTOR_TIMEOUT": cfg.CompactorTimeout,
+	} {
+		if limit <= 0 {
+			return cfg, fmt.Errorf("%s must be more than 0, e.g. 45m", name)
+		}
+	}
+	if cfg.RunTokenBudget < 1 || cfg.ReviewTokenBudget < 1 || cfg.ReviewMaxParts < 1 || cfg.ReviewParallel < 1 {
+		return cfg, errors.New("ZUNFT_RUN_TOKEN_BUDGET, ZUNFT_REVIEW_TOKEN_BUDGET, ZUNFT_REVIEW_MAX_PARTS and ZUNFT_REVIEW_PARALLEL must be at least 1")
+	}
 	cfg.RunURL = strings.TrimRight(cfg.RunURL, "/")
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 	cfg.RunGitURL = strings.TrimRight(cmp.Or(cfg.RunGitURL, cfg.RunURL), "/")

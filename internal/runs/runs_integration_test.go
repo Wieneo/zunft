@@ -43,7 +43,7 @@ func TestLocalReposOnlyWhenAllowed(t *testing.T) {
 	pool := testdb.New(t)
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{TokenBudget: 1}, &agentstest.Queue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{TokenBudget: 1}}, &agentstest.Queue{}, slog.Default())
 	if _, err := svc.Runs.AddRepo(t.Context(), u, runs.RepoInput{Name: "demo", Remote: agentstest.GitRepo(t)}); err == nil {
 		t.Error("a local path must be refused unless local repositories are allowed")
 	}
@@ -319,7 +319,7 @@ func TestRunRoles(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	u, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{"compactor"}}, &agentstest.Queue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{"compactor"}}}, &agentstest.Queue{}, slog.Default())
 	repo, err := svc.Runs.AddRepo(ctx, u, runs.RepoInput{Name: "demo", Remote: agentstest.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)

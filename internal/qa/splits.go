@@ -60,11 +60,11 @@ var organizerActor = core.Actor{Kind: "system", ID: "organizer", Name: "Work org
 
 // Limits are the bounds a review plan must keep.
 func (s *Service) Limits() organizer.Limits {
-	return organizer.Limits{PartTokens: s.cfg.ReviewPartTokens, MaxParts: s.cfg.ReviewMaxParts}
+	return organizer.Limits{PartTokens: s.cfg.PartTokens, MaxParts: s.cfg.MaxParts}
 }
 
 // ReviewOCR reports whether the OpenCodeReview pass runs beside QA's review (D134).
-func (s *Service) ReviewOCR() bool { return s.cfg.ReviewOCR }
+func (s *Service) ReviewOCR() bool { return s.cfg.OpenCodeReview }
 
 // StartReview starts a review the worker planned: one QA run when the plan has no parts, else a
 // split. since is when the review was asked for: if one started since, the call does nothing.
@@ -103,7 +103,7 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 			}
 		}
 		next := len(plan.Parts)
-		if s.cfg.ReviewOCR {
+		if s.cfg.OpenCodeReview {
 			if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
 				SplitID: c.ID, Idx: int32(next), Kind: enum.PartKindOCR, Title: "OpenCodeReview pass of the whole change", Files: []string{}, Tokens: int32(plan.Tokens),
 			}); err != nil {
@@ -210,7 +210,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	if err != nil {
 		return err
 	}
-	over := used >= int64(s.cfg.ReviewTokenBudget)
+	over := used >= int64(s.cfg.SplitTokenBudget)
 
 	settle := func(t *dbq.ListPartsRow, status enum.PartStatus, reason string) error {
 		t.Status, t.Error = status, reason
@@ -286,7 +286,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 			}
 			continue
 		}
-		if running >= s.cfg.ReviewParallel {
+		if running >= s.cfg.Parallel {
 			break
 		}
 		if err := start(t); err != nil {
@@ -529,7 +529,7 @@ func cut(s string, n int) string {
 func (s *Service) splitFrom(ctx context.Context, c dbq.ReviewSplit) (Split, error) {
 	out := Split{
 		ID: c.ID, Status: c.Status, Summary: c.Summary, Error: c.Error, Parts: []Part{},
-		TokenBudget: s.cfg.ReviewTokenBudget, Parallel: s.cfg.ReviewParallel, CreatedAt: c.CreatedAt, FinishedAt: c.FinishedAt,
+		TokenBudget: s.cfg.SplitTokenBudget, Parallel: s.cfg.Parallel, CreatedAt: c.CreatedAt, FinishedAt: c.FinishedAt,
 	}
 	_ = json.Unmarshal(c.Plan, &out.Plan)
 	if out.Plan.Files == nil {

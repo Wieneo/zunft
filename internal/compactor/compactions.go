@@ -27,13 +27,23 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	runs *runs.Service
-	cfg  runs.Config
+	cfg  Config
+}
+
+// Config is the Compactor's settings (D90).
+type Config struct {
+	// TokenBudget is the model tokens a run may use; 0: what every run may.
+	TokenBudget int
+	// Timeout is a run's working time.
+	Timeout time.Duration
+	// Parallel is how many runs are at work at once (at least 1).
+	Parallel int
 }
 
 // New makes the service and registers the Compactor's kind of run.
-func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config()}
-	rs.Handle(runs.KindCompaction, runs.Work{Change: s.compactionChange, Brief: s.briefCompaction})
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: cfg}
+	rs.Handle(runs.KindCompaction, runs.Work{Change: s.compactionChange, Brief: s.briefCompaction, Tokens: cfg.TokenBudget, Time: cfg.Timeout})
 	return s
 }
 
@@ -107,7 +117,7 @@ func (s *Service) StartCompaction(ctx context.Context, in CompactionStart) (bool
 			return err
 		}
 		running, err := q.RunningCompactions(ctx)
-		if err != nil || int(running) >= max(s.cfg.CompactorParallel, 1) {
+		if err != nil || int(running) >= max(s.cfg.Parallel, 1) {
 			return err
 		}
 		r, err := q.GetRepo(ctx, in.Repo)

@@ -256,7 +256,11 @@ func TestURLsIn(t *testing.T) {
 
 func TestRunsOff(t *testing.T) {
 	e := setup(t, 1000)
-	off := agents.New(e.Pool, runs.Config{Backend: "none", EngineerTimeout: time.Hour, QATimeout: time.Hour, AllowLocalRepos: true}, e.Queue, slog.Default())
+	off := agents.New(e.Pool, agents.Config{
+		Runs:     runs.Config{Backend: "none", AllowLocalRepos: true},
+		Engineer: engineer.Config{Timeout: time.Hour},
+		QA:       qa.Config{Timeout: time.Hour},
+	}, e.Queue, slog.Default())
 	if _, err := off.Engineer.CreateWorkItem(t.Context(), e.User, engineer.WorkItemInput{RepoID: e.Repo.ID, Title: "x", Start: true}); !errors.Is(err, runs.ErrRunsOff) {
 		t.Errorf("starting the Engineer with runs off: %v", err)
 	}

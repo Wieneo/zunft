@@ -31,16 +31,27 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	runs *runs.Service
-	cfg  runs.Config
+	cfg  Config
 	// neighbours: a repository's neighbours for the Auditor's briefing; nil: none.
 	neighbours func(ctx context.Context, repo uuid.UUID, role string) (string, error)
 }
 
+// Config is the Auditor's settings (D81).
+type Config struct {
+	// TokenBudget is the model tokens an audit may use; 0: what every run may. The check of one
+	// finding gets what every run gets.
+	TokenBudget int
+	// Timeout is the working time of an audit, and of the check of one finding.
+	Timeout time.Duration
+	// Parallel is how many audits are at work at once (at least 1).
+	Parallel int
+}
+
 // New makes the service and registers the Auditor's kinds of run.
-func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config()}
-	rs.Handle(runs.KindAudit, runs.Work{Change: s.auditChange, Brief: s.briefAudit, Again: s.auditAgain})
-	rs.Handle(runs.KindFindingCheck, runs.Work{Brief: s.briefFindingCheck})
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: cfg}
+	rs.Handle(runs.KindAudit, runs.Work{Change: s.auditChange, Brief: s.briefAudit, Again: s.auditAgain, Tokens: cfg.TokenBudget, Time: cfg.Timeout})
+	rs.Handle(runs.KindFindingCheck, runs.Work{Brief: s.briefFindingCheck, Time: cfg.Timeout})
 	return s
 }
 
@@ -279,7 +290,7 @@ var auditorActor = core.Actor{Kind: "system", ID: runs.RoleAuditor, Name: "Audit
 // auditLockKey identifies the advisory lock that serialises starting audits.
 const auditLockKey int64 = 0x7a756e6674617564 // "zunftaud"
 
-func (s *Service) auditParallel() int { return max(s.cfg.AuditParallel, 1) }
+func (s *Service) auditParallel() int { return max(s.cfg.Parallel, 1) }
 
 // StartAudits starts Auditor runs while fewer than the parallel limit run: queued ones first
 // ("Audit now"), then repositories due for an audit. A repository that was never summarized

@@ -25,16 +25,29 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbq.Queries
 	runs *runs.Service
-	cfg  runs.Config
+	cfg  Config
 	// known lists the repositories and services the Indexer can name as connections (D93).
 	known func(ctx context.Context, repo uuid.UUID) (string, error)
 }
 
+// Config is the Indexer's settings (D77).
+type Config struct {
+	// TokenBudget is the model tokens a run may use; 0: what every run may. Reading a repository
+	// costs at least as much as reviewing a change: every step resends everything read so far.
+	TokenBudget int
+	// Timeout is a run's working time.
+	Timeout time.Duration
+	// Parallel is how many runs are at work at once (at least 1).
+	Parallel int
+}
+
 // New makes the service, registers the Indexer's kind of run, and gives briefings what the
 // summaries say.
-func New(pool *pgxpool.Pool, rs *runs.Service) *Service {
-	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: rs.Config()}
-	rs.Handle(runs.KindSummary, runs.Work{Change: s.summaryChange, Brief: s.briefSummary, Again: s.summarizeAgain})
+func New(pool *pgxpool.Pool, rs *runs.Service, cfg Config) *Service {
+	s := &Service{pool: pool, q: dbq.New(pool), runs: rs, cfg: cfg}
+	rs.Handle(runs.KindSummary, runs.Work{
+		Change: s.summaryChange, Brief: s.briefSummary, Again: s.summarizeAgain, Tokens: cfg.TokenBudget, Time: cfg.Timeout,
+	})
 	rs.WithSummaries(s)
 	return s
 }
@@ -577,7 +590,7 @@ var indexerActor = core.Actor{Kind: "system", ID: runs.RoleIndexer, Name: "Index
 // summaryLockKey identifies the advisory lock that serialises starting summaries.
 const summaryLockKey int64 = 0x7a756e6674737573 // "zunftsus"
 
-func (s *Service) summaryParallel() int { return max(s.cfg.SummaryParallel, 1) }
+func (s *Service) summaryParallel() int { return max(s.cfg.Parallel, 1) }
 
 // StartSummaries starts Indexer runs while fewer than the parallel limit run: queued ones first
 // ("Summarise now"), then repositories without a current summary. It returns how many it started.

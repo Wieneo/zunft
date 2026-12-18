@@ -45,7 +45,7 @@ func TestFixer(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Engineer: engineer.Config{Timeout: time.Hour}}, noQueue{}, slog.Default())
 	billing, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments/billing-api", Remote: gitRepo(t)})
 	deploy, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments/payments-deploy", Remote: gitRepo(t)})
 	ledger, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "payments/ledger", Remote: gitRepo(t)})
@@ -173,7 +173,11 @@ func TestPlannedFix(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, ArchitectTimeout: time.Hour, AllowLocalRepos: true}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{
+		Runs:      runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true},
+		Architect: architect.Config{Timeout: time.Hour},
+		Engineer:  engineer.Config{Timeout: time.Hour},
+	}, noQueue{}, slog.Default())
 	ledger, _ := svc.Runs.AddRepo(ctx, lena, runs.RepoInput{Name: "ledger", Remote: gitRepo(t)})
 	store := findings.New(pool)
 	result := func(severity, title string) findings.Result {

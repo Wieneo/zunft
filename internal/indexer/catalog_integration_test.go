@@ -56,7 +56,7 @@ func TestCatalogFromSummaries(t *testing.T) {
 	ctx := t.Context()
 	c := core.New(pool, slog.Default())
 	lena, _ := c.LoginOIDC(ctx, core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
-	svc := agents.New(pool, runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, SummaryParallel: 2}, noQueue{}, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true}, Indexer: indexer.Config{Parallel: 2}}, noQueue{}, slog.Default())
 	cat := catalog.New(pool)
 	links := relations.New(pool, cat, svc.Runs)
 	rec := &indexer.CatalogRecorder{Summaries: svc.Indexer, Runs: svc.Runs, Catalog: cat, Links: links, Cache: repocache.New(t.TempDir(), nil, time.Minute), Log: slog.Default()}

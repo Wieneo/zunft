@@ -50,9 +50,11 @@ func setup(t *testing.T) env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := agents.New(pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, QATimeout: time.Hour, EngineerTimeout: time.Hour,
-		MaxChangeSetBytes: 1 << 20, AllowLocalRepos: true, QABeforeAck: true, ArchitectTimeout: time.Hour,
+	svc := agents.New(pool, agents.Config{
+		Runs:      runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true},
+		Architect: architect.Config{Timeout: time.Hour},
+		Engineer:  engineer.Config{Timeout: time.Hour, MaxChangeSetBytes: 1 << 20, QABeforeAck: true},
+		QA:        qa.Config{Timeout: time.Hour},
 	}, queue{}, slog.Default())
 	svc.Dependencies.Enable(queue{})
 	repo := func(name string) runs.Repo {
@@ -601,10 +603,7 @@ func TestPushGatesWaitForTheCase(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
 	// The Engineer without QA before the ack: a checked change is ready at once.
-	alone := agents.New(e.pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
-		Roles: []string{runs.RoleEngineer},
-	}, queue{}, slog.Default())
+	alone := agents.New(e.pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer}}, Engineer: engineer.Config{Timeout: time.Hour}}, queue{}, slog.Default())
 	ob := outbox.New(e.pool, alone, queue{}, nil, slog.Default())
 
 	one, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Read GREETING", Start: true})
@@ -758,9 +757,7 @@ func TestOpenCase(t *testing.T) {
 	}
 
 	// Without the Architect: the Engineer at once.
-	alone := agents.New(e.pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer},
-	}, queue{}, slog.Default())
+	alone := agents.New(e.pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer}}, Engineer: engineer.Config{Timeout: time.Hour}}, queue{}, slog.Default())
 	direct := cases.New(e.pool, alone, outbox.New(e.pool, alone, queue{}, nil, slog.Default()), e.findings, slog.Default())
 	d, err := direct.Open(ctx, e.user, cases.OpenInput{RepoID: e.repo.ID, Title: "Rotate the secret"})
 	if err != nil || d.DesignID != nil || d.WorkItemID == nil {
@@ -1359,10 +1356,7 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 func TestEveryPendingDecisionIsShown(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
-	alone := agents.New(e.pool, runs.Config{
-		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
-		Roles: []string{runs.RoleEngineer},
-	}, queue{}, slog.Default())
+	alone := agents.New(e.pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer}}, Engineer: engineer.Config{Timeout: time.Hour}}, queue{}, slog.Default())
 	ob := outbox.New(e.pool, alone, queue{}, nil, slog.Default())
 	wi, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Read GREETING", Start: true})
 	if err != nil {

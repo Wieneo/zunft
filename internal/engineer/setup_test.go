@@ -3,8 +3,8 @@ package engineer_test
 import (
 	"testing"
 
+	"zunft/internal/agents"
 	"zunft/internal/agents/agentstest"
-	"zunft/internal/runs"
 )
 
 // env is the shared test setup; a test file adds the steps only it needs as methods.
@@ -16,7 +16,7 @@ func setup(t *testing.T, budget int) *env {
 }
 
 // setupWith is setup with the configuration changed first.
-func setupWith(t *testing.T, budget int, change func(*runs.Config)) *env {
+func setupWith(t *testing.T, budget int, change func(*agents.Config)) *env {
 	t.Helper()
 	return &env{agentstest.SetupWith(t, budget, change)}
 }
