@@ -25,8 +25,9 @@ import (
 // Zunft starts that run itself for a change a person's input asked for (D136). A fix for failed
 // checks is left as it is: once someone else pushed, the failure is theirs (D127). So is a
 // rebase of the branch (D133): its commits don't start where the branch was, so they can't be
-// replayed onto other commits. A person's input on such a task starts from the branch's new
-// head too, with the commits replayed where they can be.
+// replayed onto other commits. Nor can the task done again from its base, which replaces the
+// branch and is refused once someone else pushed to it (D138). A person's input on such a task
+// starts from the branch's new head too, with the commits replayed where they can be.
 
 // MovedActor is the one who starts the run that puts a change on top of a branch that moved.
 var MovedActor = core.Actor{Kind: "system", ID: "branch-moved", Name: "Branch moved"}
@@ -78,11 +79,12 @@ func (s *Service) CarryOver(ctx context.Context, changeSetID uuid.UUID, head str
 			return err
 		}
 		switch {
+		case from != cs.BaseSha:
+			// The task done again from its base (D138), or a rebase of the branch (D133).
+			why = "The change doesn't start on the branch, so it can't be replayed onto what someone else pushed."
+			return nil
 		case origin != enum.RunInput && origin != enum.RunMoved:
 			why = "Only a change a person's input asked for is put on top of what someone else pushed."
-			return nil
-		case from != cs.BaseSha:
-			why = "The change doesn't start at the commit it was to be pushed onto, so it can't be replayed."
 			return nil
 		}
 		if _, err := moveChangeSet(ctx, q, cs.ID, enum.ChangeSetReady, enum.ChangeSetContinued); err != nil {

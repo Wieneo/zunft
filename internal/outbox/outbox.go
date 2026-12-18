@@ -79,7 +79,8 @@ type Enqueuer interface {
 }
 
 // Pusher pushes a change set's branch to its repository. With a lease, only if the branch is
-// still at that commit there: a follow-up fix never pushes over someone else's commits.
+// still at that commit there: Zunft never pushes over someone else's commits. A branch that
+// isn't there any more fails with *Moved.
 type Pusher interface {
 	Push(ctx context.Context, repo runs.Repo, cs engineer.ChangeSet, bundle []byte, lease string) (string, error)
 }
@@ -713,6 +714,32 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 	return nil
 }
 
+// pushedLast is the commit Zunft pushed last to a task's branch: the head of the change of the
+// task's newest push that was carried out, other than this one. Empty when it pushed none there.
+func (s *Service) pushedLast(ctx context.Context, o dbq.OutboxItem, branch string) (string, error) {
+	if o.WorkItemID == nil {
+		return "", nil
+	}
+	pushes, err := s.q.PushesForWorkItem(ctx, o.WorkItemID)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range pushes {
+		if p.ID == o.ID || p.Status != enum.OutboxDone || p.ChangeSetID == nil {
+			continue
+		}
+		cs, err := s.q.GetChangeSet(ctx, *p.ChangeSetID)
+		if err != nil {
+			return "", err
+		}
+		// A change without commits pushed nothing; a task that was renamed has another branch.
+		if cs.BundleSize > 0 && cs.Branch == branch {
+			return cs.HeadSha, nil
+		}
+	}
+	return "", nil
+}
+
 // perform carries an item out and says what it did; openPull is where a person opens the pull
 // request for a change it pushed, if that is theirs to do (D124).
 func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPull string, err error) {
@@ -740,8 +767,24 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 		if len(tc.Bundle) == 0 {
 			return "", "", nil
 		}
+		// Any other change doesn't start on the branch: it is the task done again from its base,
+		// and replaces what Zunft pushed for it before. Only that: where someone else pushed to
+		// the branch since, it stays as it is (D138).
+		replaces := false
+		if lease == "" {
+			if lease, err = s.pushedLast(ctx, o, tc.ChangeSet.Branch); err != nil {
+				return "", "", err
+			}
+			replaces = lease != ""
+		}
 		// A retry pushes the same commits again.
 		result, err := s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, lease)
+		// The branch is gone: nobody's commits are there to push over, and the change that
+		// replaces it makes it anew.
+		var moved *Moved
+		if replaces && errors.As(err, &moved) && moved.To == "" {
+			result, err = s.push.Push(ctx, tc.Repo, tc.ChangeSet, tc.Bundle, "")
+		}
 		if err != nil {
 			return result, "", err
 		}

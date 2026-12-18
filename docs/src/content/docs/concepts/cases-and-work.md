@@ -58,6 +58,8 @@ Input is refused while Zunft checks a change the Engineer just handed in, while 
 
 This costs one more run and one more trip through QA. A fix for failing checks whose push is refused this way is left as it is: once someone else pushed, the checks of their commit count.
 
+**Starting a task again.** *Run the Engineer again* makes the Engineer do the task from its base, not from the branch: the old attempt is thrown away. Once the change is pushed, the new one replaces the branch after your ack, but only what Zunft pushed there. If someone else pushed to the branch since, the push fails and their commit stays. A redo can't be put on top of the old attempt, so nothing happens on its own then: send the task back, and the Engineer goes on from the branch as it is, with their commit and without the redo. To keep what is on the branch and change it, *Send back* is the way from the start.
+
 A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason. A case with a decision waiting is never done: it waits for you, whatever else goes on in it.
 
 ## Decisions
