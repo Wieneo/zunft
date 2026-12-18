@@ -21,8 +21,7 @@ import (
 // rest of Zunft relies on: a status added to the database belongs in the table or here.
 func TestChangeSetMoves(t *testing.T) {
 	ends := []enum.ChangeSetStatus{
-		enum.ChangeSetReady, enum.ChangeSetRejected, enum.ChangeSetRevised, enum.ChangeSetEmpty,
-		enum.ChangeSetMissing, enum.ChangeSetContinued,
+		enum.ChangeSetRejected, enum.ChangeSetRevised, enum.ChangeSetEmpty, enum.ChangeSetMissing, enum.ChangeSetContinued,
 	}
 	all := changeSetStatuses(t)
 	for _, s := range all {
@@ -31,6 +30,12 @@ func TestChangeSetMoves(t *testing.T) {
 			t.Errorf("%s: goes on = %v, ends = %v", s, goesOn, !goesOn)
 		}
 	}
+	// A ready change set is the outbox's from there, and nothing of Zunft's moves it on. Only a
+	// person does, who sends the task back with their input before the change is pushed (D136).
+	if tos := changeSetMoves[enum.ChangeSetReady]; !slices.Equal(tos, []enum.ChangeSetStatus{enum.ChangeSetContinued}) {
+		t.Errorf("ready goes to %v, want only to continued", tos)
+	}
+	ends = append(ends, enum.ChangeSetReady)
 	reached := map[enum.ChangeSetStatus]bool{}
 	for from, tos := range changeSetMoves {
 		if !slices.Contains(all, from) {

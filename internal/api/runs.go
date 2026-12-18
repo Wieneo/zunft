@@ -81,6 +81,14 @@ type EventsInput struct {
 	Limit int       `query:"limit" minimum:"1" maximum:"1000" default:"500"`
 }
 
+// TaskInputBody is a person's input on a task (D136).
+type TaskInputBody struct {
+	IDPath
+	Body struct {
+		Text string `json:"text" minLength:"1" maxLength:"4000" doc:"What the Engineer should do now; the run that goes on with the task reads it"`
+	}
+}
+
 func registerRuns(a huma.API, s *server) {
 	repoTags := []string{"Repositories"}
 	register(a, huma.Operation{
@@ -257,6 +265,18 @@ func registerRuns(a huma.API, s *server) {
 			return nil, err
 		}
 		return out(s.engineer.StartEngineer(ctx, u, in.ID))
+	})
+	register(a, huma.Operation{
+		OperationID: "give-task-input", Method: http.MethodPost, Path: "/api/work-items/{id}/input",
+		Summary:     "Send a task back to the Engineer with your input",
+		Description: "At any time after the Engineer started on the task (D136). A run that is working on the task is stopped, a push of its change that waits for an ack is taken back, and a new run goes on from the task's commits with the text: from the head of its branch where the change is pushed, else from the commits Zunft keeps. The change it hands in is checked, reviewed and acked like any other. Where the Engineer asks a question, the input is the answer. Refused once the change is merged or its pull request is closed.",
+		Tags:        wiTags, Security: sessionOnly,
+	}, func(ctx context.Context, in *TaskInputBody) (*Out[runs.Run], error) {
+		u, err := requireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return out(s.outbox.SendBack(ctx, u, in.ID, in.Body.Text))
 	})
 	register(a, huma.Operation{
 		OperationID: "mark-task-merged", Method: http.MethodPost, Path: "/api/work-items/{id}/merged",

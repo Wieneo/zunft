@@ -4,6 +4,8 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import Ago from '#lib/components/Ago.svelte';
 	import Ask from '#lib/components/Ask.svelte';
 	import Prose from '#lib/components/Prose.svelte';
 	import Section from '#lib/components/Section.svelte';
@@ -15,12 +17,14 @@
 	import ChangeSetView from '#lib/components/runs/ChangeSetView.svelte';
 	import { api, unwrap, type CaseGate, type CaseTicket } from '#lib/api/client.js';
 	import { changeSetQuery, runActive } from '#lib/queries.js';
+	import { giveInput } from '#lib/inputs.js';
 	import { cn } from '#lib/utils.js';
 
 	// One task of a case, on the case's page: a task has no page of its own. Its line says what
 	// it is and where it stands; opened, it shows what was asked, every run on it, its change and
 	// its pull request. The change is folded, and fetched with its diff only when opened: a change
-	// that waits for an ack is shown by that decision, further down the page.
+	// that waits for an ack is shown by that decision, further down the page. Once the Engineer
+	// has started, a person can send the task back with their input at any time (D136).
 	let {
 		t,
 		gates,
@@ -50,6 +54,21 @@
 	const pulls = $derived(
 		t.pullRequests?.length ? t.pullRequests : t.pullRequest ? [t.pullRequest] : []
 	);
+	// What people asked for after the Engineer started, newest first.
+	const inputs = $derived([...(t.inputs ?? [])].reverse());
+	// A change that is merged, or whose pull request is closed, is over: more is a new case.
+	const over = $derived(
+		(pulls.length > 0 && !pulls.some((p) => p.state === 'open')) || !!t.changeSet?.mergedAt
+	);
+	let input = $state('');
+	let sending = $state(false);
+
+	async function send(e: SubmitEvent) {
+		e.preventDefault();
+		sending = true;
+		if (await giveInput(qc, t.id, input)) input = '';
+		sending = false;
+	}
 
 	async function start() {
 		busy = true;
@@ -168,6 +187,54 @@
 				<PullRequestBlock {pr} />
 			</Section>
 		{/each}
+
+		{#if inputs.length}
+			<Section title="Input">
+				{#snippet note()}{inputs.length}{/snippet}
+				<ul class="flex flex-col gap-3">
+					{#each inputs as i (i.id)}
+						<li class="flex flex-col gap-0.5 border-l-2 pl-4">
+							<p class="text-[13px] leading-5 text-muted-foreground">
+								{i.by || 'Someone'}
+								{i.rejectedPush ? 'rejected the push and sent it back' : 'sent the task back'}
+								· <Ago at={i.createdAt} />
+							</p>
+							<p
+								class="max-w-[46rem] text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap"
+							>
+								{i.text}
+							</p>
+						</li>
+					{/each}
+				</ul>
+			</Section>
+		{/if}
+
+		{#if run && !over && !asks}
+			<form class="flex max-w-[46rem] flex-col gap-2" onsubmit={send}>
+				<label for="input-{t.id}" class="text-sm leading-5 font-semibold">
+					Send it back to the Engineer
+				</label>
+				<Textarea
+					id="input-{t.id}"
+					bind:value={input}
+					rows={3}
+					maxlength={4000}
+					required
+					placeholder="What should be different, e.g. Round to cents, not to euros."
+				/>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<p class="flex-[1_1_15rem] text-xs leading-4 text-muted-foreground">
+						A new run goes on from the task's commits with your input{active
+							? '. The run that is working on it now is stopped'
+							: ''}{pushWaits ? '. The push that waits for your ack is taken back' : ''}.
+					</p>
+					<Button type="submit" variant="outline" disabled={sending || !input.trim()}>
+						Send back
+					</Button>
+				</div>
+			</form>
+		{/if}
 
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
 			<Button size="sm" variant="outline" disabled={busy || active} onclick={start}>

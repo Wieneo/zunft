@@ -173,9 +173,10 @@ func (s *Service) changeSetQA(ctx context.Context, c *ChangeSet) error {
 }
 
 // qaRoundsFor is how often QA asked for changes before the change a run submits: the count of the
-// change it continues, one more when QA sent that one back.
+// change it continues, one more when QA sent that one back; none after a person's input (D136).
 func qaRoundsFor(ctx context.Context, q *dbq.Queries, run runs.Run) (int32, error) {
-	if run.ContinuesRunID == nil {
+	// A person's input starts the count again: QA reviews what they asked for like a new change.
+	if run.ContinuesRunID == nil || run.Reason == enum.RunInput {
 		return 0, nil
 	}
 	prev, err := q.ChangeSetForRun(ctx, *run.ContinuesRunID)

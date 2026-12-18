@@ -47,10 +47,14 @@ const (
 	RunAnswer RunReason = "answer"
 	// RunRevision: the Engineer makes the changes QA asked for (D102).
 	RunRevision RunReason = "revision"
+	// RunInput: the Engineer goes on with a person's input on the task, or their reason for
+	// rejecting its push (D136): from the task's commits, wherever they are.
+	RunInput RunReason = "input"
 )
 
-// Continues reports whether the run goes on from an earlier run's commits, not from the task's
-// base.
+// Continues reports whether a run for this reason always goes on from an earlier run's commits,
+// not from the task's base. A run on a person's input does when the task's commits aren't pushed:
+// its ContinuesRunID says so.
 func (r RunReason) Continues() bool {
 	return r == RunDependencies || r == RunAnswer || r == RunRevision
 }
@@ -81,7 +85,8 @@ const (
 	ChangeSetMissing ChangeSetStatus = "missing"
 	// ChangeSetPaused: the run's dependencies wait for a person's decision (D99).
 	ChangeSetPaused ChangeSetStatus = "paused"
-	// ChangeSetContinued: a later run took the task on, after those decisions or an answer.
+	// ChangeSetContinued: a later run took the task on: after those decisions, an answer, or a
+	// person's input (D136).
 	ChangeSetContinued ChangeSetStatus = "continued"
 )
 

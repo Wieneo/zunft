@@ -551,8 +551,11 @@ func (s *Service) Ack(ctx context.Context, by core.User, id uuid.UUID) (Item, er
 	return out, err
 }
 
-// Reject declines an item, with a short reason that feeds back into tuning the agents.
-func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason string) (Item, error) {
+// Reject declines an item, with a short reason that feeds back into tuning the agents. With
+// sendBack, the push of a task's change goes back to the Engineer with the reason: a new run
+// goes on from the change's commits and does what the reason asks (D136). Without, the change
+// ends there.
+func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason string, sendBack bool) (Item, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || len(reason) > 1000 {
 		return Item{}, core.Invalid("A reason of 1 to 1000 characters is required.")
@@ -560,6 +563,24 @@ func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason
 	var out Item
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+		if sendBack {
+			// The case's lock before the item is touched: what proposes a case's pushes takes
+			// them in that order too.
+			o, err := q.GetOutboxItem(ctx, id)
+			if err != nil {
+				return core.NotFound(err)
+			}
+			if o.Kind != enum.OutboxPushChangeSet || o.WorkItemID == nil {
+				return core.Invalid("Only the push of a task's change can be sent back to the Engineer.")
+			}
+			wi, err := q.GetWorkItem(ctx, *o.WorkItemID)
+			if err != nil {
+				return err
+			}
+			if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
+				return err
+			}
+		}
 		o, err := q.DecideOutboxItem(ctx, dbq.DecideOutboxItemParams{ID: id, Status: enum.OutboxRejected, DecidedBy: &by.ID, Reason: reason})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Invalid("This item doesn't wait for an ack.")
@@ -568,9 +589,81 @@ func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason
 			return err
 		}
 		out = s.itemFrom(ctx, o)
-		return core.WriteAudit(ctx, q, core.UserActor(by), "outbox.reject", id.String(), map[string]any{"title": o.Title, "reason": reason})
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "outbox.reject", id.String(), map[string]any{"title": o.Title, "reason": reason, "sentBack": sendBack}); err != nil {
+			return err
+		}
+		if !sendBack {
+			return nil
+		}
+		_, err = s.sendBack(ctx, tx, q, by, *o.WorkItemID, reason, &o.ID)
+		return err
 	})
 	return out, err
+}
+
+// SendBack sends a task back to the Engineer with a person's input, wherever the task stands
+// (D136): the runs at work on it are stopped, a push of its change that waits for an ack is
+// taken back, and a new run goes on from the task's commits with the text (engineer.SendBack).
+// On a task whose Engineer asks a question, the input is the answer.
+func (s *Service) SendBack(ctx context.Context, by core.User, workItemID uuid.UUID, text string) (runs.Run, error) {
+	if q, err := s.engineer.OpenQuestion(ctx, workItemID); err != nil {
+		return runs.Run{}, err
+	} else if q != nil {
+		return s.engineer.AnswerQuestion(ctx, by, *q, text)
+	}
+	var next runs.Run
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		next, err = s.sendBack(ctx, tx, s.q.WithTx(tx), by, workItemID, text, nil)
+		return err
+	})
+	return next, err
+}
+
+// sendBack does the outbox's part of sending a task back, under the case's lock, and hands the
+// rest to the Engineer's service: a change that is being pushed can't be called back; the pushes
+// that wait for an ack, or failed, are withdrawn; and the change that is on the server already
+// is named, since the new run starts on top of it. rejected is the push the text rejects, if it
+// is the reason for rejecting one.
+func (s *Service) sendBack(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by core.User, workItemID uuid.UUID, text string, rejected *uuid.UUID) (runs.Run, error) {
+	wi, err := q.GetWorkItem(ctx, workItemID)
+	if err != nil {
+		return runs.Run{}, core.NotFound(err)
+	}
+	if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
+		return runs.Run{}, err
+	}
+	if c, err := q.GetCase(ctx, wi.CaseID); err != nil {
+		return runs.Run{}, err
+	} else if c.Status == enum.CaseClosed {
+		return runs.Run{}, core.Invalid("The task's case is closed.")
+	}
+	pushes, err := q.PushesForWorkItem(ctx, &workItemID)
+	if err != nil {
+		return runs.Run{}, err
+	}
+	var pushed *uuid.UUID
+	for _, p := range pushes {
+		switch p.Status {
+		case enum.OutboxAcked, enum.OutboxRunning:
+			return runs.Run{}, core.Invalid("The task's change is being pushed. Give your input once it is.")
+		case enum.OutboxDone:
+			if pushed == nil {
+				pushed = p.ChangeSetID
+			}
+		}
+	}
+	why := by.DisplayName + " sent the task back to the Engineer."
+	withdrawn, err := q.WithdrawPushes(ctx, dbq.WithdrawPushesParams{WorkItemID: &workItemID, Reason: why})
+	if err != nil {
+		return runs.Run{}, err
+	}
+	for _, id := range withdrawn {
+		if err := core.WriteAudit(ctx, q, core.UserActor(by), "outbox.withdraw", id.String(), map[string]any{"reason": why}); err != nil {
+			return runs.Run{}, err
+		}
+	}
+	return s.engineer.SendBack(ctx, tx, q, by, engineer.SendBack{WorkItem: workItemID, Text: text, Rejected: rejected, Pushed: pushed})
 }
 
 // Execute carries out an acked item. An error asks for another attempt; on the last attempt
@@ -619,15 +712,11 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 		}
 		// A follow-up fix for failing checks goes on top of the commit that failed, and only
 		// while the branch is still there (D97, D98); a rebase of a branch that couldn't merge,
-		// only while it is still at the head that conflicted (D133).
-		lease := ""
-		if c, err := s.q.CheckForRun(ctx, &tc.ChangeSet.RunID); err == nil {
-			lease = c.HeadSha
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", err
-		} else if c, err := s.q.ConflictForRun(ctx, &tc.ChangeSet.RunID); err == nil {
-			lease = c.HeadSha
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		// only while it is still at the head that conflicted (D133); a change a person's input
+		// asked for on a pushed branch, only onto the head it started from (D136). The same
+		// holds for a change that revises one of those.
+		lease, err := s.engineer.PushedFrom(ctx, tc.ChangeSet.RunID)
+		if err != nil {
 			return "", "", err
 		}
 		if len(tc.Bundle) == 0 {

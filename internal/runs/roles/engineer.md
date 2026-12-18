@@ -38,6 +38,12 @@ Where your change touches what these repositories call or use (an API, an event,
 
 {{.Continuation}}
 {{- end}}
+{{- if .Input}}
+
+## What an engineer asks for now
+
+{{.Input}}
+{{- end}}
 {{- if .Checks}}
 
 ## The checks that failed

@@ -139,6 +139,8 @@ type WorkItem struct {
 	// PullRequests are all of the ticket's pull requests: its repository's, and for a ticket from
 	// before a task changed one repository only (D112), those in other repositories too.
 	PullRequests []runs.PullRequest `json:"pullRequests"`
+	// Inputs are what people asked for on the task after it started, oldest first (D136).
+	Inputs []Input `json:"inputs"`
 }
 
 type WorkItemInput struct {
@@ -274,6 +276,13 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
 			return err
 		}
+		// A run on a person's input that handed nothing in is tried again on that input (D136).
+		if len(prior) > 0 {
+			if next, ok, err := s.repeatInput(ctx, tx, q, &by.ID, core.UserActor(by), wi, prior[0]); err != nil || ok {
+				out = next
+				return err
+			}
+		}
 		out, err = s.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi)
 		return err
 	})
@@ -295,7 +304,8 @@ func (s *Service) queueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 	if !s.runs.RoleOn(runs.RoleEngineer) {
 		return runs.Run{}, s.runs.OffErr(runs.RoleEngineer)
 	}
-	if reason.Continues() != (continues != nil) {
+	// A run on a person's input goes on from a run's commits when they aren't pushed (D136).
+	if reason != enum.RunInput && reason.Continues() != (continues != nil) {
 		return runs.Run{}, fmt.Errorf("an Engineer run for %q: continues a run = %v", reason, continues != nil)
 	}
 	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID, Reason: reason, Continues: continues})
@@ -308,7 +318,8 @@ func (s *Service) queueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 // ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
 // of failed checks, the commit that failed (step 5b); for a conflict fix, the default branch's
 // head the branch was merged against and the branch's own head to rebase (D133); for a run that
-// continues a paused task, where the paused change started (D99).
+// continues a paused task, where the paused change started (D99); for a run on a person's input,
+// the head of the pushed branch, or where the change it goes on from started (D136).
 func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
 	switch {
 	case run.Reason == enum.RunConflict:
@@ -317,6 +328,17 @@ func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (
 	case run.Reason == enum.RunChecks:
 		c, err := s.q.CheckForRun(ctx, &run.ID)
 		return c.HeadSha, c.HeadSha, err
+	case run.Reason == enum.RunInput:
+		in, err := s.q.InputForRun(ctx, run.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", "", err
+		}
+		if in.HeadSha != "" {
+			return in.HeadSha, in.HeadSha, nil
+		}
+		if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
+			return base, base, err
+		}
 	case run.Reason.Continues():
 		if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
 			return base, base, err
@@ -363,6 +385,15 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 		}
 		b.Rebase = c.HeadSha
 		b.Vars["Pull"], b.Vars["Conflicts"] = fmt.Sprint(pr.Number), conflictBriefing(c)
+	case run.Reason == enum.RunInput:
+		// A person sent the task back with their input (D136): on the task's commits, which are
+		// the pushed branch's head, an earlier run's, or none yet.
+		if _, b.Continue, err = s.continuedBase(ctx, run); err != nil {
+			return err
+		}
+		if b.Vars["Input"], err = s.inputText(ctx, run, wi); err != nil {
+			return err
+		}
 	case run.Reason.Continues():
 		// A run that goes on from an earlier one: on that run's commits, if it uploaded any,
 		// told what was decided or answered since, or what QA asks for (D99, D100, D102).
@@ -463,6 +494,9 @@ func (s *Service) workItemFrom(ctx context.Context, wi dbq.WorkItem) (WorkItem, 
 			return out, err
 		}
 		out.ChangeSet = &c
+	}
+	if out.Inputs, err = s.Inputs(ctx, wi.ID); err != nil {
+		return out, err
 	}
 	prs, err := s.q.PullRequestsForWorkItem(ctx, &wi.ID)
 	if err != nil {
@@ -994,9 +1028,21 @@ func (s *Service) RetryTickets(ctx context.Context, r runs.Retry) (int, error) {
 			if by == nil {
 				by = it.TicketBy
 			}
-			run, err := s.QueueEngineer(ctx, tx, q, by, runs.RetryActor, wi)
+			// A run on a person's input is tried again on that input (D136); any other does
+			// the task from the start.
+			var run runs.Run
+			last, err := q.LatestRunForWorkItem(ctx, &wi.ID)
 			if err != nil {
 				return err
+			}
+			run, again, err := s.repeatInput(ctx, tx, q, by, runs.RetryActor, wi, last)
+			if err != nil {
+				return err
+			}
+			if !again {
+				if run, err = s.QueueEngineer(ctx, tx, q, by, runs.RetryActor, wi); err != nil {
+					return err
+				}
 			}
 			if err := core.WriteAudit(ctx, q, runs.RetryActor, "run.retry", run.ID.String(),
 				map[string]any{"workItem": wi.ID.String(), "retry": it.Failures, "of": r.Times}); err != nil {

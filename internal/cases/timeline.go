@@ -120,6 +120,14 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 				add(CaseEvent{At: *cs.AnsweredAt, Role: "person", Who: who, Text: "answered: " + clip(cs.Answer, 200), Detail: t.Repo.Name})
 			}
 		}
+		// What people asked for after the Engineer started (D136).
+		for _, in := range t.Inputs {
+			text, runID := "sent the task back to the Engineer", in.RunID
+			if in.RejectedPush {
+				text = "sent the rejected change back to the Engineer"
+			}
+			add(CaseEvent{At: in.CreatedAt, Role: "person", Who: cmp.Or(in.By, "Someone"), Text: text, Detail: clip(in.Text, 200), RunID: &runID})
+		}
 		outboxEvents(add, t.Outbox, "the push to "+t.Repo.Name)
 		// A branch pushed without a pull request: when it was seen merged, or said to be (D111).
 		if cs := t.ChangeSet; cs != nil && cs.MergedAt != nil {
@@ -201,7 +209,13 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "carried out " + what, Detail: ob.Result})
 	}
 	if ob.FinishedAt != nil && ob.Status == enum.OutboxWithdrawn {
-		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "didn't post " + what, Detail: ob.Reason})
+		// A review of a pull request that ended (D131), or a push whose task went back to the
+		// Engineer with a person's input (D136).
+		text := "didn't post " + what
+		if ob.Kind == enum.OutboxPushChangeSet {
+			text = "took back " + what
+		}
+		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: text, Detail: ob.Reason})
 	}
 }
 

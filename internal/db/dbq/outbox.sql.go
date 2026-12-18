@@ -519,6 +519,52 @@ func (q *Queries) PendingPushForWorkItem(ctx context.Context, workItemID *uuid.U
 	return i, err
 }
 
+const pushesForWorkItem = `-- name: PushesForWorkItem :many
+SELECT id, kind, status, title, target, change_set_id, work_item_id, run_id, created_at, decided_by, decided_at, reason, result, error, attempts, finished_at, review_id, review_request_id, approved_on_github, open_pull_url FROM outbox_items WHERE work_item_id = $1 AND kind = 'push_change_set' ORDER BY created_at DESC
+`
+
+// The pushes proposed for a task's changes, newest first.
+func (q *Queries) PushesForWorkItem(ctx context.Context, workItemID *uuid.UUID) ([]OutboxItem, error) {
+	rows, err := q.db.Query(ctx, pushesForWorkItem, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OutboxItem{}
+	for rows.Next() {
+		var i OutboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.Title,
+			&i.Target,
+			&i.ChangeSetID,
+			&i.WorkItemID,
+			&i.RunID,
+			&i.CreatedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.Reason,
+			&i.Result,
+			&i.Error,
+			&i.Attempts,
+			&i.FinishedAt,
+			&i.ReviewID,
+			&i.ReviewRequestID,
+			&i.ApprovedOnGithub,
+			&i.OpenPullUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const startOutboxItem = `-- name: StartOutboxItem :one
 UPDATE outbox_items SET status = 'running', attempts = attempts + 1
 WHERE id = $1 AND status IN ('acked', 'running')
@@ -599,6 +645,39 @@ type SupersedeReviewOutboxItemsParams struct {
 // Older pending reviews of the same pull request, once a newer one exists.
 func (q *Queries) SupersedeReviewOutboxItems(ctx context.Context, arg SupersedeReviewOutboxItemsParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, supersedeReviewOutboxItems, arg.ReviewRequestID, arg.Keep)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const withdrawPushes = `-- name: WithdrawPushes :many
+UPDATE outbox_items SET status = 'withdrawn', reason = $1, finished_at = now()
+WHERE work_item_id = $2 AND kind = 'push_change_set' AND status IN ('pending', 'failed')
+RETURNING id
+`
+
+type WithdrawPushesParams struct {
+	Reason     string
+	WorkItemID *uuid.UUID
+}
+
+// A person sent the task back to the Engineer: the pushes of its changes that wait for an ack, or
+// failed, are taken back (D136).
+func (q *Queries) WithdrawPushes(ctx context.Context, arg WithdrawPushesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, withdrawPushes, arg.Reason, arg.WorkItemID)
 	if err != nil {
 		return nil, err
 	}

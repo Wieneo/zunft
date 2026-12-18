@@ -22,6 +22,15 @@ import (
 func (wi WorkItem) Task() pipeline.Task {
 	t := taskOf(wi.ID, wi.LatestRun, wi.ChangeSet, wi.PullRequests)
 	t.DefaultBranch = wi.Repo.DefaultBranch
+	// Who sent the task back, for a run on a person's input: words only, as the checks and QA's
+	// run are.
+	if wi.LatestRun != nil {
+		for _, in := range wi.Inputs {
+			if in.RunID == wi.LatestRun.ID {
+				t.InputBy = in.By
+			}
+		}
+	}
 	return t
 }
 

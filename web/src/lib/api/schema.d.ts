@@ -1820,6 +1820,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/work-items/{id}/input': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Send a task back to the Engineer with your input
+		 * @description At any time after the Engineer started on the task (D136). A run that is working on the task is stopped, a push of its change that waits for an ack is taken back, and a new run goes on from the task's commits with the text: from the head of its branch where the change is pushed, else from the commits Zunft keeps. The change it hands in is checked, reviewed and acked like any other. Where the Engineer asks a question, the input is the answer. Refused once the change is merged or its pull request is closed.
+		 */
+		post: operations['give-task-input'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/work-items/{id}/merged': {
 		parameters: {
 			query?: never;
@@ -2219,6 +2239,7 @@ export interface components {
 			/** @description The finding it's made from, if any */
 			findingId?: string;
 			id: string;
+			inputs: components['schemas']['Input'][];
 			latestRun: components['schemas']['Run'];
 			outbox: components['schemas']['Item'];
 			pullRequest: components['schemas']['PullRequest'];
@@ -2874,6 +2895,18 @@ export interface components {
 			updated: string;
 			url: string;
 		};
+		Input: {
+			/** @description Who gave it; empty when that person is gone */
+			by: string;
+			/** Format: date-time */
+			createdAt: string;
+			id: string;
+			/** @description It is the reason a push was rejected with, sent back to the Engineer */
+			rejectedPush: boolean;
+			/** @description The run that works on it, or did */
+			runId: string;
+			text: string;
+		};
 		Issue: {
 			assignee?: string;
 			comments: components['schemas']['IssueComment'][];
@@ -3271,6 +3304,8 @@ export interface components {
 		RejectBodyBody: {
 			/** @description Why, in a sentence: it feeds back into tuning the agents */
 			reason: string;
+			/** @description For the push of a task's change: send the change back to the Engineer, who goes on from its commits and does what the reason asks. Without it the change ends here */
+			sendBack?: boolean;
 		};
 		RejectConsultBodyBody: {
 			reason: string;
@@ -3498,10 +3533,10 @@ export interface components {
 			id: string;
 			partId: string | null;
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision';
+			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */
@@ -3553,10 +3588,10 @@ export interface components {
 			/** @description The other repositories the run may read (D90, D91) */
 			reads?: components['schemas']['ReadRepo'][];
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision';
+			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
 			repo: string;
 			repoId: string;
 			/** @description The run's result, for QA runs that submitted */
@@ -3720,10 +3755,10 @@ export interface components {
 			id: string;
 			partId: string | null;
 			/**
-			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes
+			 * @description start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input
 			 * @enum {string}
 			 */
-			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision';
+			reason: 'start' | 'checks' | 'conflict' | 'dependencies' | 'answer' | 'revision' | 'input';
 			repoId: string;
 			reviewRequestId: string | null;
 			/** @enum {string} */
@@ -3867,6 +3902,10 @@ export interface components {
 			runStatus: string;
 			title: string;
 		};
+		TaskInputBodyBody: {
+			/** @description What the Engineer should do now; the run that goes on with the task reads it */
+			text: string;
+		};
 		Term: {
 			chosen: boolean;
 			fixed: boolean;
@@ -3975,6 +4014,7 @@ export interface components {
 			/** @description The finding it's made from, if any */
 			findingId?: string;
 			id: string;
+			inputs: components['schemas']['Input'][];
 			latestRun: components['schemas']['Run'];
 			outbox: components['schemas']['Item'];
 			pullRequest: components['schemas']['PullRequest'];
@@ -7612,6 +7652,41 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['WorkItemOut'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'give-task-input': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['TaskInputBodyBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Run'];
 				};
 			};
 			/** @description Error */

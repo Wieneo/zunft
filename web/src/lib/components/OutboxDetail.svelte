@@ -60,10 +60,13 @@
 		busy = false;
 	}
 
+	// Rejecting sends the change back to the Engineer with the reason, or drops it (D136): the
+	// button pressed says which, before the form is sent.
+	let sendBack = true;
 	async function reject(e: SubmitEvent) {
 		e.preventDefault();
 		busy = true;
-		if (await rejectOutbox(qc, item, reason)) {
+		if (await rejectOutbox(qc, item, reason, sendBack)) {
 			rejecting = false;
 			reason = '';
 		}
@@ -311,7 +314,8 @@
 	<DecisionBar>
 		{#snippet note()}
 			{#if rejecting}
-				Say why not. The reason stays with the change set, and the next run reads it.
+				Say why not. Sent back, the Engineer goes on from this change and does what your reason
+				asks; dropped, the change ends here.
 			{:else}
 				The ack pushes the branch to {item.target} as the bot. Nothing else in the repository changes.
 			{/if}
@@ -327,10 +331,18 @@
 					aria-label="Why not?"
 					placeholder="Why not? e.g. The fix belongs in the caller, not in Median."
 				/>
-				<div class="flex justify-end gap-2">
+				<div class="flex flex-wrap justify-end gap-2">
 					<Button type="button" variant="ghost" onclick={() => (rejecting = false)}>Cancel</Button>
-					<Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
-						Reject
+					<Button
+						type="submit"
+						variant="destructive"
+						disabled={busy || !reason.trim()}
+						onclick={() => (sendBack = false)}
+					>
+						Drop the change
+					</Button>
+					<Button type="submit" disabled={busy || !reason.trim()} onclick={() => (sendBack = true)}>
+						Send back to the Engineer
 					</Button>
 				</div>
 			</form>

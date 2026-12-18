@@ -15,10 +15,13 @@ type OutboxListInput struct {
 	Limit  int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
 }
 
+// RejectBody rejects an outbox item; the push of a task's change can go back to the Engineer
+// with the reason (D136).
 type RejectBody struct {
 	IDPath
 	Body struct {
-		Reason string `json:"reason" maxLength:"1000" doc:"Why, in a sentence: it feeds back into tuning the agents"`
+		Reason   string `json:"reason" maxLength:"1000" doc:"Why, in a sentence: it feeds back into tuning the agents"`
+		SendBack bool   `json:"sendBack,omitempty" doc:"For the push of a task's change: send the change back to the Engineer, who goes on from its commits and does what the reason asks. Without it the change ends here"`
 	}
 }
 
@@ -97,6 +100,6 @@ func registerOutbox(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
-		return out(s.outbox.Reject(ctx, u, in.ID, in.Body.Reason))
+		return out(s.outbox.Reject(ctx, u, in.ID, in.Body.Reason, in.Body.SendBack))
 	})
 }

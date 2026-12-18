@@ -787,6 +787,17 @@ type WorkItem struct {
 	CaseID      uuid.UUID
 }
 
+type WorkItemInput struct {
+	ID           uuid.UUID
+	WorkItemID   uuid.UUID
+	RunID        uuid.UUID
+	Text         string
+	CreatedBy    *uuid.UUID
+	OutboxItemID *uuid.UUID
+	HeadSha      string
+	CreatedAt    time.Time
+}
+
 type WorkerHeartbeat struct {
 	WorkerID  string
 	Version   string

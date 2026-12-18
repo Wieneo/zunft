@@ -85,6 +85,9 @@ type Task struct {
 	// Round is which of QA's requests for changes the run answers, of Rounds (D102): for a run
 	// that revises a change.
 	Round, Rounds int
+	// InputBy is who sent the task back with the input the run works on (D136): for a run on a
+	// person's input. Empty when that person is gone.
+	InputBy string
 	// Push is the outbox's push of Change: nil while none is proposed.
 	Push *Push
 	// Pulls are the task's pull requests: the one in its repository, and for a task from before a
@@ -195,6 +198,8 @@ func (t Task) atWork() string {
 		return "The Engineer goes on with the answer"
 	case enum.RunDependencies:
 		return "The Engineer goes on, now that its dependencies are decided"
+	case enum.RunInput:
+		return "The Engineer goes on with " + t.input()
 	}
 	return "The Engineer is at work"
 }
@@ -216,8 +221,18 @@ func (t Task) purpose() string {
 		return ", to go on with the answer"
 	case enum.RunDependencies:
 		return ", to go on now that its dependencies are decided"
+	case enum.RunInput:
+		return ", to go on with " + t.input()
 	}
 	return ""
+}
+
+// input names the input a run works on by who gave it.
+func (t Task) input() string {
+	if t.InputBy == "" {
+		return "an engineer's input"
+	}
+	return t.InputBy + "'s input"
 }
 
 func (t Task) onPull() string {

@@ -1151,6 +1151,12 @@
           "id": {
             "type": "string"
           },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/Input"
+            },
+            "type": "array"
+          },
           "latestRun": {
             "$ref": "#/components/schemas/Run"
           },
@@ -1221,7 +1227,8 @@
           "latestRun",
           "changeSet",
           "pullRequest",
-          "pullRequests"
+          "pullRequests",
+          "inputs"
         ],
         "type": "object"
       },
@@ -3299,6 +3306,42 @@
         ],
         "type": "object"
       },
+      "Input": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "description": "Who gave it; empty when that person is gone",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rejectedPush": {
+            "description": "It is the reason a push was rejected with, sent back to the Engineer",
+            "type": "boolean"
+          },
+          "runId": {
+            "description": "The run that works on it, or did",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "text",
+          "by",
+          "rejectedPush",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "Issue": {
         "additionalProperties": false,
         "properties": {
@@ -4571,6 +4614,10 @@
             "description": "Why, in a sentence: it feeds back into tuning the agents",
             "maxLength": 1000,
             "type": "string"
+          },
+          "sendBack": {
+            "description": "For the push of a task's change: send the change back to the Engineer, who goes on from its commits and does what the reason asks. Without it the change ends here",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5411,14 +5458,15 @@
             ]
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
             "enum": [
               "start",
               "checks",
               "conflict",
               "dependencies",
               "answer",
-              "revision"
+              "revision",
+              "input"
             ],
             "type": "string"
           },
@@ -5602,14 +5650,15 @@
             "type": "array"
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
             "enum": [
               "start",
               "checks",
               "conflict",
               "dependencies",
               "answer",
-              "revision"
+              "revision",
+              "input"
             ],
             "type": "string"
           },
@@ -6155,14 +6204,15 @@
             ]
           },
           "reason": {
-            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes; input: it goes on from the task's commits with a person's input",
             "enum": [
               "start",
               "checks",
               "conflict",
               "dependencies",
               "answer",
-              "revision"
+              "revision",
+              "input"
             ],
             "type": "string"
           },
@@ -6675,6 +6725,21 @@
         ],
         "type": "object"
       },
+      "TaskInputBodyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "What the Engineer should do now; the run that goes on with the task reads it",
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "Term": {
         "additionalProperties": false,
         "properties": {
@@ -7012,6 +7077,12 @@
           "id": {
             "type": "string"
           },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/Input"
+            },
+            "type": "array"
+          },
           "latestRun": {
             "$ref": "#/components/schemas/Run"
           },
@@ -7047,7 +7118,8 @@
           "latestRun",
           "changeSet",
           "pullRequest",
-          "pullRequests"
+          "pullRequests",
+          "inputs"
         ],
         "type": "object"
       },
@@ -12562,6 +12634,64 @@
           }
         ],
         "summary": "A task with its latest run and change set",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/work-items/{id}/input": {
+      "post": {
+        "description": "At any time after the Engineer started on the task (D136). A run that is working on the task is stopped, a push of its change that waits for an ack is taken back, and a new run goes on from the task's commits with the text: from the head of its branch where the change is pushed, else from the commits Zunft keeps. The change it hands in is checked, reviewed and acked like any other. Where the Engineer asks a question, the input is the answer. Refused once the change is merged or its pull request is closed.",
+        "operationId": "give-task-input",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskInputBodyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Send a task back to the Engineer with your input",
         "tags": [
           "Tasks"
         ]

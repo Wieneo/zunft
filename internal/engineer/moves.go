@@ -23,15 +23,19 @@ import (
 //	          → ready     it passed, and QA doesn't run
 //	reviewing → ready     QA is done with it
 //	          → revised   QA asked for changes, and a new run makes them
+//	          → continued a person sent the task back with their input (D136)
+//	ready     → continued the same, before it was pushed
 //	question  → continued someone answered, and a new run goes on with the answer (D100)
 //	paused    → continued the dependencies are decided, and a new run goes on (D99)
 //
-// The other statuses end a change set. What follows is the task's next change set, made by a
-// new run, or for a ready one the outbox.
+// A person's input takes a question and a paused change on too. The other statuses end a change
+// set. What follows is the task's next change set, made by a new run, or for a ready one the
+// outbox.
 var changeSetMoves = map[enum.ChangeSetStatus][]enum.ChangeSetStatus{
 	enum.ChangeSetPending:   {enum.ChangeSetChecking, enum.ChangeSetEmpty, enum.ChangeSetMissing},
 	enum.ChangeSetChecking:  {enum.ChangeSetRejected, enum.ChangeSetReviewing, enum.ChangeSetReady},
-	enum.ChangeSetReviewing: {enum.ChangeSetReady, enum.ChangeSetRevised},
+	enum.ChangeSetReviewing: {enum.ChangeSetReady, enum.ChangeSetRevised, enum.ChangeSetContinued},
+	enum.ChangeSetReady:     {enum.ChangeSetContinued},
 	enum.ChangeSetQuestion:  {enum.ChangeSetContinued},
 	enum.ChangeSetPaused:    {enum.ChangeSetContinued},
 }

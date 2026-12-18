@@ -79,3 +79,14 @@ RETURNING *;
 SELECT * FROM outbox_items
 WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND status = 'pending'
 ORDER BY created_at DESC LIMIT 1;
+
+-- name: PushesForWorkItem :many
+-- The pushes proposed for a task's changes, newest first.
+SELECT * FROM outbox_items WHERE work_item_id = @work_item_id AND kind = 'push_change_set' ORDER BY created_at DESC;
+
+-- name: WithdrawPushes :many
+-- A person sent the task back to the Engineer: the pushes of its changes that wait for an ack, or
+-- failed, are taken back (D136).
+UPDATE outbox_items SET status = 'withdrawn', reason = @reason, finished_at = now()
+WHERE work_item_id = @work_item_id AND kind = 'push_change_set' AND status IN ('pending', 'failed')
+RETURNING id;

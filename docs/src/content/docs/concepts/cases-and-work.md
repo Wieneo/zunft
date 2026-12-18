@@ -37,7 +37,17 @@ These are the five lanes of Work's **Pipeline**, and the stage rail on each case
 
 A review of a pull request has two stages: QA reviews it, then an engineer acks posting the review.
 
-**Going back.** A task moves back only when the Engineer is started on it again, and its card says what for: QA asked for changes, CI failed on its pull request, its branch can't be merged any more, an answer or a decision on dependencies came, or an engineer started it again. The new change then makes the same trip: Implement, Review, Ship. While a pushed change is fixed, the case's other tasks don't wait for it.
+**Going back.** A task moves back only when the Engineer is started on it again, and its card says what for: QA asked for changes, CI failed on its pull request, its branch can't be merged any more, an answer or a decision on dependencies came, an engineer gave input on it, or an engineer started it again. The new change then makes the same trip: Implement, Review, Ship. While a pushed change is fixed, the case's other tasks don't wait for it.
+
+**Your input.** Once the Engineer has started on a task, you can send it back at any time: open the task on the case's page, write what should be different, and click **Send back**. What happens then:
+
+- A run that is working on the task is stopped, the Engineer's or QA's. A push of its change that waits for an ack is taken back.
+- A new run goes on from the task's commits, with your text. Before the push, those are the commits Zunft keeps. Once the change is pushed, the run starts from the head of its branch (the pull request's, if one is open), and its change goes on top of that commit only: Zunft doesn't push over what someone else pushed since.
+- The change it hands in is checked, reviewed by QA and waits for an ack like any other. QA's count of rounds starts again.
+- More input while that run works stops it too, and the next run is told both.
+- Where the Engineer asks a question, your input is the answer.
+
+Input is refused while Zunft checks a change the Engineer just handed in, while a push is being carried out, and once the change is merged or its pull request is closed: what should change then is a new case. A run on your input that fails is tried again on that input.
 
 A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason. A case with a decision waiting is never done: it waits for you, whatever else goes on in it.
 
@@ -60,7 +70,7 @@ The rules:
 
 - **Any engineer on the team** can decide, including whoever started the case.
 - **One ack covers one bundle:** a whole change, or a whole review.
-- **Rejecting asks for a short reason,** which stays with the item.
+- **Rejecting asks for a short reason,** which stays with the item. For the push of a change you choose what follows: **Send back to the Engineer**, who goes on from the change's commits and does what your reason asks, or **Drop the change**, which ends it.
 - After a person approved Zunft's pull request on GitHub, Zunft may push up to 3 fixes for failing checks on it without a second ack, each named in a comment on the pull request. Not a fix whose checks pass again since they were run again: that one waits for an ack.
 
 ## Work

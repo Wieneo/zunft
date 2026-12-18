@@ -158,7 +158,7 @@ func TestPushAfterAck(t *testing.T) {
 	if got, _ := e.outbox.Get(t.Context(), it.ID); got.Status != enum.OutboxPending {
 		t.Errorf("executing an unacked item must do nothing: %s", got.Status)
 	}
-	if _, err := e.outbox.Reject(t.Context(), e.user, it.ID, " "); err == nil {
+	if _, err := e.outbox.Reject(t.Context(), e.user, it.ID, " ", false); err == nil {
 		t.Error("a rejection needs a reason")
 	}
 

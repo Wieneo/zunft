@@ -3,7 +3,16 @@ import { toast } from 'svelte-sonner';
 import { api, unwrap, type OutboxItem } from '#lib/api/client.js';
 
 function refresh(qc: QueryClient) {
-	for (const key of ['work-item', 'work-items', 'outbox', 'approvals-summary', 'findings']) {
+	for (const key of [
+		'work-item',
+		'work-items',
+		'outbox',
+		'approvals-summary',
+		'findings',
+		'case',
+		'cases',
+		'runs'
+	]) {
 		void qc.invalidateQueries({ queryKey: [key] });
 	}
 }
@@ -28,20 +37,29 @@ export async function ackOutbox(qc: QueryClient, item: OutboxItem): Promise<bool
 	}
 }
 
-/** Rejects an outbox item with a reason; true if it went through. */
+/**
+ * Rejects an outbox item with a reason; true if it went through. With sendBack, the push of a
+ * task's change goes back to the Engineer, who goes on from its commits with the reason (D136).
+ */
 export async function rejectOutbox(
 	qc: QueryClient,
 	item: OutboxItem,
-	reason: string
+	reason: string,
+	sendBack = false
 ): Promise<boolean> {
 	try {
 		await unwrap(
-			api.POST('/api/outbox/{id}/reject', { params: { path: { id: item.id } }, body: { reason } })
+			api.POST('/api/outbox/{id}/reject', {
+				params: { path: { id: item.id } },
+				body: { reason, sendBack }
+			})
 		);
 		toast.success(
 			item.kind === 'post_review'
 				? 'Rejected. Nothing was posted.'
-				: 'Rejected. Nothing was pushed.'
+				: sendBack
+					? 'Sent back. Nothing was pushed, and the Engineer goes on with your reason.'
+					: 'Rejected. Nothing was pushed.'
 		);
 		refresh(qc);
 		return true;

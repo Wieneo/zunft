@@ -671,6 +671,50 @@ func TestPushGatesWaitForTheCase(t *testing.T) {
 	}
 }
 
+// A person's input on a task (D136) is part of its case's story: the case's page gets the input
+// with the task, and the timeline says who sent the task back with what, and that the push that
+// waited was taken back.
+func TestInputInTheCase(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	alone := agents.New(e.pool, agents.Config{Runs: runs.Config{Backend: "process", Harness: "opencode", TokenBudget: 1000, AllowLocalRepos: true, Roles: []string{runs.RoleEngineer}}, Engineer: engineer.Config{Timeout: time.Hour}}, queue{}, slog.Default())
+	ob := outbox.New(e.pool, alone, queue{}, nil, slog.Default())
+	wi, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Show cents", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.readyChange(t, alone, ob, wi)
+	c := e.only(t)
+	if len(c.Gates) != 1 || c.Gates[0].Kind != "ack" {
+		t.Fatalf("gates = %+v; want the ack of the push", c.Gates)
+	}
+
+	run, err := ob.SendBack(ctx, e.user, wi.ID, "Round to cents, not to euros.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = e.only(t)
+	if len(c.Gates) != 0 || c.Column != "implement" || c.Summary != "Waits for a model slot, to go on with Lena Hoffmann's input" {
+		t.Errorf("after the input: column %s, summary %q, gates %+v", c.Column, c.Summary, c.Gates)
+	}
+	d := e.everyRunListed(t, c.ID)
+	if in := d.Tickets[0].Inputs; len(in) != 1 || in[0].Text != "Round to cents, not to euros." || in[0].By != "Lena Hoffmann" || in[0].RunID != run.ID || in[0].RejectedPush {
+		t.Errorf("the task's inputs = %+v", in)
+	}
+	var sent, took bool
+	for _, ev := range d.Timeline {
+		switch ev.Text {
+		case "sent the task back to the Engineer":
+			sent = ev.Role == "person" && ev.Who == "Lena Hoffmann" && ev.Detail == "Round to cents, not to euros." && ev.RunID != nil && *ev.RunID == run.ID
+		case "took back the push to billing-api":
+			took = ev.Role == "zunft" && strings.Contains(ev.Detail, "Lena Hoffmann sent the task back")
+		}
+	}
+	if !sent || !took {
+		t.Errorf("the timeline: input %v, push taken back %v: %+v", sent, took, d.Timeline)
+	}
+}
+
 // A case with the Architect's design whose quote Zunft didn't find: it waits in its Design stage,
 // then for an engineer's approval, and the approved design's tickets carry it on (D103, D112).
 func TestDesignCase(t *testing.T) {

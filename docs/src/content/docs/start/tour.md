@@ -154,7 +154,7 @@ Or, without the UI, `make e2e` runs the same QA review headlessly: it logs in as
 3. The runner then commits anything the agent left uncommitted and uploads the new commits. Zunft checks them: they build on the starting commit and contain no secrets.
 4. The change set shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone, e.g. `git fetch cs-1cc02f02.bundle zunft/…:zunft/…`.
 
-5. Once the checks pass, **Work › Needs you** shows *Ack the push to …* inside the case, with the same summary, checks and diff. Click **Ack and push**: Zunft pushes the branch to the repository, as the bot. In your repository, `git branch --list 'zunft/*'` shows it, and your CI checks it like any other branch. **Reject…** asks for a reason instead, which stays with the item.
+5. Once the checks pass, **Work › Needs you** shows *Ack the push to …* inside the case, with the same summary, checks and diff. Click **Ack and push**: Zunft pushes the branch to the repository, as the bot. In your repository, `git branch --list 'zunft/*'` shows it, and your CI checks it like any other branch. **Reject** asks for a reason instead, and what to do with the change: send it back to the Engineer with the reason, or drop it.
 
 The run itself can't push: its token only reads. Zunft pushes after an ack, only `zunft/` branches, and the task shows who acked it.
 

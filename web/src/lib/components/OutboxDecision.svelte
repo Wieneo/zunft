@@ -142,6 +142,8 @@
 				<Button size="sm" variant="outline" disabled={busy} onclick={ack}>Try again</Button>
 			{:else if item.status === 'superseded'}
 				<span class="flex-1 text-muted-foreground">A newer change set replaced this one.</span>
+			{:else if item.status === 'withdrawn'}
+				<span class="flex-1 text-muted-foreground">Not pushed: {item.reason}</span>
 			{/if}
 		</div>
 	{/if}
