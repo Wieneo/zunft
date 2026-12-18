@@ -123,6 +123,20 @@ func (a *App) EditComment(ctx context.Context, r Repo, id int64, body string) er
 	return err
 }
 
+// DeleteComment takes a comment Zunft posted on a pull request away: the comment that tells
+// people of a rewritten review is replaced by the next one, so a pull request carries one
+// (D148). A comment that is gone already is no error.
+func (a *App) DeleteComment(ctx context.Context, r Repo, id int64) error {
+	gh, err := a.Client(ctx, r, true)
+	if err != nil {
+		return err
+	}
+	if _, err = gh.Issues.DeleteComment(ctx, r.Owner, r.Name, id); NotFound(err) {
+		return nil
+	}
+	return err
+}
+
 // Pull reads a pull request, with a read-only token.
 func (a *App) Pull(ctx context.Context, r Repo, number int) (PullRequest, error) {
 	gh, err := a.Client(ctx, r, false)
@@ -235,6 +249,12 @@ func (a *App) EditReview(ctx context.Context, r Repo, number int, id int64, body
 func Unprocessable(err error) bool {
 	var e *github.ErrorResponse
 	return errors.As(err, &e) && e.Response != nil && e.Response.StatusCode == http.StatusUnprocessableEntity
+}
+
+// NotFound says GitHub has no such thing (any more).
+func NotFound(err error) bool {
+	var e *github.ErrorResponse
+	return errors.As(err, &e) && e.Response != nil && e.Response.StatusCode == http.StatusNotFound
 }
 
 // CheckRun is a check on a commit, as far as Zunft needs it. GitHub has two kinds: check runs,

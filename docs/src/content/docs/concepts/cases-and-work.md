@@ -96,10 +96,24 @@ Each such change is checked and reviewed by QA like any other, and is pushed onl
 
 - While the new review is made, the review on GitHub says so, with the earlier one folded below; for a review in parts it shows how far it is.
 - The new review replaces the text in place, so a pull request has one review by Zunft, not one per push. GitHub can't move a review's comments on lines, so the comments of a later review are in its text, each with a link to its line; the first review's comments on lines stay, and GitHub marks those whose lines changed as outdated.
+- GitHub tells nobody of an edit. So when the new review has comments or names missing tests, Zunft adds one short comment that links to it, which GitHub notifies people of. It takes away its comment for the commits before, so a pull request carries one at most; a review with nothing to act on leaves none.
 - A review is of the commit it started at. Commits pushed while it runs are reviewed after it.
 - Without your ack of a first review, nothing is posted: a review of new commits waits like the first, which it replaces.
 
 The price: nobody reads the later reviews before they are on GitHub, and your edits to the first one aren't carried over.
+
+**What GitHub notifies people of.** GitHub notifies the people on a pull request of a new comment, a new review and a push, and of no edit; the mail it sends keeps the text as it was first posted. Zunft goes by that:
+
+| What happens | On GitHub | Who is notified |
+| --- | --- | --- |
+| Zunft starts on failing checks, or on a branch that can't be merged | One new comment per pull request for each of the two | Everyone on the pull request, once |
+| Anything after: the fix waits, was pushed, passes, fails again | That comment is edited | Nobody; a push is notified by GitHub itself |
+| QA's first review, after your ack | A new review | Everyone on the pull request |
+| QA is reviewing new commits, or couldn't | The review is edited | Nobody |
+| QA's review of new commits has something to act on | The review is edited, and one new comment links to it | Everyone on the pull request |
+| QA's review of new commits has nothing to act on | The review is edited | Nobody |
+
+So a pull request gets a notification from Zunft when there is something new to read, and none for progress. What waits for your ack is in Work, not in a notification from GitHub.
 
 **What Zunft writes on GitHub looks alike.** Every comment and review starts with a headline that says where things stand, with one emoji. A fix shows a line of its steps, *Fix → Push → CI*, which moves on as Zunft edits the comment, and a review in parts a bar of how far it is. What waits for a person is in a box, the Engineer's summary and an earlier review are folded, and small print says who drafted and acked what. There are no images: a Zunft inside your network can't serve them to GitHub.
 

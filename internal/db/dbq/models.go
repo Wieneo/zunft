@@ -490,6 +490,7 @@ type PullRequest struct {
 	ReviewHead              string
 	ReviewBody              string
 	ReviewShown             string
+	ReviewNoticeCommentID   int64
 }
 
 type PullRequestCheck struct {

@@ -256,7 +256,7 @@ func TestReviewPullRequest(t *testing.T) {
 	if len(got.Comments) != 1 || got.Comments[0].Line != 4 || !strings.Contains(got.Comments[0].Body, "major") {
 		t.Errorf("inline comments: %+v", got.Comments)
 	}
-	for _, want := range []string{"### 💬 Zunft's QA review: comments", "<sub>Of `" + newHead[:8] + "`.</sub>", "the cents need a look", "Format(1050) shows 10.50", "/blob/" + newHead + "/service.go#L1) **nit:** Name the package", "Zunft reviews new commits on its own and rewrites this review.", "Lena Hoffmann approved posting it", "https://zunft.example.com/work/reviews/" + rrID.String()} {
+	for _, want := range []string{"### 💬 Zunft's QA review: comments", "<sub>Of `" + newHead[:8] + "`.</sub>", "the cents need a look", "Format(1050) shows 10.50", "/blob/" + newHead + "/service.go#L1) **nit:** Name the package", "Zunft reviews new commits on its own and rewrites this review; a new comment says so when it has something to act on.", "Lena Hoffmann approved posting it", "https://zunft.example.com/work/reviews/" + rrID.String()} {
 		if !strings.Contains(got.Body, want) {
 			t.Errorf("the review's text lacks %q:\n%s", want, got.Body)
 		}

@@ -269,6 +269,9 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 			return "", fmt.Errorf("updating the review: %w", err)
 		}
 		keep(pr.ReviewID, body)
+		if err := s.reviewNotice(ctx, r, pr, t); err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("Updated QA's review on pull request #%d: %s", pr.Number, pr.Url), nil
 	}
 	t.rest = rest
@@ -288,6 +291,35 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 		url = pr.Url
 	}
 	return fmt.Sprintf("Posted QA's review on pull request #%d: %s", pr.Number, url), nil
+}
+
+// reviewNotice tells people of a review Zunft rewrote (D148). GitHub notifies the people on a
+// pull request of a new comment or review and never of an edit, so a rewritten review reaches
+// nobody. Where it has something to act on, comments or missing tests, Zunft adds one short
+// comment that links to it; the one for the commits before is deleted, so a pull request
+// carries one at most. A review with nothing to act on leaves none: good news needs no mail.
+// The comment not getting through fails the post, which is tried again; the review itself is
+// rewritten by then, and rewriting it again changes nothing.
+func (s *Service) reviewNotice(ctx context.Context, r githubapp.Repo, pr dbq.PullRequest, t reviewText) error {
+	var id int64
+	if t.findings() != "" {
+		var err error
+		if id, err = s.github.Comment(ctx, r, int(pr.Number), t.notice(fmt.Sprintf("%s#pullrequestreview-%d", pr.Url, pr.ReviewID))); err != nil {
+			return fmt.Errorf("telling of the rewritten review: %w", err)
+		}
+	}
+	if pr.ReviewNoticeCommentID == 0 && id == 0 {
+		return nil
+	}
+	if pr.ReviewNoticeCommentID != 0 {
+		if err := s.github.DeleteComment(ctx, r, pr.ReviewNoticeCommentID); err != nil {
+			s.log.Warn("outbox: deleting the comment about the review before", "pull", pr.Number, "err", err)
+		}
+	}
+	if err := s.q.SetReviewNoticeComment(ctx, dbq.SetReviewNoticeCommentParams{ID: pr.ID, CommentID: id}); err != nil {
+		s.log.Warn("outbox: keeping the comment about the review", "pull", pr.Number, "err", err)
+	}
+	return nil
 }
 
 // ReviewShownDone is what a pull request's review_shown says while the review on GitHub shows
@@ -360,11 +392,45 @@ func (t reviewText) body() string {
 	if t.updated {
 		fmt.Fprintf(&b, "<sub>%s. Zunft reviewed the new commits on its own and rewrote this review; an engineer acked the first one. Comments on lines are from earlier commits.", voices)
 	} else {
-		fmt.Fprintf(&b, "<sub>%s; %s approved posting it in Zunft. Zunft reviews new commits on its own and rewrites this review.", voices, cmp.Or(t.by, "an engineer"))
+		fmt.Fprintf(&b, "<sub>%s; %s approved posting it in Zunft. Zunft reviews new commits on its own and rewrites this review; a new comment says so when it has something to act on.", voices, cmp.Or(t.by, "an engineer"))
 	}
 	if t.link != "" {
 		fmt.Fprintf(&b, " [The review in Zunft](%s)", t.link)
 	}
 	b.WriteString("</sub>\n")
+	return b.String()
+}
+
+// findings is what a review has for the author to act on, in words: "2 comments, 1 missing
+// test". Empty when it has nothing.
+func (t reviewText) findings() string {
+	count := func(n int, one string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %ss", n, one)
+	}
+	var parts []string
+	if n := len(t.review.Comments); n > 0 {
+		parts = append(parts, count(n, "comment"))
+	}
+	if n := len(t.review.MissingTests); n > 0 {
+		parts = append(parts, count(n, "missing test"))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// notice is the comment that tells of a rewritten review, at url (D148). It is what GitHub
+// mails, so it stands on its own: the verdict, the commit, the summary and how much there is to
+// act on, with the way to the review.
+func (t reviewText) notice(url string) string {
+	rv := t.review
+	var b strings.Builder
+	b.WriteString(gfm.Title(verdictEmoji[rv.Verdict], "Zunft's QA reviewed the new commits: "+verdictWords[rv.Verdict]))
+	if t.head != "" {
+		fmt.Fprintf(&b, "<sub>Of `%s`.</sub>\n\n", short(t.head))
+	}
+	fmt.Fprintf(&b, "%s\n\n**%s** in [Zunft's review](%s).\n", strings.TrimSpace(rv.Summary), t.findings(), url)
+	b.WriteString("\n---\n<sub>Zunft rewrote its review of this pull request in place, and GitHub sends no notification for an edit: this comment is the notification. Zunft takes it away when a newer review replaces it.</sub>\n")
 	return b.String()
 }

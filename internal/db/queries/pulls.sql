@@ -38,6 +38,10 @@ UPDATE pull_requests SET review_request_id = @review_request_id WHERE id = @id;
 -- QA's review as it is on GitHub now: which review, of which commit, and its text (D146).
 UPDATE pull_requests SET review_id = @review_id, review_head = @head, review_body = @body, review_shown = @shown WHERE id = @id;
 
+-- name: SetReviewNoticeComment :exec
+-- The id of the one comment that tells people of a review Zunft rewrote (D148); 0 for none.
+UPDATE pull_requests SET review_notice_comment_id = @comment_id WHERE id = @id;
+
 -- name: SetReviewShown :exec
 -- What the review on GitHub says right now about a newer review that is under way (D146).
 UPDATE pull_requests SET review_shown = @shown WHERE id = @id;

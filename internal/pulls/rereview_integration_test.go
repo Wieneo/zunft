@@ -1,6 +1,7 @@
 package pulls_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -66,19 +67,25 @@ func (e *env) qaStarts(t *testing.T, rrID uuid.UUID) uuid.UUID {
 	return rr.LatestRun.ID
 }
 
-// qaHandsIn has a running review hand in its result, and what the worker does then: the review
-// is proposed for posting. nil when it isn't.
+// qaHandsIn has a running review hand in its result, with one comment, and what the worker does
+// then: the review is proposed for posting. nil when it isn't.
 func (e *env) qaHandsIn(t *testing.T, rrID, runID uuid.UUID, summary string) *outbox.Item {
+	t.Helper()
+	return e.qaFinds(t, rrID, runID, qa.ReviewInput{
+		Verdict: "comment", Summary: summary,
+		Comments: []qa.Comment{{Path: "amount.go", Line: 4, Severity: "major", Body: "The cents are lost."}},
+	})
+}
+
+// qaFinds is qaHandsIn with the review QA hands in.
+func (e *env) qaFinds(t *testing.T, rrID, runID uuid.UUID, in qa.ReviewInput) *outbox.Item {
 	t.Helper()
 	ctx := t.Context()
 	run, err := e.runs.Runs.Run(ctx, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{
-		Verdict: "comment", Summary: summary,
-		Comments: []qa.Comment{{Path: "amount.go", Line: 4, Severity: "major", Body: "The cents are lost."}},
-	}); err != nil {
+	if _, err := e.runs.QA.SubmitReview(ctx, run, in); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Runs.Finish(ctx, runID, enum.RunSucceeded, ""); err != nil {
@@ -145,6 +152,10 @@ func TestNewCommitsAreReviewedAndTheReviewIsRewritten(t *testing.T) {
 	ctx := t.Context()
 	rrID, first := e.posted(t)
 	has(t, e.onGitHub(t), []string{"### 💬 Zunft's QA review: comments", "<sub>Of `" + first[:8] + "`.</sub>", "drops the cents", "Lena Hoffmann approved posting it in Zunft"}, "is reviewing")
+	// GitHub notifies people of the review itself: no comment beside it.
+	if said := e.gh.Pull(reviewOwner, reviewRepo, 1).Comments; len(said) != 0 {
+		t.Fatalf("a comment beside the first review: %+v", said)
+	}
 
 	second := e.theyPush(t, "cents.go")
 	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
@@ -272,4 +283,67 @@ func TestWithoutAFirstAckAReviewOfNewCommitsWaits(t *testing.T) {
 	if p := e.gh.Pull(reviewOwner, reviewRepo, 1); len(p.Reviews) != 0 {
 		t.Errorf("a review was posted without an ack: %+v", p.Reviews)
 	}
+}
+
+// GitHub notifies the people on a pull request of a new comment or review, never of an edit. So
+// a rewritten review that has something to act on is told in one short comment (D148): the one
+// for the commits before is taken away, and a review with nothing to act on leaves none.
+func TestARewrittenReviewIsToldInOneComment(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	rrID, _ := e.posted(t)
+	// rewrite is a push, QA's review of it, and its post, which needs no ack.
+	rewrite := func(file string, in qa.ReviewInput) string {
+		t.Helper()
+		sha := e.theyPush(t, file)
+		it := e.qaFinds(t, rrID, e.qaStarts(t, rrID), in)
+		if it == nil || !it.WithoutAck {
+			t.Fatalf("the review of %s: %+v", file, it)
+		}
+		if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	said := func() []string {
+		t.Helper()
+		var out []string
+		for _, c := range e.gh.Pull(reviewOwner, reviewRepo, 1).Comments {
+			out = append(out, c.Body)
+		}
+		return out
+	}
+	review := fmt.Sprintf("/pull/1#pullrequestreview-%d)", e.gh.Pull(reviewOwner, reviewRepo, 1).Reviews[0].ID)
+
+	second := rewrite("cents.go", qa.ReviewInput{
+		Verdict: "request_changes", Summary: "The cents are still lost.", MissingTests: []string{"Format(1050)"},
+		Comments: []qa.Comment{{Path: "amount.go", Line: 4, Severity: "blocker", Body: "Integer division."}, {Path: "cents.go", Line: 1, Severity: "nit", Body: "Empty file."}},
+	})
+	now := said()
+	if len(now) != 1 {
+		t.Fatalf("after a review with comments: %q", now)
+	}
+	has(t, now[0], []string{
+		"### 🛠️ Zunft's QA reviewed the new commits: changes suggested\n\n", "<sub>Of `" + second[:8] + "`.</sub>",
+		"The cents are still lost.", "**2 comments, 1 missing test** in [Zunft's review](", review,
+		"GitHub sends no notification for an edit: this comment is the notification.",
+	}, "Integer division.")
+	has(t, e.onGitHub(t), []string{"Integer division.", "Format(1050)"})
+
+	// The next one replaces it: a pull request carries one.
+	third := rewrite("more.go", qa.ReviewInput{
+		Verdict: "comment", Summary: "One thing left.",
+		Comments: []qa.Comment{{Path: "amount.go", Line: 4, Severity: "major", Body: "Round, don't cut."}},
+	})
+	if now = said(); len(now) != 1 {
+		t.Fatalf("after the next review with comments: %q", now)
+	}
+	has(t, now[0], []string{"### 💬 Zunft's QA reviewed the new commits: comments", "<sub>Of `" + third[:8] + "`.</sub>", "One thing left.", "**1 comment** in [Zunft's review](", review}, "still lost")
+
+	// Nothing to act on: the review says so, and no comment is left to say otherwise.
+	rewrite("done.go", qa.ReviewInput{Verdict: "approve", Summary: "All fine now."})
+	if now = said(); len(now) != 0 {
+		t.Fatalf("after a review with nothing to act on: %q", now)
+	}
+	has(t, e.onGitHub(t), []string{"### ✅ Zunft's QA review: looks good", "All fine now."}, "Round, don't cut.")
 }

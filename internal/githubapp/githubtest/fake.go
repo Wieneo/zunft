@@ -706,6 +706,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v3/repos/{owner}/{repo}/pulls/{number}/reviews/{id}", s.updateReview)
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
 	m.HandleFunc("PATCH /api/v3/repos/{owner}/{repo}/issues/comments/{id}", s.editComment)
+	m.HandleFunc("DELETE /api/v3/repos/{owner}/{repo}/issues/comments/{id}", s.deleteComment)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/check-runs", s.checkRuns)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/status", s.combinedStatus)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/contents/{path...}", s.contents)
@@ -1143,6 +1144,26 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request) {
 	p.Comments = append(p.Comments, Comment{ID: id, User: Bot, Body: in.Body})
 	s.mu.Unlock()
 	writeJSON(w, http.StatusCreated, &github.IssueComment{ID: new(id), Body: new(in.Body)})
+}
+
+func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
+	repo := s.repoFor(w, r, true)
+	if repo == nil {
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range repo.Pulls {
+		for i := range p.Comments {
+			if p.Comments[i].ID == id {
+				p.Comments = append(p.Comments[:i], p.Comments[i+1:]...)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+	}
+	fail(w, http.StatusNotFound, "Not Found")
 }
 
 func (s *Server) editComment(w http.ResponseWriter, r *http.Request) {
