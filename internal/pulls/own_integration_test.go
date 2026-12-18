@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"zunft/internal/engineer"
 	"zunft/internal/enum"
 )
@@ -70,18 +72,23 @@ func TestPersonOpensZunftsPullRequest(t *testing.T) {
 		t.Fatalf("checks: %+v", w.PullRequest.Checks)
 	}
 
-	// Someone pushes onto the branch and reopens the pull request: not the change QA saw.
+	// Someone pushes onto the branch: not the change QA saw, so QA reviews the pull request
+	// (D146). The stranger's pull request of the same branch name is reviewed again too.
+	stranger := e.q.reviews[0]
 	if _, err := e.gh.Commit("example-org", "payments-api", cs.Branch, "", map[string]string{"README.md": "x\n"}, "Readme"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.gh.SetPull("example-org", "payments-api", 2, "closed"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.gh.SetPull("example-org", "payments-api", 2, "reopened"); err != nil {
-		t.Fatal(err)
-	}
 	e.q.handled(t, e.svc)
-	if len(e.q.reviews) != 2 {
+	var own []uuid.UUID
+	for _, id := range e.q.reviews {
+		if id != stranger {
+			own = append(own, id)
+		}
+	}
+	if len(own) != 1 {
 		t.Fatalf("a pull request with someone else's commits isn't reviewed: %v", e.q.reviews)
+	}
+	if rr, err := e.runs.QA.ReviewRequest(ctx, own[0]); err != nil || rr.PullRequest == nil || rr.PullRequest.Number != 2 {
+		t.Fatalf("the review is of %+v, %v; want the task's pull request", rr.PullRequest, err)
 	}
 }

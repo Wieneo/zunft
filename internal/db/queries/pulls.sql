@@ -34,6 +34,22 @@ SELECT * FROM pull_requests WHERE review_request_id = @review_request_id;
 -- name: SetPullRequestReviewRequest :exec
 UPDATE pull_requests SET review_request_id = @review_request_id WHERE id = @id;
 
+-- name: SetPostedReview :exec
+-- QA's review as it is on GitHub now: which review, of which commit, and its text (D146).
+UPDATE pull_requests SET review_id = @review_id, review_head = @head, review_body = @body, review_shown = @shown WHERE id = @id;
+
+-- name: SetReviewShown :exec
+-- What the review on GitHub says right now about a newer review that is under way (D146).
+UPDATE pull_requests SET review_shown = @shown WHERE id = @id;
+
+-- name: PullRequestsBehindTheirReview :many
+-- The open pull requests whose head isn't the commit QA reviews or reviewed last, or isn't the
+-- commit the review on GitHub is of: new commits came since (D146).
+SELECT p.* FROM pull_requests p JOIN review_requests rr ON rr.id = p.review_request_id
+WHERE p.state = 'open' AND p.head_sha <> ''
+	AND (p.head_sha <> rr.head OR (p.review_id <> 0 AND (p.head_sha <> p.review_head OR p.review_shown <> 'done')))
+ORDER BY p.updated_at;
+
 -- name: InsertGitHubEvent :one
 INSERT INTO github_events (delivery, event, action, payload) VALUES (@delivery, @event, @action, @payload)
 ON CONFLICT (delivery) DO NOTHING
@@ -121,6 +137,12 @@ JOIN change_sets cs ON cs.id = o.change_set_id
 JOIN work_items wi ON wi.id = cs.work_item_id
 WHERE o.kind = 'push_change_set' AND o.status = 'done' AND wi.repo_id = @repo_id AND cs.branch = @branch
 ORDER BY o.finished_at DESC LIMIT 1;
+
+-- name: ReviewedChangeAt :one
+-- Whether a commit is the head of a change of a task that QA reviewed: a pull request at it
+-- carries what QA saw before the ack, also while the push's own record isn't finished (D124).
+SELECT EXISTS (SELECT 1 FROM change_sets cs JOIN reviews rv ON rv.change_set_id = cs.id
+	WHERE cs.work_item_id = @work_item_id AND cs.head_sha = @head_sha::text);
 
 -- name: SetPullRequestApproval :exec
 -- A person approved (by set) or their approval went (by empty, only if it was theirs).

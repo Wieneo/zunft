@@ -139,10 +139,15 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 	return s.ReviewRequest(ctx, id)
 }
 
+// ErrReviewRunning: a review of the pull request is still running. It ends first; the head is
+// reviewed after it (D146).
+var ErrReviewRunning = core.Invalid("A review of this pull request is running.")
+
 // ReviewPull reviews a pull request on GitHub (step 5b): with a new review request the first
 // time, else with its review request again, at the pull request's current head. No person asked;
 // the worker plans it like any review. The pull request's row is locked meanwhile, so two events
-// at once make one review request.
+// at once make one review request. While a review of it runs, nothing is started and the commit
+// under review stays the request's (ErrReviewRunning): a review is always of the request's head.
 func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewRequestInput) (uuid.UUID, error) {
 	if !s.runs.RoleOn(runs.RoleQA) {
 		return uuid.Nil, s.runs.OffErr(runs.RoleQA)
@@ -175,7 +180,12 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 		} else {
 			action = "review_request.review_again"
 			if c, err := q.LatestSplitForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == enum.SplitRunning {
-				return core.Invalid("A review of this pull request is running in parts.")
+				return ErrReviewRunning
+			}
+			if running, err := q.ReviewRunning(ctx, pr.ReviewRequestID); err != nil {
+				return err
+			} else if running {
+				return ErrReviewRunning
 			}
 			if rr, err = q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
 				ID: *pr.ReviewRequestID, Title: in.Title, Description: in.Description, Base: in.Base, Head: in.Head,

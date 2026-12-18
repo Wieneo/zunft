@@ -195,12 +195,12 @@ type ReviewComment struct {
 }
 
 // CreateReview posts a review that only comments: it never approves or asks for changes, so
-// only people count for branch protection. commit is the commit reviewed. Only the outbox
-// calls it.
-func (a *App) CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (string, error) {
+// only people count for branch protection. commit is the commit reviewed. It returns the
+// review's id, which EditReview takes, and its page. Only the outbox calls it.
+func (a *App) CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (int64, string, error) {
 	gh, err := a.Client(ctx, r, true)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	req := &github.PullRequestReviewRequest{Body: new(body), Event: new("COMMENT")}
 	if commit != "" {
@@ -213,9 +213,21 @@ func (a *App) CreateReview(ctx context.Context, r Repo, number int, commit, body
 	}
 	rv, _, err := gh.PullRequests.CreateReview(ctx, r.Owner, r.Name, number, req)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
-	return rv.GetHTMLURL(), nil
+	return rv.GetID(), rv.GetHTMLURL(), nil
+}
+
+// EditReview rewrites the text of a review Zunft posted: QA's review of a pull request is kept
+// current in place, so new commits never add another one (D146). The comments the review made
+// on lines stay as they are; GitHub marks those whose lines changed as outdated.
+func (a *App) EditReview(ctx context.Context, r Repo, number int, id int64, body string) error {
+	gh, err := a.Client(ctx, r, true)
+	if err != nil {
+		return err
+	}
+	_, _, err = gh.PullRequests.UpdateReview(ctx, r.Owner, r.Name, number, id, body)
+	return err
 }
 
 // Unprocessable says GitHub refused a request's content (422), e.g. a review comment on a line

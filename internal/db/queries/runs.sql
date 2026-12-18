@@ -145,6 +145,10 @@ SELECT * FROM work_items WHERE id = @id;
 -- name: ListWorkItems :many
 SELECT * FROM work_items ORDER BY created_at DESC LIMIT @max_rows;
 
+-- name: ReviewRunning :one
+-- Whether a run of the request is still to end, a part's included.
+SELECT EXISTS (SELECT 1 FROM runs WHERE review_request_id = @review_request_id AND status IN ('queued', 'running'));
+
 -- name: AllRunsForReviewRequest :many
 -- All the request's runs, its split's parts included, for a case's timeline.
 SELECT * FROM runs WHERE review_request_id = @review_request_id ORDER BY created_at DESC;

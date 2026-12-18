@@ -52,11 +52,11 @@ Implements a task, in one repository, following the team's guidelines.
 
 Checks changes for correctness, test quality and the team's standards, within the diff.
 
-- **Runs** on every pull request on GitHub, from people or agents, when it's opened, reopened or marked ready for review (*Review again* reviews new pushes); not on the pull request of one of Zunft's own changes, which QA reviewed before the ack. On a review a person asks for in Zunft. And on Zunft's own changes, once every task of a case is implemented and the changes passed their checks.
+- **Runs** on every pull request on GitHub, from people or agents, when it's opened, reopened, marked ready for review or pushed to; not on the pull request of one of Zunft's own changes, which QA reviewed before the ack. On a review a person asks for in Zunft. And on Zunft's own changes, once every task of a case is implemented and the changes passed their checks.
 - **Reads** the diff, the pull request's description, the linked task, the guidelines, CI results, and the related repositories from the map, those that call or use this one first. Where the change touches what they use, QA searches them for the call sites and names in the review which of them the change breaks.
 - **Can** read the repository and its neighbours, run tests and linters, read memory, other repositories' summaries and the web tools. Its file-editing tools are off.
 - **Hands in** a review: a verdict, a summary, comments by file and line, and missing tests.
-- **A person decides** for a pull request: the review waits in its case, editable, and Zunft posts it after the ack, as a review that only comments. For Zunft's own change: *Request changes* sends it back to the Engineer (at most twice); otherwise it waits for the ack with QA's review next to it. `ZUNFT_QA_BEFORE_ACK=false` skips this.
+- **A person decides** for a pull request: the first review waits in its case, editable, and Zunft posts it after the ack, as a review that only comments. After that, QA's review of new commits [replaces it in place](cases-and-work.md#decisions) without another ack. For Zunft's own change: *Request changes* sends it back to the Engineer (at most twice); otherwise it waits for the ack with QA's review next to it. `ZUNFT_QA_BEFORE_ACK=false` skips this.
 
 QA relies on hard signals (tests, linters) first, because a model reviewing output from the same model shares its blind spots. It doesn't comment on what a linter already enforces. Changes too large for one run are [reviewed in parts](large-reviews.md). With `ZUNFT_REVIEW_OCR` on, a run of [Open Code Review](large-reviews.md) also reviews the change in parallel, and the synthesis merges both findings into the one review QA owns; the pass's verdict never counts.
 

@@ -45,11 +45,14 @@
 		busy = false;
 	}
 	// Who let it go: an engineer's ack, or Zunft itself, which pushes a few fixes for failing
-	// checks and rebases onto a pull request on its own (D140).
+	// checks and rebases onto a pull request on its own (D140), and keeps a review it posted
+	// current after new commits (D146).
 	const ackedBy = $derived(
-		item.withoutAck
-			? `No ack needed: Zunft pushes a few ${item.checksFix ? 'fixes for failing checks' : 'rebases of its own branch'} itself`
-			: `Acked by ${item.decidedBy}`
+		!item.withoutAck
+			? `Acked by ${item.decidedBy}`
+			: item.kind === 'post_review'
+				? 'No ack needed: it replaces the review an engineer acked for this pull request'
+				: `No ack needed: Zunft pushes a few ${item.checksFix ? 'fixes for failing checks' : 'rebases of its own branch'} itself`
 	);
 </script>
 

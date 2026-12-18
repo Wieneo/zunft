@@ -703,6 +703,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/pulls/{number}/files", s.pullFiles)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/pulls/{number}/reviews", s.listReviews)
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
+	m.HandleFunc("PUT /api/v3/repos/{owner}/{repo}/pulls/{number}/reviews/{id}", s.updateReview)
 	m.HandleFunc("POST /api/v3/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
 	m.HandleFunc("PATCH /api/v3/repos/{owner}/{repo}/issues/comments/{id}", s.editComment)
 	m.HandleFunc("GET /api/v3/repos/{owner}/{repo}/commits/{ref}/check-runs", s.checkRuns)
@@ -1099,6 +1100,32 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	out := reviewJSON(rv)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, out)
+}
+
+// updateReview rewrites a review's text, like GitHub: its comments on lines stay.
+func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
+	_, p := s.pullFor(w, r, true)
+	if p == nil {
+		return
+	}
+	var in struct {
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rv := range p.Reviews {
+		if rv.ID == id {
+			rv.Body = in.Body
+			writeJSON(w, http.StatusOK, reviewJSON(rv))
+			return
+		}
+	}
+	fail(w, http.StatusNotFound, "Not Found")
 }
 
 func (s *Server) createComment(w http.ResponseWriter, r *http.Request) {

@@ -43,9 +43,10 @@ type Item struct {
 	ReviewRequestID *uuid.UUID `json:"reviewRequestId,omitempty"`
 	// ChecksFix: the change fixes the failing checks of the ticket's pull request (step 5b).
 	ChecksFix *ChecksFix `json:"checksFix,omitempty"`
-	// WithoutAck: Zunft acked it itself. It is a fix for the failing checks of the task's pull
-	// request (ChecksFix), or else a rebase of its branch, of the few Zunft pushes on its own (D140).
-	WithoutAck bool `json:"withoutAck" doc:"Zunft acked the push itself: a fix for failing checks, or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140)"`
+	// WithoutAck: Zunft acked it itself. A push is a fix for the failing checks of the task's
+	// pull request (ChecksFix), or else a rebase of its branch, of the few Zunft pushes on its
+	// own (D140). A review replaces the one an engineer acked for the same pull request (D146).
+	WithoutAck bool `json:"withoutAck" doc:"Zunft acked it itself: a push that is a fix for failing checks or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140); or a review of new commits that replaces the review an engineer acked for the pull request (D146)"`
 	// OpenPullURL: the change is pushed and waits for a person to open its pull request there, so
 	// that they are its author (D124).
 	OpenPullURL string     `json:"openPullUrl,omitempty" doc:"Where a person opens the pull request for the pushed change: the code host's form, filled in. Empty where Zunft opened it, one was open already, or there is none to open"`

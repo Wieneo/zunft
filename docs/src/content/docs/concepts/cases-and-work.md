@@ -72,7 +72,7 @@ Everything that waits for a person is a decision inside its case. Each shows exa
 | **Ack a push** | A change that passed Zunft's checks and QA | Zunft pushes the branch |
 | **Open a pull request** | A change Zunft pushed to a repository on GitHub | GitHub's form opens, filled in with the task and what the Engineer did. You open the pull request and are its author; Zunft links it to the task |
 | **Ack a fix for failing checks** | The Engineer's fix for CI that failed on Zunft's pull request, once Zunft has made its 3 pushes without an ack there (below) | Zunft pushes it onto the same pull request |
-| **Post a review** | QA's review of a person's pull request | Zunft posts it on GitHub as a review that only comments |
+| **Post a review** | QA's first review of a person's pull request | Zunft posts it on GitHub as a review that only comments, and keeps it current after new commits (below) |
 | **Answer a question** | The Engineer couldn't go on without a decision | A new run continues from its commits, with the answer |
 | **Approve dependencies** | A command that installs dependencies, new for the repository or with changed files | A sandbox with internet fetches them, and the task goes on. The decision also settles the repository's other requests it answers ([how](runs.md#dependencies-on-request)) |
 | **A finding still holds** | The Auditor still sees a finding after the case's work was merged | Send it back to the Engineer, ask the Auditor to check again, or close the case |
@@ -91,6 +91,15 @@ The rules:
 Each such change is checked and reviewed by QA like any other, and is pushed only while the branch is where Zunft left it. Zunft says what it pushed in the comment it keeps on the pull request, which it edits in place: one about the checks, one about the merge. After 3 pushes, fixes and rebases together, the next one waits for an ack again. A fix whose checks pass again since they were run again waits too.
 
 **A fix or a rebase that waits says so on the pull request.** The same comment then says that it waits for an engineer's ack in Zunft, why Zunft didn't push it on its own, and links to the task. Afterwards it says what became of it: pushed, and who acked it; dropped; sent back to the Engineer; or taken back because someone else pushed. Such a push gets no comment of its own. GitHub sends no notification for an edited comment, so this is for whoever opens the pull request; the decision itself is in Work, as always.
+
+**After your ack of a review, Zunft keeps it current.** You ack QA's first review of a person's pull request, edited if you like. When new commits are pushed, QA reviews the pull request again on its own, and Zunft rewrites the review it posted, without another ack:
+
+- While the new review is made, the review on GitHub says so, with the earlier one folded below; for a review in parts it shows how far it is.
+- The new review replaces the text in place, so a pull request has one review by Zunft, not one per push. GitHub can't move a review's comments on lines, so the comments of a later review are in its text, each with a link to its line; the first review's comments on lines stay, and GitHub marks those whose lines changed as outdated.
+- A review is of the commit it started at. Commits pushed while it runs are reviewed after it.
+- Without your ack of a first review, nothing is posted: a review of new commits waits like the first, which it replaces.
+
+The price: nobody reads the later reviews before they are on GitHub, and your edits to the first one aren't carried over.
 
 The price: the reviewer on GitHub is the first person to read those commits, and CI runs them before anyone looked. Nothing merges without the review your repository asks for.
 

@@ -1650,6 +1650,18 @@ func (q *Queries) ReviewForRun(ctx context.Context, runID *uuid.UUID) (Review, e
 	return i, err
 }
 
+const reviewRunning = `-- name: ReviewRunning :one
+SELECT EXISTS (SELECT 1 FROM runs WHERE review_request_id = $1 AND status IN ('queued', 'running'))
+`
+
+// Whether a run of the request is still to end, a part's included.
+func (q *Queries) ReviewRunning(ctx context.Context, reviewRequestID *uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, reviewRunning, reviewRequestID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const reviewRunsForWorkItem = `-- name: ReviewRunsForWorkItem :many
 SELECT r.id, r.role, r.status, r.repo_id, r.review_request_id, r.token_hash, r.token_budget, r.tokens_used, r.backend, r.harness, r.created_by, r.created_at, r.started_at, r.submitted_at, r.finished_at, r.deadline, r.error, r.work_item_id, r.web_requests, r.review_part_id, r.supervisor, r.supervised_until, r.time_limit_seconds, r.continues_run_id, r.change_set_id, r.design_id, r.finding_check_id, r.reason, r.handover FROM runs r JOIN change_sets cs ON cs.id = r.change_set_id
 WHERE cs.work_item_id = $1 ORDER BY r.created_at DESC

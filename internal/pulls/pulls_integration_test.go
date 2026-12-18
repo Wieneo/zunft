@@ -172,13 +172,13 @@ func TestReviewPullRequest(t *testing.T) {
 		t.Fatalf("review request: %+v, %v", rr, err)
 	}
 
-	// A new push updates the pull request but starts no review.
+	// A new push is reviewed too, with the same review request at the new head (D146).
 	if _, err := e.gh.Commit("example-org", "payments-api", "lena/rounding", "", map[string]string{"README.md": "x\n"}, "Readme"); err != nil {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if len(e.q.reviews) != 1 {
-		t.Fatalf("a push started a review: %v", e.q.reviews)
+	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
+		t.Fatalf("after a push: %v", e.q.reviews)
 	}
 	// Reopening asks for a review again, of the same review request at the new head.
 	if err := e.gh.SetPull("example-org", "payments-api", 1, "closed"); err != nil {
@@ -189,7 +189,7 @@ func TestReviewPullRequest(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	newHead := e.gh.Pull("example-org", "payments-api", 1).HeadSHA
-	if len(e.q.reviews) != 2 || e.q.reviews[1] != rrID {
+	if len(e.q.reviews) != 3 || e.q.reviews[2] != rrID {
 		t.Fatalf("reopened: %v", e.q.reviews)
 	}
 	if rr, _ = e.runs.QA.ReviewRequest(ctx, rrID); rr.Head != newHead {
@@ -256,7 +256,7 @@ func TestReviewPullRequest(t *testing.T) {
 	if len(got.Comments) != 1 || got.Comments[0].Line != 4 || !strings.Contains(got.Comments[0].Body, "major") {
 		t.Errorf("inline comments: %+v", got.Comments)
 	}
-	for _, want := range []string{"comments**", "the cents need a look", "Format(1050) shows 10.50", "`service.go:1` **nit:** Name the package", "Lena Hoffmann approved posting it", "https://zunft.example.com/work/reviews/" + rrID.String()} {
+	for _, want := range []string{"### 💬 Zunft's QA review: comments", "<sub>Of `" + newHead[:8] + "`.</sub>", "the cents need a look", "Format(1050) shows 10.50", "/blob/" + newHead + "/service.go#L1) **nit:** Name the package", "Zunft reviews new commits on its own and rewrites this review.", "Lena Hoffmann approved posting it", "https://zunft.example.com/work/reviews/" + rrID.String()} {
 		if !strings.Contains(got.Body, want) {
 			t.Errorf("the review's text lacks %q:\n%s", want, got.Body)
 		}
@@ -470,7 +470,7 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 	if !strings.Contains(lines[3], "major") || !strings.Contains(lines[4], "blocker") {
 		t.Fatalf("inline comments: %+v", lines)
 	}
-	if body := p.Reviews[0].Body; !strings.Contains(body, "🛠️ changes suggested") || !strings.Contains(body, "OpenCodeReview pass") {
+	if body := p.Reviews[0].Body; !strings.Contains(body, "### 🛠️ Zunft's QA review: changes suggested") || !strings.Contains(body, "OpenCodeReview pass") {
 		t.Fatalf("the posted review's body: %s", body)
 	}
 }

@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,17 +14,23 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/enum"
+	"zunft/internal/gfm"
 	"zunft/internal/githubapp"
 	"zunft/internal/qa"
 )
 
 // Posting QA's reviews on pull requests (step 5b): the latest review of a person's pull request
 // waits in the Inbox, editable until the ack (D31); after it, the App posts it as a review that
-// only comments, naming the engineer (D34).
+// only comments, naming the engineer (D34). Once a review of a pull request is on GitHub, Zunft
+// keeps it current on its own (D146): QA's review of new commits is posted without another
+// ack, by rewriting the review that is there.
 
 // ProposeReview proposes posting the latest review of a review request, if it's about an open
 // pull request on GitHub and wasn't proposed yet. It supersedes older pending reviews of the same
-// pull request. Without the App, or for a review request made in Zunft, it does nothing.
+// pull request. Without the App, or for a review request made in Zunft, it does nothing. A
+// review of commits that aren't the pull request's head any more isn't proposed: the head is
+// reviewed next (D146). Where a review of the pull request is on GitHub already, the item is
+// acked by Zunft itself.
 func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) (*Item, error) {
 	if s.github == nil {
 		return nil, nil
@@ -46,11 +53,19 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 		it := s.itemFrom(ctx, o)
 		return &it, nil
 	}
+	rr, err := s.q.GetReviewRequest(ctx, reviewRequestID)
+	if err != nil {
+		return nil, err
+	}
+	if pr.HeadSha != "" && pr.HeadSha != rr.Head {
+		return nil, nil // new commits came while it was made
+	}
 	repo, err := s.runs.Repo(ctx, pr.RepoID)
 	if err != nil {
 		return nil, err
 	}
 	var out *Item
+	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		o, err := q.InsertReviewOutboxItem(ctx, dbq.InsertReviewOutboxItemParams{
@@ -60,6 +75,7 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 		if errors.Is(err, pgx.ErrNoRows) {
 			o, err = q.OutboxItemForReview(ctx, &rv.ID) // proposed meanwhile
 		} else if err == nil {
+			created = true
 			if _, err = q.SupersedeReviewOutboxItems(ctx, dbq.SupersedeReviewOutboxItemsParams{ReviewRequestID: &reviewRequestID, Keep: o.ID}); err == nil {
 				err = core.WriteAudit(ctx, q, core.SystemActor(), "outbox.propose", o.ID.String(), map[string]any{"title": o.Title})
 			}
@@ -71,6 +87,42 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 		out = &it
 		return nil
 	})
+	if err != nil || !created || pr.ReviewID == 0 {
+		return out, err
+	}
+	if acked, err := s.ackReviewItself(ctx, out.ID, pr); err != nil {
+		s.log.Warn("outbox: updating the review without an ack", "item", out.ID, "err", err)
+	} else if acked != nil {
+		return acked, nil
+	}
+	return out, nil
+}
+
+// ackReviewItself acks the post of a review itself: an engineer acked the first review of the
+// pull request, and this one replaces it in place (D146). nil when an engineer was quicker.
+func (s *Service) ackReviewItself(ctx context.Context, id uuid.UUID, pr dbq.PullRequest) (*Item, error) {
+	var out *Item
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		o, err := q.AutoAckOutboxItem(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errAlreadyDecided
+		}
+		if err != nil {
+			return err
+		}
+		if err := core.WriteAudit(ctx, q, core.SystemActor(), "outbox.ack", o.ID.String(), map[string]any{
+			"title": o.Title, "withoutAck": true, "review": true, "pullRequest": pr.Number,
+		}); err != nil {
+			return err
+		}
+		v := s.itemFrom(ctx, o)
+		out = &v
+		return s.queue.EnqueueOutbox(ctx, tx, o.ID)
+	})
+	if errors.Is(err, errAlreadyDecided) {
+		return nil, nil
+	}
 	return out, err
 }
 
@@ -198,23 +250,49 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 		}
 	}
 	by := s.itemFrom(ctx, o).DecidedBy
-	link := ""
+	t := reviewText{review: review, ocr: ocr, by: by, head: rr.Head}
 	if s.baseURL != "" {
-		link = fmt.Sprintf("%s/work/reviews/%s", s.baseURL, rr.ID)
+		t.link = fmt.Sprintf("%s/work/reviews/%s", s.baseURL, rr.ID)
 	}
-	url, err := s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, rest, ocr, by, link), inline)
+	t.web, _, _ = strings.Cut(pr.Url, "/pull/")
+	keep := func(id int64, body string) {
+		if err := s.q.SetPostedReview(ctx, dbq.SetPostedReviewParams{ID: pr.ID, ReviewID: id, Head: rr.Head, Body: body, Shown: ReviewShownDone}); err != nil {
+			s.log.Warn("outbox: keeping the review that is on GitHub", "pull", pr.Number, "err", err)
+		}
+	}
+	// A review of this pull request is on GitHub: it is rewritten, not added to (D146). A
+	// review's comments on lines can't be replaced, so this one's all go into the text.
+	if pr.ReviewID != 0 {
+		t.rest, t.updated = review.Comments, true
+		body := t.body()
+		if err := s.github.EditReview(ctx, r, int(pr.Number), pr.ReviewID, body); err != nil {
+			return "", fmt.Errorf("updating the review: %w", err)
+		}
+		keep(pr.ReviewID, body)
+		return fmt.Sprintf("Updated QA's review on pull request #%d: %s", pr.Number, pr.Url), nil
+	}
+	t.rest = rest
+	body := t.body()
+	id, url, err := s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, body, inline)
 	if githubapp.Unprocessable(err) && len(inline) > 0 {
 		// The diff moved on since: every comment goes into the text.
-		url, err = s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, reviewBody(review, review.Comments, ocr, by, link), nil)
+		t.rest = review.Comments
+		body = t.body()
+		id, url, err = s.github.CreateReview(ctx, r, int(pr.Number), rr.Head, body, nil)
 	}
 	if err != nil {
 		return "", fmt.Errorf("posting the review: %w", err)
 	}
+	keep(id, body)
 	if url == "" {
 		url = pr.Url
 	}
 	return fmt.Sprintf("Posted QA's review on pull request #%d: %s", pr.Number, url), nil
 }
+
+// ReviewShownDone is what a pull request's review_shown says while the review on GitHub shows
+// the review itself, and nothing about a newer one under way.
+const ReviewShownDone = "done"
 
 var verdictWords = map[string]string{
 	"approve": "looks good", "comment": "comments", "request_changes": "changes suggested",
@@ -225,36 +303,67 @@ var verdictEmoji = map[string]string{
 	"approve": "✅", "comment": "💬", "request_changes": "🛠️",
 }
 
-// reviewBody is the review's text on GitHub: the verdict in words (the review itself only
-// comments), the summary, missing tests, comments that couldn't go on a line, and who approved
-// posting it. ocr: the OpenCodeReview pass's findings were merged into the review (D134).
-func reviewBody(rv qa.Review, rest []qa.Comment, ocr bool, by, link string) string {
+// reviewText is a review as its text on GitHub says it: the verdict in words in the
+// headline (the review itself only comments) with the commit reviewed, the summary, missing
+// tests, the comments that aren't on a line, and in small print who drafted it and that Zunft
+// keeps it current.
+type reviewText struct {
+	review qa.Review
+	// rest are the comments that go into the text: those on lines outside the pull request's
+	// changes, or all of them where none can go on a line.
+	rest []qa.Comment
+	// ocr: the OpenCodeReview pass's findings were merged into the review (D134).
+	ocr bool
+	// by acked posting it; empty for a review Zunft posted on its own.
+	by string
+	// link opens the review in Zunft; web is the repository's page, for links to lines.
+	link, web string
+	// head is the commit reviewed.
+	head string
+	// updated: it replaces an earlier review in place, after new commits (D146).
+	updated bool
+}
+
+func (t reviewText) body() string {
+	rv := t.review
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Zunft's QA review: %s %s**\n\n%s\n", verdictEmoji[rv.Verdict], verdictWords[rv.Verdict], rv.Summary)
+	b.WriteString(gfm.Title(verdictEmoji[rv.Verdict], "Zunft's QA review: "+verdictWords[rv.Verdict]))
+	if t.head != "" {
+		fmt.Fprintf(&b, "<sub>Of `%s`.</sub>\n\n", short(t.head))
+	}
+	b.WriteString(strings.TrimSpace(rv.Summary) + "\n")
 	if len(rv.MissingTests) > 0 {
 		b.WriteString("\n**🧪 Missing tests**\n\n")
-		for _, t := range rv.MissingTests {
-			b.WriteString("- " + t + "\n")
+		for _, m := range rv.MissingTests {
+			b.WriteString("- " + m + "\n")
 		}
 	}
-	if len(rest) > 0 {
-		b.WriteString("\n**More comments** (on lines outside this pull request's changes)\n\n")
-		for _, c := range rest {
-			fmt.Fprintf(&b, "- `%s:%d` **%s:** %s\n", c.Path, c.Line, c.Severity, c.Body)
+	if len(t.rest) > 0 {
+		if t.updated {
+			b.WriteString("\n**Comments**\n\n")
+		} else {
+			b.WriteString("\n**More comments** (on lines outside this pull request's changes)\n\n")
+		}
+		for _, c := range t.rest {
+			at := fmt.Sprintf("`%s:%d`", c.Path, c.Line)
+			if t.web != "" && t.head != "" {
+				at = fmt.Sprintf("[%s](%s/blob/%s/%s#L%d)", at, t.web, t.head, c.Path, c.Line)
+			}
+			fmt.Fprintf(&b, "- %s **%s:** %s\n", at, c.Severity, c.Body)
 		}
 	}
 	b.WriteString("\n---\n")
-	who := "an engineer"
-	if by != "" {
-		who = by
-	}
 	voices := "Drafted by Zunft's QA agent"
-	if ocr {
+	if t.ocr {
 		voices = "Drafted by Zunft's QA agent, with a second opinion from the OpenCodeReview pass"
 	}
-	fmt.Fprintf(&b, "<sub>%s; %s approved posting it in Zunft.", voices, who)
-	if link != "" {
-		fmt.Fprintf(&b, " [The review in Zunft](%s)", link)
+	if t.updated {
+		fmt.Fprintf(&b, "<sub>%s. Zunft reviewed the new commits on its own and rewrote this review; an engineer acked the first one. Comments on lines are from earlier commits.", voices)
+	} else {
+		fmt.Fprintf(&b, "<sub>%s; %s approved posting it in Zunft. Zunft reviews new commits on its own and rewrites this review.", voices, cmp.Or(t.by, "an engineer"))
+	}
+	if t.link != "" {
+		fmt.Fprintf(&b, " [The review in Zunft](%s)", t.link)
 	}
 	b.WriteString("</sub>\n")
 	return b.String()

@@ -138,7 +138,7 @@ func (q *Queries) GetGitHubEvent(ctx context.Context, id int64) (GithubEvent, er
 }
 
 const getPullRequest = `-- name: GetPullRequest :one
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE id = $1
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE id = $1
 `
 
 func (q *Queries) GetPullRequest(ctx context.Context, id uuid.UUID) (PullRequest, error) {
@@ -165,6 +165,10 @@ func (q *Queries) GetPullRequest(ctx context.Context, id uuid.UUID) (PullRequest
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }
@@ -254,7 +258,7 @@ func (q *Queries) LatestPullRequestConflict(ctx context.Context, pullRequestID u
 }
 
 const lockPullRequest = `-- name: LockPullRequest :one
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE id = $1 FOR UPDATE
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockPullRequest(ctx context.Context, id uuid.UUID) (PullRequest, error) {
@@ -281,6 +285,10 @@ func (q *Queries) LockPullRequest(ctx context.Context, id uuid.UUID) (PullReques
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }
@@ -350,7 +358,7 @@ func (q *Queries) MarkChecksLooked(ctx context.Context, arg MarkChecksLookedPara
 }
 
 const openOwnPullRequests = `-- name: OpenOwnPullRequests :many
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE state = 'open' AND work_item_id IS NOT NULL AND head_sha <> ''
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE state = 'open' AND work_item_id IS NOT NULL AND head_sha <> ''
 `
 
 // The open pull requests of tasks, whose heads the conflicts sweep merges into their
@@ -385,6 +393,10 @@ func (q *Queries) OpenOwnPullRequests(ctx context.Context) ([]PullRequest, error
 			&i.AutoPushes,
 			&i.CheckNoticeCommentID,
 			&i.ConflictNoticeCommentID,
+			&i.ReviewID,
+			&i.ReviewHead,
+			&i.ReviewBody,
+			&i.ReviewShown,
 		); err != nil {
 			return nil, err
 		}
@@ -397,7 +409,7 @@ func (q *Queries) OpenOwnPullRequests(ctx context.Context) ([]PullRequest, error
 }
 
 const ownPullRequestsAtHead = `-- name: OwnPullRequestsAtHead :many
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests
 WHERE repo_id = $1 AND head_sha = $2 AND state = 'open' AND work_item_id IS NOT NULL
 `
 
@@ -437,6 +449,10 @@ func (q *Queries) OwnPullRequestsAtHead(ctx context.Context, arg OwnPullRequests
 			&i.AutoPushes,
 			&i.CheckNoticeCommentID,
 			&i.ConflictNoticeCommentID,
+			&i.ReviewID,
+			&i.ReviewHead,
+			&i.ReviewBody,
+			&i.ReviewShown,
 		); err != nil {
 			return nil, err
 		}
@@ -480,7 +496,7 @@ func (q *Queries) OwnPushedBranch(ctx context.Context, arg OwnPushedBranchParams
 }
 
 const pullRequestByNumber = `-- name: PullRequestByNumber :one
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE repo_id = $1 AND number = $2
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE repo_id = $1 AND number = $2
 `
 
 type PullRequestByNumberParams struct {
@@ -512,6 +528,10 @@ func (q *Queries) PullRequestByNumber(ctx context.Context, arg PullRequestByNumb
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }
@@ -545,7 +565,7 @@ func (q *Queries) PullRequestCheckAt(ctx context.Context, arg PullRequestCheckAt
 }
 
 const pullRequestForReviewRequest = `-- name: PullRequestForReviewRequest :one
-SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE review_request_id = $1
+SELECT id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE review_request_id = $1
 `
 
 func (q *Queries) PullRequestForReviewRequest(ctx context.Context, reviewRequestID *uuid.UUID) (PullRequest, error) {
@@ -572,12 +592,16 @@ func (q *Queries) PullRequestForReviewRequest(ctx context.Context, reviewRequest
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }
 
 const pullRequestForWorkItem = `-- name: PullRequestForWorkItem :one
-SELECT p.id, p.repo_id, p.number, p.url, p.title, p.head_branch, p.base_branch, p.head_sha, p.state, p.draft, p.author, p.work_item_id, p.created_at, p.updated_at, p.review_request_id, p.approved_by, p.approved_at, p.auto_pushes, p.check_notice_comment_id, p.conflict_notice_comment_id FROM pull_requests p JOIN work_items wi ON wi.id = p.work_item_id AND wi.repo_id = p.repo_id
+SELECT p.id, p.repo_id, p.number, p.url, p.title, p.head_branch, p.base_branch, p.head_sha, p.state, p.draft, p.author, p.work_item_id, p.created_at, p.updated_at, p.review_request_id, p.approved_by, p.approved_at, p.auto_pushes, p.check_notice_comment_id, p.conflict_notice_comment_id, p.review_id, p.review_head, p.review_body, p.review_shown FROM pull_requests p JOIN work_items wi ON wi.id = p.work_item_id AND wi.repo_id = p.repo_id
 WHERE p.work_item_id = $1 ORDER BY p.updated_at DESC LIMIT 1
 `
 
@@ -606,12 +630,70 @@ func (q *Queries) PullRequestForWorkItem(ctx context.Context, workItemID *uuid.U
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }
 
+const pullRequestsBehindTheirReview = `-- name: PullRequestsBehindTheirReview :many
+SELECT p.id, p.repo_id, p.number, p.url, p.title, p.head_branch, p.base_branch, p.head_sha, p.state, p.draft, p.author, p.work_item_id, p.created_at, p.updated_at, p.review_request_id, p.approved_by, p.approved_at, p.auto_pushes, p.check_notice_comment_id, p.conflict_notice_comment_id, p.review_id, p.review_head, p.review_body, p.review_shown FROM pull_requests p JOIN review_requests rr ON rr.id = p.review_request_id
+WHERE p.state = 'open' AND p.head_sha <> ''
+	AND (p.head_sha <> rr.head OR (p.review_id <> 0 AND (p.head_sha <> p.review_head OR p.review_shown <> 'done')))
+ORDER BY p.updated_at
+`
+
+// The open pull requests whose head isn't the commit QA reviews or reviewed last, or isn't the
+// commit the review on GitHub is of: new commits came since (D146).
+func (q *Queries) PullRequestsBehindTheirReview(ctx context.Context) ([]PullRequest, error) {
+	rows, err := q.db.Query(ctx, pullRequestsBehindTheirReview)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequest{}
+	for rows.Next() {
+		var i PullRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.Number,
+			&i.Url,
+			&i.Title,
+			&i.HeadBranch,
+			&i.BaseBranch,
+			&i.HeadSha,
+			&i.State,
+			&i.Draft,
+			&i.Author,
+			&i.WorkItemID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ReviewRequestID,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.AutoPushes,
+			&i.CheckNoticeCommentID,
+			&i.ConflictNoticeCommentID,
+			&i.ReviewID,
+			&i.ReviewHead,
+			&i.ReviewBody,
+			&i.ReviewShown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pullRequestsForWorkItem = `-- name: PullRequestsForWorkItem :many
-SELECT DISTINCT ON (repo_id) id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id FROM pull_requests WHERE work_item_id = $1 ORDER BY repo_id, updated_at DESC
+SELECT DISTINCT ON (repo_id) id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown FROM pull_requests WHERE work_item_id = $1 ORDER BY repo_id, updated_at DESC
 `
 
 // All of the ticket's pull requests: its repository's, and for a ticket from before a task changed
@@ -646,6 +728,10 @@ func (q *Queries) PullRequestsForWorkItem(ctx context.Context, workItemID *uuid.
 			&i.AutoPushes,
 			&i.CheckNoticeCommentID,
 			&i.ConflictNoticeCommentID,
+			&i.ReviewID,
+			&i.ReviewHead,
+			&i.ReviewBody,
+			&i.ReviewShown,
 		); err != nil {
 			return nil, err
 		}
@@ -731,6 +817,25 @@ func (q *Queries) RepoByRemote(ctx context.Context, remotes []string) (Repo, err
 	return i, err
 }
 
+const reviewedChangeAt = `-- name: ReviewedChangeAt :one
+SELECT EXISTS (SELECT 1 FROM change_sets cs JOIN reviews rv ON rv.change_set_id = cs.id
+	WHERE cs.work_item_id = $1 AND cs.head_sha = $2::text)
+`
+
+type ReviewedChangeAtParams struct {
+	WorkItemID uuid.UUID
+	HeadSha    string
+}
+
+// Whether a commit is the head of a change of a task that QA reviewed: a pull request at it
+// carries what QA saw before the ack, also while the push's own record isn't finished (D124).
+func (q *Queries) ReviewedChangeAt(ctx context.Context, arg ReviewedChangeAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, reviewedChangeAt, arg.WorkItemID, arg.HeadSha)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const setCheckNoticeComment = `-- name: SetCheckNoticeComment :exec
 UPDATE pull_requests SET check_notice_comment_id = $1 WHERE id = $2
 `
@@ -758,6 +863,30 @@ type SetConflictNoticeCommentParams struct {
 // The id of the one comment the conflicts sweep keeps on the pull request (D133).
 func (q *Queries) SetConflictNoticeComment(ctx context.Context, arg SetConflictNoticeCommentParams) error {
 	_, err := q.db.Exec(ctx, setConflictNoticeComment, arg.CommentID, arg.ID)
+	return err
+}
+
+const setPostedReview = `-- name: SetPostedReview :exec
+UPDATE pull_requests SET review_id = $1, review_head = $2, review_body = $3, review_shown = $4 WHERE id = $5
+`
+
+type SetPostedReviewParams struct {
+	ReviewID int64
+	Head     string
+	Body     string
+	Shown    string
+	ID       uuid.UUID
+}
+
+// QA's review as it is on GitHub now: which review, of which commit, and its text (D146).
+func (q *Queries) SetPostedReview(ctx context.Context, arg SetPostedReviewParams) error {
+	_, err := q.db.Exec(ctx, setPostedReview,
+		arg.ReviewID,
+		arg.Head,
+		arg.Body,
+		arg.Shown,
+		arg.ID,
+	)
 	return err
 }
 
@@ -858,6 +987,21 @@ func (q *Queries) SetPullRequestReviewRequest(ctx context.Context, arg SetPullRe
 	return err
 }
 
+const setReviewShown = `-- name: SetReviewShown :exec
+UPDATE pull_requests SET review_shown = $1 WHERE id = $2
+`
+
+type SetReviewShownParams struct {
+	Shown string
+	ID    uuid.UUID
+}
+
+// What the review on GitHub says right now about a newer review that is under way (D146).
+func (q *Queries) SetReviewShown(ctx context.Context, arg SetReviewShownParams) error {
+	_, err := q.db.Exec(ctx, setReviewShown, arg.Shown, arg.ID)
+	return err
+}
+
 const upsertPullRequest = `-- name: UpsertPullRequest :one
 INSERT INTO pull_requests (repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -865,7 +1009,7 @@ ON CONFLICT (repo_id, number) DO UPDATE SET
 	url = EXCLUDED.url, title = EXCLUDED.title, head_branch = EXCLUDED.head_branch, base_branch = EXCLUDED.base_branch,
 	head_sha = EXCLUDED.head_sha, state = EXCLUDED.state, draft = EXCLUDED.draft,
 	work_item_id = coalesce(EXCLUDED.work_item_id, pull_requests.work_item_id), updated_at = now()
-RETURNING id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id
+RETURNING id, repo_id, number, url, title, head_branch, base_branch, head_sha, state, draft, author, work_item_id, created_at, updated_at, review_request_id, approved_by, approved_at, auto_pushes, check_notice_comment_id, conflict_notice_comment_id, review_id, review_head, review_body, review_shown
 `
 
 type UpsertPullRequestParams struct {
@@ -918,6 +1062,10 @@ func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestPa
 		&i.AutoPushes,
 		&i.CheckNoticeCommentID,
 		&i.ConflictNoticeCommentID,
+		&i.ReviewID,
+		&i.ReviewHead,
+		&i.ReviewBody,
+		&i.ReviewShown,
 	)
 	return i, err
 }

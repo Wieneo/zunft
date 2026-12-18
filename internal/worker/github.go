@@ -103,6 +103,11 @@ type pullChecksSweepWorker struct {
 }
 
 func (w *pullChecksSweepWorker) Work(ctx context.Context, _ *river.Job[PullChecksSweepArgs]) error {
+	// The same minute sees to QA's reviews of people's pull requests: new commits are reviewed,
+	// and the review on GitHub says where that stands (D146).
+	if err := w.pulls.Reviews(ctx); err != nil {
+		return err
+	}
 	due, err := w.pulls.Due(ctx, time.Now())
 	if err != nil {
 		return err

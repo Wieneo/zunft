@@ -2998,7 +2998,7 @@ export interface components {
 			target: string;
 			/** @description What the ack does */
 			title: string;
-			/** @description Zunft acked the push itself: a fix for failing checks, or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140) */
+			/** @description Zunft acked it itself: a push that is a fix for failing checks or a rebase of a branch only Zunft pushed to, of the few it pushes on its own (D140); or a review of new commits that replaces the review an engineer acked for the pull request (D146) */
 			withoutAck: boolean;
 			workItemId: string | null;
 		};

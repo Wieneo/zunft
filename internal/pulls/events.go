@@ -139,10 +139,10 @@ func (s *Service) repoFor(ctx context.Context, r *github.Repository) (dbq.Repo, 
 }
 
 // pullRequest keeps Zunft's record of a pull request, and has QA review a person's pull request
-// when it's opened, reopened or marked ready for review: drafts wait until they're ready, and
-// new pushes are reviewed again when someone asks in Zunft (decided 2026-12-11). A pull request
-// that carries a task's change as QA reviewed it before the ack isn't reviewed a second time,
-// whoever opened it (D124).
+// when it's opened, reopened, marked ready for review or pushed to (D146): drafts wait until
+// they're ready. A pull request that carries a task's change as QA reviewed it before the ack
+// isn't reviewed a second time, whoever opened it (D124). After new commits, the review Zunft
+// posted says that QA is at them.
 func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (string, error) {
 	repo, err := s.repoFor(ctx, e.GetRepo())
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -170,29 +170,32 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	}
 	action := e.GetAction()
 	switch {
-	case action != "opened" && action != "reopened" && action != "ready_for_review":
+	case action != "opened" && action != "reopened" && action != "ready_for_review" && action != "synchronize":
 		return fmt.Sprintf("#%d %s", row.Number, action), nil
 	case row.State != enum.PullOpen:
 		return fmt.Sprintf("#%d is %s", row.Number, row.State), nil
 	}
-	if row.WorkItemID != nil {
-		own, err := s.q.OwnPushedBranch(ctx, dbq.OwnPushedBranchParams{RepoID: repo.ID, Branch: row.HeadBranch})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-		if err == nil && own.Reviewed && own.HeadSha == row.HeadSha {
-			return fmt.Sprintf("#%d %s: it carries a task's change, which QA reviewed before the ack", row.Number, action), nil
-		}
+	// Whatever comes of the new commits below, the review Zunft posted says where QA is with
+	// them (D146).
+	if action == "synchronize" {
+		defer s.reviewShown(ctx, row.ID)
 	}
-	switch {
-	case row.Draft:
-		return fmt.Sprintf("#%d is a draft: QA reviews it once it's ready", row.Number), nil
-	case !s.runs.RoleOn(runs.RoleQA):
-		return "QA is switched off", nil
+	switch ok, why, err := s.reviewable(ctx, row); {
+	case err != nil:
+		return "", err
+	case !ok && why == ownChange:
+		return fmt.Sprintf("#%d %s: %s", row.Number, action, why), nil
+	case !ok && row.Draft:
+		return fmt.Sprintf("#%d %s", row.Number, why), nil
+	case !ok:
+		return why, nil
 	}
 	_, err = s.qa.ReviewPull(ctx, row.ID, qa.ReviewRequestInput{
 		Title: p.GetTitle(), Description: p.GetBody(), Base: p.GetBase().GetRef(), Head: p.GetHead().GetSHA(),
 	})
+	if errors.Is(err, qa.ErrReviewRunning) {
+		return fmt.Sprintf("#%d %s: QA reviews it once its running review ends", row.Number, action), nil
+	}
 	var invalid *core.ValidationError
 	if errors.As(err, &invalid) {
 		return fmt.Sprintf("#%d not reviewed: %s", row.Number, invalid.Msg), nil

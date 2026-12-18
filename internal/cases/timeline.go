@@ -198,9 +198,13 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 	if ob.DecidedAt != nil {
 		switch {
 		case ob.WithoutAck:
-			// One of the few pushes Zunft makes onto a pull request on its own (D140).
+			// One of the few pushes Zunft makes onto a pull request on its own (D140), or a
+			// review of new commits that replaces the one an engineer acked (D146).
 			why := "A rebase of the pull request's branch, which only Zunft pushed to."
-			if ob.ChecksFix != nil {
+			switch {
+			case ob.Kind == enum.OutboxPostReview:
+				why = "A review of new commits: it replaces the review an engineer acked for this pull request."
+			case ob.ChecksFix != nil:
 				why = "A fix for the pull request's failing checks."
 			}
 			add(CaseEvent{At: *ob.DecidedAt, Role: "zunft", Who: "Zunft", Text: "let " + what + " go without an ack", Detail: why})

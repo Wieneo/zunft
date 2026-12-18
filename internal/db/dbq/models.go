@@ -486,6 +486,10 @@ type PullRequest struct {
 	AutoPushes              int32
 	CheckNoticeCommentID    int64
 	ConflictNoticeCommentID int64
+	ReviewID                int64
+	ReviewHead              string
+	ReviewBody              string
+	ReviewShown             string
 }
 
 type PullRequestCheck struct {
