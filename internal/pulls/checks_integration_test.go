@@ -184,7 +184,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 
 	// The follow-up run starts from the commit that failed, on the same branch, and knows why.
 	fix, err := e.runs.Runs.Run(ctx, *ck.RunID)
-	if err != nil || fix.Role != "engineer" || fix.WorkItemID == nil || *fix.WorkItemID != wi.ID {
+	if err != nil || fix.Role != "engineer" || fix.WorkItemID == nil || *fix.WorkItemID != wi.ID || fix.Reason != enum.RunChecks {
 		t.Fatalf("follow-up run: %+v, %v", fix, err)
 	}
 	b, err := e.runs.Runs.Briefing(ctx, fix)

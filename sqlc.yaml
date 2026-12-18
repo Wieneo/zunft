@@ -31,6 +31,8 @@ sql:
           # The columns that say where work stands carry their own types (internal/enum).
           - column: runs.status
             go_type: { import: zunft/internal/enum, type: RunStatus }
+          - column: runs.reason
+            go_type: { import: zunft/internal/enum, type: RunReason }
           - column: change_sets.status
             go_type: { import: zunft/internal/enum, type: ChangeSetStatus }
           - column: outbox_items.status

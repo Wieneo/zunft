@@ -45,7 +45,7 @@ func TestAnswerQuestion(t *testing.T) {
 	}
 
 	next, err := e.Engineer.AnswerQuestion(t.Context(), e.User, cs.ID, "Keep it, deprecated, and log each call.")
-	if err != nil || next.ContinuesRunID == nil || *next.ContinuesRunID != run.ID || next.Status != enum.RunQueued {
+	if err != nil || next.ContinuesRunID == nil || *next.ContinuesRunID != run.ID || next.Status != enum.RunQueued || next.Reason != enum.RunAnswer {
 		t.Fatalf("answer = %+v, %v", next, err)
 	}
 	if _, err := e.Engineer.AnswerQuestion(t.Context(), e.User, cs.ID, "Again"); err == nil {

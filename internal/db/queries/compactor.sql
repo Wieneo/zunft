@@ -33,8 +33,9 @@ UPDATE compactions SET reported = reported || jsonb_build_array(@judgement::json
 WHERE run_id = @run_id AND status = 'running'
 RETURNING jsonb_array_length(reported)::int AS count;
 
--- name: SetCompactionNote :exec
-UPDATE compactions SET note = @note WHERE run_id = @run_id AND status = 'running';
+-- name: SetCompactionNote :one
+-- What the Compactor checked, while its check is open. No row: it isn't open any more.
+UPDATE compactions SET note = @note WHERE run_id = @run_id AND status = 'running' RETURNING id;
 
 -- name: CompleteCompaction :exec
 UPDATE compactions SET status = @status, error = @error, finished_at = now() WHERE id = @id AND status IN ('queued', 'running');

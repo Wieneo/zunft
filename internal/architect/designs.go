@@ -455,7 +455,7 @@ func (in *DesignInput) Problems(repos []string) []string {
 
 // SubmitDesign stores an Architect run's proposal; Zunft checks its evidence once the run ended.
 func (s *Service) SubmitDesign(ctx context.Context, run runs.Run, in DesignInput) (DesignVersion, error) {
-	if run.Role != runs.RoleArchitect || run.DesignID == nil {
+	if run.Kind() != runs.KindDesign || run.DesignID == nil {
 		return DesignVersion{}, core.Forbidden("Only Architect runs submit designs.")
 	}
 	d, err := s.q.GetDesign(ctx, *run.DesignID)
@@ -506,23 +506,16 @@ func (s *Service) SubmitDesign(ctx context.Context, run runs.Run, in DesignInput
 	risks, _ := json.Marshal(in.Risks)
 	tickets, _ := json.Marshal(in.Tickets)
 	var out DesignVersion
-	err = dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
+	err = s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		v, err := q.InsertDesignVersion(ctx, dbq.InsertDesignVersionParams{
 			DesignID: d.ID, RunID: run.ID, Summary: in.Summary, Options: options, Recommended: int32(in.Recommended), Risks: risks, Tickets: tickets,
 		})
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out = designVersionFrom(v)
-		return core.WriteAudit(ctx, q, run.Actor(), "design.submit", d.ID.String(), map[string]any{"version": v.Version, "options": len(in.Options), "tickets": len(in.Tickets)})
-	})
+		return runs.Submitted{Action: "design.submit", Target: d.ID.String(), Data: map[string]any{"version": v.Version, "options": len(in.Options), "tickets": len(in.Tickets)}}, nil
+	}, runs.KindDesign)
 	return out, err
 }
 

@@ -162,9 +162,6 @@ func repoPath(path string) string {
 
 // SubmitFindingCheck records what a check run saw. When the finding is gone, it's resolved.
 func (s *Service) SubmitFindingCheck(ctx context.Context, run runs.Run, in FindingCheckInput) (FindingCheck, error) {
-	if run.Role != runs.RoleAuditor || run.FindingCheckID == nil {
-		return FindingCheck{}, core.Forbidden("Only a check of a finding submits one.")
-	}
 	in.Reason, in.Path, in.Quote = strings.TrimSpace(in.Reason), repoPath(in.Path), strings.TrimSpace(in.Quote)
 	var p []string
 	if n := len(in.Reason); n < 10 || n > 1000 {
@@ -182,29 +179,22 @@ func (s *Service) SubmitFindingCheck(ctx context.Context, run runs.Run, in Findi
 	} else {
 		in.Path, in.Line, in.Quote = "", 0, ""
 	}
-	err := dbq.InTx(ctx, s.pool, func(_ pgx.Tx, q *dbq.Queries) error {
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
+	err := s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		c, err := q.FinishFindingCheck(ctx, dbq.FinishFindingCheckParams{
 			ID: *run.FindingCheckID, Status: status, Reason: in.Reason, Path: in.Path, Line: int32(in.Line), Quote: in.Quote,
 		})
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		if !in.Holds {
 			if _, err := q.ResolveFinding(ctx, dbq.ResolveFindingParams{
 				ID: c.FindingID, RepoID: &run.RepoID, RunID: &run.ID, Reason: "Checked again once its case's work was done: " + in.Reason,
 			}); err != nil {
-				return err
+				return runs.Submitted{}, err
 			}
 		}
-		return core.WriteAudit(ctx, q, run.Actor(), "finding.checked", c.FindingID.String(), map[string]any{"holds": in.Holds, "case": c.CaseID.String()})
-	})
+		return runs.Submitted{Action: "finding.checked", Target: c.FindingID.String(), Data: map[string]any{"holds": in.Holds, "case": c.CaseID.String()}}, nil
+	}, runs.KindFindingCheck)
 	if err != nil {
 		return FindingCheck{}, err
 	}

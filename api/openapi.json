@@ -5404,6 +5404,18 @@
               "null"
             ]
           },
+          "reason": {
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "enum": [
+              "start",
+              "checks",
+              "conflict",
+              "dependencies",
+              "answer",
+              "revision"
+            ],
+            "type": "string"
+          },
           "repoId": {
             "type": "string"
           },
@@ -5488,6 +5500,7 @@
           "deadline",
           "timeLimitSeconds",
           "error",
+          "reason",
           "continuesRunId",
           "changeSetId",
           "designId",
@@ -5581,6 +5594,18 @@
               "$ref": "#/components/schemas/ReadRepo"
             },
             "type": "array"
+          },
+          "reason": {
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "enum": [
+              "start",
+              "checks",
+              "conflict",
+              "dependencies",
+              "answer",
+              "revision"
+            ],
+            "type": "string"
           },
           "repo": {
             "type": "string"
@@ -5687,6 +5712,7 @@
           "deadline",
           "timeLimitSeconds",
           "error",
+          "reason",
           "continuesRunId",
           "changeSetId",
           "designId",
@@ -6122,6 +6148,18 @@
               "null"
             ]
           },
+          "reason": {
+            "description": "start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes",
+            "enum": [
+              "start",
+              "checks",
+              "conflict",
+              "dependencies",
+              "answer",
+              "revision"
+            ],
+            "type": "string"
+          },
           "repoId": {
             "type": "string"
           },
@@ -6211,6 +6249,7 @@
           "deadline",
           "timeLimitSeconds",
           "error",
+          "reason",
           "continuesRunId",
           "changeSetId",
           "designId",

@@ -373,6 +373,10 @@ A role can do several kinds of work: the Auditor audits a repository and checks 
 
 A test next to each fails when a kind is missing: the one in `internal/agents` checks that every kind has a package that registered its work. One more checks that the roles in the API are the roles in `runs.Roles`.
 
+**Every result is stored through `runs.Submit`.** It refuses a run of another kind, marks the run submitted and stores the result in one transaction, and writes the entry in the audit log, so "submitted" means the same for every agent. A test fails when other code marks a run submitted.
+
+**Why a run was started is stored with it** (`runs.reason`, `enum.RunReason`). An Engineer run on a task does its work from the start, fixes failed checks, rebases a branch that can't merge, or goes on from an earlier run's commits after a decision on dependencies, an answer, or QA's request for changes. The code that starts the run says which, and the run's starting commit and briefing follow from that.
+
 ## One package per agent
 
 `internal/runs` is the core every run shares, and knows no agent. Each agent's code is a package of its own that builds on the core (D107):

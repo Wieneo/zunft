@@ -10,6 +10,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 )
 
 // The agents' roles, as runs, settings and the API name them.
@@ -250,7 +251,11 @@ type NewRun struct {
 	By *uuid.UUID
 	// Harness the run uses; empty: the deployment's (opencode). The "ocr" harness runs
 	// open-code-review natively instead of an agent (D134).
-	Harness       string
+	Harness string
+	// Reason is why it starts; empty: from the start. Continues is the run whose commits it
+	// goes on from, for a reason that continues one.
+	Reason        enum.RunReason
+	Continues     *uuid.UUID
 	ReviewRequest *uuid.UUID
 	Part          *uuid.UUID
 	WorkItem      *uuid.UUID
@@ -263,18 +268,25 @@ type NewRun struct {
 // queues it, in the caller's transaction. Whether the role may run at all, and the entry in the
 // audit log, are the caller's: they differ by what starts the run.
 func (s *Service) Queue(ctx context.Context, tx pgx.Tx, q *dbq.Queries, n NewRun) (Run, error) {
-	k := kinds[n.Kind]
+	k, ok := kinds[n.Kind]
+	if !ok {
+		return Run{}, fmt.Errorf("no kind of run is called %q", n.Kind)
+	}
 	tokens, work := k.limits(s.cfg)
 	harness := n.Harness
 	if harness == "" {
 		harness = s.cfg.Harness
+	}
+	reason := n.Reason
+	if reason == "" {
+		reason = enum.RunStart
 	}
 	r, err := q.InsertRun(ctx, dbq.InsertRunParams{
 		Role: k.role, RepoID: n.Repo, CreatedBy: n.By,
 		ReviewRequestID: n.ReviewRequest, ReviewPartID: n.Part, WorkItemID: n.WorkItem,
 		ChangeSetID: n.ChangeSet, DesignID: n.Design, FindingCheckID: n.FindingCheck,
 		TokenBudget: int32(tokens), TimeLimitSeconds: int32(work.Seconds()),
-		Backend: s.cfg.Backend, Harness: harness,
+		Backend: s.cfg.Backend, Harness: harness, Reason: reason, ContinuesRunID: n.Continues,
 	})
 	if err != nil {
 		return Run{}, err

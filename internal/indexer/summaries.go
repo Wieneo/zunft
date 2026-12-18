@@ -756,9 +756,6 @@ func (s *Service) summarizeAgain(ctx context.Context, by core.User, run runs.Run
 
 // SubmitSummary stores what an Indexer run submits. A run submits once.
 func (s *Service) SubmitSummary(ctx context.Context, run runs.Run, f SummaryFields) (RepoSummary, error) {
-	if run.Role != runs.RoleIndexer {
-		return RepoSummary{}, core.Forbidden("Only Indexer runs submit summaries.")
-	}
 	if err := f.Check(); err != nil {
 		return RepoSummary{}, err
 	}
@@ -768,25 +765,17 @@ func (s *Service) SubmitSummary(ctx context.Context, run runs.Run, f SummaryFiel
 	}
 	raw, _ := json.Marshal(f)
 	var out RepoSummary
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
+	err = s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		sum, err := q.CompleteSummary(ctx, dbq.CompleteSummaryParams{RunID: &run.ID, Summary: raw, Text: f.Text(repo.Name)})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return core.Invalid("This run's summary isn't open any more.")
+			return runs.Submitted{}, core.Invalid("This run's summary isn't open any more.")
 		}
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out = summaryFrom(sum)
-		return core.WriteAudit(ctx, q, run.Actor(), "summary.submit", sum.ID.String(), map[string]any{"repo": repo.Name, "commit": sum.CommitSha})
-	})
+		return runs.Submitted{Action: "summary.submit", Target: sum.ID.String(), Data: map[string]any{"repo": repo.Name, "commit": sum.CommitSha}}, nil
+	}, runs.KindSummary)
 	return out, err
 }
 

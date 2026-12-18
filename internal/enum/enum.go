@@ -28,6 +28,33 @@ const (
 // Active reports whether the run is still to end.
 func (s RunStatus) Active() bool { return s == RunQueued || s == RunRunning }
 
+// RunReason is why a run was started (runs.reason). It is set when the run is created, so nothing
+// has to work it out afterwards from what else names the run.
+type RunReason string
+
+const (
+	// RunStart: the run does its work from the start: the first run, one a person started again,
+	// or a retry of a failed one.
+	RunStart RunReason = "start"
+	// RunChecks: the Engineer fixes failed checks of the task's pull request (D97).
+	RunChecks RunReason = "checks"
+	// RunConflict: the Engineer rebases the task's branch, which can't merge any more (D133).
+	RunConflict RunReason = "conflict"
+	// RunDependencies: the Engineer goes on with a paused change, now that its dependencies are
+	// decided (D99).
+	RunDependencies RunReason = "dependencies"
+	// RunAnswer: the Engineer goes on with an engineer's answer to its question (D100).
+	RunAnswer RunReason = "answer"
+	// RunRevision: the Engineer makes the changes QA asked for (D102).
+	RunRevision RunReason = "revision"
+)
+
+// Continues reports whether the run goes on from an earlier run's commits, not from the task's
+// base.
+func (r RunReason) Continues() bool {
+	return r == RunDependencies || r == RunAnswer || r == RunRevision
+}
+
 // ChangeSetStatus is where the change of one Engineer run stands (change_sets.status). The moves
 // between them are engineer's (its changeSetMoves).
 type ChangeSetStatus string

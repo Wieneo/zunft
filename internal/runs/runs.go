@@ -205,9 +205,6 @@ func (s *Service) OffErr(role string) error {
 	return core.Invalid(RoleName(role) + " runs are off in this deployment (ZUNFT_RUN_ROLES).")
 }
 
-// ErrAlreadySubmitted: a run submits its result once.
-var ErrAlreadySubmitted = errors.New("this run has submitted its result already")
-
 var gitRef = regexp.MustCompile(`^[A-Za-z0-9._/@^~-]+$`)
 
 // ValidRef reports whether s can be a branch, tag or commit to hand to git.
@@ -235,8 +232,10 @@ type Run struct {
 	Deadline         time.Time `json:"deadline"`
 	TimeLimitSeconds int       `json:"timeLimitSeconds" doc:"The run's working time; waiting for the model is added to its deadline"`
 	Error            string    `json:"error"`
-	// ContinuesRunID: the Engineer run whose paused task this one continues, once people decided
-	// on that run's dependencies (D99).
+	// Reason: why the run was started. It is set once, when the run is created.
+	Reason enum.RunReason `json:"reason" enum:"start,checks,conflict,dependencies,answer,revision" doc:"start: its work from the start, also when started again or retried; checks: the Engineer fixes failed checks of the task's pull request; conflict: it rebases a branch that can't merge; dependencies, answer, revision: it goes on from an earlier run's commits, after a decision on dependencies, an answer to its question, or QA's request for changes"`
+	// ContinuesRunID: the Engineer run whose commits this one goes on from, for a reason that
+	// continues one (D99, D100, D102).
 	ContinuesRunID *uuid.UUID `json:"continuesRunId"`
 	// ChangeSetID: the change set a QA run reviews before the ack (D102).
 	ChangeSetID *uuid.UUID `json:"changeSetId"`
@@ -251,7 +250,7 @@ func RunFrom(r dbq.Run) Run {
 		ID: r.ID, Role: r.Role, Status: r.Status, RepoID: r.RepoID, ReviewRequestID: r.ReviewRequestID, WorkItemID: r.WorkItemID, PartID: r.ReviewPartID,
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
-		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, ContinuesRunID: r.ContinuesRunID,
+		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, Reason: r.Reason, ContinuesRunID: r.ContinuesRunID,
 		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID, FindingCheckID: r.FindingCheckID,
 	}
 }

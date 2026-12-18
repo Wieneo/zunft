@@ -149,7 +149,7 @@ func TestDependenciesApprovedLater(t *testing.T) {
 	}
 	e.fetch(t, d.ID, 0)
 	all := e.runsOf(t, *run.WorkItemID)
-	if len(all) != 2 || all[0].ContinuesRunID == nil || *all[0].ContinuesRunID != run.ID || all[0].Status != enum.RunQueued {
+	if len(all) != 2 || all[0].ContinuesRunID == nil || *all[0].ContinuesRunID != run.ID || all[0].Status != enum.RunQueued || all[0].Reason != enum.RunDependencies {
 		t.Fatalf("runs after the fetch = %+v", all)
 	}
 	if again := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); again != nil || len(e.runsOf(t, *run.WorkItemID)) != 2 {

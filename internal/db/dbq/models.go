@@ -695,6 +695,7 @@ type Run struct {
 	ChangeSetID      *uuid.UUID
 	DesignID         *uuid.UUID
 	FindingCheckID   *uuid.UUID
+	Reason           enum.RunReason
 }
 
 type RunEvent struct {

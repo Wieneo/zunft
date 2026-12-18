@@ -128,7 +128,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return err
 		}
-		next, err := s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi)
+		next, err := s.queueEngineer(ctx, tx, q, nil, core.SystemActor(), wi, enum.RunRevision, &cs.RunID)
 		if err != nil {
 			return err
 		}
@@ -137,7 +137,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 			return err
 		}
 		note, noteRun = fmt.Sprintf("QA asks for changes (round %d of %d); run %s revises the change.", cs.QaRounds+1, maxQARounds, next.ID.String()[:8]), cs.RunID
-		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &cs.RunID})
+		return nil
 	})
 	if err == nil && note != "" {
 		s.runs.Note(ctx, noteRun, note)

@@ -6,6 +6,7 @@ import (
 
 	"zunft/internal/db/dbq"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/repocache"
 )
 
@@ -79,8 +80,8 @@ func TestConflictsStartRebaseOnZunftsPullRequest(t *testing.T) {
 			t.Fatalf("the briefing lacks %q:\n%s", want, b.Prompt)
 		}
 	}
-	if w.PullRequest.ConflictRun == nil || *w.PullRequest.ConflictRun != fix.ID {
-		t.Fatalf("the task's pull request names its rebase: %+v", w.PullRequest.ConflictRun)
+	if w.PullRequest.ConflictRun == nil || *w.PullRequest.ConflictRun != fix.ID || fix.Reason != enum.RunConflict {
+		t.Fatalf("the task's pull request names its rebase: %+v, the run's reason is %q", w.PullRequest.ConflictRun, fix.Reason)
 	}
 
 	// The pull request is told on GitHub that Zunft saw the conflict and is rebasing it.

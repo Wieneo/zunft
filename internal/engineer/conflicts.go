@@ -65,7 +65,7 @@ func (s *Service) StartConflictFix(ctx context.Context, conflictID uuid.UUID) (*
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestConflictNote(ctx, dbq.SetPullRequestConflictNoteParams{ID: c.ID, Note: note})
 		}
-		r, err := s.QueueEngineer(ctx, tx, q, nil, ConflictActor, wi)
+		r, err := s.queueEngineer(ctx, tx, q, nil, ConflictActor, wi, enum.RunConflict, nil)
 		if err != nil {
 			return err
 		}

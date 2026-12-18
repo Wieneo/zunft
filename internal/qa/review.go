@@ -140,9 +140,6 @@ func (in *ReviewInput) Normalize() {
 
 // SubmitReview stores a QA run's review. A run submits once.
 func (s *Service) SubmitReview(ctx context.Context, run runs.Run, in ReviewInput) (Review, error) {
-	if run.Role != runs.RoleQA || (run.ReviewRequestID == nil && run.ChangeSetID == nil) {
-		return Review{}, core.Forbidden("Only QA runs submit reviews.")
-	}
 	limits := AgentLimits
 	if run.PartID != nil {
 		limits = PartLimits
@@ -166,25 +163,17 @@ func (s *Service) SubmitReview(ctx context.Context, run runs.Run, in ReviewInput
 	comments, _ := json.Marshal(in.Comments)
 	missing, _ := json.Marshal(in.MissingTests)
 	var out Review
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
+	err := s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		rv, err := q.InsertReview(ctx, dbq.InsertReviewParams{
 			RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, ChangeSetID: run.ChangeSetID, Verdict: in.Verdict,
 			Summary: strings.TrimSpace(in.Summary), Comments: comments, MissingTests: missing, Uncovered: []string{},
 		})
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out = ReviewFrom(rv)
-		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)})
-	})
+		return runs.Submitted{Action: "review.submit", Target: rv.ID.String(), Data: map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)}}, nil
+	}, runs.KindReview, runs.KindChangeReview)
 	return out, err
 }
 

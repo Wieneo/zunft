@@ -271,14 +271,25 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 // Zunft fixes a finding on its own (D95); actor is who started it: the person, or Zunft when it
 // fixes a finding or tries a failed run again.
 func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem) (runs.Run, error) {
+	return s.queueEngineer(ctx, tx, q, by, actor, wi, enum.RunStart, nil)
+}
+
+// queueEngineer queues an Engineer run on a ticket for a reason: the ticket from the start, or
+// one of the things a later run on it does (enum.RunReason). continues is the run whose commits
+// it goes on from, for a reason that continues one. The reason is the run's from here on: its
+// starting commit and its briefing follow from it.
+func (s *Service) queueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, by *uuid.UUID, actor core.Actor, wi dbq.WorkItem, reason enum.RunReason, continues *uuid.UUID) (runs.Run, error) {
 	if !s.runs.RoleOn(runs.RoleEngineer) {
 		return runs.Run{}, s.runs.OffErr(runs.RoleEngineer)
 	}
-	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID})
+	if reason.Continues() != (continues != nil) {
+		return runs.Run{}, fmt.Errorf("an Engineer run for %q: continues a run = %v", reason, continues != nil)
+	}
+	r, err := s.runs.Queue(ctx, tx, q, runs.NewRun{Kind: runs.KindTicket, Repo: wi.RepoID, By: by, WorkItem: &wi.ID, Reason: reason, Continues: continues})
 	if err != nil {
 		return runs.Run{}, err
 	}
-	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": runs.RoleEngineer, "workItem": wi.ID.String()})
+	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": runs.RoleEngineer, "workItem": wi.ID.String(), "reason": reason})
 }
 
 // ticketChange is the commit an Engineer run starts from: its ticket's base; for a follow-up fix
@@ -286,18 +297,17 @@ func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 // head the branch was merged against and the branch's own head to rebase (D133); for a run that
 // continues a paused task, where the paused change started (D99).
 func (s *Service) ticketChange(ctx context.Context, run runs.Run, _ runs.Repo) (string, string, error) {
-	if c, err := s.q.ConflictForRun(ctx, &run.ID); err == nil {
-		return c.BaseSha, c.HeadSha, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", err
-	}
-	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
-		return c.HeadSha, c.HeadSha, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", err
-	}
-	if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
-		return base, base, err
+	switch {
+	case run.Reason == enum.RunConflict:
+		c, err := s.q.ConflictForRun(ctx, &run.ID)
+		return c.BaseSha, c.HeadSha, err
+	case run.Reason == enum.RunChecks:
+		c, err := s.q.CheckForRun(ctx, &run.ID)
+		return c.HeadSha, c.HeadSha, err
+	case run.Reason.Continues():
+		if base, ok, err := s.continuedBase(ctx, run); err != nil || ok {
+			return base, base, err
+		}
 	}
 	wi, err := s.q.GetWorkItem(ctx, *run.WorkItemID)
 	return wi.Base, wi.Base, err
@@ -315,35 +325,38 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 	b.Branch = BranchName(wi.ID, wi.Title)
 	b.GitAuthorName, b.GitAuthorEmail = s.cfg.GitAuthorName, s.cfg.GitAuthorEmail
 	b.Vars["Title"], b.Vars["Description"], b.Vars["Base"], b.Vars["Branch"] = wi.Title, wi.Description, b.Base, b.Branch
-	// A follow-up fix for failed checks: on the pull request's branch, with what failed (step 5b).
-	if c, err := s.q.CheckForRun(ctx, &run.ID); err == nil {
+	switch {
+	case run.Reason == enum.RunChecks:
+		// A fix for failed checks: on the pull request's branch, with what failed (step 5b).
+		c, err := s.q.CheckForRun(ctx, &run.ID)
+		if err != nil {
+			return err
+		}
 		pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
 		if err != nil {
 			return err
 		}
 		b.Vars["Checks"], b.Vars["Pull"] = checksBriefing(checksFrom(c), pr), fmt.Sprint(pr.Number)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	// A conflict fix (D133): the branch is rebased onto the current default branch, and the files
-	// that got in the way are named for the Engineer to resolve.
-	if c, err := s.q.ConflictForRun(ctx, &run.ID); err == nil {
+	case run.Reason == enum.RunConflict:
+		// A conflict fix (D133): the branch is rebased onto the current default branch, and the
+		// files that got in the way are named for the Engineer to resolve.
+		c, err := s.q.ConflictForRun(ctx, &run.ID)
+		if err != nil {
+			return err
+		}
 		pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
 		if err != nil {
 			return err
 		}
 		b.Rebase = c.HeadSha
 		b.Vars["Pull"], b.Vars["Conflicts"] = fmt.Sprint(pr.Number), conflictBriefing(c)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	// A run that continues a paused task: on the paused change's commits, if it uploaded any,
-	// told what people decided on its dependencies (D99).
-	if run.ContinuesRunID != nil {
+	case run.Reason.Continues():
+		// A run that goes on from an earlier one: on that run's commits, if it uploaded any,
+		// told what was decided or answered since, or what QA asks for (D99, D100, D102).
 		if _, b.Continue, err = s.continuedBase(ctx, run); err != nil {
 			return err
 		}
-		if b.Vars["Continuation"], err = s.continuationText(ctx, *run.ContinuesRunID); err != nil {
+		if b.Vars["Continuation"], err = s.continuationText(ctx, run); err != nil {
 			return err
 		}
 	}
@@ -667,9 +680,6 @@ func (in ResultInput) Check() error {
 // case has work in that repository already. Where nobody plans it, it is added to the summary
 // for the people who review the change.
 func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput) (ChangeSet, error) {
-	if run.Role != runs.RoleEngineer || run.WorkItemID == nil {
-		return ChangeSet{}, core.Forbidden("Only Engineer runs submit results.")
-	}
 	if err := in.Check(); err != nil {
 		return ChangeSet{}, err
 	}
@@ -679,27 +689,19 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 	}
 	var out ChangeSet
 	var covered []string
-	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		covered = nil
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
+	err := s.runs.Submit(ctx, run, func(tx pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		summary := strings.TrimSpace(in.Summary)
 		if len(in.Elsewhere) > 0 {
 			wi, err := q.GetWorkItem(ctx, *run.WorkItemID)
 			if err != nil {
-				return err
+				return runs.Submitted{}, err
 			}
 			var left []string
 			for _, need := range in.Elsewhere {
 				f := FollowUp{Ticket: wi, Repo: strings.TrimSpace(need.Repo), Change: strings.TrimSpace(need.Change)}
 				switch planned, err := s.followUp(ctx, tx, q, f); {
 				case err != nil:
-					return err
+					return runs.Submitted{}, err
 				case planned == Left:
 					left = append(left, "- "+f.Repo+": "+f.Change)
 				case planned == Covered:
@@ -714,25 +716,25 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		// continues it once they decided (D99).
 		if status == enum.ChangeSetPending {
 			if paused, err := s.deps.PausesForDependencies(ctx, q, run); err != nil {
-				return err
+				return runs.Submitted{}, err
 			} else if paused {
 				status = enum.ChangeSetPaused
 			}
 		}
 		rounds, err := qaRoundsFor(ctx, q, run)
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		c, err := q.InsertChangeSet(ctx, dbq.InsertChangeSetParams{
 			RunID: run.ID, WorkItemID: *run.WorkItemID, Status: status, Summary: summary, Question: question,
 			QaRounds: rounds, PrTitle: strings.TrimSpace(in.PRTitle), PrBody: strings.TrimSpace(in.PRBody),
 		})
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out = changeSetFrom(c)
-		return core.WriteAudit(ctx, q, run.Actor(), "change_set.submit", c.ID.String(), map[string]any{"status": status})
-	})
+		return runs.Submitted{Action: "change_set.submit", Target: c.ID.String(), Data: map[string]any{"status": status}}, nil
+	}, runs.KindTicket)
 	if err == nil {
 		for _, name := range covered {
 			s.runs.Note(ctx, run.ID, "The result names "+name+" as needing a change. The case has work in "+name+" already, so nothing more is planned for it.")
@@ -1030,10 +1032,8 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 		} else if err != nil {
 			return err
 		}
-		if next, err = s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi); err != nil {
-			return err
-		}
-		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &runID})
+		next, err = s.queueEngineer(ctx, tx, q, nil, core.SystemActor(), wi, enum.RunDependencies, &runID)
+		return err
 	})
 	if err != nil || next.ID == uuid.Nil {
 		return err

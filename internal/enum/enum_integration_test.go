@@ -16,6 +16,7 @@ import (
 // columns says which column each type names the values of.
 var columns = map[string]string{
 	"RunStatus":          "runs.status",
+	"RunReason":          "runs.reason",
 	"ChangeSetStatus":    "change_sets.status",
 	"OutboxStatus":       "outbox_items.status",
 	"OutboxKind":         "outbox_items.kind",

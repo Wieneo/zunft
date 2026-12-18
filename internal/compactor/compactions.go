@@ -306,24 +306,17 @@ func (s *Service) JudgeFinding(ctx context.Context, run runs.Run, j Judged, ref 
 
 // SubmitCompaction ends a Compactor run: what it checked. A run submits once.
 func (s *Service) SubmitCompaction(ctx context.Context, run runs.Run, note string) error {
-	if run.Role != runs.RoleCompactor {
-		return core.Forbidden("Only Compactor runs submit checks.")
-	}
 	note = strings.TrimSpace(note)
 	if n := len(note); n < 20 || n > 2000 {
 		return core.Invalid("note must be 20 to 2000 characters: what you checked.")
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
+	return s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
+		id, err := q.SetCompactionNote(ctx, dbq.SetCompactionNoteParams{RunID: &run.ID, Note: note})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return runs.Submitted{}, core.Invalid("This run's check isn't open any more.")
 		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
-		}
-		return q.SetCompactionNote(ctx, dbq.SetCompactionNoteParams{RunID: &run.ID, Note: note})
-	})
+		return runs.Submitted{Action: "compaction.submit", Target: id.String()}, err
+	}, runs.KindCompaction)
 }
 
 // compactionChange is the commit whose findings a Compactor run checks.

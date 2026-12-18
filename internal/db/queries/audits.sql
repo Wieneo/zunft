@@ -40,8 +40,9 @@ RETURNING jsonb_array_length(reported)::int AS count;
 UPDATE repo_audits SET resolutions = resolutions || jsonb_build_array(@resolution::jsonb)
 WHERE run_id = @run_id AND status = 'running';
 
--- name: SetAuditNote :exec
-UPDATE repo_audits SET note = @note WHERE run_id = @run_id AND status = 'running';
+-- name: SetAuditNote :one
+-- What the Auditor looked at, while its audit is open. No row: it isn't open any more.
+UPDATE repo_audits SET note = @note WHERE run_id = @run_id AND status = 'running' RETURNING id;
 
 -- name: CompleteRepoAudit :exec
 UPDATE repo_audits SET status = @status, found = @found, dropped = @dropped, resolved = @resolved, error = @error, finished_at = now()

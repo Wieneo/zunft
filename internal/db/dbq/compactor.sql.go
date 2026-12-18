@@ -593,8 +593,8 @@ func (q *Queries) RunningCompactions(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const setCompactionNote = `-- name: SetCompactionNote :exec
-UPDATE compactions SET note = $1 WHERE run_id = $2 AND status = 'running'
+const setCompactionNote = `-- name: SetCompactionNote :one
+UPDATE compactions SET note = $1 WHERE run_id = $2 AND status = 'running' RETURNING id
 `
 
 type SetCompactionNoteParams struct {
@@ -602,9 +602,12 @@ type SetCompactionNoteParams struct {
 	RunID *uuid.UUID
 }
 
-func (q *Queries) SetCompactionNote(ctx context.Context, arg SetCompactionNoteParams) error {
-	_, err := q.db.Exec(ctx, setCompactionNote, arg.Note, arg.RunID)
-	return err
+// What the Compactor checked, while its check is open. No row: it isn't open any more.
+func (q *Queries) SetCompactionNote(ctx context.Context, arg SetCompactionNoteParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, setCompactionNote, arg.Note, arg.RunID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const startCompaction = `-- name: StartCompaction :exec

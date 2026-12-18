@@ -380,34 +380,26 @@ func (s *Service) submitPartReview(ctx context.Context, run runs.Run, in ReviewI
 		RunID: &run.ID, ReviewRequestID: run.ReviewRequestID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary),
 		Comments: in.Comments, MissingTests: in.MissingTests, Uncovered: []string{}, CreatedAt: time.Now(),
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.runs.Submit(ctx, run, func(_ pgx.Tx, q *dbq.Queries) (runs.Submitted, error) {
 		t, err := q.GetPart(ctx, *run.PartID)
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		if t.RunID == nil || *t.RunID != run.ID {
-			return core.Forbidden("This run is no longer its part's latest attempt.")
-		}
-		n, err := q.MarkRunSubmitted(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return runs.ErrAlreadySubmitted
+			return runs.Submitted{}, core.Forbidden("This run is no longer its part's latest attempt.")
 		}
 		out.SplitID = &t.SplitID
 		if t.Kind.Reviews() {
 			in.Summary = out.Summary
 			raw, _ := json.Marshal(in)
 			if err := q.SetPartResult(ctx, dbq.SetPartResultParams{ID: t.ID, Result: raw}); err != nil {
-				return err
+				return runs.Submitted{}, err
 			}
-			return core.WriteAudit(ctx, q, run.Actor(), "split.part.submit", t.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)})
+			return runs.Submitted{Action: "split.part.submit", Target: t.ID.String(), Data: map[string]any{"verdict": in.Verdict, "comments": len(in.Comments)}}, nil
 		}
 		parts, err := q.ListParts(ctx, t.SplitID)
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out.Uncovered = uncovered(parts)
 		comments, _ := json.Marshal(in.Comments)
@@ -417,11 +409,11 @@ func (s *Service) submitPartReview(ctx context.Context, run runs.Run, in ReviewI
 			Comments: comments, MissingTests: missing, SplitID: &t.SplitID, Uncovered: out.Uncovered,
 		})
 		if err != nil {
-			return err
+			return runs.Submitted{}, err
 		}
 		out = ReviewFrom(rv)
-		return core.WriteAudit(ctx, q, run.Actor(), "review.submit", rv.ID.String(), map[string]any{"verdict": in.Verdict, "comments": len(in.Comments), "split": t.SplitID.String()})
-	})
+		return runs.Submitted{Action: "review.submit", Target: rv.ID.String(), Data: map[string]any{"verdict": in.Verdict, "comments": len(in.Comments), "split": t.SplitID.String()}}, nil
+	}, runs.KindReview)
 	return out, err
 }
 

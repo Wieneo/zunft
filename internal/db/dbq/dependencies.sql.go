@@ -1329,20 +1329,6 @@ func (q *Queries) SetDependencyFiles(ctx context.Context, arg SetDependencyFiles
 	return i, err
 }
 
-const setRunContinues = `-- name: SetRunContinues :exec
-UPDATE runs SET continues_run_id = $1 WHERE id = $2
-`
-
-type SetRunContinuesParams struct {
-	ContinuesRunID *uuid.UUID
-	ID             uuid.UUID
-}
-
-func (q *Queries) SetRunContinues(ctx context.Context, arg SetRunContinuesParams) error {
-	_, err := q.db.Exec(ctx, setRunContinues, arg.ContinuesRunID, arg.ID)
-	return err
-}
-
 const startDependencyFetch = `-- name: StartDependencyFetch :one
 UPDATE dependency_requests SET status = 'fetching', fetch_token_hash = $1, fetch_started_at = now(),
   updated_at = now()

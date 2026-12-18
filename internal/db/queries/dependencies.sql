@@ -213,9 +213,6 @@ WHERE d.run_id = @run_id AND (d.status IN ('checking', 'waiting', 'approved', 'f
   OR (d.status = 'replaced' AND d.decided_by IS NOT NULL AND EXISTS (
     SELECT 1 FROM dependency_requests r WHERE r.id = d.replaced_by AND r.status IN ('approved', 'fetching'))));
 
--- name: SetRunContinues :exec
-UPDATE runs SET continues_run_id = @continues_run_id WHERE id = @id;
-
 -- name: DecidedDependencyRequestsForRun :many
 -- What people decided on the run's requests, for the run that continues it. For a request that
 -- an approved command replaced: that command, its files, and how its fetch ended.

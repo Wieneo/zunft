@@ -101,11 +101,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		}); err != nil {
 			return err
 		}
-		if next, err = s.QueueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi); err != nil {
-			return err
-		}
-		next.ContinuesRunID, asked = &cs.RunID, cs.RunID
-		return q.SetRunContinues(ctx, dbq.SetRunContinuesParams{ID: next.ID, ContinuesRunID: &cs.RunID})
+		asked = cs.RunID
+		next, err = s.queueEngineer(ctx, tx, q, &by.ID, core.UserActor(by), wi, enum.RunAnswer, &cs.RunID)
+		return err
 	})
 	if err != nil {
 		return runs.Run{}, err
@@ -117,7 +115,11 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 // continuationText tells a run that continues another where that run left off: the question it
 // asked and the answer (D100), what people decided on the dependencies it waited for (D99), or
 // what QA asked to change (D102).
-func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string, error) {
+func (s *Service) continuationText(ctx context.Context, run runs.Run) (string, error) {
+	if run.ContinuesRunID == nil {
+		return "", nil
+	}
+	prev := *run.ContinuesRunID
 	cs, err := s.q.ChangeSetForRun(ctx, prev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -126,7 +128,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		return "", err
 	}
 	// QA sent the change back: the run revises it (D102).
-	if cs.Status == enum.ChangeSetRevised {
+	if run.Reason == enum.RunRevision {
 		return s.revisionText(ctx, cs)
 	}
 	decided, err := s.q.DecidedDependencyRequestsForRun(ctx, prev)
@@ -134,7 +136,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		return "", err
 	}
 	var b strings.Builder
-	if cs.Answer != "" {
+	if run.Reason == enum.RunAnswer {
 		who := "An engineer"
 		if cs.AnsweredBy != nil {
 			if name, err := s.q.UserDisplayName(ctx, *cs.AnsweredBy); err == nil && name != "" {

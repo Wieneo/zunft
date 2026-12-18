@@ -106,7 +106,7 @@ func TestQABeforeAck(t *testing.T) {
 
 	// Round 2: a new Engineer run revises the change, told what QA asked for.
 	rev := e.latestRun(t, cs.WorkItemID)
-	if rev.ID == run.ID || rev.Role != "engineer" || rev.ContinuesRunID == nil || *rev.ContinuesRunID != run.ID {
+	if rev.ID == run.ID || rev.Role != "engineer" || rev.ContinuesRunID == nil || *rev.ContinuesRunID != run.ID || rev.Reason != enum.RunRevision {
 		t.Fatalf("revising run = %+v", rev)
 	}
 	rev, _, err = e.Runs.Start(t.Context(), rev.ID)

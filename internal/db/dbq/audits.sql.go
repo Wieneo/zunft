@@ -395,8 +395,8 @@ func (q *Queries) RunningRepoAudits(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const setAuditNote = `-- name: SetAuditNote :exec
-UPDATE repo_audits SET note = $1 WHERE run_id = $2 AND status = 'running'
+const setAuditNote = `-- name: SetAuditNote :one
+UPDATE repo_audits SET note = $1 WHERE run_id = $2 AND status = 'running' RETURNING id
 `
 
 type SetAuditNoteParams struct {
@@ -404,9 +404,12 @@ type SetAuditNoteParams struct {
 	RunID *uuid.UUID
 }
 
-func (q *Queries) SetAuditNote(ctx context.Context, arg SetAuditNoteParams) error {
-	_, err := q.db.Exec(ctx, setAuditNote, arg.Note, arg.RunID)
-	return err
+// What the Auditor looked at, while its audit is open. No row: it isn't open any more.
+func (q *Queries) SetAuditNote(ctx context.Context, arg SetAuditNoteParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, setAuditNote, arg.Note, arg.RunID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setRepoAuditRun = `-- name: SetRepoAuditRun :exec
