@@ -13,6 +13,7 @@ import (
 	"zunft/internal/architect"
 	"zunft/internal/enum"
 	"zunft/internal/outbox"
+	"zunft/internal/pipeline"
 	"zunft/internal/runs"
 )
 
@@ -56,11 +57,11 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 		add(CaseEvent{At: f.FirstSeen, Role: runs.RoleAuditor, Who: "Auditor", Text: "found: " + f.Title, Detail: f.Repo + " · " + f.Severity})
 	}
 	// The runs of the stages that have no task or review to list them under.
-	of := map[string][]StageRun{}
+	of := map[pipeline.Stage][]StageRun{}
 	if f := c.Finding; f != nil && f.RunID != nil {
 		// The run may be gone with its repository; the finding is shown without it then.
 		if r, err := s.runs.Run(ctx, *f.RunID); err == nil {
-			of["audit"] = []StageRun{{Run: r, What: "audited " + f.Repo}}
+			of[pipeline.StageAudit] = []StageRun{{Run: r, What: "audited " + f.Repo}}
 		}
 	}
 	for _, dsg := range c.designs {
@@ -74,7 +75,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			what = "planned: " + dsg.Title
 		}
 		for _, r := range rs {
-			of["design"] = append(of["design"], StageRun{Run: r, What: what})
+			of[pipeline.StageDesign] = append(of[pipeline.StageDesign], StageRun{Run: r, What: what})
 		}
 	}
 	if c.verifying {
@@ -83,7 +84,7 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 			return CaseDetail{}, err
 		}
 		for _, r := range rs {
-			of["verify"] = append(of["verify"], StageRun{Run: r, What: "checked the finding again"})
+			of[pipeline.StageVerify] = append(of[pipeline.StageVerify], StageRun{Run: r, What: "checked the finding again"})
 		}
 	}
 	for i, st := range d.Stages {

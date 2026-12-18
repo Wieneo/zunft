@@ -1308,15 +1308,13 @@
 										<span
 											class={cn(
 												'flex items-start gap-1.5 text-xs leading-4 font-semibold',
-												c.gates.length
-													? 'text-warning'
-													: (stateTone[c.state] ?? 'text-muted-foreground')
+												stateTone[c.state] ?? 'text-muted-foreground'
 											)}
 										>
 											<span
 												class={cn(
 													'mt-[5px] size-1.5 shrink-0 rounded-full',
-													stateDot[c.gates.length ? 'you' : c.state] ?? 'bg-muted-foreground/40'
+													stateDot[c.state] ?? 'bg-muted-foreground/40'
 												)}
 												aria-hidden="true"
 											></span>

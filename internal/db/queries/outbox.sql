@@ -21,6 +21,10 @@ SELECT * FROM outbox_items
 WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
 ORDER BY created_at DESC LIMIT @max_rows;
 
+-- name: PendingOutboxItems :many
+-- Every item that waits for a decision, oldest first.
+SELECT * FROM outbox_items WHERE status = 'pending' ORDER BY created_at;
+
 -- name: CountPendingOutbox :one
 SELECT count(*) FROM outbox_items WHERE status = 'pending';
 

@@ -478,6 +478,7 @@
             "type": "string"
           },
           "column": {
+            "description": "The earliest stage with work left; for a case whose work is done and that waits for a decision, the stage of that decision; done only for a case that is done or closed",
             "enum": [
               "design",
               "implement",
@@ -546,7 +547,7 @@
             "type": "array"
           },
           "state": {
-            "description": "you: it waits for a person; active: agents at work; ci: waits for CI or a merge",
+            "description": "you: a decision waits for a person, whatever else goes on in it; active: agents at work; ci: waits for CI or a merge",
             "enum": [
               "you",
               "active",
@@ -559,6 +560,7 @@
             "type": "string"
           },
           "status": {
+            "description": "open while work or a decision is left in it; done once none is; closed by a person",
             "enum": [
               "open",
               "done",
@@ -732,6 +734,7 @@
             "type": "string"
           },
           "column": {
+            "description": "The earliest stage with work left; for a case whose work is done and that waits for a decision, the stage of that decision; done only for a case that is done or closed",
             "enum": [
               "design",
               "implement",
@@ -800,7 +803,7 @@
             "type": "array"
           },
           "state": {
-            "description": "you: it waits for a person; active: agents at work; ci: waits for CI or a merge",
+            "description": "you: a decision waits for a person, whatever else goes on in it; active: agents at work; ci: waits for CI or a merge",
             "enum": [
               "you",
               "active",
@@ -813,6 +816,7 @@
             "type": "string"
           },
           "status": {
+            "description": "open while work or a decision is left in it; done once none is; closed by a person",
             "enum": [
               "open",
               "done",
@@ -1081,6 +1085,7 @@
             "type": "string"
           },
           "note": {
+            "description": "With several tasks or reviews: how many of those that go through the stage are past it",
             "type": "string"
           },
           "role": {
@@ -1172,6 +1177,7 @@
             "type": "array"
           },
           "stage": {
+            "description": "Where its latest run and what that run handed in put it: a run that fixes a pushed change is in implement, and its change goes through review and ship again",
             "enum": [
               "implement",
               "review",
@@ -1192,7 +1198,7 @@
             "type": "string"
           },
           "status": {
-            "description": "Where it stands, in a few words",
+            "description": "Where it stands, in a few words; for a run started on it again, what that run is for",
             "type": "string"
           },
           "title": {

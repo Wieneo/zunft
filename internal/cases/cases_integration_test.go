@@ -22,6 +22,7 @@ import (
 	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
+	"zunft/internal/pipeline"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
@@ -134,7 +135,7 @@ func (e env) everyRunListed(t *testing.T, id uuid.UUID) cases.CaseDetail {
 	return d
 }
 
-func stage(c cases.Case, name string) cases.CaseStage {
+func stage(c cases.Case, name pipeline.Stage) cases.CaseStage {
 	for _, s := range c.Stages {
 		if s.Name == name {
 			return s
@@ -254,11 +255,20 @@ func TestSettleAndClose(t *testing.T) {
 	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.State != "done" || c.Column != "done" || c.Status != enum.CaseOpen || c.Summary != "No change needed" {
+	// Read before the row is settled, the case is done already, as its work says: a case with
+	// nothing left has no lane in the pipeline, so as an open one it would be on no tab of Work.
+	var stored enum.CaseStatus
+	if err := e.pool.QueryRow(t.Context(), "SELECT status FROM cases WHERE id = $1", wi.CaseID).Scan(&stored); err != nil || stored != enum.CaseOpen {
+		t.Fatalf("the row before settling: %s, %v", stored, err)
+	}
+	if c := e.only(t); c.State != "done" || c.Column != "done" || c.Status != enum.CaseDone || c.EndedAt == nil || c.Summary != "No change needed" {
 		t.Fatalf("before settling: %+v", c)
 	}
 	if err := e.cases.Settle(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(t.Context(), "SELECT status FROM cases WHERE id = $1", wi.CaseID).Scan(&stored); err != nil || stored != enum.CaseDone {
+		t.Fatalf("the row after settling: %s, %v", stored, err)
 	}
 	if c := e.only(t); c.Status != enum.CaseDone || c.EndedAt == nil {
 		t.Fatalf("settled: %+v", c)
@@ -309,20 +319,24 @@ func TestSettleLeavesOldCases(t *testing.T) {
 	if err := e.cases.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// Its run is at work again, without anything having opened the case.
-	if _, err := e.pool.Exec(t.Context(), "UPDATE runs SET status = 'running', finished_at = NULL WHERE id = $1", run.ID); err != nil {
+	// Its run is at work again and has handed in nothing, without anything having opened the case.
+	if _, err := e.pool.Exec(t.Context(), "DELETE FROM change_sets WHERE run_id = $1", run.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.pool.Exec(t.Context(), "UPDATE runs SET status = 'running', finished_at = NULL, submitted_at = NULL WHERE id = $1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The row's status: what a case reads as follows its work at once, whatever its age.
 	status := func() enum.CaseStatus {
 		t.Helper()
 		if err := e.cases.Settle(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		c, err := e.cases.Get(t.Context(), wi.CaseID)
-		if err != nil {
+		var stored enum.CaseStatus
+		if err := e.pool.QueryRow(t.Context(), "SELECT status FROM cases WHERE id = $1", wi.CaseID).Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
-		return c.Status
+		return stored
 	}
 	if _, err := e.pool.Exec(t.Context(), "UPDATE cases SET ended_at = now() - interval '30 days' WHERE id = $1", wi.CaseID); err != nil {
 		t.Fatal(err)
@@ -612,6 +626,13 @@ func TestPushGatesWaitForTheCase(t *testing.T) {
 	if len(c.Gates) != 0 {
 		t.Fatalf("a ready change in a case whose other task is at work has gates %+v; want none", c.Gates)
 	}
+	// The card says what the ready change waits for, and counts the tasks, which are two.
+	if tk := c.Tickets[0]; tk.Stage != "ship" || tk.State != "pending" || tk.Status != "The push waits for the case's other tasks" {
+		t.Errorf("the ready change: %s, %s, %q", tk.Stage, tk.State, tk.Status)
+	}
+	if c.Column != "implement" || stage(c, "implement").Note != "1 of 2 done" || stage(c, "ship").Note != "0 of 2 done" {
+		t.Errorf("the case: column %s, stages %+v", c.Column, c.Stages)
+	}
 
 	// The second task's change is ready now: the case is through, and both ack gates appear
 	// together, each naming its own ticket's repository.
@@ -786,6 +807,12 @@ func TestFindingCaseVerified(t *testing.T) {
 	c := e.only(t)
 	if c.Column != "verify" || c.State != "pending" || stage(c, "verify").State != "pending" || c.Check != nil {
 		t.Fatalf("work done: column %s, state %s, stages %+v, check %+v", c.Column, c.State, c.Stages, c.Check)
+	}
+	// The case has one task: no stage counts tasks, and the check of the finding isn't one.
+	for _, st := range c.Stages {
+		if st.Name != "audit" && st.Note != "" {
+			t.Errorf("stage %s of a case with one task notes %q", st.Name, st.Note)
+		}
 	}
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
@@ -1266,7 +1293,7 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 
 	type want struct {
 		c     uuid.UUID // the case that lists it; none: Work lists it on its own
-		stage string
+		stage pipeline.Stage
 	}
 	wants := map[uuid.UUID]want{
 		e.asks(t, d.LatestRun.ID, "go mod download -x"):          {d.CaseID, "design"},
@@ -1288,7 +1315,7 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 	}
 	type place struct {
 		c     uuid.UUID
-		stage string
+		stage pipeline.Stage
 	}
 	listed := map[uuid.UUID][]place{}
 	for _, c := range all {
@@ -1321,7 +1348,99 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 		t.Errorf("the closed case's decisions: %+v, %v", c.Gates, err)
 	}
 	// What the Architect and the Auditor asked for doesn't move their cases: their runs went on.
-	if c, err := e.cases.Get(ctx, d.CaseID); err != nil || c.Column != "design" || c.State != "pending" || c.Summary != "Approve dependencies: go mod download -x" {
+	// The case waits for a person all the same, and says so itself: no page has to work that out.
+	if c, err := e.cases.Get(ctx, d.CaseID); err != nil || c.Column != "design" || c.State != "you" || stage(c, "design").State != "pending" || c.Summary != "Approve dependencies: go mod download -x" {
 		t.Errorf("the design's case: column %s, state %s, summary %q, %v", c.Column, c.State, c.Summary, err)
+	}
+}
+
+// A decision waits in its case however many decisions wait elsewhere: the cases read every one,
+// and not the newest of them.
+func TestEveryPendingDecisionIsShown(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	alone := agents.New(e.pool, runs.Config{
+		Backend: "process", Harness: "opencode", TokenBudget: 1000, EngineerTimeout: time.Hour, AllowLocalRepos: true,
+		Roles: []string{runs.RoleEngineer},
+	}, queue{}, slog.Default())
+	ob := outbox.New(e.pool, alone, queue{}, nil, slog.Default())
+	wi, err := alone.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Read GREETING", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.readyChange(t, alone, ob, wi)
+	// 250 newer decisions that belong to no task.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO outbox_items (kind, status, title, target, created_at)
+		SELECT 'push_change_set', 'pending', 'Another push', 'x', now() + n * interval '1 second' FROM generate_series(1, 250) n`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.cases.Get(ctx, wi.CaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk := c.Tickets[0]; len(c.Gates) != 1 || c.Gates[0].Kind != "ack" || c.State != "you" || tk.State != "you" || tk.Status != "The change waits for your ack" {
+		t.Fatalf("the oldest of 251 decisions: gates %+v, case %s, task %s %q", c.Gates, c.State, tk.State, tk.Status)
+	}
+}
+
+// A case Zunft can't read doesn't take the others off Work, and doesn't keep them from being
+// settled: it is listed and says that something is wrong with it.
+func TestOneUnreadableCase(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	fine, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "Nothing to do", Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := e.runs.Runs.Start(ctx, fine.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.SubmitResult(ctx, run, engineer.ResultInput{Summary: "Already done."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Another case, whose task has a pull request, and a database that can't say what CI said
+	// about it: that case can't be read.
+	broken, err := e.runs.Engineer.CreateWorkItem(ctx, e.user, engineer.WorkItemInput{RepoID: e.other.ID, Title: "Round cents"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO pull_requests (repo_id, number, url, title, head_branch, base_branch, head_sha, state, author, work_item_id)
+		VALUES ($1, 7, 'https://github.example.com/example-org/platform-gitops/pull/7', 'Round cents', 'zunft/fix', 'main', $2, 'open', 'lena', $3)`,
+		e.other.ID, strings.Repeat("ef", 20), broken.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `ALTER TABLE pull_request_checks RENAME TO pull_request_checks_gone`); err != nil {
+		t.Fatal(err)
+	}
+	all, err := e.cases.List(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("the list with a case that can't be read: %d cases, %v", len(all), err)
+	}
+	for _, c := range all {
+		switch c.ID {
+		case fine.CaseID:
+			if c.State != "done" || c.Summary != "No change needed" {
+				t.Errorf("the other case: %s, %q", c.State, c.Summary)
+			}
+		case broken.CaseID:
+			if c.State != "failed" || c.Title != "Round cents" || !strings.Contains(c.Summary, "couldn't read this case") {
+				t.Errorf("the case that can't be read: %s, %q, %q", c.State, c.Title, c.Summary)
+			}
+		}
+	}
+	// Settling reports the case it couldn't settle, and has settled the other.
+	if err := e.cases.Settle(ctx); err == nil || !strings.Contains(err.Error(), broken.CaseID.String()) {
+		t.Fatalf("settling with a case that can't be read: %v", err)
+	}
+	var stored enum.CaseStatus
+	if err := e.pool.QueryRow(ctx, "SELECT status FROM cases WHERE id = $1", fine.CaseID).Scan(&stored); err != nil || stored != enum.CaseDone {
+		t.Fatalf("the other case after settling: %s, %v", stored, err)
 	}
 }

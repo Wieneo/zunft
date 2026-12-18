@@ -11,54 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const caseImplementing = `-- name: CaseImplementing :one
-SELECT count(*)::int FROM work_items wi
-LEFT JOIN LATERAL (
-	SELECT r.id FROM runs r WHERE r.work_item_id = wi.id ORDER BY r.created_at DESC LIMIT 1
-) run ON true
-LEFT JOIN change_sets cs ON cs.run_id = run.id
-WHERE wi.case_id = $1
-	AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = wi.id AND p.state = 'open')
-	AND (run.id IS NULL OR cs.id IS NULL OR cs.status NOT IN ('reviewing', 'ready', 'empty'))
-`
-
-// How many of a case's tasks are still being implemented: not started, or their latest run has
-// handed in nothing yet (queued, at work, or ended without a change), or a change that isn't
-// checked yet, failed its checks, waits for an answer or a decision, or is being revised. The
-// same tasks the case shows in Implement, but for one moment: a run that handed in its result is
-// through here even while it still winds down, so the checks that follow can start the reviews.
-// A task with an open pull request is past that: its change was pushed before.
-func (q *Queries) CaseImplementing(ctx context.Context, caseID uuid.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, caseImplementing, caseID)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const caseStillToShip = `-- name: CaseStillToShip :one
-SELECT count(*)::int FROM work_items wi
-LEFT JOIN LATERAL (
-	SELECT r.id FROM runs r WHERE r.work_item_id = wi.id ORDER BY r.created_at DESC LIMIT 1
-) run ON true
-LEFT JOIN change_sets cs ON cs.run_id = run.id
-WHERE wi.case_id = $1
-	AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = wi.id AND p.state = 'open')
-	AND (run.id IS NULL OR cs.id IS NULL OR cs.status NOT IN ('ready', 'empty'))
-`
-
-// How many of a case's tasks still wait for their push to be decided: not started, or their
-// latest run has handed in nothing yet (queued, at work, or ended without a change), or a
-// change that isn't checked, isn't ready, failed its checks, waits for an answer or a decision,
-// is being revised, or is still being reviewed. A task with an open pull request is past that:
-// its change was pushed before. The same for the case's pushes as CaseImplementing for its
-// reviews (D113), but a change in review still waits for the push it must be decided with.
-func (q *Queries) CaseStillToShip(ctx context.Context, caseID uuid.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, caseStillToShip, caseID)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const casesAwaitingPush = `-- name: CasesAwaitingPush :many
 SELECT DISTINCT wi.case_id FROM change_sets cs
 JOIN work_items wi ON wi.id = cs.work_item_id
@@ -182,24 +134,13 @@ SELECT id FROM cases WHERE id = $1 FOR UPDATE
 `
 
 // QA starts on a case's changes together (D113): a checked change waits until no task of its
-// case is still being implemented.
+// case is still being implemented, and a reviewed one's push until none still waits to ship.
+// Whether a task does is not asked here: internal/pipeline says where a task stands, for these
+// decisions and for the board alike.
 // One at a time per case decides whether its reviews start.
 func (q *Queries) LockCase(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, lockCase, id)
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
-}
-
-const workItemHasOpenPull = `-- name: WorkItemHasOpenPull :one
-SELECT EXISTS (SELECT 1 FROM pull_requests p WHERE p.work_item_id = $1 AND p.state = 'open')
-`
-
-// Whether the change's own ticket has a pull request open: its change was pushed before, so a
-// follow-up fix proposes regardless of the case's other tasks (D98, D127).
-func (q *Queries) WorkItemHasOpenPull(ctx context.Context, workItemID *uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, workItemHasOpenPull, workItemID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }

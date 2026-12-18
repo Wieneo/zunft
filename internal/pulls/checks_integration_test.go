@@ -31,9 +31,12 @@ func git(t *testing.T, dir string, args ...string) string {
 func (e *env) engineer(t *testing.T, run runs.Run, wi engineer.WorkItem, file string) engineer.ChangeSet {
 	t.Helper()
 	ctx := t.Context()
-	run, _, err := e.runs.Runs.Start(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
+	if run.Status == enum.RunQueued {
+		started, _, err := e.runs.Runs.Start(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = started
 	}
 	b, err := e.runs.Runs.Briefing(ctx, run)
 	if err != nil {

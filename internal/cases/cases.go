@@ -7,6 +7,7 @@ package cases
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
+	"zunft/internal/pipeline"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
@@ -86,16 +88,19 @@ func (s *Service) Open(ctx context.Context, by core.User, in OpenInput) (Opened,
 
 // Case is a case as people see it.
 type Case struct {
-	ID     uuid.UUID       `json:"id"`
-	Kind   enum.CaseKind   `json:"kind" enum:"task,finding,review" doc:"What started it: a person's request, a finding, or a person's pull request"`
-	Title  string          `json:"title"`
-	Status enum.CaseStatus `json:"status" enum:"open,done,closed"`
-	// State is where it stands as a whole; Column is its earliest unfinished stage, where the
+	ID    uuid.UUID     `json:"id"`
+	Kind  enum.CaseKind `json:"kind" enum:"task,finding,review" doc:"What started it: a person's request, a finding, or a person's pull request"`
+	Title string        `json:"title"`
+	// Status is open or done as the case's work says when it is read, and closed once a person
+	// closed it. The stored status follows the work within a minute (Settle); read in between,
+	// a case whose last task just ended is done, and not open with nothing left to do.
+	Status enum.CaseStatus `json:"status" enum:"open,done,closed" doc:"open while work or a decision is left in it; done once none is; closed by a person"`
+	// State is where it stands as a whole; Column is its earliest stage with work left, where the
 	// pipeline shows it; Summary says it in a few words.
-	State   string   `json:"state" enum:"you,active,ci,failed,pending,done,closed" doc:"you: it waits for a person; active: agents at work; ci: waits for CI or a merge"`
-	Column  string   `json:"column" enum:"design,implement,review,ship,verify,done"`
-	Summary string   `json:"summary"`
-	Repos   []string `json:"repos"`
+	State   pipeline.State `json:"state" enum:"you,active,ci,failed,pending,done,closed" doc:"you: a decision waits for a person, whatever else goes on in it; active: agents at work; ci: waits for CI or a merge"`
+	Column  pipeline.Stage `json:"column" enum:"design,implement,review,ship,verify,done" doc:"The earliest stage with work left; for a case whose work is done and that waits for a decision, the stage of that decision; done only for a case that is done or closed"`
+	Summary string         `json:"summary"`
+	Repos   []string       `json:"repos"`
 	// Finding is what started a case of kind finding.
 	Finding *findings.Finding `json:"finding"`
 	// Design is the Architect's design for the case, if it has one (D103).
@@ -124,11 +129,11 @@ type Case struct {
 
 // CaseStage is one step of a case, done by one agent, with its state across the case's tickets.
 type CaseStage struct {
-	Name  string `json:"name" enum:"audit,design,implement,review,ship,post,verify"`
-	Label string `json:"label"`
-	Role  string `json:"role" doc:"The agent whose stage it is, or github"`
-	State string `json:"state" enum:"done,active,you,ci,failed,pending"`
-	Note  string `json:"note"`
+	Name  pipeline.Stage `json:"name" enum:"audit,design,implement,review,ship,post,verify"`
+	Label string         `json:"label"`
+	Role  string         `json:"role" doc:"The agent whose stage it is, or github"`
+	State pipeline.State `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Note  string         `json:"note" doc:"With several tasks or reviews: how many of those that go through the stage are past it"`
 	// Runs are the stage's runs that no task and no review of the case lists: the Auditor's that
 	// last saw the finding (audit), the Architect's on each of the case's plans (design), the
 	// Auditor's checks of the finding (verify). With the tasks' and the reviews' they are every
@@ -148,10 +153,10 @@ type CaseTicket struct {
 	Outbox *outbox.Item `json:"outbox"`
 	// Runs are all the runs on it, the Engineer's and QA's on its changes, newest first; only
 	// where one case is shown, whose page lists them: a task has no page of its own.
-	Runs   []runs.Run `json:"runs,omitempty" doc:"Every run on the task, the Engineer's and QA's, newest first; only where one case is shown"`
-	Stage  string     `json:"stage" enum:"implement,review,ship,done"`
-	State  string     `json:"state" enum:"done,active,you,ci,failed,pending"`
-	Status string     `json:"status" doc:"Where it stands, in a few words"`
+	Runs   []runs.Run     `json:"runs,omitempty" doc:"Every run on the task, the Engineer's and QA's, newest first; only where one case is shown"`
+	Stage  pipeline.Stage `json:"stage" enum:"implement,review,ship,done" doc:"Where its latest run and what that run handed in put it: a run that fixes a pushed change is in implement, and its change goes through review and ship again"`
+	State  pipeline.State `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string         `json:"status" doc:"Where it stands, in a few words; for a run started on it again, what that run is for"`
 }
 
 // CaseReview is a review of a person's pull request in the case, with where it stands.
@@ -159,34 +164,34 @@ type CaseReview struct {
 	qa.ReviewRequest
 	Outbox *outbox.Item `json:"outbox"`
 	// Runs are all of QA's runs on it, newest first; only where one case is shown.
-	Runs   []runs.Run `json:"runs,omitempty" doc:"Every run on the review, newest first; only where one case is shown"`
-	Stage  string     `json:"stage" enum:"review,post,done"`
-	State  string     `json:"state" enum:"done,active,you,ci,failed,pending"`
-	Status string     `json:"status"`
+	Runs   []runs.Run     `json:"runs,omitempty" doc:"Every run on the review, newest first; only where one case is shown"`
+	Stage  pipeline.Stage `json:"stage" enum:"review,post,done"`
+	State  pipeline.State `json:"state" enum:"done,active,you,ci,failed,pending"`
+	Status string         `json:"status"`
 }
 
 // CaseDesign is the case's design with where it stands; Note says it in a few words (the
 // design's own status stays its status).
 type CaseDesign struct {
 	architect.Design
-	Stage string `json:"stage" enum:"design,done"`
-	State string `json:"state" enum:"done,active,you,failed,pending"`
-	Note  string `json:"note"`
+	Stage pipeline.Stage `json:"stage" enum:"design,done"`
+	State pipeline.State `json:"state" enum:"done,active,you,failed,pending"`
+	Note  string         `json:"note"`
 }
 
 // CaseGate is a decision the case waits for. ID is what the decision is about: the outbox item (ack,
 // fix, post, and pull: the push whose pull request a person opens), the change set (question) or
 // the dependency request (dependencies).
 type CaseGate struct {
-	Kind      string     `json:"kind" enum:"design,ack,fix,pull,post,question,dependencies,holds" doc:"pull: the change is pushed and a person opens its pull request"`
-	ID        uuid.UUID  `json:"id"`
-	TicketID  *uuid.UUID `json:"ticketId"`
-	ReviewID  *uuid.UUID `json:"reviewId"`
-	Title     string     `json:"title" doc:"What to decide, in a few words"`
-	Role      string     `json:"role" doc:"The agent that asks"`
-	Stage     string     `json:"stage"`
-	Repo      string     `json:"repo"`
-	CreatedAt time.Time  `json:"createdAt"`
+	Kind      string         `json:"kind" enum:"design,ack,fix,pull,post,question,dependencies,holds" doc:"pull: the change is pushed and a person opens its pull request"`
+	ID        uuid.UUID      `json:"id"`
+	TicketID  *uuid.UUID     `json:"ticketId"`
+	ReviewID  *uuid.UUID     `json:"reviewId"`
+	Title     string         `json:"title" doc:"What to decide, in a few words"`
+	Role      string         `json:"role" doc:"The agent that asks"`
+	Stage     pipeline.Stage `json:"stage"`
+	Repo      string         `json:"repo"`
+	CreatedAt time.Time      `json:"createdAt"`
 }
 
 // pending is what waits for people across all cases, read once per listing.
@@ -208,7 +213,7 @@ func (s *Service) pending(ctx context.Context) (pending, error) {
 		depsOfCase: map[uuid.UUID][]dependencies.DependencyRequest{},
 		questions:  map[uuid.UUID]engineer.EngineerQuestion{},
 	}
-	items, err := s.outbox.List(ctx, "pending", 200)
+	items, err := s.outbox.Pending(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -264,11 +269,34 @@ func (s *Service) List(ctx context.Context) ([]Case, error) {
 	for _, r := range rows {
 		c, err := s.build(ctx, r, p)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			// One case Zunft can't read doesn't take the others off the page: it is listed, and
+			// says so.
+			s.log.Error("cases: read a case", "case", r.ID, "err", err)
+			c = unread(r)
 		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// unread is a case whose records Zunft couldn't read, as the list shows it: where it is, as far
+// as its own row says, and that something is wrong with it.
+func unread(r dbq.Case) Case {
+	c := Case{
+		ID: r.ID, Kind: r.Kind, Title: r.Title, Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.CreatedAt,
+		EndedAt: r.EndedAt, CloseReason: r.CloseReason, Stages: []CaseStage{}, Tickets: []CaseTicket{}, Reviews: []CaseReview{}, Gates: []CaseGate{}, Repos: []string{},
+		State: pipeline.StateFailed, Column: pipeline.StageImplement, Summary: "Zunft couldn't read this case; the server's log says why",
+	}
+	switch r.Status {
+	case enum.CaseDone:
+		c.State, c.Column = pipeline.StateDone, pipeline.StageDone
+	case enum.CaseClosed:
+		c.State, c.Column = pipeline.StateClosed, pipeline.StageDone
+	}
+	return c
 }
 
 // Get returns one case.
@@ -342,7 +370,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	c.designs = designs
 	for _, d := range designs {
 		if d.Status == enum.DesignProposed {
-			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(d)})
+			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: pipeline.StageDesign, Repo: d.Repo.Name, CreatedAt: designAt(d)})
 		}
 		c.addRepo(d.Repo.Name)
 		c.touch(d.CreatedAt, d.LatestRun, nil)
@@ -351,9 +379,8 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		}
 	}
 	if d := current(designs); d != nil {
-		cd := &CaseDesign{Design: *d}
-		cd.Stage, cd.State, cd.Note = deriveDesign(*d)
-		c.Design = cd
+		st := deriveDesign(*d)
+		c.Design = &CaseDesign{Design: *d, Stage: st.Stage, State: st.State, Note: st.Status}
 	}
 	c.Gates = append(c.Gates, caseGates(r.ID, p)...)
 	wis, err := s.q.WorkItemsForCase(ctx, r.ID)
@@ -363,6 +390,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	// A pushed branch waits for its merge in a case that is still open, and only while the case's
 	// finding is: once that is gone or dismissed, nothing is left to wait for (D111).
 	awaitsMerge := r.Status == enum.CaseOpen && (c.Finding == nil || c.Finding.Status == enum.FindingNew || c.Finding.Status == enum.FindingAcknowledged)
+	tasks := make([]pipeline.Task, 0, len(wis))
 	for _, w := range wis {
 		wi, err := s.engineer.WorkItem(ctx, w.ID)
 		if err != nil {
@@ -374,13 +402,22 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 				return c, err
 			}
 		}
-		gates := ticketGates(wi, t.Outbox, p, awaitsMerge)
-		t.Stage, t.State, t.Status = deriveTicket(wi, t.Outbox, gates, awaitsMerge)
-		c.Gates = append(c.Gates, gates...)
+		// What is recorded of the task, with what the Engineer's side doesn't know: the push of
+		// the change its latest run handed in, and the decisions on its dependencies.
+		task := wi.Task()
+		if task.Change != nil {
+			task.Push = t.Outbox.Push()
+		}
+		task.Dependencies, task.AwaitsMerge = len(p.deps[wi.ID]), awaitsMerge
+		tasks = append(tasks, task)
+		c.Gates = append(c.Gates, ticketGates(wi, task, t.Outbox, p)...)
 		c.Tickets = append(c.Tickets, t)
 		c.worked(wi, t.Outbox)
 		c.addRepo(wi.Repo.Name)
 		c.touch(wi.CreatedAt, wi.LatestRun, t.Outbox)
+	}
+	for i, st := range pipeline.Standings(tasks) {
+		c.Tickets[i].Stage, c.Tickets[i].State, c.Tickets[i].Status = st.Stage, st.State, st.Status
 	}
 	rrs, err := s.q.ReviewRequestsForCase(ctx, r.ID)
 	if err != nil {
@@ -398,7 +435,8 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 			}
 		}
 		gates := reviewGates(rr, p)
-		v.Stage, v.State, v.Status = deriveReview(rr, v.Outbox, gates)
+		st := deriveReview(rr, v.Outbox, gates)
+		v.Stage, v.State, v.Status = st.Stage, st.State, st.Status
 		c.Gates = append(c.Gates, gates...)
 		c.Reviews = append(c.Reviews, v)
 		c.addRepo(rr.Repo.Name)
@@ -413,6 +451,17 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	}
 	slices.SortFunc(c.Gates, func(a, b CaseGate) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	c.deriveCase()
+	// The case says what its work says: done once nothing is left in it, open while something
+	// is. The row follows within a minute (Settle), which goes by the row and by c.State.
+	switch {
+	case c.Status == enum.CaseOpen && c.State == pipeline.StateDone && !c.needsCheck:
+		c.Status = enum.CaseDone
+		if c.EndedAt == nil {
+			c.EndedAt = &c.UpdatedAt
+		}
+	case c.Status == enum.CaseDone && c.State != pipeline.StateDone:
+		c.Status, c.EndedAt = enum.CaseOpen, nil
+	}
 	return c, nil
 }
 
@@ -503,31 +552,41 @@ func (s *Service) Settle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// One case that can't be settled doesn't keep the others from it: each is tried, and the
+	// errors come back together.
+	var failed []error
 	for _, id := range ids {
-		r, err := s.q.GetCase(ctx, id)
-		if err != nil {
-			return err
-		}
-		c, err := s.build(ctx, r, p)
-		if err != nil {
-			return err
-		}
-		switch {
-		case r.Status == enum.CaseOpen && c.needsCheck:
-			// Everything in the finding's case is done: the Auditor checks the finding again.
-			if _, cerr := s.audit.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
-				s.log.Warn("cases: check the finding again", "case", id, "err", cerr)
+		if err := s.settle(ctx, id, p); err != nil {
+			if ctx.Err() != nil {
+				return err
 			}
-		case r.Status == enum.CaseOpen && c.State == "done":
-			_, err = s.q.EndCase(ctx, id)
-		case r.Status == enum.CaseDone && c.State != "done":
-			_, err = s.q.ReopenCase(ctx, id)
-		}
-		if err != nil {
-			return err
+			failed = append(failed, fmt.Errorf("case %s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
+}
+
+func (s *Service) settle(ctx context.Context, id uuid.UUID, p pending) error {
+	r, err := s.q.GetCase(ctx, id)
+	if err != nil {
+		return err
+	}
+	c, err := s.build(ctx, r, p)
+	if err != nil {
+		return err
+	}
+	switch {
+	case r.Status == enum.CaseOpen && c.needsCheck:
+		// Everything in the finding's case is done: the Auditor checks the finding again.
+		if _, cerr := s.audit.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
+			s.log.Warn("cases: check the finding again", "case", id, "err", cerr)
+		}
+	case r.Status == enum.CaseOpen && c.State == pipeline.StateDone:
+		_, err = s.q.EndCase(ctx, id)
+	case r.Status == enum.CaseDone && c.State != pipeline.StateDone:
+		_, err = s.q.ReopenCase(ctx, id)
+	}
+	return err
 }
 
 // Recheck asks the Auditor to check the case's finding again (D104), e.g. after it said the

@@ -24,6 +24,7 @@ import (
 	"zunft/internal/engineer"
 	"zunft/internal/enum"
 	"zunft/internal/githubapp"
+	"zunft/internal/pipeline"
 	"zunft/internal/runs"
 )
 
@@ -189,10 +190,10 @@ func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (
 	return out, nil
 }
 
-// proposeNow reports whether a change's push may be proposed now: its case has no task still
-// waiting to ship (implementing or in review), or the change's own ticket has a pull request open
-// — its change was pushed before, so a follow-up fix proposes as always (D98, D127). The caller
-// holds the case's lock, so one run at a time decides where the case's pushes are proposed.
+// proposeNow reports whether a change's push may be proposed now (pipeline.PushMayBeProposed):
+// its case has no task still on its way to Ship, or the change's own ticket has a pull request
+// open, so it is a fix on top of a pushed change (D98, D127). It takes the case's lock, so one
+// run at a time decides where the case's pushes are proposed.
 func (s *Service) proposeNow(ctx context.Context, q *dbq.Queries, cs engineer.ChangeSet) (bool, error) {
 	wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
 	if err != nil {
@@ -201,14 +202,8 @@ func (s *Service) proposeNow(ctx context.Context, q *dbq.Queries, cs engineer.Ch
 	if _, err := q.LockCase(ctx, wi.CaseID); err != nil {
 		return false, err
 	}
-	still, err := q.CaseStillToShip(ctx, wi.CaseID)
-	if err != nil {
-		return false, err
-	}
-	if still == 0 {
-		return true, nil
-	}
-	return q.WorkItemHasOpenPull(ctx, &cs.WorkItemID)
+	tasks, err := s.engineer.CaseTasks(ctx, q, wi.CaseID)
+	return err == nil && pipeline.PushMayBeProposed(tasks, cs.WorkItemID), err
 }
 
 // ProposeCaseChanges proposes the push of every ready change set of a task's case that has no
@@ -256,7 +251,7 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 		if _, err := q.LockCase(ctx, caseID); err != nil {
 			return err
 		}
-		still, err := q.CaseStillToShip(ctx, caseID)
+		tasks, err := s.engineer.CaseTasks(ctx, q, caseID)
 		if err != nil {
 			return err
 		}
@@ -272,14 +267,8 @@ func (s *Service) proposeCaseChanges(ctx context.Context, caseID uuid.UUID) erro
 			// A change whose own ticket has a pull request open was pushed before: it proposes
 			// as always, even while the case's other tasks wait (D98, D127). The rest wait until
 			// no task of the case still ships, so the case's ack decisions come together.
-			if still > 0 {
-				open, err := q.WorkItemHasOpenPull(ctx, &tc.ChangeSet.WorkItemID)
-				if err != nil {
-					return err
-				}
-				if !open {
-					continue // the case isn't through: this push waits
-				}
+			if !pipeline.PushMayBeProposed(tasks, tc.ChangeSet.WorkItemID) {
+				continue // the case isn't through: this push waits
 			}
 			out, created, err := s.proposeChangeSet(ctx, q, tc)
 			if err != nil && !errors.Is(err, ErrNotLatest) {
@@ -503,6 +492,25 @@ func (s *Service) List(ctx context.Context, status string, limit int) ([]Item, e
 		out[i] = s.itemFrom(ctx, o)
 	}
 	return out, err
+}
+
+// Pending lists every item that waits for a decision, oldest first: the cases show each as a
+// decision of its task or review, so none may be left out.
+func (s *Service) Pending(ctx context.Context) ([]Item, error) {
+	rows, err := s.q.PendingOutboxItems(ctx)
+	out := make([]Item, len(rows))
+	for i, o := range rows {
+		out[i] = s.itemFrom(ctx, o)
+	}
+	return out, err
+}
+
+// Push is what the item says about where its change stands (pipeline.Task): nil for no item.
+func (it *Item) Push() *pipeline.Push {
+	if it == nil {
+		return nil
+	}
+	return &pipeline.Push{Status: it.Status, Fix: it.ChecksFix != nil, OpenPull: it.OpenPullURL != ""}
 }
 
 func (s *Service) CountPending(ctx context.Context) (int, error) {

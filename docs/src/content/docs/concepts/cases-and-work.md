@@ -23,6 +23,7 @@ flowchart TB
   impl --> review["<b>Review</b><br/>QA reviews the case's changes together"]
   review -- "asks for changes" --> impl
   review --> ship["<b>Ship</b><br/>You ack; Zunft pushes; you open the pull request; it's merged"]
+  ship -- "CI fails, or the branch can't be merged" --> impl
   ship -- "a finding's case" --> verify["<b>Verify</b><br/>The Auditor checks the finding again"]
 ```
 
@@ -36,7 +37,9 @@ These are the five lanes of Work's **Pipeline**, and the stage rail on each case
 
 A review of a pull request has two stages: QA reviews it, then an engineer acks posting the review.
 
-A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason.
+**Going back.** A task moves back only when the Engineer is started on it again, and its card says what for: QA asked for changes, CI failed on its pull request, its branch can't be merged any more, an answer or a decision on dependencies came, or an engineer started it again. The new change then makes the same trip: Implement, Review, Ship. While a pushed change is fixed, the case's other tasks don't wait for it.
+
+A case is done once everything in it shipped or was decided, and opens again when something new starts in it. An engineer can also close a case, with a reason. A case with a decision waiting is never done: it waits for you, whatever else goes on in it.
 
 ## Decisions
 
@@ -70,7 +73,7 @@ Work is the first screen in Zunft. At the top, a band shows the agents at work r
 | **Stuck** | Open cases whose runs failed, with Retry and Close |
 | **New findings** | Problems the Auditor found that no case covers yet: open a case for one, set it aside with *Not now*, or dismiss it with a reason. The Compactor's "handled elsewhere" proposals wait here too |
 | **To confirm** | Knowledge that waits for a second engineer: proposed memory entries and unconfirmed links in the catalog |
-| **Pipeline** | Every open case, in the lane of its earliest unfinished stage |
+| **Pipeline** | Every open case, in the lane of its earliest stage with work left. With several tasks, each stage says how many of them are past it |
 | **Done this week** | What ended |
 
 Each case also has its own page: the stage rail, its decisions, its tasks and reviews with all their runs, and a timeline from what started it to done. Each run has a page with its transcript, live while it runs.

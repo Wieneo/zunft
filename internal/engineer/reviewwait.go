@@ -8,6 +8,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/pipeline"
 )
 
 // QA starts on a case's changes together (D113). A case's tasks are the parts of one change, one
@@ -17,6 +18,8 @@ import (
 // implemented; a task that needed no change counts as finished. Then QA is queued on all of them.
 // A review that has started goes on whatever happens next: a task added later, such as a
 // follow-up, or a change QA sends back to the Engineer, only holds back the reviews that haven't.
+// Whether a task is still being implemented is what the board shows of it: both ask
+// pipeline.Task.
 
 // StartReviews queues QA on the case's checked changes that wait for it, when none of the case's
 // tasks is still being implemented. It returns how many reviews it started.
@@ -30,8 +33,8 @@ func (s *Service) StartReviews(ctx context.Context, caseID uuid.UUID) (int, erro
 		if _, err := q.LockCase(ctx, caseID); err != nil {
 			return core.NotFound(err)
 		}
-		implementing, err := q.CaseImplementing(ctx, caseID)
-		if err != nil || implementing > 0 {
+		tasks, err := s.CaseTasks(ctx, q, caseID)
+		if err != nil || !pipeline.ReviewsMayStart(tasks) {
 			return err
 		}
 		ids, err := q.ChangeSetsAwaitingReview(ctx, caseID)

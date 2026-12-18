@@ -2023,7 +2023,10 @@ export interface components {
 			check: components['schemas']['FindingCheck'];
 			closeReason: string;
 			closedBy: string;
-			/** @enum {string} */
+			/**
+			 * @description The earliest stage with work left; for a case whose work is done and that waits for a decision, the stage of that decision; done only for a case that is done or closed
+			 * @enum {string}
+			 */
 			column: 'design' | 'implement' | 'review' | 'ship' | 'verify' | 'done';
 			/** Format: date-time */
 			createdAt: string;
@@ -2044,11 +2047,14 @@ export interface components {
 			reviews: components['schemas']['CaseReview'][];
 			stages: components['schemas']['CaseStage'][];
 			/**
-			 * @description you: it waits for a person; active: agents at work; ci: waits for CI or a merge
+			 * @description you: a decision waits for a person, whatever else goes on in it; active: agents at work; ci: waits for CI or a merge
 			 * @enum {string}
 			 */
 			state: 'you' | 'active' | 'ci' | 'failed' | 'pending' | 'done' | 'closed';
-			/** @enum {string} */
+			/**
+			 * @description open while work or a decision is left in it; done once none is; closed by a person
+			 * @enum {string}
+			 */
 			status: 'open' | 'done' | 'closed';
 			summary: string;
 			tickets: components['schemas']['CaseTicket'][];
@@ -2091,7 +2097,10 @@ export interface components {
 			check: components['schemas']['FindingCheck'];
 			closeReason: string;
 			closedBy: string;
-			/** @enum {string} */
+			/**
+			 * @description The earliest stage with work left; for a case whose work is done and that waits for a decision, the stage of that decision; done only for a case that is done or closed
+			 * @enum {string}
+			 */
 			column: 'design' | 'implement' | 'review' | 'ship' | 'verify' | 'done';
 			/** Format: date-time */
 			createdAt: string;
@@ -2112,11 +2121,14 @@ export interface components {
 			reviews: components['schemas']['CaseReview'][];
 			stages: components['schemas']['CaseStage'][];
 			/**
-			 * @description you: it waits for a person; active: agents at work; ci: waits for CI or a merge
+			 * @description you: a decision waits for a person, whatever else goes on in it; active: agents at work; ci: waits for CI or a merge
 			 * @enum {string}
 			 */
 			state: 'you' | 'active' | 'ci' | 'failed' | 'pending' | 'done' | 'closed';
-			/** @enum {string} */
+			/**
+			 * @description open while work or a decision is left in it; done once none is; closed by a person
+			 * @enum {string}
+			 */
 			status: 'open' | 'done' | 'closed';
 			summary: string;
 			tickets: components['schemas']['CaseTicket'][];
@@ -2185,6 +2197,7 @@ export interface components {
 			label: string;
 			/** @enum {string} */
 			name: 'audit' | 'design' | 'implement' | 'review' | 'ship' | 'post' | 'verify';
+			/** @description With several tasks or reviews: how many of those that go through the stage are past it */
 			note: string;
 			/** @description The agent whose stage it is, or github */
 			role: string;
@@ -2213,11 +2226,14 @@ export interface components {
 			repo: components['schemas']['Repo'];
 			/** @description Every run on the task, the Engineer's and QA's, newest first; only where one case is shown */
 			runs?: components['schemas']['Run'][];
-			/** @enum {string} */
+			/**
+			 * @description Where its latest run and what that run handed in put it: a run that fixes a pushed change is in implement, and its change goes through review and ship again
+			 * @enum {string}
+			 */
 			stage: 'implement' | 'review' | 'ship' | 'done';
 			/** @enum {string} */
 			state: 'done' | 'active' | 'you' | 'ci' | 'failed' | 'pending';
-			/** @description Where it stands, in a few words */
+			/** @description Where it stands, in a few words; for a run started on it again, what that run is for */
 			status: string;
 			title: string;
 		};

@@ -1090,6 +1090,46 @@ func (q *Queries) LatestReviewForRequest(ctx context.Context, reviewRequestID *u
 	return i, err
 }
 
+const latestRunForWorkItem = `-- name: LatestRunForWorkItem :one
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id, finding_check_id, reason FROM runs WHERE work_item_id = $1 ORDER BY created_at DESC LIMIT 1
+`
+
+func (q *Queries) LatestRunForWorkItem(ctx context.Context, workItemID *uuid.UUID) (Run, error) {
+	row := q.db.QueryRow(ctx, latestRunForWorkItem, workItemID)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.Status,
+		&i.RepoID,
+		&i.ReviewRequestID,
+		&i.TokenHash,
+		&i.TokenBudget,
+		&i.TokensUsed,
+		&i.Backend,
+		&i.Harness,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.SubmittedAt,
+		&i.FinishedAt,
+		&i.Deadline,
+		&i.Error,
+		&i.WorkItemID,
+		&i.WebRequests,
+		&i.ReviewPartID,
+		&i.Supervisor,
+		&i.SupervisedUntil,
+		&i.TimeLimitSeconds,
+		&i.ContinuesRunID,
+		&i.ChangeSetID,
+		&i.DesignID,
+		&i.FindingCheckID,
+		&i.Reason,
+	)
+	return i, err
+}
+
 const listRepoDocs = `-- name: ListRepoDocs :many
 SELECT repo_id, path, content, commit_sha FROM repo_docs WHERE repo_id = $1 ORDER BY path
 `

@@ -68,6 +68,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
 | `internal/enum` | The values of the columns that say where work stands (a run's status, a change set's, an outbox item's, …), as types the generated queries and every package above them use. A test holds them against the database's CHECK constraints |
+| `internal/pipeline` | Where a task stands on its way through its case, and what a case's tasks wait for together (D135): the stages and states, and plain rules over what is recorded. Nothing is read or stored here. The board (`internal/cases`) and the code that starts QA's reviews and proposes pushes ask the same rules |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
 | `internal/chat` | The model with Zunft's tools in reach (D116): the loop that runs them between model calls, the tools, the model endpoint for harnesses, the rounds a harness doesn't hold, suggested cases |
 | `internal/coderead` | Reads the repositories' code from the worker's clones for the chat's tools: a directory, a file, a search |
@@ -264,6 +265,10 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
    - gitleaks must find no secrets in the lines it adds; a finding names the rule and the file, never the secret.
 
    It stores the diff and the changed files for the UI, and notes the outcome in the run's transcript: ready, or rejected with the failed checks.
+
+   **Where a task stands is said in one place (D135).** It is never stored: `pipeline.Task.Standing` works it out from the task's latest run, what that run handed in, the push of that change and its pull requests. The board shows it. The two decisions on what a case's tasks do together ask the same rules: QA starts once no task is still on its way to Review (`pipeline.ReviewsMayStart`, D113), and a push is proposed once none is still on its way to Ship (`pipeline.PushMayBeProposed`), under the case's lock, from the rows `engineer.CaseTasks` reads. Both the board and these go through one mapping of the Engineer's records (`taskOf`), and a test walks a fix across the board and compares the two at every step. What the run handed in counts before the run's own status: a run that still winds down after its change was checked doesn't keep the case's reviews from starting.
+
+   A task moves back only when a run is started on it again, and that run stores why (`runs.reason`): failed checks, a branch that can't merge, QA's request for changes, an answer, a decision on dependencies, or a person who started it again. Such a run is in Implement, and its change goes through Review and Ship like any other. A task with an open pull request doesn't hold the case's other tasks back meanwhile (D98, D127).
 
    **A change set's status changes in one place.** `internal/engineer/moves.go` holds the table of moves (pending → checking, empty or missing; checking → rejected, reviewing or ready; reviewing → ready or revised; a question or a paused change → continued) and the one function that makes them, on one SQL statement. A test fails when another statement sets the status.
 
