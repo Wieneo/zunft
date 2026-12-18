@@ -15,6 +15,7 @@ import (
 	"zunft/internal/architect"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -76,7 +77,7 @@ func TestNeedsElsewhere(t *testing.T) {
 		t.Fatalf("the follow-up's design: %+v, %v", designs, err)
 	}
 	follow := designs[0]
-	if follow.Repo.ID != platform.ID || follow.Title != "Follow-up in platform: Rename the webhook secret" || follow.Status != "drafting" || follow.CreatedBy != "Lena Hoffmann" ||
+	if follow.Repo.ID != platform.ID || follow.Title != "Follow-up in platform: Rename the webhook secret" || follow.Status != enum.DesignDrafting || follow.CreatedBy != "Lena Hoffmann" ||
 		follow.LatestRun == nil || follow.LatestRun.Role != "architect" || !strings.Contains(follow.Ask, "Rename WEBHOOK_SECRET to WEBHOOK_KEY") || !strings.Contains(follow.Ask, "in demo needs a change in platform") {
 		t.Errorf("the follow-up: %+v", follow)
 	}
@@ -85,7 +86,7 @@ func TestNeedsElsewhere(t *testing.T) {
 	// already, so nothing more is planned.
 	a, h := strings.Repeat("a", 40), strings.Repeat("c", 40)
 	cs, err := e.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: b.Branch, BaseSHA: a, HeadSHA: h, Bundle: []byte("bundle"), Elsewhere: []string{"platform"}})
-	if err != nil || cs.Status != "checking" || len(e.Queue.Checks) != 1 {
+	if err != nil || cs.Status != enum.ChangeSetChecking || len(e.Queue.Checks) != 1 {
 		t.Fatalf("upload = %+v, %v", cs, err)
 	}
 	if designs, _ = e.Architect.DesignsForCase(ctx, wi.CaseID); len(designs) != 1 {

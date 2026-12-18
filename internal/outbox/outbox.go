@@ -22,20 +22,21 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/githubapp"
 	"zunft/internal/runs"
 )
 
 // Item is one write waiting for, or done after, an ack.
 type Item struct {
-	ID          uuid.UUID  `json:"id"`
-	Kind        string     `json:"kind" enum:"push_change_set,post_review"`
-	Status      string     `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded,withdrawn"`
-	Title       string     `json:"title" doc:"What the ack does"`
-	Subject     string     `json:"subject" doc:"What it's about, e.g. the task's title"`
-	Target      string     `json:"target" doc:"Where it writes, e.g. the repository"`
-	ChangeSetID *uuid.UUID `json:"changeSetId"`
-	WorkItemID  *uuid.UUID `json:"workItemId"`
+	ID          uuid.UUID         `json:"id"`
+	Kind        enum.OutboxKind   `json:"kind" enum:"push_change_set,post_review"`
+	Status      enum.OutboxStatus `json:"status" enum:"pending,acked,running,done,failed,rejected,superseded,withdrawn"`
+	Title       string            `json:"title" doc:"What the ack does"`
+	Subject     string            `json:"subject" doc:"What it's about, e.g. the task's title"`
+	Target      string            `json:"target" doc:"Where it writes, e.g. the repository"`
+	ChangeSetID *uuid.UUID        `json:"changeSetId"`
+	WorkItemID  *uuid.UUID        `json:"workItemId"`
 	// A review to post: the review, and the review request (a person's pull request) it's for.
 	ReviewID        *uuid.UUID `json:"reviewId,omitempty"`
 	ReviewRequestID *uuid.UUID `json:"reviewRequestId,omitempty"`
@@ -126,14 +127,14 @@ func (s *Service) itemFrom(ctx context.Context, o dbq.OutboxItem) Item {
 			it.Subject = rr.Title
 		}
 	}
-	if o.RunID != nil && o.Kind == "push_change_set" {
+	if o.RunID != nil && o.Kind == enum.OutboxPushChangeSet {
 		if c, err := s.q.CheckForRun(ctx, o.RunID); err == nil {
 			if pr, err := s.q.GetPullRequest(ctx, c.PullRequestID); err == nil {
 				var failures []struct {
 					Name string `json:"name"`
 				}
 				_ = json.Unmarshal(c.Failures, &failures)
-				it.ChecksFix = &ChecksFix{PullID: pr.ID, Number: int(pr.Number), URL: pr.Url, Checks: []string{}, NoLongerFails: c.Status != "failed"}
+				it.ChecksFix = &ChecksFix{PullID: pr.ID, Number: int(pr.Number), URL: pr.Url, Checks: []string{}, NoLongerFails: c.Status != enum.CheckFailed}
 				for _, f := range failures {
 					it.ChecksFix.Checks = append(it.ChecksFix.Checks, f.Name)
 				}
@@ -158,7 +159,7 @@ var ErrNotLatest = errors.New("the task has a newer change set")
 // and proposing twice leaves the first standing. A fix for failing checks a person approved on
 // GitHub goes without an ack at propose time (D98): the returned item may be acked already.
 func (s *Service) ProposeChangeSet(ctx context.Context, cs engineer.ChangeSet) (Item, error) {
-	if cs.Status != "ready" {
+	if cs.Status != enum.ChangeSetReady {
 		return Item{}, fmt.Errorf("change set %s is %s, not ready", cs.ID, cs.Status)
 	}
 	tc, err := s.engineer.ChangeSetToCheck(ctx, cs.ID)
@@ -318,7 +319,7 @@ func (s *Service) proposeChangeSet(ctx context.Context, q *dbq.Queries, tc engin
 		return Item{}, false, ErrNotLatest
 	}
 	o, err := q.InsertOutboxItem(ctx, dbq.InsertOutboxItemParams{
-		Kind: "push_change_set", Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
+		Kind: enum.OutboxPushChangeSet, Title: fmt.Sprintf("Push %s to %s", cs.Branch, tc.Repo.Name), Target: tc.Repo.Name,
 		ChangeSetID: &cs.ID, WorkItemID: &cs.WorkItemID, RunID: &cs.RunID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -364,11 +365,11 @@ func (s *Service) autoAck(ctx context.Context, it Item, cs engineer.ChangeSet) (
 		return nil, nil
 	}
 	c, err := s.q.CheckForRun(ctx, &cs.RunID)
-	if err != nil || c.Status != "failed" {
+	if err != nil || c.Status != enum.CheckFailed {
 		return nil, err
 	}
 	pr, err := s.q.GetPullRequest(ctx, c.PullRequestID)
-	if err != nil || pr.State != "open" || pr.AutoPushes >= MaxAutoPushes {
+	if err != nil || pr.State != enum.PullOpen || pr.AutoPushes >= MaxAutoPushes {
 		return nil, err
 	}
 	repo, err := s.runs.Repo(ctx, pr.RepoID)
@@ -514,7 +515,7 @@ func (s *Service) Ack(ctx context.Context, by core.User, id uuid.UUID) (Item, er
 	var out Item
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		o, err := q.DecideOutboxItem(ctx, dbq.DecideOutboxItemParams{ID: id, Status: "acked", DecidedBy: &by.ID})
+		o, err := q.DecideOutboxItem(ctx, dbq.DecideOutboxItemParams{ID: id, Status: enum.OutboxAcked, DecidedBy: &by.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Invalid("This item doesn't wait for an ack.")
 		}
@@ -551,7 +552,7 @@ func (s *Service) Reject(ctx context.Context, by core.User, id uuid.UUID, reason
 	var out Item
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		o, err := q.DecideOutboxItem(ctx, dbq.DecideOutboxItemParams{ID: id, Status: "rejected", DecidedBy: &by.ID, Reason: reason})
+		o, err := q.DecideOutboxItem(ctx, dbq.DecideOutboxItemParams{ID: id, Status: enum.OutboxRejected, DecidedBy: &by.ID, Reason: reason})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return core.Invalid("This item doesn't wait for an ack.")
 		}
@@ -579,15 +580,15 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 		s.log.Warn("outbox: attempt failed, retrying", "item", id, "err", err)
 		return err
 	}
-	status, msg := "done", ""
+	status, msg := enum.OutboxDone, ""
 	if err != nil {
-		status, msg, openPull = "failed", err.Error(), ""
+		status, msg, openPull = enum.OutboxFailed, err.Error(), ""
 	}
 	bg := context.WithoutCancel(ctx)
 	if _, ferr := s.q.FinishOutboxItem(bg, dbq.FinishOutboxItemParams{ID: id, Status: status, Result: result, Error: msg, OpenPullUrl: openPull}); ferr != nil {
 		return ferr
 	}
-	if werr := core.WriteAudit(bg, s.q, core.SystemActor(), "outbox."+status, id.String(), map[string]any{"result": result, "error": msg}); werr != nil {
+	if werr := core.WriteAudit(bg, s.q, core.SystemActor(), "outbox."+string(status), id.String(), map[string]any{"result": result, "error": msg}); werr != nil {
 		s.log.Warn("outbox: audit", "item", id, "err", werr)
 	}
 	return nil
@@ -597,7 +598,7 @@ func (s *Service) Execute(ctx context.Context, id uuid.UUID, lastAttempt bool) e
 // request for a change it pushed, if that is theirs to do (D124).
 func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPull string, err error) {
 	switch o.Kind {
-	case "push_change_set":
+	case enum.OutboxPushChangeSet:
 		if o.ChangeSetID == nil {
 			return "", "", errors.New("the item has no change set")
 		}
@@ -605,7 +606,7 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 		if err != nil {
 			return "", "", err
 		}
-		if tc.ChangeSet.Status != "ready" {
+		if tc.ChangeSet.Status != enum.ChangeSetReady {
 			return "", "", fmt.Errorf("the change set is %s, not ready", tc.ChangeSet.Status)
 		}
 		// A follow-up fix for failing checks goes on top of the commit that failed, and only
@@ -637,7 +638,7 @@ func (s *Service) perform(ctx context.Context, o dbq.OutboxItem) (result, openPu
 			result += " " + pr
 		}
 		return result, openPull, nil
-	case "post_review":
+	case enum.OutboxPostReview:
 		result, err := s.postReview(ctx, o)
 		return result, "", err
 	}
@@ -728,9 +729,9 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 			return "", "", err
 		}
 	}
-	state := "open"
+	state := enum.PullOpen
 	if pr.State != "open" {
-		state = map[bool]string{true: "merged", false: "closed"}[pr.Merged]
+		state = map[bool]enum.PullState{true: enum.PullMerged, false: enum.PullClosed}[pr.Merged]
 	}
 	if _, err := s.q.UpsertPullRequest(ctx, dbq.UpsertPullRequestParams{
 		RepoID: tc.Repo.ID, Number: int32(pr.Number), Url: pr.URL, Title: pr.Title, HeadBranch: pr.Head, BaseBranch: pr.Base,

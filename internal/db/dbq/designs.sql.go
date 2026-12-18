@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const approveDesign = `-- name: ApproveDesign :one
@@ -471,7 +472,7 @@ UPDATE designs SET status = $1 WHERE id = $2
 `
 
 type SetDesignStatusParams struct {
-	Status string
+	Status enum.DesignStatus
 	ID     uuid.UUID
 }
 

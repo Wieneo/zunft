@@ -17,6 +17,7 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/relations"
 	"zunft/internal/repocache"
@@ -129,7 +130,7 @@ func TestAudit(t *testing.T) {
 	if err := svc.Audit.SubmitAudit(ctx, run, "Read the ledger client and the billing retry."); err == nil {
 		t.Error("a second submit must be refused")
 	}
-	run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
+	run, _ = svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, "")
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestAudit(t *testing.T) {
 
 	// An engineer dismisses one finding, and the repository that deploys this one is linked: the
 	// next briefing names both (D88).
-	if _, err := store.Decide(ctx, lena, retry.ID, "dismissed", "Retries are the caller's job in this codebase."); err != nil {
+	if _, err := store.Decide(ctx, lena, retry.ID, enum.FindingDismissed, "Retries are the caller's job in this codebase."); err != nil {
 		t.Fatal(err)
 	}
 	deploy, err := dbq.New(pool).InsertRepo(ctx, dbq.InsertRepoParams{Name: "payments-deploy", Remote: "https://example.com/deploy.git", DefaultBranch: "main"})
@@ -200,7 +201,7 @@ func TestAudit(t *testing.T) {
 		t.Errorf("the second briefing names the neighbours:\n%s", b.Prompt)
 	}
 	// Undone, so the finding is resolved below with its file gone.
-	if _, err := store.Decide(ctx, lena, retry.ID, "new", ""); err != nil {
+	if _, err := store.Decide(ctx, lena, retry.ID, enum.FindingNew, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Audit.ResolveFinding(ctx, run2, "deadbeef", "Not a finding of this repository."); err == nil {
@@ -210,17 +211,17 @@ func TestAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = svc.Audit.SubmitAudit(ctx, run2, "Checked the ledger client again.")
-	run2, _ = svc.Runs.Finish(ctx, run2.ID, "succeeded", "")
+	run2, _ = svc.Runs.Finish(ctx, run2.ID, enum.RunSucceeded, "")
 	if err := rec.Record(ctx, run2); err != nil {
 		t.Fatal(err)
 	}
 	if open, _ := store.OpenInRepo(ctx, repo.ID); len(open) != 0 {
 		t.Errorf("both must be resolved: %+v", open)
 	}
-	if f, _ := store.Get(ctx, ledger.ID); f.Status != "resolved" || !strings.Contains(f.Reason, "The client has a timeout now") {
+	if f, _ := store.Get(ctx, ledger.ID); f.Status != enum.FindingResolved || !strings.Contains(f.Reason, "The client has a timeout now") {
 		t.Errorf("seen fixed: %+v", f)
 	}
-	if f, _ := store.Get(ctx, retry.ID); f.Status != "resolved" || !strings.Contains(f.Reason, "billing/retry.go is gone") {
+	if f, _ := store.Get(ctx, retry.ID); f.Status != enum.FindingResolved || !strings.Contains(f.Reason, "billing/retry.go is gone") {
 		t.Errorf("file gone: %+v", f)
 	}
 

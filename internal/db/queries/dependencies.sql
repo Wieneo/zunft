@@ -173,7 +173,7 @@ RETURNING id, run_id;
 -- Auditor checks again. The Indexer's runs and audits belong to no case.
 SELECT d.*, r.role AS run_role, r.status AS run_status,
   w.id AS run_work_item_id, rr.id AS run_review_request_id, de.id AS run_design_id,
-  c.id AS case_id, c.status AS case_status,
+  c.id AS case_id, coalesce(c.status, '')::text AS case_status,
   re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
 LEFT JOIN change_sets cs ON cs.id = r.change_set_id
@@ -212,11 +212,6 @@ SELECT count(*) FROM dependency_requests d
 WHERE d.run_id = @run_id AND (d.status IN ('checking', 'waiting', 'approved', 'fetching')
   OR (d.status = 'replaced' AND d.decided_by IS NOT NULL AND EXISTS (
     SELECT 1 FROM dependency_requests r WHERE r.id = d.replaced_by AND r.status IN ('approved', 'fetching'))));
-
--- name: ContinueChangeSet :one
--- The paused change goes on in a new run, once.
-UPDATE change_sets SET status = 'continued' WHERE run_id = @run_id AND status = 'paused'
-RETURNING *;
 
 -- name: SetRunContinues :exec
 UPDATE runs SET continues_run_id = @continues_run_id WHERE id = @id;

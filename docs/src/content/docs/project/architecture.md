@@ -67,6 +67,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/live` | Live updates for the UI, from Postgres notifications |
 | `internal/mcpserver` | MCP server: tools for laptops (personal tokens) and for runs (per role) |
 | `internal/core` | Users, tokens, workers, the audit log |
+| `internal/enum` | The values of the columns that say where work stands (a run's status, a change set's, an outbox item's, …), as types the generated queries and every package above them use. A test holds them against the database's CHECK constraints |
 | `internal/llm` | Model proxy, the shared gate and adaptive limiter, metering, the scripted fake model |
 | `internal/chat` | The model with Zunft's tools in reach (D116): the loop that runs them between model calls, the tools, the model endpoint for harnesses, the rounds a harness doesn't hold, suggested cases |
 | `internal/coderead` | Reads the repositories' code from the worker's clones for the chat's tools: a directory, a file, a search |
@@ -263,6 +264,8 @@ Runs have no internet. Agents still need the libraries a repo uses: to build and
    - gitleaks must find no secrets in the lines it adds; a finding names the rule and the file, never the secret.
 
    It stores the diff and the changed files for the UI, and notes the outcome in the run's transcript: ready, or rejected with the failed checks.
+
+   **A change set's status changes in one place.** `internal/engineer/moves.go` holds the table of moves (pending → checking, empty or missing; checking → rejected, reviewing or ready; reviewing → ready or revised; a question or a paused change → continued) and the one function that makes them, on one SQL statement. A test fails when another statement sets the status.
 
    **One repository per task (D112):** the related repositories the run reads are checked out next to its own, for reading. The runner uploads only the task's repository. It also names the related repositories the agent changed anyway (files left changed, or commits), and the Engineer names what another repository needs when it submits (`elsewhere`). Neither change is kept: for each, the Architect plans a follow-up design in the same case, with one task, in that repository. Nothing is planned where the case has work in that repository already, which is most likely the plan's other task.
 4. The UI shows the diff. To try it locally, an engineer downloads the file and runs `git fetch cs-42.bundle zunft/…:zunft/…` in their own clone.

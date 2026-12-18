@@ -11,6 +11,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
@@ -29,9 +30,9 @@ const qaTries = 2
 
 // ChangeSetQA is QA's review of a change set before the ack: its latest run and the review.
 type ChangeSetQA struct {
-	RunID     uuid.UUID  `json:"runId"`
-	RunStatus string     `json:"runStatus"`
-	Review    *qa.Review `json:"review"`
+	RunID     uuid.UUID      `json:"runId"`
+	RunStatus enum.RunStatus `json:"runStatus"`
+	Review    *qa.Review     `json:"review"`
 }
 
 // QABeforeAck says whether QA reviews checked change sets before the ack.
@@ -65,7 +66,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if cs.Status != "reviewing" {
+		if cs.Status != enum.ChangeSetReviewing {
 			return nil
 		}
 		qaRuns, err := q.RunsForChangeSet(ctx, &id)
@@ -73,7 +74,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 			return err
 		}
 		for _, r := range qaRuns {
-			if r.Status == "queued" || r.Status == "running" {
+			if r.Status == enum.RunQueued || r.Status == enum.RunRunning {
 				return nil
 			}
 		}
@@ -81,7 +82,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 			return nil // QA hasn't started: it waits for the case's other tasks (D113)
 		}
 		ready := func(reason string, data map[string]any) error {
-			c, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "ready"})
+			c, err := moveChangeSet(ctx, q, id, enum.ChangeSetReviewing, enum.ChangeSetReady)
 			if err != nil {
 				return err
 			}
@@ -120,7 +121,7 @@ func (s *Service) MoveReviewedChangeSet(ctx context.Context, id uuid.UUID) (*Cha
 		if latest.ID != cs.ID || (len(wiRuns) > 0 && wiRuns[0].ID != cs.RunID) || !s.runs.RoleOn(runs.RoleEngineer) {
 			return ready("QA asks for changes; the change waits for the ack with QA's review.", data)
 		}
-		if _, err := q.MoveChangeSet(ctx, dbq.MoveChangeSetParams{ID: id, Status: "revised"}); err != nil {
+		if _, err := moveChangeSet(ctx, q, id, enum.ChangeSetReviewing, enum.ChangeSetRevised); err != nil {
 			return err
 		}
 		wi, err := q.GetWorkItem(ctx, cs.WorkItemID)
@@ -184,7 +185,7 @@ func qaRoundsFor(ctx context.Context, q *dbq.Queries, run runs.Run) (int32, erro
 	if err != nil {
 		return 0, err
 	}
-	if prev.Status == "revised" {
+	if prev.Status == enum.ChangeSetRevised {
 		return prev.QaRounds + 1, nil
 	}
 	return prev.QaRounds, nil

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 )
 
 // A CI system outside GitHub reports commit statuses, not check runs (D126). One that failed
@@ -58,14 +59,14 @@ func TestCommitStatusesAreChecks(t *testing.T) {
 		t.Fatalf("a finished status: %d stored", n)
 	}
 	e.looked(t)
-	if ck := e.checks(t, wi); ck == nil || ck.Status != "pending" || !slices.Equal(ck.Pending, []string{"merge-bot", "ci/unit"}) || len(ck.Failures) != 0 || ck.RunID != nil {
+	if ck := e.checks(t, wi); ck == nil || ck.Status != enum.CheckPending || !slices.Equal(ck.Pending, []string{"merge-bot", "ci/unit"}) || len(ck.Failures) != 0 || ck.RunID != nil {
 		t.Fatalf("with nothing failed and two pending: %+v", ck)
 	}
 	// The tests fail: that is a failure at once, whatever is still pending.
 	status(cs.HeadSHA, "ci/unit", "failure", "Job failed.")
 	e.looked(t)
 	ck := e.checks(t, wi)
-	if ck == nil || ck.Status != "failed" || ck.HeadSHA != cs.HeadSHA || ck.RunID == nil || !slices.Equal(ck.Pending, []string{"merge-bot"}) {
+	if ck == nil || ck.Status != enum.CheckFailed || ck.HeadSHA != cs.HeadSHA || ck.RunID == nil || !slices.Equal(ck.Pending, []string{"merge-bot"}) {
 		t.Fatalf("checks: %+v", ck)
 	}
 	if len(ck.Failures) != 1 {
@@ -100,13 +101,13 @@ func TestCommitStatusesAreChecks(t *testing.T) {
 	status(fixCS.HeadSHA, "merge-bot", "pending", "Needs a review.")
 	status(fixCS.HeadSHA, "ci/unit", "success", "Job succeeded.")
 	e.looked(t)
-	if ck := e.checks(t, wi); ck.Status != "pending" || ck.HeadSHA != fixCS.HeadSHA || !slices.Equal(ck.Pending, []string{"merge-bot"}) || len(ck.Failures) != 0 {
+	if ck := e.checks(t, wi); ck.Status != enum.CheckPending || ck.HeadSHA != fixCS.HeadSHA || !slices.Equal(ck.Pending, []string{"merge-bot"}) || len(ck.Failures) != 0 {
 		t.Fatalf("after the fix: %+v", ck)
 	}
 	// Someone reviews it, and the merge bot is content: the checks passed.
 	status(fixCS.HeadSHA, "merge-bot", "success", "Ready to merge.")
 	e.looked(t)
-	if ck := e.checks(t, wi); ck.Status != "passed" || ck.HeadSHA != fixCS.HeadSHA || len(ck.Pending) != 0 || len(ck.Failures) != 0 {
+	if ck := e.checks(t, wi); ck.Status != enum.CheckPassed || ck.HeadSHA != fixCS.HeadSHA || len(ck.Pending) != 0 || len(ck.Failures) != 0 {
 		t.Fatalf("checks after the review: %+v", ck)
 	}
 }
@@ -133,7 +134,7 @@ func TestCheckRunsAndStatusesTogether(t *testing.T) {
 	e.q.handled(t, e.svc)
 	e.looked(t)
 	ck := e.checks(t, wi)
-	if ck == nil || ck.Status != "failed" || len(ck.Pending) != 0 || len(ck.Failures) != 2 {
+	if ck == nil || ck.Status != enum.CheckFailed || len(ck.Pending) != 0 || len(ck.Failures) != 2 {
 		t.Fatalf("checks: %+v", ck)
 	}
 	if a, b := ck.Failures[0], ck.Failures[1]; a.Name != "test" || !strings.Contains(a.Log, "FAIL: TestCents") ||

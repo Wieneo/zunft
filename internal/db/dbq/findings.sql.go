@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const acknowledgeNewFinding = `-- name: AcknowledgeNewFinding :execrows
@@ -50,7 +51,7 @@ RETURNING id, detector, fingerprint, domain, severity, title, explanation, fix, 
 `
 
 type DecideFindingParams struct {
-	Status    string
+	Status    enum.FindingStatus
 	Reason    string
 	DecidedBy *uuid.UUID
 	ID        uuid.UUID
@@ -193,7 +194,7 @@ type GetFindingRow struct {
 	Services    []string
 	RepoID      *uuid.UUID
 	Evidence    []byte
-	Status      string
+	Status      enum.FindingStatus
 	Reason      string
 	DecidedBy   *uuid.UUID
 	FirstSeen   time.Time
@@ -255,7 +256,7 @@ type ListFindingsRow struct {
 	Services    []string
 	RepoID      *uuid.UUID
 	Evidence    []byte
-	Status      string
+	Status      enum.FindingStatus
 	Reason      string
 	DecidedBy   *uuid.UUID
 	FirstSeen   time.Time
@@ -477,7 +478,7 @@ type UpsertFindingParams struct {
 
 type UpsertFindingRow struct {
 	Inserted bool
-	Status   string
+	Status   enum.FindingStatus
 }
 
 // A detector saw an issue. Known ones are updated; a resolved one that's back opens again, as

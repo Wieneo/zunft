@@ -7,6 +7,7 @@ import (
 
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 )
 
 // Agents word the command each in their own way, and several runs ask before anyone decided: one
@@ -29,7 +30,7 @@ func TestDependenciesOneApprovalSettlesTheVariants(t *testing.T) {
 	newMod := []dependencies.DependencyFile{{Path: "go.mod", Content: "module demo\n\nrequire example.com/x v1.0.0\n"}}
 	c := e.ask(t, changed, "go mod download all", newMod, []dependencies.FileChange{{Path: "go.mod", Change: "changed"}}, false)
 	for _, r := range []dependencies.DependencyRequest{d, v, s, o, c} {
-		if r.Status != "waiting" {
+		if r.Status != enum.DependencyWaiting {
 			t.Fatalf("a new command waits for a person: %+v", r)
 		}
 	}
@@ -41,7 +42,7 @@ func TestDependenciesOneApprovalSettlesTheVariants(t *testing.T) {
 	}
 	var settles []string
 	for _, w := range waiting[0].Settles {
-		settles = append(settles, w.Command+": "+w.Outcome)
+		settles = append(settles, w.Command+": "+string(w.Outcome))
 	}
 	slices.Sort(settles)
 	if want := []string{"go mod download all: replaced", "go mod download: approved"}; waiting[0].ID != d.ID || !slices.Equal(settles, want) {
@@ -63,13 +64,13 @@ func TestDependenciesOneApprovalSettlesTheVariants(t *testing.T) {
 		}
 		return r
 	}
-	if v = status(v); v.Status != "replaced" || v.ReplacedBy == nil || *v.ReplacedBy != d.ID || v.DecidedBy == nil || q.fetched(v.ID) {
+	if v = status(v); v.Status != enum.DependencyReplaced || v.ReplacedBy == nil || *v.ReplacedBy != d.ID || v.DecidedBy == nil || q.fetched(v.ID) {
 		t.Errorf("the other wording: %+v", v)
 	}
-	if s = status(s); s.Status != "approved" || s.DecidedBy == nil || !q.fetched(s.ID) {
+	if s = status(s); s.Status != enum.DependencyApproved || s.DecidedBy == nil || !q.fetched(s.ID) {
 		t.Errorf("the same command: %+v", s)
 	}
-	if o, c = status(o), status(c); o.Status != "waiting" || c.Status != "waiting" {
+	if o, c = status(o), status(c); o.Status != enum.DependencyWaiting || c.Status != enum.DependencyWaiting {
 		t.Errorf("other files %q and changed files %q stay with a person", o.Status, c.Status)
 	}
 	if waiting, _ := e.Dependencies.WaitingDependencyRequests(t.Context()); len(waiting) != 2 {
@@ -83,10 +84,10 @@ func TestDependenciesOneApprovalSettlesTheVariants(t *testing.T) {
 	}
 
 	// Its change pauses, and its task continues once the approved command is fetched.
-	if cs, err := e.Engineer.SubmitResult(t.Context(), variant, engineer.ResultInput{Summary: "Half done; the build needs modules."}); err != nil || cs.Status != "paused" {
+	if cs, err := e.Engineer.SubmitResult(t.Context(), variant, engineer.ResultInput{Summary: "Half done; the build needs modules."}); err != nil || cs.Status != enum.ChangeSetPaused {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), variant.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), variant.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Engineer.ContinueAfterDependencies(t.Context(), variant.ID); err != nil {
@@ -133,7 +134,7 @@ func TestDependenciesApprovedEverywhere(t *testing.T) {
 	run := e.EngineerRun(t, "Render the chart")
 
 	guess := e.ask(t, run, "go mod download -x", goFiles, unchanged(goFiles), false)
-	if guess.Status != "waiting" {
+	if guess.Status != enum.DependencyWaiting {
 		t.Fatalf("a command that isn't listed waits: %+v", guess)
 	}
 	approved, err := e.Dependencies.ApprovedCommands(t.Context(), run.RepoID)
@@ -141,16 +142,16 @@ func TestDependenciesApprovedEverywhere(t *testing.T) {
 		t.Fatalf("approved commands = %+v, %v", approved, err)
 	}
 	d := e.ask(t, run, "go mod download", goFiles, unchanged(goFiles), false)
-	if d.Status != "approved" || !d.Automatic || !q.fetched(d.ID) {
+	if d.Status != enum.DependencyApproved || !d.Automatic || !q.fetched(d.ID) {
 		t.Fatalf("a listed command with unchanged files goes through: %+v", d)
 	}
-	if guess, _ = e.Dependencies.DependencyRequest(t.Context(), guess.ID); guess.Status != "replaced" || guess.DecidedBy != nil || guess.ReplacedBy == nil || *guess.ReplacedBy != d.ID {
+	if guess, _ = e.Dependencies.DependencyRequest(t.Context(), guess.ID); guess.Status != enum.DependencyReplaced || guess.DecidedBy != nil || guess.ReplacedBy == nil || *guess.ReplacedBy != d.ID {
 		t.Errorf("the guess: %+v", guess)
 	}
 	if waiting, _ := e.Dependencies.WaitingDependencyRequests(t.Context()); len(waiting) != 0 {
 		t.Errorf("waiting = %+v", waiting)
 	}
-	if cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Done."}); err != nil || cs.Status == "paused" {
+	if cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Done."}); err != nil || cs.Status == enum.ChangeSetPaused {
 		t.Errorf("the change waits for nobody: %+v, %v", cs, err)
 	}
 
@@ -158,7 +159,7 @@ func TestDependenciesApprovedEverywhere(t *testing.T) {
 	next := e.EngineerRun(t, "Add a dependency")
 	newMod := []dependencies.DependencyFile{{Path: "go.mod", Content: "module demo\n\nrequire example.com/x v1.0.0\n"}}
 	c := e.ask(t, next, "go mod download", newMod, []dependencies.FileChange{{Path: "go.mod", Change: "changed"}}, false)
-	if c.Status != "waiting" || !c.CommandApproved {
+	if c.Status != enum.DependencyWaiting || !c.CommandApproved {
 		t.Errorf("changed files with a listed command: %+v", c)
 	}
 }
@@ -177,28 +178,28 @@ func TestDependenciesRejectionRemembered(t *testing.T) {
 	if _, err := e.Dependencies.DecideDependencies(t.Context(), e.User, d.ID, false, "The frontend isn't part of this."); err != nil {
 		t.Fatal(err)
 	}
-	if same, _ = e.Dependencies.DependencyRequest(t.Context(), same.ID); same.Status != "rejected" || same.DecidedBy == nil || same.DecisionReason != "The frontend isn't part of this." {
+	if same, _ = e.Dependencies.DependencyRequest(t.Context(), same.ID); same.Status != enum.DependencyRejected || same.DecidedBy == nil || same.DecisionReason != "The frontend isn't part of this." {
 		t.Errorf("the identical request: %+v", same)
 	}
 
 	later := e.EngineerRun(t, "Three")
 	r := e.ask(t, later, "npm install", npmFiles, unchanged(npmFiles), false)
-	if r.Status != "rejected" || r.DecidedBy != nil || q.fetched(r.ID) ||
+	if r.Status != enum.DependencyRejected || r.DecidedBy != nil || q.fetched(r.ID) ||
 		!strings.Contains(r.DecisionReason, "Lena Hoffmann rejected this command with these files on ") ||
 		!strings.HasSuffix(r.DecisionReason, "Their reason: The frontend isn't part of this.") {
 		t.Fatalf("the same request later: %+v", r)
 	}
 	// Nothing waited for a person, so the change doesn't pause.
-	if cs, err := e.Engineer.SubmitResult(t.Context(), later, engineer.ResultInput{Summary: "Done without it."}); err != nil || cs.Status == "paused" {
+	if cs, err := e.Engineer.SubmitResult(t.Context(), later, engineer.ResultInput{Summary: "Done without it."}); err != nil || cs.Status == enum.ChangeSetPaused {
 		t.Errorf("the change: %+v, %v", cs, err)
 	}
 	// A repeat by the runner is skipped as before.
-	if rep := e.ask(t, e.EngineerRun(t, "Four"), "npm install", npmFiles, unchanged(npmFiles), true); rep.Status != "skipped" {
+	if rep := e.ask(t, e.EngineerRun(t, "Four"), "npm install", npmFiles, unchanged(npmFiles), true); rep.Status != enum.DependencySkipped {
 		t.Errorf("a repeat = %+v", rep)
 	}
 	// The files changed: that is a new question.
 	newFiles := []dependencies.DependencyFile{{Path: "package.json", Content: "{\"dependencies\":{}}\n"}}
-	if n := e.ask(t, e.EngineerRun(t, "Five"), "npm install", newFiles, []dependencies.FileChange{{Path: "package.json", Change: "changed"}}, false); n.Status != "waiting" {
+	if n := e.ask(t, e.EngineerRun(t, "Five"), "npm install", newFiles, []dependencies.FileChange{{Path: "package.json", Change: "changed"}}, false); n.Status != enum.DependencyWaiting {
 		t.Errorf("changed files = %+v", n)
 	}
 }
@@ -244,7 +245,7 @@ func TestDependenciesTakenBack(t *testing.T) {
 	if _, err := e.Dependencies.ForgetRejection(t.Context(), e.User, rejected.ID); err == nil {
 		t.Error("forgotten twice")
 	}
-	if again := e.ask(t, e.EngineerRun(t, "Two"), "npm install", npmFiles, unchanged(npmFiles), false); again.Status != "waiting" {
+	if again := e.ask(t, e.EngineerRun(t, "Two"), "npm install", npmFiles, unchanged(npmFiles), false); again.Status != enum.DependencyWaiting {
 		t.Errorf("after forgetting the rejection: %+v", again)
 	}
 
@@ -255,7 +256,7 @@ func TestDependenciesTakenBack(t *testing.T) {
 	if err := e.Dependencies.RemoveCommand(t.Context(), e.User, run.RepoID, "go mod download"); err == nil {
 		t.Error("removed twice")
 	}
-	if again := e.ask(t, e.EngineerRun(t, "Three"), "go mod download", goFiles, unchanged(goFiles), false); again.Status != "waiting" || again.CommandApproved {
+	if again := e.ask(t, e.EngineerRun(t, "Three"), "go mod download", goFiles, unchanged(goFiles), false); again.Status != enum.DependencyWaiting || again.CommandApproved {
 		t.Errorf("after removing the command: %+v", again)
 	}
 	if d, err = e.Dependencies.RepoDecisions(t.Context(), run.RepoID); err != nil || len(d.Commands) != 0 || len(d.Rejections) != 0 {

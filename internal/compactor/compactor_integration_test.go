@@ -14,6 +14,7 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/relations"
 	"zunft/internal/repocache"
@@ -165,7 +166,7 @@ func TestCompactor(t *testing.T) {
 	if err := svc.Compactor.SubmitCompaction(ctx, run, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
+	run, _ = svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, "")
 	if err := rec.Record(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestCompactor(t *testing.T) {
 		t.Errorf("checked again in the same neighbourhood: %d", n)
 	}
 	f, err := store.AcceptJudgement(ctx, lena, limits.Judgement.ID)
-	if err != nil || f.Status != "dismissed" || !strings.Contains(f.Reason, "Handled in payments/payments-deploy (billing/values.yaml:3)") {
+	if err != nil || f.Status != enum.FindingDismissed || !strings.Contains(f.Reason, "Handled in payments/payments-deploy (billing/values.yaml:3)") {
 		t.Fatalf("accept: %+v, %v", f, err)
 	}
 
@@ -233,7 +234,7 @@ func TestCompactor(t *testing.T) {
 	if err := svc.Compactor.SubmitCompaction(ctx, again, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	again, _ = svc.Runs.Finish(ctx, again.ID, "succeeded", "")
+	again, _ = svc.Runs.Finish(ctx, again.ID, enum.RunSucceeded, "")
 	if err := rec.Record(ctx, again); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +287,7 @@ func TestCompactor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.Decide(ctx, lena, root.ID, "dismissed", "The base image drops root."); err != nil {
+	if _, err := store.Decide(ctx, lena, root.ID, enum.FindingDismissed, "The base image drops root."); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -297,7 +298,7 @@ func TestCompactor(t *testing.T) {
 	if err := svc.Compactor.SubmitCompaction(ctx, third, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	third, _ = svc.Runs.Finish(ctx, third.ID, "succeeded", "")
+	third, _ = svc.Runs.Finish(ctx, third.ID, enum.RunSucceeded, "")
 	if err := rec.Record(ctx, third); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func TestCompactor(t *testing.T) {
 	if len(pending) != 2 {
 		t.Fatalf("pending: %d", len(pending))
 	}
-	if f, err := store.AcceptJudgement(ctx, lena, pending[0].Judgement.ID); err != nil || f.Status != "dismissed" {
+	if f, err := store.AcceptJudgement(ctx, lena, pending[0].Judgement.ID); err != nil || f.Status != enum.FindingDismissed {
 		t.Fatalf("accept: %+v, %v", f, err)
 	}
 	if pending, _ = store.Pending(ctx); len(pending) != 0 {
@@ -339,7 +340,7 @@ func TestCompactor(t *testing.T) {
 	if err := svc.Compactor.SubmitCompaction(ctx, fourth, "Read payments-deploy's values for billing-api."); err != nil {
 		t.Fatal(err)
 	}
-	fourth, _ = svc.Runs.Finish(ctx, fourth.ID, "succeeded", "")
+	fourth, _ = svc.Runs.Finish(ctx, fourth.ID, enum.RunSucceeded, "")
 	rec.Cache = repocache.New(t.TempDir(), nil, time.Minute) // fetches payments-deploy's new commit
 	if err := rec.Record(ctx, fourth); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/enum"
 	"zunft/internal/pulls"
 )
 
@@ -29,7 +30,7 @@ func TestFailureGoneStopsTheFix(t *testing.T) {
 	status("ci/unit", "failure", "Job failed.")
 	e.looked(t)
 	ck := e.checks(t, wi)
-	if ck == nil || ck.Status != "failed" || ck.RunID == nil {
+	if ck == nil || ck.Status != enum.CheckFailed || ck.RunID == nil {
 		t.Fatalf("checks: %+v", ck)
 	}
 	first := *ck.RunID
@@ -44,13 +45,13 @@ func TestFailureGoneStopsTheFix(t *testing.T) {
 		t.Fatalf("pull requests due: %d", n)
 	}
 	ck = e.checks(t, wi)
-	if ck.Status != "pending" || !slices.Equal(ck.Pending, []string{"ci/unit"}) || ck.RunID != nil || ck.Note != "" {
+	if ck.Status != enum.CheckPending || !slices.Equal(ck.Pending, []string{"ci/unit"}) || ck.RunID != nil || ck.Note != "" {
 		t.Fatalf("while it runs again: %+v", ck)
 	}
 	if len(ck.Failures) != 1 || ck.Failures[0].Name != "ci/unit" {
 		t.Fatalf("what failed before stays to be seen: %+v", ck.Failures)
 	}
-	if run, err := e.runs.Runs.Run(ctx, first); err != nil || run.Status != "cancelled" || !strings.Contains(run.Error, "pull request #1 that it was to fix don't fail any more") {
+	if run, err := e.runs.Runs.Run(ctx, first); err != nil || run.Status != enum.RunCancelled || !strings.Contains(run.Error, "pull request #1 that it was to fix don't fail any more") {
 		t.Fatalf("the fix's run: %+v, %v", run, err)
 	}
 
@@ -58,7 +59,7 @@ func TestFailureGoneStopsTheFix(t *testing.T) {
 	status("ci/unit", "failure", "Job failed.")
 	e.looked(t)
 	ck = e.checks(t, wi)
-	if ck.Status != "failed" || ck.RunID == nil || *ck.RunID == first {
+	if ck.Status != enum.CheckFailed || ck.RunID == nil || *ck.RunID == first {
 		t.Fatalf("after it failed again: %+v", ck)
 	}
 	second := *ck.RunID
@@ -95,7 +96,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	ctx := t.Context()
 	wi, cs := e.openPull(t, "Show cents")
 	_, it := e.failAndFix(t, wi, cs.HeadSHA, "fix.go")
-	if it.Status != "pending" || it.ChecksFix == nil || it.ChecksFix.NoLongerFails {
+	if it.Status != enum.OutboxPending || it.ChecksFix == nil || it.ChecksFix.NoLongerFails {
 		t.Fatalf("the fix: %+v, %+v", it, it.ChecksFix)
 	}
 	fixRun := *e.checks(t, wi).RunID
@@ -113,7 +114,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if got, _ := e.outbox.Get(ctx, it.ID); got.Status != "pending" || got.ChecksFix.NoLongerFails {
+	if got, _ := e.outbox.Get(ctx, it.ID); got.Status != enum.OutboxPending || got.ChecksFix.NoLongerFails {
 		t.Fatalf("an approval pushed a fix before Zunft saw the checks pass: %+v, %+v", got, got.ChecksFix)
 	}
 	// Now the check's event is handled, and Zunft looks.
@@ -123,10 +124,10 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	e.q.handled(t, e.svc)
 	e.looked(t)
 	ck := e.checks(t, wi)
-	if ck.Status != "passed" || ck.RunID == nil || *ck.RunID != fixRun || len(ck.Failures) != 1 || ck.Failures[0].Name != "test" {
+	if ck.Status != enum.CheckPassed || ck.RunID == nil || *ck.RunID != fixRun || len(ck.Failures) != 1 || ck.Failures[0].Name != "test" {
 		t.Fatalf("after it passed: %+v", ck)
 	}
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != "pending" || it.ChecksFix == nil || !it.ChecksFix.NoLongerFails || !slices.Equal(it.ChecksFix.Checks, []string{"test"}) {
+	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.ChecksFix == nil || !it.ChecksFix.NoLongerFails || !slices.Equal(it.ChecksFix.Checks, []string{"test"}) {
 		t.Fatalf("the fix after the checks passed: %+v, %+v", it, it.ChecksFix)
 	}
 	// Jonas approves the pull request too: the fix still waits.
@@ -134,7 +135,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.q.handled(t, e.svc)
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != "pending" || it.ApprovedOnGitHub != "" {
+	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxPending || it.ApprovedOnGitHub != "" {
 		t.Fatalf("an approval pushed a fix for checks that pass: %+v", it)
 	}
 
@@ -144,7 +145,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	e.looked(t)
-	if ck := e.checks(t, wi); ck.Status != "failed" || ck.RunID == nil || *ck.RunID != fixRun || !strings.Contains(ck.Failures[0].Log, "FAIL: again") {
+	if ck := e.checks(t, wi); ck.Status != enum.CheckFailed || ck.RunID == nil || *ck.RunID != fixRun || !strings.Contains(ck.Failures[0].Log, "FAIL: again") {
 		t.Fatalf("after it failed again: %+v", ck)
 	}
 	if err := e.gh.Review(owner, name, 1, "mira", "APPROVED", ""); err != nil {
@@ -152,7 +153,7 @@ func TestFinishedFixWaitsWhenChecksPass(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	// (GitHub names Lena, whose approval stands and came first.)
-	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != "acked" || it.ApprovedOnGitHub != "lena" || it.ChecksFix.NoLongerFails {
+	if it, _ = e.outbox.Get(ctx, it.ID); it.Status != enum.OutboxAcked || it.ApprovedOnGitHub != "lena" || it.ChecksFix.NoLongerFails {
 		t.Fatalf("after one more approval: %+v, %+v", it, it.ChecksFix)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const approveDependencyCommand = `-- name: ApproveDependencyCommand :exec
@@ -135,45 +136,6 @@ func (q *Queries) CancelDependencyFilesOfEndedRuns(ctx context.Context) (int64, 
 	return result.RowsAffected(), nil
 }
 
-const continueChangeSet = `-- name: ContinueChangeSet :one
-UPDATE change_sets SET status = 'continued' WHERE run_id = $1 AND status = 'paused'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
-`
-
-// The paused change goes on in a new run, once.
-func (q *Queries) ContinueChangeSet(ctx context.Context, runID uuid.UUID) (ChangeSet, error) {
-	row := q.db.QueryRow(ctx, continueChangeSet, runID)
-	var i ChangeSet
-	err := row.Scan(
-		&i.ID,
-		&i.RunID,
-		&i.WorkItemID,
-		&i.Status,
-		&i.Summary,
-		&i.Question,
-		&i.Branch,
-		&i.BaseSha,
-		&i.HeadSha,
-		&i.BundleSize,
-		&i.TestCommand,
-		&i.TestExit,
-		&i.TestOutput,
-		&i.Files,
-		&i.Checks,
-		&i.CreatedAt,
-		&i.UploadedAt,
-		&i.CheckedAt,
-		&i.Answer,
-		&i.AnsweredBy,
-		&i.AnsweredAt,
-		&i.QaRounds,
-		&i.MergedAt,
-		&i.PrTitle,
-		&i.PrBody,
-	)
-	return i, err
-}
-
 const countWaitingDependencyRequests = `-- name: CountWaitingDependencyRequests :one
 SELECT count(*) FROM dependency_requests WHERE status = 'waiting'
 `
@@ -193,7 +155,7 @@ RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, ch
 `
 
 type DecideDependencyRequestParams struct {
-	Status         string
+	Status         enum.DependencyStatus
 	DecidedBy      *uuid.UUID
 	DecisionReason string
 	ID             uuid.UUID
@@ -259,7 +221,7 @@ type DecidedDependencyRequestsForRunRow struct {
 	Paths              []string
 	Reason             string
 	Replay             bool
-	Status             string
+	Status             enum.DependencyStatus
 	Files              []byte
 	Changes            []byte
 	BaseSha            string
@@ -352,7 +314,7 @@ RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, ch
 `
 
 type DeliverDependencyRequestParams struct {
-	Status string
+	Status enum.DependencyStatus
 	Error  string
 	ID     uuid.UUID
 	RunID  uuid.UUID
@@ -852,7 +814,7 @@ type LatestDependencyDecisionParams struct {
 }
 
 type LatestDependencyDecisionRow struct {
-	Status         string
+	Status         enum.DependencyStatus
 	DecisionReason string
 	DecidedAt      *time.Time
 	DecidedByName  string
@@ -886,7 +848,7 @@ type LatestDependencyDecisionsOfRepoRow struct {
 	ID             uuid.UUID
 	Command        string
 	Paths          []string
-	Status         string
+	Status         enum.DependencyStatus
 	DecisionReason string
 	DecidedAt      *time.Time
 	DecidedByName  string
@@ -1110,7 +1072,7 @@ RETURNING id, run_id, repo_id, command, paths, reason, replay, status, files, ch
 `
 
 type RecordDependencyCheckParams struct {
-	Status         string
+	Status         enum.DependencyStatus
 	Changes        []byte
 	BaseSha        string
 	ContentKey     string
@@ -1449,7 +1411,7 @@ func (q *Queries) UnsettledDependencyRequestsForRun(ctx context.Context, runID u
 const waitingDependencyRequests = `-- name: WaitingDependencyRequests :many
 SELECT d.id, d.run_id, d.repo_id, d.command, d.paths, d.reason, d.replay, d.status, d.files, d.changes, d.base_sha, d.content_key, d.cache_key, d.automatic, d.decided_by, d.decided_at, d.decision_reason, d.fetch_token_hash, d.fetch_started_at, d.holder, d.holder_url, d.result_bytes, d.exit_code, d.output, d.error, d.created_at, d.updated_at, d.replaced_by, d.forgotten_at, r.role AS run_role, r.status AS run_status,
   w.id AS run_work_item_id, rr.id AS run_review_request_id, de.id AS run_design_id,
-  c.id AS case_id, c.status AS case_status,
+  c.id AS case_id, coalesce(c.status, '')::text AS case_status,
   re.name AS repo_name
 FROM dependency_requests d JOIN runs r ON r.id = d.run_id JOIN repos re ON re.id = d.repo_id
 LEFT JOIN change_sets cs ON cs.id = r.change_set_id
@@ -1470,7 +1432,7 @@ type WaitingDependencyRequestsRow struct {
 	Paths              []string
 	Reason             string
 	Replay             bool
-	Status             string
+	Status             enum.DependencyStatus
 	Files              []byte
 	Changes            []byte
 	BaseSha            string
@@ -1493,12 +1455,12 @@ type WaitingDependencyRequestsRow struct {
 	ReplacedBy         *uuid.UUID
 	ForgottenAt        *time.Time
 	RunRole            string
-	RunStatus          string
+	RunStatus          enum.RunStatus
 	RunWorkItemID      *uuid.UUID
 	RunReviewRequestID *uuid.UUID
 	RunDesignID        *uuid.UUID
 	CaseID             *uuid.UUID
-	CaseStatus         *string
+	CaseStatus         string
 	RepoName           string
 }
 

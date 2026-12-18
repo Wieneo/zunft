@@ -21,6 +21,7 @@ import (
 
 	"zunft/internal/audit"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/relations"
 	"zunft/internal/repocache"
@@ -319,7 +320,7 @@ func (rec *Recorder) Record(ctx context.Context, run runs.Run) error {
 // changedSince reports whether a finding changed after a check of it was planned: it isn't open
 // anymore, a judgement of it waits for an engineer, or one was made or decided since.
 func changedSince(f findings.Finding, planned time.Time) bool {
-	if f.Status != "new" && f.Status != "acknowledged" {
+	if f.Status != enum.FindingNew && f.Status != enum.FindingAcknowledged {
 		return true
 	}
 	j := f.Judgement

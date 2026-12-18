@@ -20,6 +20,7 @@ import (
 
 	"zunft/internal/agents"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/organizer"
@@ -215,7 +216,7 @@ func TestReviewPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, err := e.outbox.ProposeReview(ctx, rrID)
-	if err != nil || it == nil || it.Kind != "post_review" || it.Status != "pending" || it.Subject != "Format euros" {
+	if err != nil || it == nil || it.Kind != enum.OutboxPostReview || it.Status != enum.OutboxPending || it.Subject != "Format euros" {
 		t.Fatalf("proposed: %+v, %v", it, err)
 	}
 
@@ -241,7 +242,7 @@ func TestReviewPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	done, _ := e.outbox.Get(ctx, it.ID)
-	if done.Status != "done" || !strings.Contains(done.Result, "Posted QA's review on pull request #1") {
+	if done.Status != enum.OutboxDone || !strings.Contains(done.Result, "Posted QA's review on pull request #1") {
 		t.Fatalf("after posting: %+v", done)
 	}
 	p := e.gh.Pull("example-org", "payments-api", 1)
@@ -304,11 +305,11 @@ func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
 		if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: verdict, Summary: summary}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 			t.Fatal(err)
 		}
 		it, err := e.outbox.ProposeReview(ctx, rrID)
-		if err != nil || it == nil || it.Status != "pending" {
+		if err != nil || it == nil || it.Status != enum.OutboxPending {
 			t.Fatalf("proposed: %+v, %v", it, err)
 		}
 		return it
@@ -321,7 +322,7 @@ func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	got, err := e.outbox.Get(ctx, merged.ID)
-	if err != nil || got.Status != "withdrawn" || got.FinishedAt == nil || !strings.Contains(got.Reason, "pull request #1 merged") {
+	if err != nil || got.Status != enum.OutboxWithdrawn || got.FinishedAt == nil || !strings.Contains(got.Reason, "pull request #1 merged") {
 		t.Fatalf("merged: %+v, %v", got, err)
 	}
 
@@ -332,7 +333,7 @@ func TestReviewWithdrawnWhenPullRequestEnds(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	got, err = e.outbox.Get(ctx, closed.ID)
-	if err != nil || got.Status != "withdrawn" || !strings.Contains(got.Reason, "pull request #2 closed without merging") {
+	if err != nil || got.Status != enum.OutboxWithdrawn || !strings.Contains(got.Reason, "pull request #2 closed without merging") {
 		t.Fatalf("closed: %+v, %v", got, err)
 	}
 }
@@ -372,11 +373,23 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 		t.Fatalf("a PR review with the pass is a part, the pass and a synthesis: %+v, %v", rr, err)
 	}
 	tasks := rr.Split.Parts
-	if tasks[0].Kind != "part" || tasks[1].Kind != "ocr" || tasks[2].Kind != "synthesis" {
-		t.Fatalf("task kinds: %v", []string{tasks[0].Kind, tasks[1].Kind, tasks[2].Kind})
+	if tasks[0].Kind != enum.PartKindPart || tasks[1].Kind != enum.PartKindOCR || tasks[2].Kind != enum.PartKindSynthesis {
+		t.Fatalf("task kinds: %v", []enum.PartKind{tasks[0].Kind, tasks[1].Kind, tasks[2].Kind})
 	}
-	if got := []string{tasks[0].Status, tasks[1].Status, tasks[2].Status}; strings.Join(got, " ") != "running running pending" {
+	if got := []string{string(tasks[0].Status), string(tasks[1].Status), string(tasks[2].Status)}; strings.Join(got, " ") != "running running pending" {
 		t.Fatalf("the pass runs beside QA's part: %s", strings.Join(got, " "))
+	}
+	// The pass and the synthesis aren't counted among QA's parts.
+	var labels []string
+	for _, p := range tasks {
+		l, err := e.runs.QA.PartLabel(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels = append(labels, l)
+	}
+	if got := strings.Join(labels, " | "); got != "Part 1 of 1, the change | OpenCodeReview pass | Synthesis of 1 part" {
+		t.Fatalf("labels: %s", got)
 	}
 
 	// Play a task's run: submit, finish, and move the split on.
@@ -389,7 +402,7 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 		if _, err := e.runs.QA.SubmitReview(ctx, run, *in); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+		if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 			t.Fatal(err)
 		}
 		split, err := e.runs.QA.SplitOfPart(ctx, *run.PartID)
@@ -437,7 +450,7 @@ func TestReviewPullRequestWithOpenCodeReview(t *testing.T) {
 
 	// The merged review is proposed for the pull request and posted after one ack.
 	it, err := e.outbox.ProposeReview(ctx, rrID)
-	if err != nil || it == nil || it.Kind != "post_review" {
+	if err != nil || it == nil || it.Kind != enum.OutboxPostReview {
 		t.Fatalf("proposed: %+v, %v", it, err)
 	}
 	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {

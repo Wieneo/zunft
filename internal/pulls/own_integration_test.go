@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 )
 
 // Where a person opens the pull requests (D124): Zunft pushes the branch, a person opens the pull
@@ -65,7 +66,7 @@ func TestPersonOpensZunftsPullRequest(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	e.looked(t)
-	if w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID); w.PullRequest.Checks == nil || w.PullRequest.Checks.Status != "passed" {
+	if w, _ = e.runs.Engineer.WorkItem(ctx, wi.ID); w.PullRequest.Checks == nil || w.PullRequest.Checks.Status != enum.CheckPassed {
 		t.Fatalf("checks: %+v", w.PullRequest.Checks)
 	}
 

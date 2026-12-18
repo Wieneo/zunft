@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
@@ -371,7 +372,7 @@ func registerRuns(a huma.API, s *server) {
 			return nil, err
 		}
 		// The Compactor's checks start from its package: they need the map (D90).
-		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Kind() == runs.KindCompaction && r.Status != "queued" && r.Status != "running" {
+		if r, err := s.runs.Run(ctx, in.ID); err == nil && r.Kind() == runs.KindCompaction && r.Status != enum.RunQueued && r.Status != enum.RunRunning {
 			if _, err := s.planner.CheckNow(ctx, u, r.RepoID); err != nil {
 				return nil, err
 			}

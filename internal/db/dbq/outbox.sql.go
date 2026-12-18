@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const autoAckOutboxItem = `-- name: AutoAckOutboxItem :one
@@ -69,7 +70,7 @@ RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, 
 `
 
 type DecideOutboxItemParams struct {
-	Status    string
+	Status    enum.OutboxStatus
 	DecidedBy *uuid.UUID
 	Reason    string
 	ID        uuid.UUID
@@ -116,7 +117,7 @@ RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, 
 `
 
 type FinishOutboxItemParams struct {
-	Status      string
+	Status      enum.OutboxStatus
 	Result      string
 	Error       string
 	OpenPullUrl string
@@ -198,7 +199,7 @@ RETURNING id, kind, status, title, target, change_set_id, work_item_id, run_id, 
 `
 
 type InsertOutboxItemParams struct {
-	Kind        string
+	Kind        enum.OutboxKind
 	Title       string
 	Target      string
 	ChangeSetID *uuid.UUID

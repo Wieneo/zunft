@@ -152,22 +152,17 @@ SELECT * FROM change_sets WHERE run_id = @run_id;
 SELECT * FROM change_sets WHERE work_item_id = @work_item_id ORDER BY created_at DESC LIMIT 1;
 
 -- name: UploadChangeSet :one
--- The runner's upload, once, while the change set waits for it. A paused change (its run's
--- dependencies wait for a person, D99) and a question (D100) keep their status: their commits are
--- kept for the run that continues them.
-UPDATE change_sets SET status = CASE WHEN status IN ('paused', 'question') THEN status ELSE @status END,
-  branch = @branch, base_sha = @base_sha, head_sha = @head_sha, bundle_size = @bundle_size, uploaded_at = now()
-WHERE run_id = @run_id AND (status = 'pending' OR (status IN ('paused', 'question') AND uploaded_at IS NULL))
+-- The runner's upload, once, while the change set waits for it: a pending one, and a paused change
+-- (its run's dependencies wait for a person, D99) or a question (D100), whose commits are kept
+-- for the run that continues them. A pending one's status moves on with MoveChangeSet.
+UPDATE change_sets SET branch = @branch, base_sha = @base_sha, head_sha = @head_sha, bundle_size = @bundle_size, uploaded_at = now()
+WHERE run_id = @run_id AND uploaded_at IS NULL AND status IN ('pending', 'paused', 'question')
 RETURNING *;
 
--- name: FinishChangeSetCheck :one
-UPDATE change_sets SET status = @status, files = @files, checks = @checks, checked_at = now()
-WHERE id = @id AND status = 'checking'
+-- name: RecordChangeSetCheck :one
+-- What Zunft's checks found. The status moves with MoveChangeSet.
+UPDATE change_sets SET files = @files, checks = @checks, checked_at = now() WHERE id = @id
 RETURNING *;
-
--- name: MarkChangeSetMissing :execrows
--- A run that ended without uploading its change.
-UPDATE change_sets SET status = 'missing' WHERE run_id = @run_id AND status = 'pending';
 
 -- name: InsertChangeSetBundle :exec
 INSERT INTO change_set_bundles (change_set_id, bundle) VALUES (@change_set_id, @bundle);
@@ -293,8 +288,10 @@ WHERE cs.work_item_id = @work_item_id ORDER BY r.created_at DESC;
 SELECT * FROM reviews WHERE change_set_id = @change_set_id ORDER BY created_at DESC LIMIT 1;
 
 -- name: MoveChangeSet :one
--- A change set QA reviewed goes on: ready for the ack, or revised by a new Engineer run.
-UPDATE change_sets SET status = @status WHERE id = @id AND status = 'reviewing'
+-- The one statement that changes a change set's status: from the status it must be in to the next.
+-- Which moves there are is engineer's to say (its changeSetMoves); no row: it wasn't in that
+-- status, e.g. because something else moved it first.
+UPDATE change_sets SET status = @status WHERE id = @id AND status = @was
 RETURNING *;
 
 -- name: ChangeSetsReviewed :many

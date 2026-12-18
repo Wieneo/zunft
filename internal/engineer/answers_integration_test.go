@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -17,18 +18,18 @@ func TestAnswerQuestion(t *testing.T) {
 		Summary:  "Found two callers of /v1/stats; moved one to /v2.",
 		Question: "The billing job still calls /v1/stats. Remove it anyway, or keep it deprecated?",
 	})
-	if err != nil || cs.Status != "question" {
+	if err != nil || cs.Status != enum.ChangeSetQuestion {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
 	// The runner uploads the commits made before asking; they're kept, not checked.
 	sha := strings.Repeat("a", 40)
-	if cs, err = e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: e.branchOf(t, run), BaseSHA: sha, HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle")}); err != nil || cs.Status != "question" || cs.BundleSize != 6 {
+	if cs, err = e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: e.branchOf(t, run), BaseSHA: sha, HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle")}); err != nil || cs.Status != enum.ChangeSetQuestion || cs.BundleSize != 6 {
 		t.Fatalf("upload = %+v, %v", cs, err)
 	}
 	if len(e.Queue.Checks) != 0 {
 		t.Errorf("a question's commits were checked: %v", e.Queue.Checks)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -44,7 +45,7 @@ func TestAnswerQuestion(t *testing.T) {
 	}
 
 	next, err := e.Engineer.AnswerQuestion(t.Context(), e.User, cs.ID, "Keep it, deprecated, and log each call.")
-	if err != nil || next.ContinuesRunID == nil || *next.ContinuesRunID != run.ID || next.Status != "queued" {
+	if err != nil || next.ContinuesRunID == nil || *next.ContinuesRunID != run.ID || next.Status != enum.RunQueued {
 		t.Fatalf("answer = %+v, %v", next, err)
 	}
 	if _, err := e.Engineer.AnswerQuestion(t.Context(), e.User, cs.ID, "Again"); err == nil {
@@ -54,7 +55,7 @@ func TestAnswerQuestion(t *testing.T) {
 		t.Errorf("still open: %+v", open)
 	}
 	got, err := e.Engineer.ChangeSet(t.Context(), cs.ID)
-	if err != nil || got.Status != "continued" || got.Answer != "Keep it, deprecated, and log each call." || got.AnsweredBy != "Lena Hoffmann" || got.AnsweredAt == nil {
+	if err != nil || got.Status != enum.ChangeSetContinued || got.Answer != "Keep it, deprecated, and log each call." || got.AnsweredBy != "Lena Hoffmann" || got.AnsweredAt == nil {
 		t.Errorf("answered change set = %+v, %v", got, err)
 	}
 
@@ -86,7 +87,7 @@ func TestStaleQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Engineer.StartEngineer(t.Context(), e.User, *run.WorkItemID); err != nil {

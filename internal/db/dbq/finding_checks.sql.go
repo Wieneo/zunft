@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const failFindingCheck = `-- name: FailFindingCheck :execrows
@@ -78,7 +79,7 @@ type FindingForCheckRow struct {
 	Explanation string
 	Fix         string
 	Evidence    []byte
-	Status      string
+	Status      enum.FindingStatus
 }
 
 func (q *Queries) FindingForCheck(ctx context.Context, id uuid.UUID) (FindingForCheckRow, error) {
@@ -105,7 +106,7 @@ RETURNING id, case_id, finding_id, status, reason, path, line, quote, created_by
 `
 
 type FinishFindingCheckParams struct {
-	Status string
+	Status enum.FindingCheckStatus
 	Reason string
 	Path   string
 	Line   int32

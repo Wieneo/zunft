@@ -14,6 +14,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/architect"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/repocache"
 	"zunft/internal/runs"
 	"zunft/internal/runs/runstest"
@@ -97,7 +98,7 @@ func TestEvidenceChecked(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	run, _ = svc.Runs.Run(ctx, run.ID)
@@ -106,7 +107,7 @@ func TestEvidenceChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err = svc.Architect.Design(ctx, d.ID)
-	if err != nil || d.Status != "proposed" || !d.Versions[0].Checked {
+	if err != nil || d.Status != enum.DesignProposed || !d.Versions[0].Checked {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
 	got := d.Versions[0].Options[0].Evidence

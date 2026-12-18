@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
@@ -24,18 +25,18 @@ import (
 
 // FindingCheck is one check of a case's finding.
 type FindingCheck struct {
-	ID         uuid.UUID  `json:"id"`
-	CaseID     uuid.UUID  `json:"caseId"`
-	FindingID  uuid.UUID  `json:"findingId"`
-	Status     string     `json:"status" enum:"checking,resolved,holds,failed" doc:"resolved: the finding is gone; holds: the Auditor still sees it"`
-	Reason     string     `json:"reason"`
-	Path       string     `json:"path" doc:"Where it still holds"`
-	Line       int        `json:"line"`
-	Quote      string     `json:"quote"`
-	CreatedBy  string     `json:"createdBy" doc:"Who asked for it; empty when Zunft did, once the case's work was done"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	Run        *runs.Run  `json:"run"`
+	ID         uuid.UUID               `json:"id"`
+	CaseID     uuid.UUID               `json:"caseId"`
+	FindingID  uuid.UUID               `json:"findingId"`
+	Status     enum.FindingCheckStatus `json:"status" enum:"checking,resolved,holds,failed" doc:"resolved: the finding is gone; holds: the Auditor still sees it"`
+	Reason     string                  `json:"reason"`
+	Path       string                  `json:"path" doc:"Where it still holds"`
+	Line       int                     `json:"line"`
+	Quote      string                  `json:"quote"`
+	CreatedBy  string                  `json:"createdBy" doc:"Who asked for it; empty when Zunft did, once the case's work was done"`
+	CreatedAt  time.Time               `json:"createdAt"`
+	FinishedAt *time.Time              `json:"finishedAt"`
+	Run        *runs.Run               `json:"run"`
 }
 
 // FindingCheckInput is the submit_check tool's input.
@@ -62,7 +63,7 @@ func (s *Service) StartFindingCheck(ctx context.Context, by *core.User, caseID, 
 		if f.RepoID == nil {
 			return core.Invalid("The finding isn't about a repository.")
 		}
-		if f.Status != "new" && f.Status != "acknowledged" {
+		if f.Status != enum.FindingNew && f.Status != enum.FindingAcknowledged {
 			return core.Invalid("The finding isn't open any more.")
 		}
 		var who *uuid.UUID
@@ -175,9 +176,9 @@ func (s *Service) SubmitFindingCheck(ctx context.Context, run runs.Run, in Findi
 	if len(p) > 0 {
 		return FindingCheck{}, core.Invalid("Fix these and submit again: " + strings.Join(p, "; ") + ".")
 	}
-	status := "resolved"
+	status := enum.FindingCheckResolved
 	if in.Holds {
-		status = "holds"
+		status = enum.FindingCheckHolds
 	} else {
 		in.Path, in.Line, in.Quote = "", 0, ""
 	}

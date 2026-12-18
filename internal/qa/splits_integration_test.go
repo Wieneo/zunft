@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"zunft/internal/agents"
+	"zunft/internal/enum"
 	"zunft/internal/organizer"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
@@ -80,7 +81,7 @@ func startCaseOCR(t *testing.T, e *env) (agents.Set, qa.ReviewRequest) {
 // ocr finds the OpenCodeReview pass's part in a case.
 func ocr(c *qa.Split) qa.Part {
 	for _, t := range c.Parts {
-		if t.Kind == "ocr" {
+		if t.Kind == enum.PartKindOCR {
 			return t
 		}
 	}
@@ -90,7 +91,7 @@ func ocr(c *qa.Split) qa.Part {
 func statuses(c *qa.Split) string {
 	var s []string
 	for _, t := range c.Parts {
-		s = append(s, t.Status)
+		s = append(s, string(t.Status))
 	}
 	return strings.Join(s, " ")
 }
@@ -102,12 +103,12 @@ func finish(t *testing.T, svc agents.Set, task qa.Part, review *qa.ReviewInput) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := "failed"
+	status := enum.RunFailed
 	if review != nil {
 		if _, err := svc.QA.SubmitReview(t.Context(), run, *review); err != nil {
 			t.Fatal(err)
 		}
-		status = "succeeded"
+		status = enum.RunSucceeded
 	}
 	if _, err := svc.Runs.Finish(t.Context(), run.ID, status, "The agent ended without submitting its result."); err != nil {
 		t.Fatal(err)
@@ -132,7 +133,7 @@ func TestReviewInParts(t *testing.T) {
 	ctx := t.Context()
 	svc, rr := startCase(t, e)
 	c := rr.Split
-	if rr.LatestRun != nil || c == nil || len(c.Parts) != 4 || c.Status != "running" {
+	if rr.LatestRun != nil || c == nil || len(c.Parts) != 4 || c.Status != enum.SplitRunning {
 		t.Fatalf("a large review is a case of 3 parts and a synthesis: %+v", rr)
 	}
 	if statuses(c) != "running running pending pending" {
@@ -166,12 +167,12 @@ func TestReviewInParts(t *testing.T) {
 	// Part 2 fails twice: not covered.
 	finish(t, svc, c.Parts[1], nil)
 	c = current(t, svc, rr)
-	if c.Parts[1].Status != "running" || c.Parts[1].Attempts != 2 {
+	if c.Parts[1].Status != enum.PartRunning || c.Parts[1].Attempts != 2 {
 		t.Fatalf("a failed part is tried again: %+v", c.Parts[1])
 	}
 	finish(t, svc, c.Parts[1], nil)
 	c = current(t, svc, rr)
-	if c.Parts[1].Status != "failed" {
+	if c.Parts[1].Status != enum.PartFailed {
 		t.Fatalf("part 2 after two failures: %+v", c.Parts[1])
 	}
 
@@ -194,7 +195,7 @@ func TestReviewInParts(t *testing.T) {
 		{Path: "db/d.go", Line: 3, Severity: "blocker", Body: "The transaction is never committed."},
 	}})
 	got, _ := svc.QA.ReviewRequest(ctx, rr.ID)
-	if got.Split.Status != "done" || got.Review == nil || got.Review.SplitID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
+	if got.Split.Status != enum.SplitDone || got.Review == nil || got.Review.SplitID == nil || !slices.Equal(got.Review.Uncovered, []string{"core/c.go"}) {
 		t.Fatalf("done: case %s, review %+v", got.Split.Status, got.Review)
 	}
 	if _, err := svc.QA.ReviewAgain(ctx, e.User, rr.ID); err != nil {
@@ -223,7 +224,7 @@ func TestReviewInPartsMerge(t *testing.T) {
 
 	got, _ := svc.QA.ReviewRequest(t.Context(), rr.ID)
 	r := got.Review
-	if got.Split.Status != "done" || r == nil || r.RunID != nil || r.Verdict != "request_changes" || len(r.Comments) != 2 ||
+	if got.Split.Status != enum.SplitDone || r == nil || r.RunID != nil || r.Verdict != "request_changes" || len(r.Comments) != 2 ||
 		r.Comments[0].Body != "Deadlock." || !strings.Contains(r.Summary, "didn't run") || !strings.Contains(r.Summary, "Part 2 of 3 (core): core broken.") {
 		t.Fatalf("merged: case %s, review %+v", got.Split.Status, r)
 	}
@@ -237,11 +238,11 @@ func TestReviewInPartsMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = current(t, svc, rr2)
-	if c.Status != "cancelled" {
+	if c.Status != enum.SplitCancelled {
 		t.Fatalf("cancelled: %s", c.Status)
 	}
 	for _, task := range c.Parts {
-		if task.RunID != nil && task.RunStatus != "cancelled" {
+		if task.RunID != nil && task.RunStatus != enum.RunCancelled {
 			t.Errorf("task %s's run is %s", task.Title, task.RunStatus)
 		}
 	}
@@ -258,14 +259,14 @@ func TestReviewWithOpenCodeReview(t *testing.T) {
 	ctx := t.Context()
 	svc, rr := startCaseOCR(t, e)
 	c := rr.Split
-	if c == nil || len(c.Parts) != 5 || c.Status != "running" {
+	if c == nil || len(c.Parts) != 5 || c.Status != enum.SplitRunning {
 		t.Fatalf("with the OCR pass, a review is 3 parts, the pass and a synthesis: %+v", rr)
 	}
 	if statuses(c) != "running running pending pending pending" {
 		t.Fatalf("two parts at a time: %s", statuses(c))
 	}
 	oc := ocr(c)
-	if oc.Kind != "ocr" {
+	if oc.Kind != enum.PartKindOCR {
 		t.Fatalf("no OpenCodeReview pass part: %+v", c.Parts)
 	}
 
@@ -360,7 +361,7 @@ func TestReviewWithOpenCodeReviewMerge(t *testing.T) {
 
 	got, _ := svc.QA.ReviewRequest(t.Context(), rr.ID)
 	r := got.Review
-	if got.Split.Status != "done" || r == nil || r.RunID != nil {
+	if got.Split.Status != enum.SplitDone || r == nil || r.RunID != nil {
 		t.Fatalf("merged: case %s, review %+v", got.Split.Status, r)
 	}
 	// The pass's "request_changes" didn't set the review's verdict: it stands at comment because

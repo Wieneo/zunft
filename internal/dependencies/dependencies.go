@@ -39,6 +39,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -185,22 +186,22 @@ type DependencyRequest struct {
 	RunID  uuid.UUID `json:"runId"`
 	RepoID uuid.UUID `json:"repoId"`
 	// Repo, Role, RunStatus, WorkItemID and CaseID are filled where requests are listed for people.
-	Repo       string     `json:"repo"`
-	Role       string     `json:"role"`
-	RunStatus  string     `json:"runStatus"`
-	WorkItemID *uuid.UUID `json:"workItemId"`
+	Repo       string         `json:"repo"`
+	Role       string         `json:"role"`
+	RunStatus  enum.RunStatus `json:"runStatus"`
+	WorkItemID *uuid.UUID     `json:"workItemId"`
 	// CaseID is the open case that lists the request among its decisions: the case of the ticket,
 	// review or design its run works on, or of the finding the Auditor checks again. Without one
 	// Work lists the request on its own (D125), so that every request that waits is in one place.
-	CaseID    *uuid.UUID   `json:"caseId" doc:"The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own"`
-	Command   string       `json:"command"`
-	Paths     []string     `json:"paths"`
-	Reason    string       `json:"reason"`
-	Replay    bool         `json:"replay" doc:"Repeated by the runner before the agent started"`
-	Status    string       `json:"status" enum:"files,checking,waiting,approved,fetching,ready,delivered,failed,rejected,skipped,cancelled,replaced"`
-	Changes   []FileChange `json:"changes"`
-	BaseSHA   string       `json:"baseSha"`
-	Automatic bool         `json:"automatic" doc:"Went through without a person"`
+	CaseID    *uuid.UUID            `json:"caseId" doc:"The open case that lists the request among its decisions. None: the run belongs to no case (the Indexer's, an audit), or its case ended, and Work lists the request on its own"`
+	Command   string                `json:"command"`
+	Paths     []string              `json:"paths"`
+	Reason    string                `json:"reason"`
+	Replay    bool                  `json:"replay" doc:"Repeated by the runner before the agent started"`
+	Status    enum.DependencyStatus `json:"status" enum:"files,checking,waiting,approved,fetching,ready,delivered,failed,rejected,skipped,cancelled,replaced"`
+	Changes   []FileChange          `json:"changes"`
+	BaseSHA   string                `json:"baseSha"`
+	Automatic bool                  `json:"automatic" doc:"Went through without a person"`
 	// CommandApproved: the command needs no one's approval in the repository: a person approved it
 	// there before, or the deployment approves it everywhere.
 	CommandApproved bool `json:"commandApproved"`
@@ -231,11 +232,11 @@ type DependencyRequest struct {
 
 // SettledRequest is another request that a decision settles with the one it is made on.
 type SettledRequest struct {
-	ID      uuid.UUID `json:"id"`
-	RunID   uuid.UUID `json:"runId"`
-	Role    string    `json:"role"`
-	Command string    `json:"command"`
-	Outcome string    `json:"outcome" enum:"approved,replaced" doc:"approved: the same command, which then needs no one; replaced: another command, which isn't run"`
+	ID      uuid.UUID             `json:"id"`
+	RunID   uuid.UUID             `json:"runId"`
+	Role    string                `json:"role"`
+	Command string                `json:"command"`
+	Outcome enum.DependencyStatus `json:"outcome" enum:"approved,replaced" doc:"approved: the same command, which then needs no one; replaced: another command, which isn't run"`
 }
 
 func dependencyRequestFrom(d dbq.DependencyRequest) DependencyRequest {
@@ -260,10 +261,10 @@ func dependencyRequestFrom(d dbq.DependencyRequest) DependencyRequest {
 // Final reports whether nothing more happens to the request.
 func (d DependencyRequest) Final() bool {
 	switch d.Status {
-	case "delivered", "failed", "rejected", "skipped", "cancelled", "replaced":
+	case enum.DependencyDelivered, enum.DependencyFailed, enum.DependencyRejected, enum.DependencySkipped, enum.DependencyCancelled, enum.DependencyReplaced:
 		return true
 	}
-	return d.Status == "ready" && !d.Automatic
+	return d.Status == enum.DependencyReady && !d.Automatic
 }
 
 func (s *Service) depsOn() error {
@@ -350,10 +351,10 @@ func (s *Service) DependencyRequest(ctx context.Context, id uuid.UUID) (Dependen
 // RunnerDependencyWork is what the runner has to do for a request: send its files, or unpack its
 // result from URL.
 type RunnerDependencyWork struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status"`
-	Paths  []string  `json:"paths"`
-	URL    string    `json:"url,omitempty"`
+	ID     uuid.UUID             `json:"id"`
+	Status enum.DependencyStatus `json:"status"`
+	Paths  []string              `json:"paths"`
+	URL    string                `json:"url,omitempty"`
 }
 
 func (s *Service) DependencyWork(ctx context.Context, run runs.Run) ([]RunnerDependencyWork, error) {
@@ -361,7 +362,7 @@ func (s *Service) DependencyWork(ctx context.Context, run runs.Run) ([]RunnerDep
 	out := make([]RunnerDependencyWork, len(rows))
 	for i, d := range rows {
 		out[i] = RunnerDependencyWork{ID: d.ID, Status: d.Status, Paths: d.Paths}
-		if d.Status == "ready" {
+		if d.Status == enum.DependencyReady {
 			out[i].URL = d.HolderUrl + "/deps/v1/" + d.ID.String() + "/result"
 		}
 	}
@@ -387,7 +388,7 @@ func (s *Service) UploadDependencyFiles(ctx context.Context, run runs.Run, id uu
 	if err != nil {
 		return DependencyRequest{}, err
 	}
-	if d.Status != "files" {
+	if d.Status != enum.DependencyFiles {
 		return dependencyRequestFrom(d), nil // sent already
 	}
 	if len(missing) > 0 {
@@ -492,21 +493,21 @@ func (s *Service) RecordDependencyCheck(ctx context.Context, id uuid.UUID, c Dep
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
-		case last.Status == "rejected":
+		case last.Status == enum.DependencyRejected:
 			rejected = rememberedRejection(last)
 		default:
 			contentOK = true
 		}
 		same := allUnchanged(c.Changes)
 		automatic := commandOK && (same || contentOK)
-		status, reason := "waiting", ""
+		status, reason := enum.DependencyWaiting, ""
 		switch {
 		case automatic:
-			status = "approved"
+			status = enum.DependencyApproved
 		case d.Replay:
-			status = "skipped"
+			status = enum.DependencySkipped
 		case rejected != "":
-			status, reason = "rejected", rejected
+			status, reason = enum.DependencyRejected, rejected
 		}
 		switch {
 		case !commandOK:
@@ -554,13 +555,13 @@ func (s *Service) RecordDependencyCheck(ctx context.Context, id uuid.UUID, c Dep
 		return out, err
 	}
 	switch out.Status {
-	case "approved":
+	case enum.DependencyApproved:
 		s.runs.Note(ctx, out.RunID, "The dependencies go through without a person: the command is approved for this repository, with these files. Fetching.")
-	case "waiting":
+	case enum.DependencyWaiting:
 		s.runs.Note(ctx, out.RunID, "The dependencies wait for an engineer's approval in the run's case: "+why+".")
-	case "skipped":
+	case enum.DependencySkipped:
 		s.runs.Note(ctx, out.RunID, "Not repeated: "+why+", so it would need an engineer's approval.")
-	case "rejected":
+	case enum.DependencyRejected:
 		s.runs.Note(ctx, out.RunID, "Rejected without asking again: "+out.DecisionReason+" An engineer can take that back on the repository's page.")
 	}
 	for _, w := range withdrawn {
@@ -614,14 +615,14 @@ func covers(approved, other dbq.DependencyRequest) bool {
 }
 
 // auditActions names, for the audit log, what a decision did to a request.
-var auditActions = map[string]string{"approved": "dependencies.approve", "rejected": "dependencies.reject", "replaced": "dependencies.replace"}
+var auditActions = map[enum.DependencyStatus]string{enum.DependencyApproved: "dependencies.approve", enum.DependencyRejected: "dependencies.reject", enum.DependencyReplaced: "dependencies.replace"}
 
 // settles says what a decision on one waiting request does to another in the same repository.
 // An approval approves a request for the same command that then needs no one (its files are its
 // base commit's, or the ones just approved), and replaces one for another command whose files
 // the approved one covers. A rejection rejects a request for the same command with the same
 // files. "" is: nothing, it stays with a person.
-func settles(decided, other dbq.DependencyRequest, approve bool) string {
+func settles(decided, other dbq.DependencyRequest, approve bool) enum.DependencyStatus {
 	var changes []FileChange
 	if json.Unmarshal(other.Changes, &changes) != nil {
 		return ""
@@ -629,13 +630,13 @@ func settles(decided, other dbq.DependencyRequest, approve bool) string {
 	same := other.ContentKey != "" && other.ContentKey == decided.ContentKey
 	switch {
 	case !approve && same:
-		return "rejected"
+		return enum.DependencyRejected
 	case !approve:
 		return ""
 	case other.Command == decided.Command && (same || allUnchanged(changes)):
-		return "approved"
+		return enum.DependencyApproved
 	case other.Command != decided.Command && covers(decided, other):
-		return "replaced"
+		return enum.DependencyReplaced
 	}
 	return ""
 }
@@ -652,9 +653,9 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 	if len(reason) > maxDependencyReason {
 		return DependencyRequest{}, core.Invalid(fmt.Sprintf("The reason must be at most %d characters.", maxDependencyReason))
 	}
-	status, action := "rejected", "dependencies.reject"
+	status, action := enum.DependencyRejected, "dependencies.reject"
 	if approve {
-		status, action = "approved", "dependencies.approve"
+		status, action = enum.DependencyApproved, "dependencies.approve"
 	}
 	var out DependencyRequest
 	var along []dbq.DependencyRequest
@@ -693,7 +694,7 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 			switch outcome {
 			case "":
 				continue
-			case "replaced":
+			case enum.DependencyReplaced:
 				u, err = q.ReplaceDependencyRequest(ctx, dbq.ReplaceDependencyRequestParams{ID: w.ID, ReplacedBy: &d.ID, DecidedBy: &by.ID})
 			default:
 				u, err = q.DecideDependencyRequest(ctx, dbq.DecideDependencyRequestParams{ID: w.ID, Status: outcome, DecidedBy: &by.ID, DecisionReason: reason})
@@ -706,7 +707,7 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 			}); err != nil {
 				return err
 			}
-			if outcome == "approved" {
+			if outcome == enum.DependencyApproved {
 				if err := s.deps.EnqueueDependencyFetch(ctx, tx, w.ID); err != nil {
 					return err
 				}
@@ -722,7 +723,7 @@ func (s *Service) DecideDependencies(ctx context.Context, by core.User, id uuid.
 	if approve {
 		s.runs.Note(ctx, out.RunID, fmt.Sprintf("%s approved the dependencies (`%s`). Fetching.", by.DisplayName, out.Command))
 		for _, w := range along {
-			if w.Status == "replaced" {
+			if w.Status == enum.DependencyReplaced {
 				// Its task continues once the approved command is fetched (settleAfter).
 				s.runs.Note(ctx, w.RunID, fmt.Sprintf("%s approved `%s` with %s for this repository, which covers the files of `%s`: that isn't run.", by.DisplayName, out.Command, files, w.Command))
 			} else {
@@ -763,7 +764,7 @@ func (s *Service) WaitingDependencyRequests(ctx context.Context) ([]DependencyRe
 		d := dependencyRequestFrom(asked[i])
 		d.Repo, d.Role, d.RunStatus, d.WorkItemID = r.RepoName, r.RunRole, r.RunStatus, r.RunWorkItemID
 		d.ReviewRequestID, d.DesignID, d.RunCaseID = r.RunReviewRequestID, r.RunDesignID, r.CaseID
-		if r.CaseStatus != nil && *r.CaseStatus == "open" {
+		if enum.CaseStatus(r.CaseStatus) == enum.CaseOpen {
 			d.CaseID = r.CaseID
 		}
 		if d.CommandApproved, err = s.commandApproved(ctx, s.q, r.RepoID, r.Command); err != nil {
@@ -832,7 +833,7 @@ func (s *Service) RepoDecisions(ctx context.Context, repo uuid.UUID) (RepoDecisi
 		return out, err
 	}
 	for _, d := range decisions {
-		if d.Status == "rejected" {
+		if d.Status == enum.DependencyRejected {
 			out.Rejections = append(out.Rejections, RepoRejection{ID: d.ID, Command: d.Command, Paths: d.Paths, Reason: d.DecisionReason, RejectedBy: d.DecidedByName, RejectedAt: d.DecidedAt})
 		}
 	}
@@ -1014,9 +1015,9 @@ func (s *Service) CachedDependencyResult(ctx context.Context, d DependencyReques
 // DeliveredDependencies records that the runner unpacked a result into its run, or why it
 // couldn't.
 func (s *Service) DeliveredDependencies(ctx context.Context, run runs.Run, id uuid.UUID, problem string) (DependencyRequest, error) {
-	status := "delivered"
+	status := enum.DependencyDelivered
 	if problem = strings.TrimSpace(problem); problem != "" {
-		status = "failed"
+		status = enum.DependencyFailed
 	}
 	d, err := s.q.DeliverDependencyRequest(ctx, dbq.DeliverDependencyRequestParams{ID: id, RunID: run.ID, Status: status, Error: TailString(problem, 4000)})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1050,7 +1051,7 @@ func (s *Service) WaitForDependencies(ctx context.Context, run runs.Run, id uuid
 		if err != nil || done(d) || time.Since(start) >= max {
 			return d, err
 		}
-		if r, err := s.runs.Run(ctx, run.ID); err == nil && r.Status != "running" {
+		if r, err := s.runs.Run(ctx, run.ID); err == nil && r.Status != enum.RunRunning {
 			return d, nil
 		}
 		select {
@@ -1109,7 +1110,7 @@ func briefText(approved []ApprovedCommand, replays []runs.DependencyReplay) stri
 // only without a person: with the base commit's files, or contents approved.
 func (s *Service) dependencyReplays(ctx context.Context, run runs.Run) ([]runs.DependencyReplay, error) {
 	clean := func(d dbq.DependencyRequest) bool {
-		return (d.Status == "ready" || d.Status == "delivered") && d.ExitCode != nil && *d.ExitCode == 0
+		return (d.Status == enum.DependencyReady || d.Status == enum.DependencyDelivered) && d.ExitCode != nil && *d.ExitCode == 0
 	}
 	var rows []dbq.DependencyRequest
 	if run.ContinuesRunID != nil {
@@ -1118,7 +1119,7 @@ func (s *Service) dependencyReplays(ctx context.Context, run runs.Run) ([]runs.D
 			return nil, err
 		}
 		for _, d := range all {
-			if d.Status == "replaced" && d.ReplacedBy != nil {
+			if d.Status == enum.DependencyReplaced && d.ReplacedBy != nil {
 				if d, err = s.q.GetDependencyRequest(ctx, *d.ReplacedBy); err != nil {
 					return nil, err
 				}

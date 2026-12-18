@@ -11,6 +11,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -97,5 +98,5 @@ func (s *Service) ticketUploads(ctx context.Context, run runs.Run) (bool, error)
 	if err != nil || cs == nil {
 		return false, err
 	}
-	return cs.Status == "pending" || ((cs.Status == "paused" || cs.Status == "question") && cs.UploadedAt == nil), nil
+	return cs.Status == enum.ChangeSetPending || ((cs.Status == enum.ChangeSetPaused || cs.Status == enum.ChangeSetQuestion) && cs.UploadedAt == nil), nil
 }

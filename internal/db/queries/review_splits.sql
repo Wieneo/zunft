@@ -19,7 +19,7 @@ SELECT * FROM review_splits WHERE id = @id;
 SELECT * FROM review_splits WHERE review_request_id = @review_request_id ORDER BY created_at DESC LIMIT 1;
 
 -- name: ListParts :many
-SELECT t.*, r.status AS run_status, r.tokens_used AS run_tokens, r.error AS run_error
+SELECT t.*, coalesce(r.status, '')::text AS run_status, r.tokens_used AS run_tokens, r.error AS run_error
 FROM review_parts t LEFT JOIN runs r ON r.id = t.run_id
 WHERE t.split_id = @split_id ORDER BY t.idx;
 

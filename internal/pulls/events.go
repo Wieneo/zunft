@@ -17,6 +17,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
@@ -154,9 +155,9 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	}
 	// A pull request that ended — merged, or closed without merging — retires the pending posts
 	// of its review: nothing is left to post them on (D131).
-	if row.State != "open" && row.ReviewRequestID != nil && s.outbox != nil {
+	if row.State != enum.PullOpen && row.ReviewRequestID != nil && s.outbox != nil {
 		ended := "closed without merging"
-		if row.State == "merged" {
+		if row.State == enum.PullMerged {
 			ended = "merged"
 		}
 		reason := fmt.Sprintf("pull request #%d %s", row.Number, ended)
@@ -168,7 +169,7 @@ func (s *Service) pullRequest(ctx context.Context, e *github.PullRequestEvent) (
 	switch {
 	case action != "opened" && action != "reopened" && action != "ready_for_review":
 		return fmt.Sprintf("#%d %s", row.Number, action), nil
-	case row.State != "open":
+	case row.State != enum.PullOpen:
 		return fmt.Sprintf("#%d is %s", row.Number, row.State), nil
 	}
 	if row.WorkItemID != nil {
@@ -250,11 +251,11 @@ func (s *Service) review(ctx context.Context, e *github.PullRequestReviewEvent) 
 // this is how the task gets its own. Only a branch of the repository itself counts: a fork can
 // have a branch of any name.
 func (s *Service) record(ctx context.Context, repoID uuid.UUID, p *github.PullRequest) (dbq.PullRequest, error) {
-	state := "open"
+	state := enum.PullOpen
 	if p.GetState() == "closed" {
-		state = "closed"
+		state = enum.PullClosed
 		if p.GetMerged() {
-			state = "merged"
+			state = enum.PullMerged
 		}
 	}
 	var task *uuid.UUID

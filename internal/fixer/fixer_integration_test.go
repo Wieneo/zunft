@@ -15,6 +15,7 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/fixer"
 	"zunft/internal/relations"
@@ -112,10 +113,10 @@ func TestFixer(t *testing.T) {
 	wi := items[0]
 	if !wi.Automatic || wi.FindingID == nil || *wi.FindingID != byTitle["Totals overflow int32"].ID || wi.Title != "Totals overflow int32" ||
 		!strings.Contains(wi.Description, "How to fix it: Check the length first.") || !strings.Contains(wi.Description, "- stats/median.go:12: the slice is indexed") ||
-		!strings.Contains(wi.Description, "change nothing and say why") || wi.LatestRun == nil || wi.LatestRun.Status != "queued" || wi.Base != "main" {
+		!strings.Contains(wi.Description, "change nothing and say why") || wi.LatestRun == nil || wi.LatestRun.Status != enum.RunQueued || wi.Base != "main" {
 		t.Fatalf("the fix: %+v", wi)
 	}
-	if f, _ := store.Get(ctx, byTitle["Totals overflow int32"].ID); f.Task == nil || !f.Task.Automatic || f.Task.RunStatus != "queued" || f.Status != "new" {
+	if f, _ := store.Get(ctx, byTitle["Totals overflow int32"].ID); f.Task == nil || !f.Task.Automatic || f.Task.RunStatus != enum.RunQueued || f.Status != enum.FindingNew {
 		t.Errorf("the finding's task: %+v (%s)", f.Task, f.Status)
 	}
 	// One at a time.
@@ -125,7 +126,7 @@ func TestFixer(t *testing.T) {
 
 	// The run fails: the next finding gets its turn, and the failed one is retried as a
 	// person's would be, with nobody as its starter.
-	if _, err := svc.Runs.Finish(ctx, wi.LatestRun.ID, "failed", "The model went away."); err != nil {
+	if _, err := svc.Runs.Finish(ctx, wi.LatestRun.ID, enum.RunFailed, "The model went away."); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := fx.Sweep(ctx); !ok || err != nil {
@@ -135,17 +136,17 @@ func TestFixer(t *testing.T) {
 	if items[0].FindingID == nil || *items[0].FindingID != byTitle["Median panics on an empty slice"].ID {
 		t.Errorf("the second fix: %+v", items[0])
 	}
-	if _, err := svc.Runs.Finish(ctx, items[0].LatestRun.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, items[0].LatestRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
 	if n, err := svc.Engineer.RetryTickets(ctx, runs.Retry{After: time.Nanosecond, Times: 3}); err != nil || n != 1 {
 		t.Fatalf("retry: %d, %v", n, err)
 	}
-	if again, _ := svc.Engineer.WorkItem(ctx, wi.ID); again.LatestRun == nil || again.LatestRun.Status != "queued" || again.LatestRun.ID == wi.LatestRun.ID {
+	if again, _ := svc.Engineer.WorkItem(ctx, wi.ID); again.LatestRun == nil || again.LatestRun.Status != enum.RunQueued || again.LatestRun.ID == wi.LatestRun.ID {
 		t.Errorf("the retried fix: %+v", again.LatestRun)
 	}
-	if _, err := svc.Runs.Finish(ctx, mustLatest(t, svc, wi.ID), "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, mustLatest(t, svc, wi.ID), enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,7 +207,7 @@ func TestPlannedFix(t *testing.T) {
 		t.Fatalf("with room: %v, %v", ok, err)
 	}
 	d := design("Totals overflow int32")
-	if d.Status != "drafting" || d.CreatedBy != "" || d.FindingID == nil || d.LatestRun == nil || d.LatestRun.Role != "architect" || !strings.Contains(d.Ask, "How to fix it: Check the length first.") {
+	if d.Status != enum.DesignDrafting || d.CreatedBy != "" || d.FindingID == nil || d.LatestRun == nil || d.LatestRun.Role != "architect" || !strings.Contains(d.Ask, "How to fix it: Check the length first.") {
 		t.Fatalf("the fix's design: %+v", d)
 	}
 	if items, _ := svc.Engineer.ListWorkItems(ctx, 10); len(items) != 0 {
@@ -228,7 +229,7 @@ func TestPlannedFix(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	tc, err := svc.Architect.DesignRunEnded(ctx, run)
@@ -248,13 +249,13 @@ func TestPlannedFix(t *testing.T) {
 	if ok, _ := fx.Sweep(ctx); ok {
 		t.Error("a second fix while the Engineer works on the first")
 	}
-	if _, err := svc.Runs.Finish(ctx, items[0].LatestRun.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, items[0].LatestRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := fx.Sweep(ctx); !ok || err != nil {
 		t.Fatalf("the next finding: %v, %v", ok, err)
 	}
-	if next := design("Median panics on an empty slice"); next.Status != "drafting" {
+	if next := design("Median panics on an empty slice"); next.Status != enum.DesignDrafting {
 		t.Errorf("the next fix's design: %+v", next)
 	}
 }

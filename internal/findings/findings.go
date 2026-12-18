@@ -17,6 +17,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 )
 
 // Evidence points to where an issue shows.
@@ -46,17 +47,17 @@ type Result struct {
 }
 
 type Finding struct {
-	ID          uuid.UUID  `json:"id"`
-	Detector    string     `json:"detector"`
-	Domain      string     `json:"domain" enum:"delivery,code,operations,architecture"`
-	Severity    string     `json:"severity" enum:"low,medium,high"`
-	Title       string     `json:"title"`
-	Explanation string     `json:"explanation"`
-	Fix         string     `json:"fix"`
-	Services    []string   `json:"services"`
-	Repo        string     `json:"repo"`
-	Evidence    []Evidence `json:"evidence"`
-	Status      string     `json:"status" enum:"new,acknowledged,resolved,dismissed"`
+	ID          uuid.UUID          `json:"id"`
+	Detector    string             `json:"detector"`
+	Domain      string             `json:"domain" enum:"delivery,code,operations,architecture"`
+	Severity    string             `json:"severity" enum:"low,medium,high"`
+	Title       string             `json:"title"`
+	Explanation string             `json:"explanation"`
+	Fix         string             `json:"fix"`
+	Services    []string           `json:"services"`
+	Repo        string             `json:"repo"`
+	Evidence    []Evidence         `json:"evidence"`
+	Status      enum.FindingStatus `json:"status" enum:"new,acknowledged,resolved,dismissed"`
 	// RunID is the Auditor run that last saw it (D81).
 	RunID *uuid.UUID `json:"runId,omitempty"`
 	// Reason is the note of whoever decided it, or the Auditor's reason when it saw it fixed.
@@ -73,10 +74,10 @@ type Finding struct {
 
 // Task is a ticket made from a finding: by a person, or by Zunft on its own (D95).
 type Task struct {
-	ID        uuid.UUID `json:"id"`
-	Title     string    `json:"title"`
-	Automatic bool      `json:"automatic" doc:"Zunft made it on its own, when the model had room"`
-	RunStatus string    `json:"runStatus" doc:"How its newest Engineer run is doing; empty before one started"`
+	ID        uuid.UUID      `json:"id"`
+	Title     string         `json:"title"`
+	Automatic bool           `json:"automatic" doc:"Zunft made it on its own, when the model had room"`
+	RunStatus enum.RunStatus `json:"runStatus" doc:"How its newest Engineer run is doing; empty before one started"`
 	// ChangeWaits: a change from it waits for an ack in the Inbox, where it shows instead of the
 	// finding.
 	ChangeWaits bool `json:"changeWaits"`
@@ -240,7 +241,7 @@ func (s *Store) from(ctx context.Context, f dbq.Finding, repo string) Finding {
 // real but not for now, so it stays open and Zunft doesn't fix it on its own (the UI's "Not
 // now"); resolved: someone says it is fixed; dismissed: it isn't a problem here, which needs the
 // note, because the next audit reads it; new: open again, without the note.
-func (s *Store) Decide(ctx context.Context, by core.User, id uuid.UUID, status, reason string) (Finding, error) {
+func (s *Store) Decide(ctx context.Context, by core.User, id uuid.UUID, status enum.FindingStatus, reason string) (Finding, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return decide(ctx, s.q.WithTx(tx), by, id, status, reason)
 	})
@@ -251,16 +252,16 @@ func (s *Store) Decide(ctx context.Context, by core.User, id uuid.UUID, status, 
 }
 
 // decide sets a finding's status in a transaction, as Decide describes.
-func decide(ctx context.Context, q *dbq.Queries, by core.User, id uuid.UUID, status, reason string) error {
+func decide(ctx context.Context, q *dbq.Queries, by core.User, id uuid.UUID, status enum.FindingStatus, reason string) error {
 	reason = strings.TrimSpace(reason)
 	switch status {
-	case "new":
+	case enum.FindingNew:
 		reason = ""
-	case "acknowledged", "resolved":
+	case enum.FindingAcknowledged, enum.FindingResolved:
 		if utf8.RuneCountInString(reason) > 1000 {
 			return core.Invalid("A note has at most 1000 characters.")
 		}
-	case "dismissed":
+	case enum.FindingDismissed:
 		if reason == "" || utf8.RuneCountInString(reason) > 1000 {
 			return core.Invalid("Dismissing a finding needs a reason of 1 to 1000 characters.")
 		}
@@ -274,7 +275,7 @@ func decide(ctx context.Context, q *dbq.Queries, by core.User, id uuid.UUID, sta
 	if err != nil {
 		return err
 	}
-	return core.WriteAudit(ctx, q, core.UserActor(by), "finding."+status, id.String(), map[string]any{"detector": f.Detector, "reason": reason})
+	return core.WriteAudit(ctx, q, core.UserActor(by), "finding."+string(status), id.String(), map[string]any{"detector": f.Detector, "reason": reason})
 }
 
 func (s *Store) Stats(ctx context.Context) ([]DetectorStats, error) {

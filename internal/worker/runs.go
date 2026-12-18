@@ -15,6 +15,7 @@ import (
 	"zunft/internal/changeset"
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 	"zunft/internal/sandbox"
@@ -83,11 +84,11 @@ func (w *runWorker) Timeout(*river.Job[RunArgs]) time.Duration { return 6 * time
 func (w *runWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	id := job.Args.RunID
 	run, err := w.runs.Run(ctx, id)
-	if err != nil || run.Status != "queued" {
+	if err != nil || run.Status != enum.RunQueued {
 		return err // cancelled before it started, or done already
 	}
 	if w.backend == nil {
-		_, err := w.runs.Finish(ctx, id, "failed", "Agent runs are off in this deployment (ZUNFT_RUN_BACKEND=none).")
+		_, err := w.runs.Finish(ctx, id, enum.RunFailed, "Agent runs are off in this deployment (ZUNFT_RUN_BACKEND=none).")
 		return err
 	}
 	run, token, err := w.runs.Start(ctx, id)
@@ -141,7 +142,7 @@ func timedOut(ctx context.Context) bool {
 // checkRun stops the run when it ended elsewhere (cancelled in the UI) or passed its deadline.
 func checkRun(r runs.Run, stop context.CancelCauseFunc) bool {
 	switch {
-	case r.Status != "running":
+	case r.Status != enum.RunRunning:
 		stop(nil)
 		return true
 	case time.Now().After(r.Deadline):
@@ -212,7 +213,7 @@ func (w *runWorker) supervise(ctx context.Context, stop context.CancelCauseFunc,
 	}
 	if stopped(w.stopping) && !timedOut(ctx) {
 		bg := context.WithoutCancel(ctx)
-		if r, err := w.runs.Run(bg, id); err == nil && r.Status == "running" {
+		if r, err := w.runs.Run(bg, id); err == nil && r.Status == enum.RunRunning {
 			if err := w.runs.ReleaseSupervision(bg, id, w.id); err != nil {
 				return err
 			}
@@ -248,10 +249,10 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 		return err
 	}
 	switch {
-	case run.Status != "running":
+	case run.Status != enum.RunRunning:
 		// Cancelled, or expired elsewhere: that outcome stands.
 	case timedOut(ctx):
-		_, err = w.runs.Finish(bg, id, "timed_out", "The run took longer than its time limit, with the time it waited for the model added.")
+		_, err = w.runs.Finish(bg, id, enum.RunTimedOut, "The run took longer than its time limit, with the time it waited for the model added.")
 	case run.SubmittedAt != nil && run.Kind() == runs.KindTicket:
 		// The agent submitted; the runner then had to upload the change.
 		missing, merr := w.engineer.MarkChangeSetMissing(bg, id)
@@ -263,18 +264,18 @@ func (w *runWorker) conclude(ctx context.Context, id uuid.UUID, out string, runE
 			if runErr != nil {
 				reason = fmt.Sprintf("%s %v. %s", reason, runErr, out)
 			}
-			_, err = w.runs.Finish(bg, id, "failed", reason)
+			_, err = w.runs.Finish(bg, id, enum.RunFailed, reason)
 		} else {
-			_, err = w.runs.Finish(bg, id, "succeeded", "")
+			_, err = w.runs.Finish(bg, id, enum.RunSucceeded, "")
 		}
 	case run.SubmittedAt != nil:
-		_, err = w.runs.Finish(bg, id, "succeeded", "")
+		_, err = w.runs.Finish(bg, id, enum.RunSucceeded, "")
 	default:
 		reason := "The agent ended without submitting its result."
 		if runErr != nil {
 			reason = fmt.Sprintf("%v. %s", runErr, out)
 		}
-		_, err = w.runs.Finish(bg, id, "failed", reason)
+		_, err = w.runs.Finish(bg, id, enum.RunFailed, reason)
 	}
 	return err
 }
@@ -307,7 +308,7 @@ func (w *runWatchWorker) Work(ctx context.Context, job *river.Job[RunWatchArgs])
 		return nil
 	}
 	run, err := w.runs.Run(ctx, id)
-	if err != nil || run.Status != "running" {
+	if err != nil || run.Status != enum.RunRunning {
 		return err
 	}
 	if claimed, err := w.runs.ClaimSupervision(ctx, id, w.id, runLease); err != nil || !claimed {
@@ -404,9 +405,9 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 	if err != nil {
 		return err
 	}
-	if tc.ChangeSet.Status != "checking" {
+	if tc.ChangeSet.Status != enum.ChangeSetChecking {
 		// Checked already, e.g. when proposing the push failed: propose the case's pushes now.
-		if tc.ChangeSet.Status == "ready" {
+		if tc.ChangeSet.Status == enum.ChangeSetReady {
 			if err := w.outbox.ProposeCaseChanges(ctx, tc.ChangeSet.WorkItemID); err != nil {
 				return err
 			}
@@ -425,7 +426,7 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 		}
 	}
 	cs, err := w.engineer.FinishCheck(ctx, id, res.Checks, res.Files, res.Diff)
-	if err != nil || cs.Status != "ready" {
+	if err != nil || cs.Status != enum.ChangeSetReady {
 		return err
 	}
 	// A checked change set waits in the outbox for an engineer's ack before it's pushed, with

@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -51,12 +52,12 @@ func (s *Service) ChecksAt(ctx context.Context, pullID uuid.UUID, sha string) (*
 // fix: a run of it that hasn't ended is stopped, and the commit may get a new fix if it fails
 // again. A fix that is finished stays, for a person to decide on.
 func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string, failures []runs.CheckFailure, pending []string) (runs.Checks, *runs.Checks, error) {
-	status := "passed"
+	status := enum.CheckPassed
 	switch {
 	case len(failures) > 0:
-		status = "failed"
+		status = enum.CheckFailed
 	case len(pending) > 0:
-		status = "pending"
+		status = enum.CheckPending
 	}
 	if pending == nil {
 		pending = []string{}
@@ -73,7 +74,7 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 			p := checksFrom(prev)
 			before = &p
 			// What failed before the checks were run again stays to be seen.
-			if status != "failed" {
+			if status != enum.CheckFailed {
 				failures = p.Failures
 			}
 			if p.Status == status && slices.Equal(p.Pending, pending) && slices.Equal(p.Failures, failures) {
@@ -90,7 +91,7 @@ func (s *Service) RecordChecks(ctx context.Context, pullID uuid.UUID, sha string
 			return err
 		}
 		now = checksFrom(c)
-		if before == nil || before.Status != "failed" || status == "failed" {
+		if before == nil || before.Status != enum.CheckFailed || status == enum.CheckFailed {
 			return nil
 		}
 		stopped, err := s.stopChecksFix(ctx, tx, q, c)
@@ -118,7 +119,7 @@ func (s *Service) stopChecksFix(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 		return false, err
 	}
 	latest, err := q.RunsForWorkItem(ctx, pr.WorkItemID)
-	if err != nil || len(latest) == 0 || (latest[0].Status != "queued" && latest[0].Status != "running") {
+	if err != nil || len(latest) == 0 || (latest[0].Status != enum.RunQueued && latest[0].Status != enum.RunRunning) {
 		return false, err
 	}
 	// Is the run that is going part of this fix?
@@ -164,7 +165,7 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*runs
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if c.RunID != nil || c.Status != "failed" {
+		if c.RunID != nil || c.Status != enum.CheckFailed {
 			return nil
 		}
 		pr, err := q.GetPullRequest(ctx, c.PullRequestID)
@@ -184,7 +185,7 @@ func (s *Service) StartChecksFix(ctx context.Context, checksID uuid.UUID) (*runs
 			note = "The pull request is in another repository than the task's; the Engineer fixes checks only in the task's own."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})
 		}
-		if latest, err := q.RunsForWorkItem(ctx, &wi.ID); err == nil && len(latest) > 0 && (latest[0].Status == "queued" || latest[0].Status == "running") {
+		if latest, err := q.RunsForWorkItem(ctx, &wi.ID); err == nil && len(latest) > 0 && (latest[0].Status == enum.RunQueued || latest[0].Status == enum.RunRunning) {
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestCheckNote(ctx, dbq.SetPullRequestCheckNoteParams{ID: c.ID, Note: note})
 		}

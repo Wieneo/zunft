@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
@@ -19,7 +20,7 @@ func (e *env) fail(t *testing.T, id uuid.UUID) {
 	if _, _, err := e.Runs.Start(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(ctx, id, "failed", "The model went away."); err != nil {
+	if _, err := e.Runs.Finish(ctx, id, enum.RunFailed, "The model went away."); err != nil {
 		t.Fatal(err)
 	}
 	e.endedAgo(t, id)
@@ -62,7 +63,7 @@ func TestRetryEngineer(t *testing.T) {
 	if _, _, err := e.Runs.Start(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(ctx, first, "failed", "The model went away."); err != nil {
+	if _, err := e.Runs.Finish(ctx, first, enum.RunFailed, "The model went away."); err != nil {
 		t.Fatal(err)
 	}
 	e.retry(t, r, 0, "just failed")
@@ -71,7 +72,7 @@ func TestRetryEngineer(t *testing.T) {
 	e.retry(t, r, 0, "while the retry is queued")
 
 	wi, _ = e.Engineer.WorkItem(ctx, wi.ID)
-	if wi.LatestRun.ID == first || wi.LatestRun.Status != "queued" {
+	if wi.LatestRun.ID == first || wi.LatestRun.Status != enum.RunQueued {
 		t.Fatalf("latest run = %+v, want a new queued one", wi.LatestRun)
 	}
 	var by uuid.UUID
@@ -110,7 +111,7 @@ func TestRetryReview(t *testing.T) {
 	e.retry(t, r, 0, "while the retry is planned")
 	e.StartReviews(t)
 	got, _ := e.QA.ReviewRequest(ctx, rr.ID)
-	if got.LatestRun == nil || got.LatestRun.ID == rr.LatestRun.ID || got.LatestRun.Status != "queued" {
+	if got.LatestRun == nil || got.LatestRun.ID == rr.LatestRun.ID || got.LatestRun.Status != enum.RunQueued {
 		t.Fatalf("latest run = %+v, want a new queued one", got.LatestRun)
 	}
 	if _, err := e.Runs.Cancel(ctx, e.User, got.LatestRun.ID); err != nil {
@@ -135,7 +136,7 @@ func TestSummaryRetriesStop(t *testing.T) {
 		if err != nil || st.Pending == nil || st.Pending.RunID == nil {
 			t.Fatalf("no pending summary: %+v %v", st, err)
 		}
-		run, err := e.Runs.Finish(ctx, *st.Pending.RunID, "failed", "The model went away.")
+		run, err := e.Runs.Finish(ctx, *st.Pending.RunID, enum.RunFailed, "The model went away.")
 		if err != nil {
 			t.Fatal(err)
 		}

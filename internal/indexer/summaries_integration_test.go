@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/agents/agentstest"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
@@ -91,7 +92,7 @@ func TestSummaries(t *testing.T) {
 	if _, err := e.Indexer.SubmitSummary(ctx, run, f); !errors.Is(err, runs.ErrAlreadySubmitted) {
 		t.Errorf("a second submit: %v", err)
 	}
-	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	overview("done", true, true)
@@ -127,7 +128,7 @@ func TestSummaries(t *testing.T) {
 
 	// That run fails: its summary fails, and isn't retried until Retry.After.
 	st, _ = e.Indexer.SummaryState(ctx, e.Repo.ID)
-	failed, err := e.Runs.Finish(ctx, *st.Pending.RunID, "failed", "The agent ended without submitting its result.")
+	failed, err := e.Runs.Finish(ctx, *st.Pending.RunID, enum.RunFailed, "The agent ended without submitting its result.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +196,7 @@ func TestSummarizeNowQueues(t *testing.T) {
 	}
 	// demo's run ends: third goes next, ahead of second, which the sweep would pick.
 	st, _ = e.Indexer.SummaryState(ctx, repos[0].ID)
-	done, err := e.Runs.Finish(ctx, *st.Pending.RunID, "failed", "stopped")
+	done, err := e.Runs.Finish(ctx, *st.Pending.RunID, enum.RunFailed, "stopped")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func TestSummarizeNowQueues(t *testing.T) {
 	}
 	// With a slot free, summarising now starts at once.
 	st, _ = e.Indexer.SummaryState(ctx, repos[2].ID)
-	done, _ = e.Runs.Finish(ctx, *st.Pending.RunID, "failed", "stopped")
+	done, _ = e.Runs.Finish(ctx, *st.Pending.RunID, enum.RunFailed, "stopped")
 	_ = e.Indexer.FinishSummary(ctx, done)
 	if sum, err := e.Indexer.SummarizeNow(ctx, e.User, repos[1].ID); err != nil || sum.Status != "running" || sum.RunID == nil {
 		t.Errorf("summarise now with a free slot: %+v, %v", sum, err)
@@ -259,7 +260,7 @@ func TestSummaryAgainForUnknownReferences(t *testing.T) {
 	if err != nil || len(sum.Fields.Connections) != 1 || sum.Fields.Connections[0].Path != "clusters/prod.yaml" || sum.Fields.Connections[0].Line != 3 {
 		t.Fatalf("submit: %+v, %v", sum.Fields, err)
 	}
-	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	// What the recorder stores once it found the line.

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/architect"
+	"zunft/internal/enum"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -125,9 +126,9 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 		}
 		if pr := t.PullRequest; pr != nil {
 			switch pr.State {
-			case "merged":
+			case enum.PullMerged:
 				add(CaseEvent{At: pr.UpdatedAt, Role: "github", Who: "GitHub", Text: fmt.Sprintf("#%d was merged", pr.Number), Detail: t.Repo.Name})
-			case "closed":
+			case enum.PullClosed:
 				add(CaseEvent{At: pr.UpdatedAt, Role: "github", Who: "GitHub", Text: fmt.Sprintf("#%d was closed without merging", pr.Number), Detail: t.Repo.Name})
 			}
 		}
@@ -145,13 +146,13 @@ func (s *Service) Detail(ctx context.Context, id uuid.UUID) (CaseDetail, error) 
 	}
 	if c.EndedAt != nil {
 		switch c.Status {
-		case "closed":
+		case enum.CaseClosed:
 			text := "closed the case"
 			if c.CloseReason != "" {
 				text += ": " + c.CloseReason
 			}
 			add(CaseEvent{At: *c.EndedAt, Role: "person", Who: cmp.Or(c.ClosedBy, "Someone"), Text: text})
-		case "done":
+		case enum.CaseDone:
 			add(CaseEvent{At: *c.EndedAt, Role: "zunft", Who: "Zunft", Text: "marked the case done: everything in it shipped or was decided"})
 		}
 	}
@@ -171,14 +172,14 @@ func runEvents(add func(CaseEvent), r runs.Run, repo string) {
 	if r.FinishedAt == nil {
 		return
 	}
-	text := map[string]string{
-		"succeeded": "finished", "failed": "failed", "cancelled": "was stopped", "timed_out": "ran out of time",
+	text := map[enum.RunStatus]string{
+		enum.RunSucceeded: "finished", enum.RunFailed: "failed", enum.RunCancelled: "was stopped", enum.RunTimedOut: "ran out of time",
 	}[r.Status]
 	detail := repo
-	if r.Status == "failed" && r.Error != "" {
+	if r.Status == enum.RunFailed && r.Error != "" {
 		detail += " · " + clip(r.Error, 160)
 	}
-	add(CaseEvent{At: *r.FinishedAt, Role: r.Role, Who: who, Text: cmp.Or(text, r.Status), Detail: detail, RunID: &id})
+	add(CaseEvent{At: *r.FinishedAt, Role: r.Role, Who: who, Text: cmp.Or(text, string(r.Status)), Detail: detail, RunID: &id})
 }
 
 func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
@@ -189,16 +190,16 @@ func outboxEvents(add func(CaseEvent), ob *outbox.Item, what string) {
 		switch {
 		case ob.ApprovedOnGitHub != "":
 			add(CaseEvent{At: *ob.DecidedAt, Role: "zunft", Who: "Zunft", Text: "let " + what + " go without an ack: @" + ob.ApprovedOnGitHub + " approved the pull request"})
-		case ob.Status == "rejected":
+		case ob.Status == enum.OutboxRejected:
 			add(CaseEvent{At: *ob.DecidedAt, Role: "person", Who: cmp.Or(ob.DecidedBy, "Someone"), Text: "rejected " + what, Detail: ob.Reason})
 		default:
 			add(CaseEvent{At: *ob.DecidedAt, Role: "person", Who: cmp.Or(ob.DecidedBy, "Someone"), Text: "acked " + what})
 		}
 	}
-	if ob.FinishedAt != nil && ob.Status == "done" {
+	if ob.FinishedAt != nil && ob.Status == enum.OutboxDone {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "carried out " + what, Detail: ob.Result})
 	}
-	if ob.FinishedAt != nil && ob.Status == "withdrawn" {
+	if ob.FinishedAt != nil && ob.Status == enum.OutboxWithdrawn {
 		add(CaseEvent{At: *ob.FinishedAt, Role: "zunft", Who: "Zunft", Text: "didn't post " + what, Detail: ob.Reason})
 	}
 }
@@ -247,7 +248,7 @@ func (s *Service) designEvents(ctx context.Context, add func(CaseEvent), d archi
 				Text: fmt.Sprintf("approved the design; %s started", started), Detail: detail})
 		}
 	}
-	if d.Status == "skipped" && d.LatestRun != nil && d.LatestRun.FinishedAt != nil {
+	if d.Status == enum.DesignSkipped && d.LatestRun != nil && d.LatestRun.FinishedAt != nil {
 		add(CaseEvent{At: *d.LatestRun.FinishedAt, Role: "zunft", Who: "Zunft",
 			Text: "went on without a design: the Architect's runs ended without one, so the Engineer works from the task as written"})
 	}
@@ -278,11 +279,11 @@ func (s *Service) checkEvents(ctx context.Context, add func(CaseEvent), c Case) 
 			runID = &id
 		}
 		switch chk.Status {
-		case "resolved":
+		case enum.FindingCheckResolved:
 			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "checked the finding again: it's gone", Detail: clip(chk.Reason, 200), RunID: runID})
-		case "holds":
+		case enum.FindingCheckHolds:
 			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "checked the finding again: it still holds", Detail: clip(chk.Reason, 200), RunID: runID})
-		case "failed":
+		case enum.FindingCheckFailed:
 			add(CaseEvent{At: *chk.FinishedAt, Role: runs.RoleAuditor, Who: "Auditor", Text: "couldn't check the finding again", Detail: clip(chk.Reason, 200), RunID: runID})
 		}
 	}

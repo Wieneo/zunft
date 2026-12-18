@@ -12,6 +12,7 @@ import (
 	"zunft/internal/cases"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/qa"
 )
@@ -75,7 +76,7 @@ func TestResetOpen(t *testing.T) {
 	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "webhooks"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,7 +136,7 @@ func TestResetOpen(t *testing.T) {
 	}
 
 	// No open cases remain, the closed one does.
-	if remain, err := e.cases.List(ctx); err != nil || len(remain) != 1 || remain[0].Status != "closed" || remain[0].ID != wiClosed.CaseID {
+	if remain, err := e.cases.List(ctx); err != nil || len(remain) != 1 || remain[0].Status != enum.CaseClosed || remain[0].ID != wiClosed.CaseID {
 		t.Fatalf("remaining cases %d: %+v, %v", len(remain), remain, err)
 	}
 
@@ -164,10 +165,10 @@ func TestResetOpen(t *testing.T) {
 
 	// The findings are untouched: the person's is still acknowledged, Zunft's still new. The new
 	// one, whose case is gone, is a fix candidate again; fixes of the acknowledged one stay off.
-	if f, err := e.findings.Get(ctx, fA.ID); err != nil || f.Status != "acknowledged" || f.Title != "webhooks unsigned" {
+	if f, err := e.findings.Get(ctx, fA.ID); err != nil || f.Status != enum.FindingAcknowledged || f.Title != "webhooks unsigned" {
 		t.Fatalf("the person's finding: %+v, %v", f, err)
 	}
-	if f, err := e.findings.Get(ctx, fB.ID); err != nil || f.Status != "new" {
+	if f, err := e.findings.Get(ctx, fB.ID); err != nil || f.Status != enum.FindingNew {
 		t.Fatalf("Zunft's finding: %+v, %v", f, err)
 	}
 	again, err := e.runs.Engineer.FixCandidates(ctx, 10)

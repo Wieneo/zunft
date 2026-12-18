@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"zunft/internal/dependencies"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/runs"
 )
@@ -90,7 +91,7 @@ func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRe
 	d, err := s.deps.RequestDependencies(ctx, run, dependencies.DependencyInput{Command: in.Command, Paths: in.Files, Reason: in.Reason}, false)
 	if err == nil {
 		d, err = s.deps.WaitForDependencies(ctx, run, d.ID, func(d dependencies.DependencyRequest) bool {
-			return d.Status != "files" && d.Status != "checking"
+			return d.Status != enum.DependencyFiles && d.Status != enum.DependencyChecking
 		}, dependencyCheckWait)
 	}
 	if err == nil && d.Automatic && !d.Final() {
@@ -99,10 +100,10 @@ func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRe
 	// What the answer names: the commands that need no one, or the one that replaced this.
 	var approved []dependencies.ApprovedCommand
 	var instead *dependencies.DependencyRequest
-	if err == nil && d.Status == "waiting" {
+	if err == nil && d.Status == enum.DependencyWaiting {
 		approved, err = s.deps.ApprovedCommands(ctx, run.RepoID)
 	}
-	if err == nil && d.Status == "replaced" && d.ReplacedBy != nil {
+	if err == nil && d.Status == enum.DependencyReplaced && d.ReplacedBy != nil {
 		var r dependencies.DependencyRequest
 		r, err = s.deps.DependencyRequest(ctx, *d.ReplacedBy)
 		instead = &r
@@ -118,39 +119,39 @@ func (s *runServer) requestDependencies(ctx context.Context, req *mcp.CallToolRe
 // commands that need no engineer in the repository, for a request that waits for one; instead is
 // the request for an approved command that replaced this one.
 func dependencyAnswer(run runs.Run, d dependencies.DependencyRequest, approved []dependencies.ApprovedCommand, instead *dependencies.DependencyRequest) requestDepsOut {
-	out := requestDepsOut{Status: d.Status, ExitCode: d.ExitCode}
-	if d.Status == "delivered" || d.Status == "ready" {
+	out := requestDepsOut{Status: string(d.Status), ExitCode: d.ExitCode}
+	if d.Status == enum.DependencyDelivered || d.Status == enum.DependencyReady {
 		out.Output = tailText(d.Output, 4000)
 	}
 	switch {
-	case d.Status == "delivered" && d.ExitCode != nil && *d.ExitCode != 0:
+	case d.Status == enum.DependencyDelivered && d.ExitCode != nil && *d.ExitCode != 0:
 		out.Note = fmt.Sprintf("The command ran with internet in a separate sandbox but ended with exit code %d; what it wrote is in your sandbox anyway. Read its output, fix the command or the files, and ask again.", *d.ExitCode)
-	case d.Status == "delivered":
+	case d.Status == enum.DependencyDelivered:
 		out.Note = "Done. The command ran with internet in a separate sandbox, and what it wrote (in the repository and your home directory) is now in your sandbox. " +
 			"New files it wrote into the repository that git doesn't ignore, except the files you named, are left out of commits (.git/info/exclude); git add -f adds one that belongs in your change."
-	case d.Status == "waiting" && run.Kind() == runs.KindTicket:
+	case d.Status == enum.DependencyWaiting && run.Kind() == runs.KindTicket:
 		out.Note = "An engineer has to approve this (" + whyWaiting(d) + "), and that can take hours." + approvedHint(d, approved) +
 			" Don't wait for it: finish what you can without it, commit, " +
 			"and call submit_result with a summary that says where you are and what's left. Zunft keeps your change and continues the task in a new run once an engineer decided, " +
 			"with the dependencies in your sandbox if they approved."
-	case d.Status == "waiting":
+	case d.Status == enum.DependencyWaiting:
 		out.Note = "An engineer has to approve this (" + whyWaiting(d) + "), and that can take hours." + approvedHint(d, approved) +
 			" Don't wait for it: carry on without it, and say in your result what you couldn't check because of it. " +
 			"Once approved, later runs in this repository get it on their own."
-	case d.Status == "replaced" && instead != nil:
+	case d.Status == enum.DependencyReplaced && instead != nil:
 		with := dependencies.CommandList([]dependencies.ApprovedCommand{{Command: instead.Command, Paths: instead.Paths}})
 		out.Note = "This command wasn't run: " + with + " is approved for this repository and covers its files. " +
 			"Ask with that command, exactly as written, when you need what it installs: with unchanged files it goes through at once."
-	case d.Status == "rejected" && d.DecidedBy == nil:
+	case d.Status == enum.DependencyRejected && d.DecidedBy == nil:
 		out.Note = "Not asked again: " + d.DecisionReason + " Do without it; the same command with the same files gets the same answer."
-	case d.Status == "ready" && !d.Automatic:
+	case d.Status == enum.DependencyReady && !d.Automatic:
 		out.Note = "An engineer approved it. Zunft continues the task in a new run with the dependencies in place: finish what you can, commit, and submit your result."
-	case d.Status == "failed":
+	case d.Status == enum.DependencyFailed:
 		out.Note = "It failed: " + d.Error
-	case d.Status == "rejected":
+	case d.Status == enum.DependencyRejected:
 		out.Note = "An engineer rejected it: " + d.DecisionReason + " Do without it."
 	default:
-		out.Note = "Still going (" + d.Status + "). Call request_dependencies again with the same arguments to keep waiting for it."
+		out.Note = "Still going (" + string(d.Status) + "). Call request_dependencies again with the same arguments to keep waiting for it."
 	}
 	return out
 }

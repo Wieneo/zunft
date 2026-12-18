@@ -17,6 +17,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
+	"zunft/internal/enum"
 	"zunft/internal/fetch"
 	"zunft/internal/gitx"
 	"zunft/internal/repocache"
@@ -74,7 +75,7 @@ type dependencyCheckWorker struct {
 func (w *dependencyCheckWorker) Work(ctx context.Context, job *river.Job[DependencyCheckArgs]) error {
 	id := job.Args.RequestID
 	d, err := w.deps.DependencyRequest(ctx, id)
-	if err != nil || d.Status != "checking" {
+	if err != nil || d.Status != enum.DependencyChecking {
 		return err
 	}
 	check, err := w.check(ctx, d)
@@ -243,7 +244,7 @@ func (w *dependencyFetchWorker) Work(ctx context.Context, job *river.Job[Depende
 	if err != nil {
 		return err
 	}
-	if now.Status == "fetching" {
+	if now.Status == enum.DependencyFetching {
 		reason := "The fetch sandbox ended without sending a result."
 		if runErr != nil {
 			reason = fmt.Sprintf("%s %v.", reason, runErr)

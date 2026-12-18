@@ -18,6 +18,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
@@ -162,7 +163,7 @@ func TestWorkerHandsRunsOver(t *testing.T) {
 	stop()
 
 	r := e.status(t, id)
-	if r.Status != "running" || e.kube.stopped() != 0 {
+	if r.Status != enum.RunRunning || e.kube.stopped() != 0 {
 		t.Fatalf("after its worker stopped, the run must go on: %s, %d stops", r.Status, e.kube.stopped())
 	}
 	var lapsed bool
@@ -182,8 +183,8 @@ func TestWorkerHandsRunsOver(t *testing.T) {
 		return mine
 	})
 	e.kube.result <- errors.New("the runner exited with 1")
-	waitFor(t, "the run's end", func() bool { return e.status(t, id).Status != "running" })
-	if r := e.status(t, id); r.Status != "failed" || !strings.Contains(r.Error, "exited with 1") || e.kube.stopped() != 1 {
+	waitFor(t, "the run's end", func() bool { return e.status(t, id).Status != enum.RunRunning })
+	if r := e.status(t, id); r.Status != enum.RunFailed || !strings.Contains(r.Error, "exited with 1") || e.kube.stopped() != 1 {
 		t.Errorf("the next worker records the end: %s %q, %d stops", r.Status, r.Error, e.kube.stopped())
 	}
 }
@@ -220,8 +221,8 @@ func TestWorkerAdoptsOrphanedRuns(t *testing.T) {
 		return sup != "" && sup != "dead-worker"
 	})
 	e.kube.result <- nil // the runner ended without submitting
-	waitFor(t, "the run's end", func() bool { return e.status(t, id).Status != "running" })
-	if r := e.status(t, id); r.Status != "failed" || !strings.Contains(r.Error, "without submitting") || e.kube.stopped() != 1 {
+	waitFor(t, "the run's end", func() bool { return e.status(t, id).Status != enum.RunRunning })
+	if r := e.status(t, id); r.Status != enum.RunFailed || !strings.Contains(r.Error, "without submitting") || e.kube.stopped() != 1 {
 		t.Errorf("the adopting worker records the end: %s %q, %d stops", r.Status, r.Error, e.kube.stopped())
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"zunft/internal/agents/agentstest"
 	"zunft/internal/architect"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -49,7 +50,7 @@ func TestArchitectDesign(t *testing.T) {
 		return []runs.ReadRepo{{ID: platform.ID, Name: "platform", Relation: "deploys it"}}, nil
 	})
 	d, err := e.Architect.CreateDesign(ctx, e.User, architect.DesignCreate{RepoID: e.Repo.ID, Title: "Verify webhook signatures", Description: "Unsigned webhooks are accepted."})
-	if err != nil || d.Status != "drafting" || d.LatestRun == nil || d.LatestRun.Role != "architect" || d.CreatedBy != "Lena Hoffmann" {
+	if err != nil || d.Status != enum.DesignDrafting || d.LatestRun == nil || d.LatestRun.Role != "architect" || d.CreatedBy != "Lena Hoffmann" {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
 	run, _, err := e.Runs.Start(ctx, d.LatestRun.ID)
@@ -92,7 +93,7 @@ func TestArchitectDesign(t *testing.T) {
 	if err != nil || v.Version != 1 || len(v.Options) != 2 || len(v.Tickets) != 2 {
 		t.Fatalf("submit = %+v, %v", v, err)
 	}
-	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	tc, err := e.Architect.DesignRunEnded(ctx, run)
@@ -104,7 +105,7 @@ func TestArchitectDesign(t *testing.T) {
 	if err := e.Architect.ProposeDesign(ctx, v.ID, tc.Version.Options); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "proposed" || !d.Versions[0].Checked || d.Versions[0].Options[0].Evidence[0].Found == nil {
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != enum.DesignProposed || !d.Versions[0].Checked || d.Versions[0].Options[0].Evidence[0].Found == nil {
 		t.Fatalf("proposed = %+v", d)
 	}
 	if n, _ := e.Architect.CountProposedDesigns(ctx); n != 1 {
@@ -116,7 +117,7 @@ func TestArchitectDesign(t *testing.T) {
 		t.Errorf("a revision without feedback: %v", err)
 	}
 	d, err = e.Architect.ReviseDesign(ctx, e.User, d.ID, "Keep the secret out of the gateway.")
-	if err != nil || d.Status != "drafting" || d.LatestRun.ID == run.ID || d.Versions[0].Feedback != "Keep the secret out of the gateway." || d.Versions[0].FeedbackBy != "Lena Hoffmann" {
+	if err != nil || d.Status != enum.DesignDrafting || d.LatestRun.ID == run.ID || d.Versions[0].Feedback != "Keep the secret out of the gateway." || d.Versions[0].FeedbackBy != "Lena Hoffmann" {
 		t.Fatalf("revise = %+v, %v", d, err)
 	}
 	run2, _, err := e.Runs.Start(ctx, d.LatestRun.ID)
@@ -132,7 +133,7 @@ func TestArchitectDesign(t *testing.T) {
 	if _, err := e.Architect.SubmitDesign(ctx, run2, designInput()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(ctx, run2.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, run2.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	tc, _ = e.Architect.DesignRunEnded(ctx, run2)
@@ -148,7 +149,7 @@ func TestArchitectDesign(t *testing.T) {
 		t.Errorf("approving an option the tickets aren't for: %v", err)
 	}
 	d, err = e.Architect.ApproveDesign(ctx, e.User, d.ID, 0)
-	if err != nil || d.Status != "approved" || d.Chosen == nil || *d.Chosen != 0 || d.DecidedBy != "Lena Hoffmann" || len(d.Versions) != 2 {
+	if err != nil || d.Status != enum.DesignApproved || d.Chosen == nil || *d.Chosen != 0 || d.DecidedBy != "Lena Hoffmann" || len(d.Versions) != 2 {
 		t.Fatalf("approve = %+v, %v", d, err)
 	}
 	if _, err := e.Architect.ApproveDesign(ctx, e.User, d.ID, 0); err == nil {
@@ -176,7 +177,7 @@ func propose(t *testing.T, e *env, run runs.Run, in architect.DesignInput, found
 	if _, err := e.Architect.SubmitDesign(ctx, run, in); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	tc, err := e.Architect.DesignRunEnded(ctx, run)
@@ -221,7 +222,7 @@ func TestGroundedDesignStarts(t *testing.T) {
 
 	propose(t, e, run, oneRepo(), true)
 	d, _ = e.Architect.Design(ctx, d.ID)
-	if d.Status != "approved" || d.DecidedBy != "" || d.Chosen == nil || *d.Chosen != 0 {
+	if d.Status != enum.DesignApproved || d.DecidedBy != "" || d.Chosen == nil || *d.Chosen != 0 {
 		t.Fatalf("a design with every quote found: %+v", d)
 	}
 	items, err := e.Engineer.ListWorkItems(ctx, 10)
@@ -240,7 +241,7 @@ func TestGroundedDesignStarts(t *testing.T) {
 	}
 	run2, _, _ := e.Runs.Start(ctx, d2.LatestRun.ID)
 	propose(t, e, run2, oneRepo(), false)
-	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "proposed" {
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != enum.DesignProposed {
 		t.Fatalf("a design with a quote not found: %s", d2.Status)
 	}
 	if d2, err = e.Architect.ReviseDesign(ctx, e.User, d2.ID, "Rotate it without downtime."); err != nil {
@@ -248,7 +249,7 @@ func TestGroundedDesignStarts(t *testing.T) {
 	}
 	run3, _, _ := e.Runs.Start(ctx, d2.LatestRun.ID)
 	propose(t, e, run3, oneRepo(), true)
-	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "proposed" {
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != enum.DesignProposed {
 		t.Errorf("the version an engineer asked for: %s", d2.Status)
 	}
 }
@@ -269,7 +270,7 @@ func TestArchitectFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run, err = e.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result."); err != nil {
+		if run, err = e.Runs.Finish(ctx, run.ID, enum.RunFailed, "The agent ended without submitting its result."); err != nil {
 			t.Fatal(err)
 		}
 		if tc, err := e.Architect.DesignRunEnded(ctx, run); err != nil || tc != nil {
@@ -278,7 +279,7 @@ func TestArchitectFails(t *testing.T) {
 		return run
 	}
 	first := fail(d.LatestRun.ID)
-	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "drafting" || d.LatestRun.ID == first.ID || d.LatestRun.Status != "queued" {
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != enum.DesignDrafting || d.LatestRun.ID == first.ID || d.LatestRun.Status != enum.RunQueued {
 		t.Fatalf("after the first run without a design, the Architect tries again: %s, run %+v", d.Status, d.LatestRun)
 	}
 	// The same end handled twice, as a retried job would, starts nothing more.
@@ -289,7 +290,7 @@ func TestArchitectFails(t *testing.T) {
 		t.Fatalf("runs = %d", len(rs))
 	}
 	fail(d.LatestRun.ID)
-	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != "skipped" {
+	if d, _ = e.Architect.Design(ctx, d.ID); d.Status != enum.DesignSkipped {
 		t.Fatalf("after the second: %s", d.Status)
 	}
 	items, err := e.Engineer.ListWorkItems(ctx, 10)
@@ -310,10 +311,10 @@ func TestArchitectFails(t *testing.T) {
 	if _, err := e.Architect.DesignRunEnded(ctx, stopped); err != nil {
 		t.Fatal(err)
 	}
-	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != "failed" {
+	if d2, _ = e.Architect.Design(ctx, d2.ID); d2.Status != enum.DesignFailed {
 		t.Fatalf("after a cancel: %s", d2.Status)
 	}
-	if d2, err = e.Architect.ReviseDesign(ctx, e.User, d2.ID, ""); err != nil || d2.Status != "drafting" {
+	if d2, err = e.Architect.ReviseDesign(ctx, e.User, d2.ID, ""); err != nil || d2.Status != enum.DesignDrafting {
 		t.Fatalf("again = %+v, %v", d2, err)
 	}
 }

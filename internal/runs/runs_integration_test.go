@@ -16,6 +16,7 @@ import (
 	"zunft/internal/audit"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 	"zunft/internal/testdb"
@@ -58,7 +59,7 @@ func TestRunLifecycle(t *testing.T) {
 	}
 
 	rr := e.Request(t)
-	if rr.LatestRun == nil || rr.LatestRun.Status != "queued" || len(e.Queue.IDs) != 1 || e.Queue.IDs[0] != rr.LatestRun.ID {
+	if rr.LatestRun == nil || rr.LatestRun.Status != enum.RunQueued || len(e.Queue.IDs) != 1 || e.Queue.IDs[0] != rr.LatestRun.ID {
 		t.Fatalf("a review request must queue a QA run: %+v, queued %v", rr.LatestRun, e.Queue.IDs)
 	}
 	runID := rr.LatestRun.ID
@@ -67,7 +68,7 @@ func TestRunLifecycle(t *testing.T) {
 	}
 
 	run, token, err := e.Runs.Start(ctx, runID)
-	if err != nil || run.Status != "running" || !strings.HasPrefix(token, runs.TokenPrefix) {
+	if err != nil || run.Status != enum.RunRunning || !strings.HasPrefix(token, runs.TokenPrefix) {
 		t.Fatalf("start: %+v %q %v", run, token, err)
 	}
 	if _, _, err := e.Runs.Start(ctx, runID); err == nil {
@@ -116,13 +117,13 @@ func TestRunLifecycle(t *testing.T) {
 	}
 
 	// After the run ends, its token is worthless.
-	if _, err := e.Runs.Finish(ctx, runID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, runID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Runs.ActiveRunForToken(ctx, token); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("token of a finished run: %v", err)
 	}
-	if r, _ := e.Runs.Finish(ctx, runID, "failed", "late"); r.Status != "succeeded" {
+	if r, _ := e.Runs.Finish(ctx, runID, enum.RunFailed, "late"); r.Status != enum.RunSucceeded {
 		t.Errorf("an ended run keeps its outcome, got %s", r.Status)
 	}
 }
@@ -161,7 +162,7 @@ func TestCancelAndExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := e.Runs.Cancel(ctx, e.User, run.ID); err != nil || r.Status != "cancelled" {
+	if r, err := e.Runs.Cancel(ctx, e.User, run.ID); err != nil || r.Status != enum.RunCancelled {
 		t.Fatalf("cancel: %+v %v", r, err)
 	}
 	if _, err := e.Runs.ActiveRunForToken(ctx, token); err == nil {
@@ -196,7 +197,7 @@ func TestCancelAndExpire(t *testing.T) {
 	if n, err := e.Runs.ExpireOverdue(ctx); err != nil || n != 1 {
 		t.Fatalf("expired %d (%v), want 1", n, err)
 	}
-	if r, _ := e.Runs.Run(ctx, r2.ID); r.Status != "timed_out" || !strings.Contains(r.Error, "a day") {
+	if r, _ := e.Runs.Run(ctx, r2.ID); r.Status != enum.RunTimedOut || !strings.Contains(r.Error, "a day") {
 		t.Errorf("status = %s (%s), want timed_out after a day in the queue", r.Status, r.Error)
 	}
 
@@ -217,7 +218,7 @@ func TestCancelAndExpire(t *testing.T) {
 	if n, err := e.Runs.ExpireOverdue(ctx); err != nil || n != 1 {
 		t.Fatalf("expired %d (%v), want 1", n, err)
 	}
-	if r, _ := e.Runs.Run(ctx, r3.ID); r.Status != "timed_out" {
+	if r, _ := e.Runs.Run(ctx, r3.ID); r.Status != enum.RunTimedOut {
 		t.Errorf("status = %s, want timed_out", r.Status)
 	}
 }

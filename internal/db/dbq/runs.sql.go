@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"zunft/internal/enum"
 )
 
 const allRunsForReviewRequest = `-- name: AllRunsForReviewRequest :many
@@ -354,57 +355,6 @@ func (q *Queries) ExtendRunDeadline(ctx context.Context, arg ExtendRunDeadlinePa
 	return deadline, err
 }
 
-const finishChangeSetCheck = `-- name: FinishChangeSetCheck :one
-UPDATE change_sets SET status = $1, files = $2, checks = $3, checked_at = now()
-WHERE id = $4 AND status = 'checking'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
-`
-
-type FinishChangeSetCheckParams struct {
-	Status string
-	Files  []byte
-	Checks []byte
-	ID     uuid.UUID
-}
-
-func (q *Queries) FinishChangeSetCheck(ctx context.Context, arg FinishChangeSetCheckParams) (ChangeSet, error) {
-	row := q.db.QueryRow(ctx, finishChangeSetCheck,
-		arg.Status,
-		arg.Files,
-		arg.Checks,
-		arg.ID,
-	)
-	var i ChangeSet
-	err := row.Scan(
-		&i.ID,
-		&i.RunID,
-		&i.WorkItemID,
-		&i.Status,
-		&i.Summary,
-		&i.Question,
-		&i.Branch,
-		&i.BaseSha,
-		&i.HeadSha,
-		&i.BundleSize,
-		&i.TestCommand,
-		&i.TestExit,
-		&i.TestOutput,
-		&i.Files,
-		&i.Checks,
-		&i.CreatedAt,
-		&i.UploadedAt,
-		&i.CheckedAt,
-		&i.Answer,
-		&i.AnsweredBy,
-		&i.AnsweredAt,
-		&i.QaRounds,
-		&i.MergedAt,
-		&i.PrTitle,
-		&i.PrBody,
-	)
-	return i, err
-}
-
 const finishRun = `-- name: FinishRun :one
 UPDATE runs SET status = $1, finished_at = now(), error = $2
 WHERE id = $3 AND status IN ('queued', 'running')
@@ -412,7 +362,7 @@ RETURNING id, role, status, repo_id, review_request_id, token_hash, token_budget
 `
 
 type FinishRunParams struct {
-	Status string
+	Status enum.RunStatus
 	Error  string
 	ID     uuid.UUID
 }
@@ -717,7 +667,7 @@ RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha,
 type InsertChangeSetParams struct {
 	RunID      uuid.UUID
 	WorkItemID uuid.UUID
-	Status     string
+	Status     enum.ChangeSetStatus
 	Summary    string
 	Question   string
 	QaRounds   int32
@@ -1359,19 +1309,6 @@ func (q *Queries) ListWorkItems(ctx context.Context, maxRows int32) ([]WorkItem,
 	return items, nil
 }
 
-const markChangeSetMissing = `-- name: MarkChangeSetMissing :execrows
-UPDATE change_sets SET status = 'missing' WHERE run_id = $1 AND status = 'pending'
-`
-
-// A run that ended without uploading its change.
-func (q *Queries) MarkChangeSetMissing(ctx context.Context, runID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markChangeSetMissing, runID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const markRunSubmitted = `-- name: MarkRunSubmitted :execrows
 UPDATE runs SET submitted_at = now() WHERE id = $1 AND submitted_at IS NULL
 `
@@ -1385,18 +1322,66 @@ func (q *Queries) MarkRunSubmitted(ctx context.Context, id uuid.UUID) (int64, er
 }
 
 const moveChangeSet = `-- name: MoveChangeSet :one
-UPDATE change_sets SET status = $1 WHERE id = $2 AND status = 'reviewing'
+UPDATE change_sets SET status = $1 WHERE id = $2 AND status = $3
 RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
 `
 
 type MoveChangeSetParams struct {
-	Status string
+	Status enum.ChangeSetStatus
+	ID     uuid.UUID
+	Was    enum.ChangeSetStatus
+}
+
+// The one statement that changes a change set's status: from the status it must be in to the next.
+// Which moves there are is engineer's to say (its changeSetMoves); no row: it wasn't in that
+// status, e.g. because something else moved it first.
+func (q *Queries) MoveChangeSet(ctx context.Context, arg MoveChangeSetParams) (ChangeSet, error) {
+	row := q.db.QueryRow(ctx, moveChangeSet, arg.Status, arg.ID, arg.Was)
+	var i ChangeSet
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.WorkItemID,
+		&i.Status,
+		&i.Summary,
+		&i.Question,
+		&i.Branch,
+		&i.BaseSha,
+		&i.HeadSha,
+		&i.BundleSize,
+		&i.TestCommand,
+		&i.TestExit,
+		&i.TestOutput,
+		&i.Files,
+		&i.Checks,
+		&i.CreatedAt,
+		&i.UploadedAt,
+		&i.CheckedAt,
+		&i.Answer,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.QaRounds,
+		&i.MergedAt,
+		&i.PrTitle,
+		&i.PrBody,
+	)
+	return i, err
+}
+
+const recordChangeSetCheck = `-- name: RecordChangeSetCheck :one
+UPDATE change_sets SET files = $1, checks = $2, checked_at = now() WHERE id = $3
+RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
+`
+
+type RecordChangeSetCheckParams struct {
+	Files  []byte
+	Checks []byte
 	ID     uuid.UUID
 }
 
-// A change set QA reviewed goes on: ready for the ack, or revised by a new Engineer run.
-func (q *Queries) MoveChangeSet(ctx context.Context, arg MoveChangeSetParams) (ChangeSet, error) {
-	row := q.db.QueryRow(ctx, moveChangeSet, arg.Status, arg.ID)
+// What Zunft's checks found. The status moves with MoveChangeSet.
+func (q *Queries) RecordChangeSetCheck(ctx context.Context, arg RecordChangeSetCheckParams) (ChangeSet, error) {
+	row := q.db.QueryRow(ctx, recordChangeSetCheck, arg.Files, arg.Checks, arg.ID)
 	var i ChangeSet
 	err := row.Scan(
 		&i.ID,
@@ -2011,14 +1996,12 @@ func (q *Queries) UpdateReviewRequestHead(ctx context.Context, arg UpdateReviewR
 }
 
 const uploadChangeSet = `-- name: UploadChangeSet :one
-UPDATE change_sets SET status = CASE WHEN status IN ('paused', 'question') THEN status ELSE $1 END,
-  branch = $2, base_sha = $3, head_sha = $4, bundle_size = $5, uploaded_at = now()
-WHERE run_id = $6 AND (status = 'pending' OR (status IN ('paused', 'question') AND uploaded_at IS NULL))
+UPDATE change_sets SET branch = $1, base_sha = $2, head_sha = $3, bundle_size = $4, uploaded_at = now()
+WHERE run_id = $5 AND uploaded_at IS NULL AND status IN ('pending', 'paused', 'question')
 RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
 `
 
 type UploadChangeSetParams struct {
-	Status     string
 	Branch     string
 	BaseSha    string
 	HeadSha    string
@@ -2026,12 +2009,11 @@ type UploadChangeSetParams struct {
 	RunID      uuid.UUID
 }
 
-// The runner's upload, once, while the change set waits for it. A paused change (its run's
-// dependencies wait for a person, D99) and a question (D100) keep their status: their commits are
-// kept for the run that continues them.
+// The runner's upload, once, while the change set waits for it: a pending one, and a paused change
+// (its run's dependencies wait for a person, D99) or a question (D100), whose commits are kept
+// for the run that continues them. A pending one's status moves on with MoveChangeSet.
 func (q *Queries) UploadChangeSet(ctx context.Context, arg UploadChangeSetParams) (ChangeSet, error) {
 	row := q.db.QueryRow(ctx, uploadChangeSet,
-		arg.Status,
 		arg.Branch,
 		arg.BaseSha,
 		arg.HeadSha,

@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -130,7 +131,7 @@ func (s *Service) OpenFix(ctx context.Context, q *dbq.Queries, c FixCandidate, p
 		return nil, dbq.Repo{}, core.NotFound(err)
 	}
 	// The fix is a case of its own, from the finding (D101).
-	kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "finding", Title: fixTitle(c.Title), FindingID: &c.Finding})
+	kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: enum.CaseKindFinding, Title: fixTitle(c.Title), FindingID: &c.Finding})
 	return &kase, repo, err
 }
 

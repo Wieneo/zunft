@@ -11,6 +11,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
@@ -64,7 +65,7 @@ func TestEngineerRun(t *testing.T) {
 		t.Error("a pull request description over its cap must be refused")
 	}
 	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Added Median with tests.", PRTitle: "stats: add Median", PRBody: "Median of a slice, with its tests."})
-	if err != nil || cs.Status != "pending" || cs.PRTitle != "stats: add Median" || cs.PRBody != "Median of a slice, with its tests." {
+	if err != nil || cs.Status != enum.ChangeSetPending || cs.PRTitle != "stats: add Median" || cs.PRBody != "Median of a slice, with its tests." {
 		t.Fatalf("SubmitResult = %+v, %v", cs, err)
 	}
 	if _, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "again"}); !errors.Is(err, runs.ErrAlreadySubmitted) {
@@ -82,7 +83,7 @@ func TestEngineerRun(t *testing.T) {
 	cs, err = e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{
 		Branch: branch, BaseSHA: sha, HeadSHA: strings.Repeat("b", 40), Bundle: []byte("bundle"),
 	})
-	if err != nil || cs.Status != "checking" || cs.BundleSize != 6 || len(e.Queue.Checks) != 1 || e.Queue.Checks[0] != cs.ID {
+	if err != nil || cs.Status != enum.ChangeSetChecking || cs.BundleSize != 6 || len(e.Queue.Checks) != 1 || e.Queue.Checks[0] != cs.ID {
 		t.Fatalf("upload = %+v, %v; checks queued %v", cs, err, e.Queue.Checks)
 	}
 	if _, err := e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: branch}); !errors.Is(err, engineer.ErrNothingToUpload) {
@@ -94,7 +95,7 @@ func TestEngineerRun(t *testing.T) {
 
 	cs, err = e.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "One zunft/ branch", OK: true}, {Name: "No secrets", OK: false, Detail: "gitleaks found github-pat in x.go."}},
 		[]engineer.File{{Path: "stats/median.go", Added: 12}}, "diff --git a/x b/x\n")
-	if err != nil || cs.Status != "rejected" {
+	if err != nil || cs.Status != enum.ChangeSetRejected {
 		t.Fatalf("FinishCheck = %+v, %v", cs, err)
 	}
 	full, err := e.Engineer.ChangeSet(t.Context(), cs.ID)
@@ -119,12 +120,12 @@ func TestEngineerQuestionAndMissingUpload(t *testing.T) {
 	}
 	run, _, _ := e.Runs.Start(t.Context(), wi.LatestRun.ID)
 	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Looked at the hot paths.", Question: "Which endpoint is slow?"})
-	if err != nil || cs.Status != "question" || cs.Question != "Which endpoint is slow?" {
+	if err != nil || cs.Status != enum.ChangeSetQuestion || cs.Question != "Which endpoint is slow?" {
 		t.Fatalf("question = %+v, %v", cs, err)
 	}
 	// A question's commits are uploaded once, for the run that continues after an answer (D100);
 	// it stays a question.
-	if cs, err := e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil || cs.Status != "question" {
+	if cs, err := e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil || cs.Status != enum.ChangeSetQuestion {
 		t.Errorf("a question's upload: %+v, %v", cs, err)
 	}
 	if _, err := e.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); !errors.Is(err, engineer.ErrNothingToUpload) {
@@ -133,7 +134,7 @@ func TestEngineerQuestionAndMissingUpload(t *testing.T) {
 	if missing, _ := e.Engineer.MarkChangeSetMissing(t.Context(), run.ID); missing {
 		t.Error("a question isn't a missing upload")
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,7 +150,7 @@ func TestEngineerQuestionAndMissingUpload(t *testing.T) {
 	if missing, err := e.Engineer.MarkChangeSetMissing(t.Context(), run2.ID); !missing || err != nil {
 		t.Errorf("MarkChangeSetMissing = %v, %v", missing, err)
 	}
-	if cs, _ := e.Engineer.ChangeSetForRun(t.Context(), run2.ID); cs == nil || cs.Status != "missing" {
+	if cs, _ := e.Engineer.ChangeSetForRun(t.Context(), run2.ID); cs == nil || cs.Status != enum.ChangeSetMissing {
 		t.Errorf("change set = %+v, want missing", cs)
 	}
 }
@@ -181,7 +182,7 @@ func TestTaskFromFinding(t *testing.T) {
 	}
 	open, _ := store.OpenInRepo(ctx, e.Repo.ID)
 	probe, limits := open[0], open[1]
-	if _, err := store.Decide(ctx, e.User, limits.ID, "dismissed", "Set in the chart."); err != nil {
+	if _, err := store.Decide(ctx, e.User, limits.ID, enum.FindingDismissed, "Set in the chart."); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []findings.Finding{probe, limits} {
@@ -189,10 +190,10 @@ func TestTaskFromFinding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f, _ := store.Get(ctx, probe.ID); f.Status != "acknowledged" {
+	if f, _ := store.Get(ctx, probe.ID); f.Status != enum.FindingAcknowledged {
 		t.Errorf("the finding a task is made from: %s", f.Status)
 	}
-	if f, _ := store.Get(ctx, limits.ID); f.Status != "dismissed" {
+	if f, _ := store.Get(ctx, limits.ID); f.Status != enum.FindingDismissed {
 		t.Errorf("a dismissed finding: %s", f.Status)
 	}
 }

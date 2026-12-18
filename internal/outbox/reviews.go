@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/githubapp"
 	"zunft/internal/qa"
 )
@@ -31,7 +32,7 @@ func (s *Service) ProposeReview(ctx context.Context, reviewRequestID uuid.UUID) 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil || pr.State != "open" {
+	if err != nil || pr.State != enum.PullOpen {
 		return nil, err
 	}
 	rv, err := s.q.LatestReviewForRequest(ctx, &reviewRequestID)
@@ -120,10 +121,10 @@ func (s *Service) EditReview(ctx context.Context, by core.User, id uuid.UUID, in
 		if err != nil {
 			return err
 		}
-		if o.Kind != "post_review" || o.ReviewID == nil {
+		if o.Kind != enum.OutboxPostReview || o.ReviewID == nil {
 			return core.Invalid("This item doesn't post a review.")
 		}
-		if o.Status != "pending" {
+		if o.Status != enum.OutboxPending {
 			return core.Invalid("This review was decided already; it can't be changed any more.")
 		}
 		rv, err := q.UpdateReviewDraft(ctx, dbq.UpdateReviewDraftParams{
@@ -160,7 +161,7 @@ func (s *Service) postReview(ctx context.Context, o dbq.OutboxItem) (string, err
 	if review.SplitID != nil {
 		if tasks, err := s.q.ListParts(ctx, *review.SplitID); err == nil {
 			for _, t := range tasks {
-				if t.Kind == "ocr" {
+				if t.Kind == enum.PartKindOCR {
 					ocr = true
 					break
 				}

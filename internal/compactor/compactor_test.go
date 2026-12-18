@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 )
 
@@ -37,7 +38,7 @@ func TestSameCitation(t *testing.T) {
 func TestChangedSince(t *testing.T) {
 	planned := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	before, after := planned.Add(-time.Hour), planned.Add(time.Minute)
-	f := func(status string, j *findings.Judgement) findings.Finding {
+	f := func(status enum.FindingStatus, j *findings.Judgement) findings.Finding {
 		return findings.Finding{Status: status, Judgement: j}
 	}
 	for _, c := range []struct {
@@ -45,15 +46,15 @@ func TestChangedSince(t *testing.T) {
 		f       findings.Finding
 		changed bool
 	}{
-		{"never judged", f("new", nil), false},
-		{"acknowledged", f("acknowledged", nil), false},
-		{"dismissed meanwhile", f("dismissed", nil), true},
-		{"resolved meanwhile", f("resolved", nil), true},
-		{"noted before", f("new", &findings.Judgement{Status: "noted", CreatedAt: before}), false},
-		{"kept before (Check findings)", f("new", &findings.Judgement{Status: "kept", CreatedAt: before, DecidedAt: &before}), false},
-		{"kept meanwhile", f("new", &findings.Judgement{Status: "kept", CreatedAt: before, DecidedAt: &after}), true},
-		{"judged meanwhile", f("new", &findings.Judgement{Status: "noted", CreatedAt: after}), true},
-		{"waits for an engineer", f("new", &findings.Judgement{Status: "pending", CreatedAt: before}), true},
+		{"never judged", f(enum.FindingNew, nil), false},
+		{"acknowledged", f(enum.FindingAcknowledged, nil), false},
+		{"dismissed meanwhile", f(enum.FindingDismissed, nil), true},
+		{"resolved meanwhile", f(enum.FindingResolved, nil), true},
+		{"noted before", f(enum.FindingNew, &findings.Judgement{Status: "noted", CreatedAt: before}), false},
+		{"kept before (Check findings)", f(enum.FindingNew, &findings.Judgement{Status: "kept", CreatedAt: before, DecidedAt: &before}), false},
+		{"kept meanwhile", f(enum.FindingNew, &findings.Judgement{Status: "kept", CreatedAt: before, DecidedAt: &after}), true},
+		{"judged meanwhile", f(enum.FindingNew, &findings.Judgement{Status: "noted", CreatedAt: after}), true},
+		{"waits for an engineer", f(enum.FindingNew, &findings.Judgement{Status: "pending", CreatedAt: before}), true},
 	} {
 		if got := changedSince(c.f, planned); got != c.changed {
 			t.Errorf("%s: %v", c.name, got)

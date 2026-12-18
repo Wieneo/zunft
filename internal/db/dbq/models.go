@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 type ApiToken struct {
@@ -42,10 +43,10 @@ type BlocklistTerm struct {
 
 type Case struct {
 	ID          uuid.UUID
-	Kind        string
+	Kind        enum.CaseKind
 	Title       string
 	FindingID   *uuid.UUID
-	Status      string
+	Status      enum.CaseStatus
 	CreatedBy   *uuid.UUID
 	CreatedAt   time.Time
 	EndedAt     *time.Time
@@ -66,7 +67,7 @@ type ChangeSet struct {
 	ID          uuid.UUID
 	RunID       uuid.UUID
 	WorkItemID  uuid.UUID
-	Status      string
+	Status      enum.ChangeSetStatus
 	Summary     string
 	Question    string
 	Branch      string
@@ -190,7 +191,7 @@ type DependencyRequest struct {
 	Paths          []string
 	Reason         string
 	Replay         bool
-	Status         string
+	Status         enum.DependencyStatus
 	Files          []byte
 	Changes        []byte
 	BaseSha        string
@@ -221,7 +222,7 @@ type Design struct {
 	Title      string
 	Ask        string
 	FindingID  *uuid.UUID
-	Status     string
+	Status     enum.DesignStatus
 	CreatedBy  *uuid.UUID
 	CreatedAt  time.Time
 	DecidedBy  *uuid.UUID
@@ -259,7 +260,7 @@ type Finding struct {
 	Services    []string
 	RepoID      *uuid.UUID
 	Evidence    []byte
-	Status      string
+	Status      enum.FindingStatus
 	Reason      string
 	DecidedBy   *uuid.UUID
 	FirstSeen   time.Time
@@ -272,7 +273,7 @@ type FindingCheck struct {
 	ID         uuid.UUID
 	CaseID     uuid.UUID
 	FindingID  uuid.UUID
-	Status     string
+	Status     enum.FindingCheckStatus
 	Reason     string
 	Path       string
 	Line       int32
@@ -442,8 +443,8 @@ type NameKind struct {
 
 type OutboxItem struct {
 	ID               uuid.UUID
-	Kind             string
-	Status           string
+	Kind             enum.OutboxKind
+	Status           enum.OutboxStatus
 	Title            string
 	Target           string
 	ChangeSetID      *uuid.UUID
@@ -472,7 +473,7 @@ type PullRequest struct {
 	HeadBranch              string
 	BaseBranch              string
 	HeadSha                 string
-	State                   string
+	State                   enum.PullState
 	Draft                   bool
 	Author                  string
 	WorkItemID              *uuid.UUID
@@ -490,7 +491,7 @@ type PullRequestCheck struct {
 	ID            uuid.UUID
 	PullRequestID uuid.UUID
 	HeadSha       string
-	Status        string
+	Status        enum.CheckStatus
 	Failures      []byte
 	RunID         *uuid.UUID
 	Note          string
@@ -630,11 +631,11 @@ type ReviewPart struct {
 	ID       uuid.UUID
 	SplitID  uuid.UUID
 	Idx      int32
-	Kind     string
+	Kind     enum.PartKind
 	Title    string
 	Files    []string
 	Tokens   int32
-	Status   string
+	Status   enum.PartStatus
 	Attempts int32
 	RunID    *uuid.UUID
 	Result   []byte
@@ -657,7 +658,7 @@ type ReviewSplit struct {
 	ID              uuid.UUID
 	Kind            string
 	ReviewRequestID *uuid.UUID
-	Status          string
+	Status          enum.SplitStatus
 	Plan            []byte
 	Summary         string
 	Error           string
@@ -669,7 +670,7 @@ type ReviewSplit struct {
 type Run struct {
 	ID               uuid.UUID
 	Role             string
-	Status           string
+	Status           enum.RunStatus
 	RepoID           uuid.UUID
 	ReviewRequestID  *uuid.UUID
 	TokenHash        []byte

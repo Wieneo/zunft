@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -60,10 +61,10 @@ func (e *env) ask(t *testing.T, run runs.Run, command string, files []dependenci
 		paths = append(paths, f.Path)
 	}
 	d, err := e.Dependencies.RequestDependencies(t.Context(), run, dependencies.DependencyInput{Command: command, Paths: paths, Reason: "to build"}, replay)
-	if err != nil || d.Status != "files" {
+	if err != nil || d.Status != enum.DependencyFiles {
 		t.Fatalf("request = %+v, %v", d, err)
 	}
-	if d, err = e.Dependencies.UploadDependencyFiles(t.Context(), run, d.ID, files, nil); err != nil || d.Status != "checking" {
+	if d, err = e.Dependencies.UploadDependencyFiles(t.Context(), run, d.ID, files, nil); err != nil || d.Status != enum.DependencyChecking {
 		t.Fatalf("files = %+v, %v", d, err)
 	}
 	content, cache := dependencies.DependencyKeys(run.RepoID, command, files, "runner:1")
@@ -78,7 +79,7 @@ func (e *env) ask(t *testing.T, run runs.Run, command string, files []dependenci
 func (e *env) fetch(t *testing.T, id uuid.UUID, exit int) dependencies.DependencyRequest {
 	t.Helper()
 	d, token, err := e.Dependencies.StartDependencyFetch(t.Context(), id)
-	if err != nil || d.Status != "fetching" {
+	if err != nil || d.Status != enum.DependencyFetching {
 		t.Fatalf("start fetch = %+v, %v", d, err)
 	}
 	if got, err := e.Dependencies.FetchForToken(t.Context(), token); err != nil || got.ID != id {
@@ -88,7 +89,7 @@ func (e *env) fetch(t *testing.T, id uuid.UUID, exit int) dependencies.Dependenc
 		t.Error("a fetch token works as a run token")
 	}
 	d, err = e.Dependencies.FinishDependencyFetch(t.Context(), id, dependencies.FetchResult{Holder: "worker-0", HolderURL: "http://10.0.0.7:8071", Bytes: 2048, ExitCode: exit, Output: "downloaded"})
-	if err != nil || d.Status != "ready" {
+	if err != nil || d.Status != enum.DependencyReady {
 		t.Fatalf("finish fetch = %+v, %v", d, err)
 	}
 	if _, err := e.Dependencies.FetchForToken(t.Context(), token); err == nil {
@@ -107,7 +108,7 @@ func TestDependenciesApprovedLater(t *testing.T) {
 	run := e.EngineerRun(t, "Render the chart")
 
 	d := e.ask(t, run, "go mod download", goFiles, unchanged(goFiles), false)
-	if d.Status != "waiting" || d.Automatic || q.fetched(d.ID) {
+	if d.Status != enum.DependencyWaiting || d.Automatic || q.fetched(d.ID) {
 		t.Fatalf("a new command waits for a person: %+v", d)
 	}
 	// Asking again waits for the same request.
@@ -122,10 +123,10 @@ func TestDependenciesApprovedLater(t *testing.T) {
 
 	// The agent goes on and submits; its change pauses.
 	cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Renders the chart; the tests need helm.sh."})
-	if err != nil || cs.Status != "paused" {
+	if err != nil || cs.Status != enum.ChangeSetPaused {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
@@ -137,7 +138,7 @@ func TestDependenciesApprovedLater(t *testing.T) {
 
 	// Hours later, a person approves; the fetch runs, and then the task continues.
 	d, err = e.Dependencies.DecideDependencies(t.Context(), e.User, d.ID, true, "")
-	if err != nil || d.Status != "approved" || !q.fetched(d.ID) {
+	if err != nil || d.Status != enum.DependencyApproved || !q.fetched(d.ID) {
 		t.Fatalf("approve = %+v, %v", d, err)
 	}
 	if _, err := e.Dependencies.DecideDependencies(t.Context(), e.User, d.ID, false, "no"); err == nil {
@@ -148,13 +149,13 @@ func TestDependenciesApprovedLater(t *testing.T) {
 	}
 	e.fetch(t, d.ID, 0)
 	all := e.runsOf(t, *run.WorkItemID)
-	if len(all) != 2 || all[0].ContinuesRunID == nil || *all[0].ContinuesRunID != run.ID || all[0].Status != "queued" {
+	if len(all) != 2 || all[0].ContinuesRunID == nil || *all[0].ContinuesRunID != run.ID || all[0].Status != enum.RunQueued {
 		t.Fatalf("runs after the fetch = %+v", all)
 	}
 	if again := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); again != nil || len(e.runsOf(t, *run.WorkItemID)) != 2 {
 		t.Error("continued twice")
 	}
-	if cs, _ := e.Engineer.ChangeSetForRun(t.Context(), run.ID); cs == nil || cs.Status != "continued" {
+	if cs, _ := e.Engineer.ChangeSetForRun(t.Context(), run.ID); cs == nil || cs.Status != enum.ChangeSetContinued {
 		t.Errorf("the paused change: %+v", cs)
 	}
 
@@ -177,16 +178,16 @@ func TestDependenciesApprovedLater(t *testing.T) {
 		t.Errorf("briefing: continue %v, dependencies %+v", b.Continue, b.Dependencies)
 	}
 	r := e.ask(t, next, "go mod download", goFiles, unchanged(goFiles), true)
-	if r.Status != "approved" || !r.Automatic || !q.fetched(r.ID) {
+	if r.Status != enum.DependencyApproved || !r.Automatic || !q.fetched(r.ID) {
 		t.Fatalf("the repeat = %+v", r)
 	}
 	// Fetched: the runner unpacks it into the run.
 	e.fetch(t, r.ID, 0)
 	work, err := e.Dependencies.DependencyWork(t.Context(), next)
-	if err != nil || len(work) != 1 || work[0].Status != "ready" || work[0].URL != "http://10.0.0.7:8071/deps/v1/"+r.ID.String()+"/result" {
+	if err != nil || len(work) != 1 || work[0].Status != enum.DependencyReady || work[0].URL != "http://10.0.0.7:8071/deps/v1/"+r.ID.String()+"/result" {
 		t.Fatalf("runner work = %+v, %v", work, err)
 	}
-	if r, err = e.Dependencies.DeliveredDependencies(t.Context(), next, r.ID, ""); err != nil || r.Status != "delivered" {
+	if r, err = e.Dependencies.DeliveredDependencies(t.Context(), next, r.ID, ""); err != nil || r.Status != enum.DependencyDelivered {
 		t.Fatalf("delivered = %+v, %v", r, err)
 	}
 	if work, _ := e.Dependencies.DependencyWork(t.Context(), next); len(work) != 0 {
@@ -210,16 +211,16 @@ func TestDependenciesRejected(t *testing.T) {
 
 	changedFiles := []dependencies.DependencyFile{{Path: "go.mod", Content: "module demo\n\nrequire example.com/x v1.0.0\n"}}
 	d := e.ask(t, run, "go mod download", changedFiles, []dependencies.FileChange{{Path: "go.mod", Change: "changed", Diff: "@@ -1 +1,3 @@\n module demo\n+\n+require example.com/x v1.0.0\n"}}, false)
-	if d.Status != "waiting" {
+	if d.Status != enum.DependencyWaiting {
 		t.Fatalf("changed files wait for a person: %+v", d)
 	}
-	if d, err := e.Dependencies.DecideDependencies(t.Context(), e.User, d.ID, false, "Use the standard library."); err != nil || d.Status != "rejected" {
+	if d, err := e.Dependencies.DecideDependencies(t.Context(), e.User, d.ID, false, "Use the standard library."); err != nil || d.Status != enum.DependencyRejected {
 		t.Fatalf("reject = %+v, %v", d, err)
 	}
-	if cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Half done."}); err != nil || cs.Status != "paused" {
+	if cs, err := e.Engineer.SubmitResult(t.Context(), run, engineer.ResultInput{Summary: "Half done."}); err != nil || cs.Status != enum.ChangeSetPaused {
 		t.Fatalf("submit = %+v, %v", cs, err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Engineer.ContinueAfterDependencies(t.Context(), run.ID); err != nil {
@@ -242,7 +243,7 @@ func TestDependenciesRejected(t *testing.T) {
 	}
 	// The same changed files again, as a repeat: skipped, never in the Inbox.
 	r := e.ask(t, next, "go mod download", changedFiles, []dependencies.FileChange{{Path: "go.mod", Change: "changed"}}, true)
-	if r.Status != "skipped" {
+	if r.Status != enum.DependencySkipped {
 		t.Errorf("repeat = %+v", r)
 	}
 	if waiting, _ := e.Dependencies.WaitingDependencyRequests(t.Context()); len(waiting) != 0 {
@@ -260,7 +261,7 @@ func TestDependenciesMissingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, err = e.Dependencies.UploadDependencyFiles(t.Context(), run, d.ID, nil, []string{"package.json"}); err != nil || d.Status != "failed" || !strings.Contains(d.Error, "package.json") {
+	if d, err = e.Dependencies.UploadDependencyFiles(t.Context(), run, d.ID, nil, []string{"package.json"}); err != nil || d.Status != enum.DependencyFailed || !strings.Contains(d.Error, "package.json") {
 		t.Fatalf("missing = %+v, %v", d, err)
 	}
 	for _, bad := range []dependencies.DependencyInput{{Command: "", Paths: []string{"go.mod"}}, {Command: "go mod download", Paths: []string{"../x"}}} {
@@ -272,13 +273,13 @@ func TestDependenciesMissingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "failed", "stopped"); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunFailed, "stopped"); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Dependencies.SweepDependencies(t.Context(), 30*60e9); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ = e.Dependencies.DependencyRequest(t.Context(), d.ID); d.Status != "cancelled" {
+	if d, _ = e.Dependencies.DependencyRequest(t.Context(), d.ID); d.Status != enum.DependencyCancelled {
 		t.Errorf("after the run ended: %+v", d)
 	}
 }

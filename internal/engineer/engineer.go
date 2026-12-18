@@ -22,6 +22,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/dependencies"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -223,7 +224,7 @@ func (s *Service) CaseFor(ctx context.Context, q *dbq.Queries, by core.User, in 
 		if err != nil {
 			return uuid.Nil, core.NotFound(err)
 		}
-		if c.Status == "closed" {
+		if c.Status == enum.CaseClosed {
 			return uuid.Nil, core.Invalid("That case is closed.")
 		}
 		if _, err := q.ReopenCase(ctx, c.ID); err != nil {
@@ -231,9 +232,9 @@ func (s *Service) CaseFor(ctx context.Context, q *dbq.Queries, by core.User, in 
 		}
 		return c.ID, nil
 	}
-	kind := "task"
+	kind := enum.CaseKindTask
 	if in.Finding != nil {
-		kind = "finding"
+		kind = enum.CaseKindFinding
 	}
 	c, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: kind, Title: in.Title, FindingID: in.Finding, CreatedBy: &by.ID})
 	if err != nil {
@@ -254,7 +255,7 @@ func (s *Service) StartEngineer(ctx context.Context, by core.User, id uuid.UUID)
 		if err != nil {
 			return err
 		}
-		if len(prior) > 0 && (prior[0].Status == "queued" || prior[0].Status == "running") {
+		if len(prior) > 0 && (prior[0].Status == enum.RunQueued || prior[0].Status == enum.RunRunning) {
 			return core.Invalid("The Engineer is working on this task already.")
 		}
 		if _, err := q.ReopenCase(ctx, wi.CaseID); err != nil {
@@ -488,11 +489,11 @@ func BranchName(workItem uuid.UUID, title string) string {
 // Change sets
 
 type ChangeSet struct {
-	ID         uuid.UUID `json:"id"`
-	RunID      uuid.UUID `json:"runId"`
-	WorkItemID uuid.UUID `json:"workItemId"`
-	Status     string    `json:"status" enum:"pending,checking,reviewing,ready,rejected,revised,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)"`
-	Summary    string    `json:"summary"`
+	ID         uuid.UUID            `json:"id"`
+	RunID      uuid.UUID            `json:"runId"`
+	WorkItemID uuid.UUID            `json:"workItemId"`
+	Status     enum.ChangeSetStatus `json:"status" enum:"pending,checking,reviewing,ready,rejected,revised,question,empty,missing,paused,continued" doc:"paused: the run waits for a person's decision on its dependencies (D99); continued: a later run took it on, after those decisions or an answer to its question (D100); reviewing: QA reviews it before the ack; revised: QA asked for changes and a later run makes them (D102)"`
+	Summary    string               `json:"summary"`
 	// PRTitle and PRBody are the title and description the Engineer drafted for the change's pull
 	// request, from the repository's template (D124). Empty where the run drafted none; the outbox
 	// then fills the shape with the task, what the Engineer did and its tests.
@@ -672,9 +673,9 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 	if err := in.Check(); err != nil {
 		return ChangeSet{}, err
 	}
-	status, question := "pending", strings.TrimSpace(in.Question)
+	status, question := enum.ChangeSetPending, strings.TrimSpace(in.Question)
 	if question != "" {
-		status = "question"
+		status = enum.ChangeSetQuestion
 	}
 	var out ChangeSet
 	var covered []string
@@ -711,11 +712,11 @@ func (s *Service) SubmitResult(ctx context.Context, run runs.Run, in ResultInput
 		}
 		// Dependencies the run asked for wait for a person: the change waits too, and a new run
 		// continues it once they decided (D99).
-		if status == "pending" {
+		if status == enum.ChangeSetPending {
 			if paused, err := s.deps.PausesForDependencies(ctx, q, run); err != nil {
 				return err
 			} else if paused {
-				status = "paused"
+				status = enum.ChangeSetPaused
 			}
 		}
 		rounds, err := qaRoundsFor(ctx, q, run)
@@ -769,9 +770,9 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 	if err != nil {
 		return ChangeSet{}, err
 	}
-	status := "checking"
+	status := enum.ChangeSetChecking
 	if len(up.Bundle) == 0 {
-		status = "empty"
+		status = enum.ChangeSetEmpty
 	} else if !sha.MatchString(up.BaseSHA) || !sha.MatchString(up.HeadSHA) {
 		return ChangeSet{}, core.Invalid("A bundle needs both commits.")
 	} else if want := BranchName(wi.ID, wi.Title); up.Branch != want {
@@ -782,14 +783,20 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		notes = nil
 		c, err := q.UploadChangeSet(ctx, dbq.UploadChangeSetParams{
-			RunID: run.ID, Status: status, Branch: up.Branch, BaseSha: up.BaseSHA, HeadSha: up.HeadSHA,
-			BundleSize: int32(len(up.Bundle)),
+			RunID: run.ID, Branch: up.Branch, BaseSha: up.BaseSHA, HeadSha: up.HeadSHA, BundleSize: int32(len(up.Bundle)),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNothingToUpload
 		}
 		if err != nil {
 			return err
+		}
+		// A paused change and a question keep their status: their commits are kept, unchecked, for
+		// the run that continues them.
+		if c.Status == enum.ChangeSetPending {
+			if c, err = moveChangeSet(ctx, q, c.ID, enum.ChangeSetPending, status); err != nil {
+				return err
+			}
 		}
 		out = changeSetFrom(c)
 		// A ticket changes one repository (D112). What the run changed in another one isn't kept:
@@ -809,14 +816,14 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 			}
 			notes = append(notes, note)
 		}
-		if status == "empty" {
+		if status == enum.ChangeSetEmpty {
 			return nil
 		}
 		if err := q.InsertChangeSetBundle(ctx, dbq.InsertChangeSetBundleParams{ChangeSetID: c.ID, Bundle: up.Bundle}); err != nil {
 			return err
 		}
-		if c.Status == "paused" || c.Status == "question" {
-			return nil // kept for the run that continues it, unchecked
+		if c.Status != enum.ChangeSetChecking {
+			return nil // paused or a question
 		}
 		return s.queue.EnqueueChangeSetCheck(ctx, tx, c.ID)
 	})
@@ -825,7 +832,7 @@ func (s *Service) UploadChangeSet(ctx context.Context, run runs.Run, up Upload) 
 			s.runs.Note(ctx, run.ID, n)
 		}
 	}
-	if err == nil && status == "empty" {
+	if err == nil && status == enum.ChangeSetEmpty {
 		// This task needed no change, so it is finished: the case's other changes may be reviewed.
 		s.reviewsMayStart(ctx, out.WorkItemID)
 	}
@@ -865,14 +872,14 @@ func (s *Service) ChangeSetToCheck(ctx context.Context, id uuid.UUID) (ToCheck, 
 // QA reviews it before the ack (D102). QA starts on it once no task of its case is still being
 // implemented (D113): at once, when this was the last one.
 func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check, files []File, diff string) (ChangeSet, error) {
-	status := "ready"
+	status := enum.ChangeSetReady
 	for _, c := range checks {
 		if !c.OK {
-			status = "rejected"
+			status = enum.ChangeSetRejected
 		}
 	}
-	if status == "ready" && s.QABeforeAck() {
-		status = "reviewing"
+	if status == enum.ChangeSetReady && s.QABeforeAck() {
+		status = enum.ChangeSetReviewing
 	}
 	if files == nil {
 		files = []File{}
@@ -881,9 +888,12 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 	cb, _ := json.Marshal(checks)
 	var out ChangeSet
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		c, err := q.FinishChangeSetCheck(ctx, dbq.FinishChangeSetCheckParams{ID: id, Status: status, Files: fb, Checks: cb})
-		if err != nil {
+		if _, err := moveChangeSet(ctx, q, id, enum.ChangeSetChecking, status); err != nil {
 			return core.NotFound(err)
+		}
+		c, err := q.RecordChangeSetCheck(ctx, dbq.RecordChangeSetCheckParams{ID: id, Files: fb, Checks: cb})
+		if err != nil {
+			return err
 		}
 		if diff != "" {
 			if err := q.SetChangeSetDiff(ctx, dbq.SetChangeSetDiffParams{ChangeSetID: id, Diff: diff}); err != nil {
@@ -897,18 +907,18 @@ func (s *Service) FinishCheck(ctx context.Context, id uuid.UUID, checks []Check,
 		return out, err
 	}
 	note := checkNote(out.Status, checks)
-	if status == "reviewing" && s.reviewsMayStart(ctx, out.WorkItemID) == 0 {
+	if status == enum.ChangeSetReviewing && s.reviewsMayStart(ctx, out.WorkItemID) == 0 {
 		note = "Change set checked: all checks passed. QA reviews it once every task of its case is implemented."
 	}
 	s.runs.Note(ctx, out.RunID, note)
 	return out, nil
 }
 
-func checkNote(status string, checks []Check) string {
-	if status == "ready" {
+func checkNote(status enum.ChangeSetStatus, checks []Check) string {
+	if status == enum.ChangeSetReady {
 		return "Change set checked: all checks passed."
 	}
-	if status == "reviewing" {
+	if status == enum.ChangeSetReviewing {
 		return "Change set checked: all checks passed. QA reviews it before the ack."
 	}
 	var failed []string
@@ -922,8 +932,14 @@ func checkNote(status string, checks []Check) string {
 
 // MarkChangeSetMissing marks a change set the run never uploaded.
 func (s *Service) MarkChangeSetMissing(ctx context.Context, runID uuid.UUID) (bool, error) {
-	n, err := s.q.MarkChangeSetMissing(ctx, runID)
-	return n > 0, err
+	cs, err := s.q.ChangeSetForRun(ctx, runID)
+	if err == nil {
+		_, err = moveChangeSet(ctx, s.q, cs.ID, enum.ChangeSetPending, enum.ChangeSetMissing)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // the run submitted nothing, or its change was uploaded
+	}
+	return err == nil, err
 }
 
 // continuedBase is the commit a run that continues a paused task starts from: the paused change's
@@ -986,7 +1002,7 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 	if err != nil {
 		return err
 	}
-	if run.Status == "queued" || run.Status == "running" || run.Role != runs.RoleEngineer || run.WorkItemID == nil {
+	if run.Status == enum.RunQueued || run.Status == enum.RunRunning || run.Role != runs.RoleEngineer || run.WorkItemID == nil {
 		return nil
 	}
 	if n, err := s.q.UnsettledDependencyRequestsForRun(ctx, runID); err != nil || n > 0 {
@@ -1002,10 +1018,14 @@ func (s *Service) ContinueAfterDependencies(ctx context.Context, runID uuid.UUID
 		if err != nil {
 			return err
 		}
-		if len(others) > 0 && (others[0].Status == "queued" || others[0].Status == "running") {
+		if len(others) > 0 && (others[0].Status == enum.RunQueued || others[0].Status == enum.RunRunning) {
 			return nil // someone started it again meanwhile; the change stays paused
 		}
-		if _, err := q.ContinueChangeSet(ctx, runID); errors.Is(err, pgx.ErrNoRows) {
+		cs, err := q.ChangeSetForRun(ctx, runID)
+		if err == nil {
+			_, err = moveChangeSet(ctx, q, cs.ID, enum.ChangeSetPaused, enum.ChangeSetContinued)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // nothing paused, or continued already
 		} else if err != nil {
 			return err

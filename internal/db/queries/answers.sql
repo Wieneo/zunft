@@ -15,11 +15,10 @@ WHERE cs.status = 'question'
   AND cs.id = (SELECT c2.id FROM change_sets c2 WHERE c2.work_item_id = cs.work_item_id ORDER BY c2.created_at DESC LIMIT 1)
   AND NOT EXISTS (SELECT 1 FROM runs ru WHERE ru.work_item_id = cs.work_item_id AND ru.created_at > cs.created_at);
 
--- name: AnswerChangeSet :one
--- An engineer's answer; the run that continues the task starts with it.
-UPDATE change_sets SET status = 'continued', answer = @answer, answered_by = @answered_by, answered_at = now()
-WHERE id = @id AND status = 'question'
-RETURNING *;
+-- name: AnswerChangeSet :exec
+-- An engineer's answer; the run that continues the task starts with it. Its status moves with
+-- MoveChangeSet.
+UPDATE change_sets SET answer = @answer, answered_by = @answered_by, answered_at = now() WHERE id = @id;
 
 -- name: UserDisplayName :one
 SELECT display_name FROM users WHERE id = @id;

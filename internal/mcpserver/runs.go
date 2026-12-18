@@ -19,6 +19,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/memory"
 	"zunft/internal/qa"
@@ -391,13 +392,13 @@ func (s *runServer) submitResult(ctx context.Context, req *mcp.CallToolRequest, 
 	}
 	if err == nil {
 		out.Note = "Result submitted. Zunft packs your commits on this branch as a change set for an engineer to review. Your task is done: stop now."
-		if cs.Status == "paused" {
+		if cs.Status == enum.ChangeSetPaused {
 			out.Note = "Result submitted. Your change waits for an engineer's decision on the dependencies you asked for; Zunft continues the task in a new run once they decided. Your task is done: stop now."
 		}
 		if len(in.Elsewhere) > 0 {
 			out.Note += " What you named in elsewhere goes to the Architect, who plans it as a task of its own."
 		}
-		if cs.Status == "question" {
+		if cs.Status == enum.ChangeSetQuestion {
 			out.Note = "Question submitted. Zunft keeps your commits; once an engineer answers, a new run continues the task from them, with the answer. Your task is done: stop now."
 		}
 	}

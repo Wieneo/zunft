@@ -6,6 +6,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 )
 
@@ -17,8 +18,8 @@ type FindingsInput struct {
 type DecideFindingBody struct {
 	IDPath
 	Body struct {
-		Status string `json:"status" enum:"new,acknowledged,resolved,dismissed"`
-		Reason string `json:"reason,omitempty" maxLength:"1000" doc:"A note. Required to dismiss: the next audit reads it. Kept with acknowledged (why not now) and resolved (how it was fixed); dropped when a finding is reopened."`
+		Status enum.FindingStatus `json:"status" enum:"new,acknowledged,resolved,dismissed"`
+		Reason string             `json:"reason,omitempty" maxLength:"1000" doc:"A note. Required to dismiss: the next audit reads it. Kept with acknowledged (why not now) and resolved (how it was fixed); dropped when a finding is reopened."`
 	}
 }
 

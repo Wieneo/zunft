@@ -17,6 +17,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/modeljson"
 	"zunft/internal/runs"
 )
@@ -68,17 +69,17 @@ func New(pool *pgxpool.Pool, rs *runs.Service, eng *engineer.Service) *Service {
 
 // Design is a case's design with its versions, newest first.
 type Design struct {
-	ID        uuid.UUID  `json:"id"`
-	CaseID    uuid.UUID  `json:"caseId"`
-	Repo      runs.Repo  `json:"repo"`
-	Title     string     `json:"title"`
-	Ask       string     `json:"ask"`
-	FindingID *uuid.UUID `json:"findingId"`
-	Status    string     `json:"status" enum:"drafting,proposed,approved,failed,skipped" doc:"drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written"`
-	CreatedBy string     `json:"createdBy"`
-	CreatedAt time.Time  `json:"createdAt"`
-	DecidedBy string     `json:"decidedBy"`
-	DecidedAt *time.Time `json:"decidedAt"`
+	ID        uuid.UUID         `json:"id"`
+	CaseID    uuid.UUID         `json:"caseId"`
+	Repo      runs.Repo         `json:"repo"`
+	Title     string            `json:"title"`
+	Ask       string            `json:"ask"`
+	FindingID *uuid.UUID        `json:"findingId"`
+	Status    enum.DesignStatus `json:"status" enum:"drafting,proposed,approved,failed,skipped" doc:"drafting: the Architect works on it; proposed: it waits for an engineer; skipped: the Architect produced none, and the Engineer works from the task as written"`
+	CreatedBy string            `json:"createdBy"`
+	CreatedAt time.Time         `json:"createdAt"`
+	DecidedBy string            `json:"decidedBy"`
+	DecidedAt *time.Time        `json:"decidedAt"`
 	// Chosen is the option that was approved, from 0: by an engineer (DecidedBy), or by Zunft
 	// when every quote was found.
 	Chosen    *int            `json:"chosen"`
@@ -303,7 +304,7 @@ func (s *Service) startArchitect(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 	if err != nil {
 		return runs.Run{}, err
 	}
-	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "drafting"}); err != nil {
+	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: enum.DesignDrafting}); err != nil {
 		return runs.Run{}, err
 	}
 	return r, core.WriteAudit(ctx, q, actor, "run.start", r.ID.String(), map[string]any{"role": runs.RoleArchitect, "design": d.ID.String()})
@@ -545,7 +546,7 @@ func (s *Service) DesignRunEnded(ctx context.Context, run runs.Run) (*DesignToCh
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 			d, err := q.LockDesign(ctx, *run.DesignID)
-			if err != nil || d.Status != "drafting" {
+			if err != nil || d.Status != enum.DesignDrafting {
 				return err
 			}
 			rs, err := q.RunsForDesign(ctx, &d.ID)
@@ -556,9 +557,11 @@ func (s *Service) DesignRunEnded(ctx context.Context, run runs.Run) (*DesignToCh
 			if err != nil {
 				return err
 			}
-			fail := func() error { return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "failed"}) }
+			fail := func() error {
+				return q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: enum.DesignFailed})
+			}
 			switch {
-			case run.Status == "cancelled" || len(vs) > 0:
+			case run.Status == enum.RunCancelled || len(vs) > 0:
 				return fail()
 			case len(rs) < planTries && s.runs.RoleOn(runs.RoleArchitect):
 				_, err := s.startArchitect(ctx, tx, q, d.CreatedBy, planActor, d)
@@ -608,10 +611,10 @@ func (s *Service) ProposeDesign(ctx context.Context, version uuid.UUID, options 
 			return err
 		}
 		d, err := q.LockDesign(ctx, v.DesignID)
-		if err != nil || d.Status != "drafting" {
+		if err != nil || d.Status != enum.DesignDrafting {
 			return err
 		}
-		if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "proposed"}); err != nil {
+		if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: enum.DesignProposed}); err != nil {
 			return err
 		}
 		vs, err := q.DesignVersions(ctx, d.ID)
@@ -649,7 +652,7 @@ func (s *Service) ApproveDesign(ctx context.Context, by core.User, id uuid.UUID,
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if d.Status != "proposed" {
+		if d.Status != enum.DesignProposed {
 			return core.Invalid("The design doesn't wait for a decision.")
 		}
 		vs, err := q.DesignVersions(ctx, d.ID)
@@ -727,7 +730,7 @@ func (s *Service) ticket(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.D
 // skip gives up on a plan the Architect didn't produce: the Engineer starts from the task as
 // it was asked, in the design's repository.
 func (s *Service) skip(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.Design) error {
-	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: "skipped"}); err != nil {
+	if err := q.SetDesignStatus(ctx, dbq.SetDesignStatusParams{ID: d.ID, Status: enum.DesignSkipped}); err != nil {
 		return err
 	}
 	if err := core.WriteAudit(ctx, q, planActor, "design.skip", d.ID.String(), map[string]any{"tries": planTries}); err != nil {
@@ -776,8 +779,8 @@ func (s *Service) ReviseDesign(ctx context.Context, by core.User, id uuid.UUID, 
 			return core.NotFound(err)
 		}
 		switch {
-		case d.Status == "failed":
-		case d.Status != "proposed":
+		case d.Status == enum.DesignFailed:
+		case d.Status != enum.DesignProposed:
 			return core.Invalid("Only a proposed design can be revised.")
 		case feedback == "":
 			return core.Invalid("Say what the Architect should change.")

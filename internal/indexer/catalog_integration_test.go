@@ -13,6 +13,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/catalog"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/relations"
 	"zunft/internal/repocache"
@@ -85,7 +86,7 @@ func TestCatalogFromSummaries(t *testing.T) {
 		}}); err != nil {
 			t.Fatal(err)
 		}
-		run, _ = svc.Runs.Finish(ctx, run.ID, "succeeded", "")
+		run, _ = svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, "")
 		if err := rec.Record(ctx, run); err != nil {
 			t.Fatal(err)
 		}

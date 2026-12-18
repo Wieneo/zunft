@@ -12,6 +12,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -46,7 +47,7 @@ func (s *Service) StartConflictFix(ctx context.Context, conflictID uuid.UUID) (*
 			return err
 		}
 		// Moved on (merged, closed, a newer head), or a branch Zunft doesn't push over.
-		if pr.State != "open" || pr.WorkItemID == nil || pr.HeadSha != c.HeadSha || !strings.HasPrefix(pr.HeadBranch, "zunft/") {
+		if pr.State != enum.PullOpen || pr.WorkItemID == nil || pr.HeadSha != c.HeadSha || !strings.HasPrefix(pr.HeadBranch, "zunft/") {
 			note = "The pull request moved on, or the branch isn't Zunft's; the rebase is left."
 			return q.SetPullRequestConflictNote(ctx, dbq.SetPullRequestConflictNoteParams{ID: c.ID, Note: note})
 		}
@@ -60,7 +61,7 @@ func (s *Service) StartConflictFix(ctx context.Context, conflictID uuid.UUID) (*
 			note = "The pull request is in another repository than the task's; the Engineer rebases only the task's own."
 			return q.SetPullRequestConflictNote(ctx, dbq.SetPullRequestConflictNoteParams{ID: c.ID, Note: note})
 		}
-		if latest, err := q.RunsForWorkItem(ctx, &wi.ID); err == nil && len(latest) > 0 && (latest[0].Status == "queued" || latest[0].Status == "running") {
+		if latest, err := q.RunsForWorkItem(ctx, &wi.ID); err == nil && len(latest) > 0 && (latest[0].Status == enum.RunQueued || latest[0].Status == enum.RunRunning) {
 			note = "The Engineer was already working on the task."
 			return q.SetPullRequestConflictNote(ctx, dbq.SetPullRequestConflictNoteParams{ID: c.ID, Note: note})
 		}

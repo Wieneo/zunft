@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -41,10 +42,10 @@ func (e *env) changeFor(t *testing.T, wi engineer.WorkItem, file string) enginee
 		t.Fatal(err)
 	}
 	cs, err = e.svc.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, "")
-	if err != nil || cs.Status != "ready" {
+	if err != nil || cs.Status != enum.ChangeSetReady {
 		t.Fatalf("check: %+v, %v", cs, err)
 	}
-	if _, err := e.svc.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.svc.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	return cs
@@ -99,7 +100,7 @@ func TestPushWaitsForTheCase(t *testing.T) {
 	}
 
 	// The second task fails: the first change keeps waiting, for someone to run it again.
-	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, "failed", "the agent didn't submit its result"); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, enum.RunFailed, "the agent didn't submit its result"); err != nil {
 		t.Fatal(err)
 	}
 	if it, err := e.outbox.ProposeChangeSet(ctx, cs1); err != nil || it.ID != uuid.Nil {
@@ -129,7 +130,7 @@ func TestPushWaitsForTheCase(t *testing.T) {
 	if _, err := e.svc.Engineer.UploadChangeSet(ctx, threeRun, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Runs.Finish(ctx, threeRun.ID, "succeeded", ""); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, threeRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.outbox.ProposeCaseChanges(ctx, one.ID); err != nil {
@@ -174,10 +175,10 @@ func TestOpenPullProposesDespiteTheCase(t *testing.T) {
 	// The follow-up fix's change is ready: it proposes despite the waiting case.
 	cs := e.changeFor(t, one, "fix.go")
 	it, err := e.outbox.ProposeChangeSet(ctx, cs)
-	if err != nil || it.ID == uuid.Nil || it.Status != "pending" {
+	if err != nil || it.ID == uuid.Nil || it.Status != enum.OutboxPending {
 		t.Fatalf("propose a follow-up fix while the case waits = %+v, %v", it, err)
 	}
-	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, "succeeded", ""); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -204,7 +205,7 @@ func TestOpenPullProposesThroughTheWorkerPath(t *testing.T) {
 	if err := e.outbox.ProposeCaseChanges(ctx, one.ID); err != nil {
 		t.Fatal(err)
 	}
-	if it, err := e.outbox.ForChangeSet(ctx, first.ID); err != nil || it == nil || it.Status != "pending" {
+	if it, err := e.outbox.ForChangeSet(ctx, first.ID); err != nil || it == nil || it.Status != enum.OutboxPending {
 		t.Fatalf("the worker path proposed no item: %+v, %v", it, err)
 	}
 	// The backstop proposes a later fix of the ticket the same way.
@@ -212,13 +213,13 @@ func TestOpenPullProposesThroughTheWorkerPath(t *testing.T) {
 	if err := e.outbox.ProposeWaitingChanges(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if it, err := e.outbox.ForChangeSet(ctx, second.ID); err != nil || it == nil || it.Status != "pending" {
+	if it, err := e.outbox.ForChangeSet(ctx, second.ID); err != nil || it == nil || it.Status != enum.OutboxPending {
 		t.Fatalf("the backstop proposed no item: %+v, %v", it, err)
 	}
 	if n, _ := e.outbox.CountPending(ctx); n != 1 {
 		t.Errorf("pending = %d; a later fix supersedes the older proposal", n)
 	}
-	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, "succeeded", ""); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, twoRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 }

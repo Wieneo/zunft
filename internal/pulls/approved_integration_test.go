@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/outbox"
 )
 
@@ -74,7 +75,7 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 	head := cs.HeadSHA
 	for i := 1; i <= 3; i++ {
 		fix, it := e.failAndFix(t, wi, head, "fix"+string(rune('0'+i))+".go")
-		if it.Status != "acked" || it.ApprovedOnGitHub != "lena" {
+		if it.Status != enum.OutboxAcked || it.ApprovedOnGitHub != "lena" {
 			t.Fatalf("fix %d: %+v", i, it)
 		}
 		if err := e.outbox.Execute(ctx, it.ID, true); err != nil {
@@ -82,7 +83,7 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 		}
 		done, _ := e.outbox.Get(ctx, it.ID)
 		p := e.gh.Pull("example-org", "payments-api", 1)
-		if done.Status != "done" || p.HeadSHA != fix.HeadSHA {
+		if done.Status != enum.OutboxDone || p.HeadSHA != fix.HeadSHA {
 			t.Fatalf("fix %d pushed: %+v, head %s", i, done, p.HeadSHA)
 		}
 		last := p.Comments[len(p.Comments)-1].Body
@@ -98,7 +99,7 @@ func TestApprovedFixesGoWithoutAck(t *testing.T) {
 		t.Fatalf("auto pushes: %d", w.PullRequest.AutoPushes)
 	}
 	// The fourth waits for an engineer.
-	if _, it := e.failAndFix(t, wi, head, "fix4.go"); it.Status != "pending" || it.ApprovedOnGitHub != "" {
+	if _, it := e.failAndFix(t, wi, head, "fix4.go"); it.Status != enum.OutboxPending || it.ApprovedOnGitHub != "" {
 		t.Fatalf("the fourth fix: %+v", it)
 	}
 }
@@ -122,14 +123,14 @@ func TestApprovedFixAcksThroughTheWorkerPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, err := e.outbox.ForChangeSet(ctx, fix.ID)
-	if err != nil || it == nil || it.Status != "acked" || it.ApprovedOnGitHub != "lena" {
+	if err != nil || it == nil || it.Status != enum.OutboxAcked || it.ApprovedOnGitHub != "lena" {
 		t.Fatalf("the fix proposed through the worker path: %+v, %v", it, err)
 	}
 	// The backstop leaves the acked push standing.
 	if err := e.outbox.ProposeWaitingChanges(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if it, _ = e.outbox.ForChangeSet(ctx, fix.ID); it.Status != "acked" {
+	if it, _ = e.outbox.ForChangeSet(ctx, fix.ID); it.Status != enum.OutboxAcked {
 		t.Fatalf("the backstop disturbed the acked fix: %+v", it)
 	}
 }
@@ -148,7 +149,7 @@ func TestApprovalLetsWaitingFixGo(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	fix, it := e.failAndFix(t, wi, cs.HeadSHA, "fix.go")
-	if it.Status != "pending" {
+	if it.Status != enum.OutboxPending {
 		t.Fatalf("with the approval dismissed, the fix must wait: %+v", it)
 	}
 	if err := e.gh.Review("example-org", "payments-api", 1, "jonas", "APPROVED", ""); err != nil {
@@ -156,7 +157,7 @@ func TestApprovalLetsWaitingFixGo(t *testing.T) {
 	}
 	e.q.handled(t, e.svc)
 	it, _ = e.outbox.Get(ctx, it.ID)
-	if it.Status != "acked" || it.ApprovedOnGitHub != "jonas" {
+	if it.Status != enum.OutboxAcked || it.ApprovedOnGitHub != "jonas" {
 		t.Fatalf("after jonas approved: %+v", it)
 	}
 	// Someone pushes before Zunft does: Zunft doesn't push over it.
@@ -167,7 +168,7 @@ func TestApprovalLetsWaitingFixGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, _ = e.outbox.Get(ctx, it.ID)
-	if it.Status != "failed" || !strings.Contains(it.Error, "someone else pushed") {
+	if it.Status != enum.OutboxFailed || !strings.Contains(it.Error, "someone else pushed") {
 		t.Fatalf("pushing over someone else's commit: %+v", it)
 	}
 	if p := e.gh.Pull("example-org", "payments-api", 1); p.HeadSHA == fix.HeadSHA {

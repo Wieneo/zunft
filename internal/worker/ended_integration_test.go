@@ -13,6 +13,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/architect"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
 	"zunft/internal/runs"
@@ -47,7 +48,7 @@ func TestRunEndedFollowsUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := svc.Architect.CreateDesign(ctx, u, architect.DesignCreate{RepoID: repo.ID, Title: "Verify webhook signatures"})
-	if err != nil || d.Status != "drafting" || d.LatestRun == nil {
+	if err != nil || d.Status != enum.DesignDrafting || d.LatestRun == nil {
 		t.Fatalf("design = %+v, %v", d, err)
 	}
 	if _, err := svc.Runs.Cancel(ctx, u, d.LatestRun.ID); err != nil {
@@ -75,6 +76,6 @@ func TestRunEndedFollowsUp(t *testing.T) {
 	}()
 	waitFor(t, "the design to fail", func() bool {
 		got, err := svc.Architect.Design(ctx, d.ID)
-		return err == nil && got.Status == "failed"
+		return err == nil && got.Status == enum.DesignFailed
 	})
 }

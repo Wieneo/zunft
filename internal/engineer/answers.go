@@ -14,6 +14,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
 	"zunft/internal/dependencies"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -71,7 +72,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if cs.Status != "question" {
+		if cs.Status != enum.ChangeSetQuestion {
 			return core.Invalid("This result doesn't ask a question, or it was answered already.")
 		}
 		latest, err := q.LatestChangeSetForWorkItem(ctx, cs.WorkItemID)
@@ -89,7 +90,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, by core.User, changeSet uu
 		if err != nil {
 			return err
 		}
-		if _, err := q.AnswerChangeSet(ctx, dbq.AnswerChangeSetParams{ID: cs.ID, Answer: answer, AnsweredBy: &by.ID}); err != nil {
+		if _, err := moveChangeSet(ctx, q, cs.ID, enum.ChangeSetQuestion, enum.ChangeSetContinued); err != nil {
+			return err
+		}
+		if err := q.AnswerChangeSet(ctx, dbq.AnswerChangeSetParams{ID: cs.ID, Answer: answer, AnsweredBy: &by.ID}); err != nil {
 			return err
 		}
 		if err := core.WriteAudit(ctx, q, core.UserActor(by), "change_set.answer", cs.ID.String(), map[string]any{
@@ -122,7 +126,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		return "", err
 	}
 	// QA sent the change back: the run revises it (D102).
-	if cs.Status == "revised" {
+	if cs.Status == enum.ChangeSetRevised {
 		return s.revisionText(ctx, cs)
 	}
 	decided, err := s.q.DecidedDependencyRequestsForRun(ctx, prev)
@@ -156,7 +160,7 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 		who := cmp.Or(d.DecidedByName, "an engineer")
 		files := strings.Join(d.Paths, ", ")
 		switch {
-		case d.Status == "replaced":
+		case d.Status == enum.DependencyReplaced:
 			// Another command was approved for the same files; its fetch decides what's there.
 			with := fmt.Sprintf("`%s` with %s", d.ReplacedByCommand, strings.Join(d.ReplacedByPaths, ", "))
 			fmt.Fprintf(&b, "- `%s` with %s: not run. %s approved %s for this repository instead, which covers the same files.", d.Command, files, who, with)
@@ -168,13 +172,13 @@ func (s *Service) continuationText(ctx context.Context, prev uuid.UUID) (string,
 			default:
 				b.WriteString(" It ran, and Zunft repeats it before you start. Ask with that command, exactly as written, when you need it again: it goes through at once.\n")
 			}
-		case d.Status == "rejected":
+		case d.Status == enum.DependencyRejected:
 			fmt.Fprintf(&b, "- `%s` with %s: rejected by %s.", d.Command, files, who)
 			if r := strings.TrimSpace(d.DecisionReason); r != "" {
 				fmt.Fprintf(&b, " Their reason: %s", r)
 			}
 			b.WriteString(" Do without it.\n")
-		case d.Status == "failed":
+		case d.Status == enum.DependencyFailed:
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s, but it failed: %s\n", d.Command, files, who, strings.TrimSpace(d.Error))
 		case d.ExitCode != nil && *d.ExitCode != 0:
 			fmt.Fprintf(&b, "- `%s` with %s: approved by %s; the command ended with exit code %d. The end of its output:\n\n```\n%s\n```\n", d.Command, files, who, *d.ExitCode, dependencies.TailString(d.Output, 3000))

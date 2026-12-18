@@ -17,6 +17,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -91,7 +92,7 @@ func (s *Service) CreateReviewRequest(ctx context.Context, by core.User, in Revi
 	}
 	var id uuid.UUID
 	err = dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
-		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title, CreatedBy: &by.ID})
+		kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: enum.CaseKindReview, Title: in.Title, CreatedBy: &by.ID})
 		if err != nil {
 			return err
 		}
@@ -138,7 +139,7 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 		var rr dbq.ReviewRequest
 		action := "review_request.create"
 		if pr.ReviewRequestID == nil {
-			kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: "review", Title: in.Title})
+			kase, err := q.InsertCase(ctx, dbq.InsertCaseParams{Kind: enum.CaseKindReview, Title: in.Title})
 			if err != nil {
 				return err
 			}
@@ -152,7 +153,7 @@ func (s *Service) ReviewPull(ctx context.Context, pullID uuid.UUID, in ReviewReq
 			}
 		} else {
 			action = "review_request.review_again"
-			if c, err := q.LatestSplitForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == "running" {
+			if c, err := q.LatestSplitForRequest(ctx, pr.ReviewRequestID); err == nil && c.Status == enum.SplitRunning {
 				return core.Invalid("A review of this pull request is running in parts.")
 			}
 			if rr, err = q.UpdateReviewRequestHead(ctx, dbq.UpdateReviewRequestHeadParams{
@@ -199,7 +200,7 @@ func (s *Service) ReviewAgain(ctx context.Context, by core.User, id uuid.UUID) (
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if c, err := q.LatestSplitForRequest(ctx, &rr.ID); err == nil && c.Status == "running" {
+		if c, err := q.LatestSplitForRequest(ctx, &rr.ID); err == nil && c.Status == enum.SplitRunning {
 			return core.Invalid("A review of this change is running in parts. Cancel it first.")
 		}
 		// A pull request on GitHub is reviewed at its head now (step 5b).

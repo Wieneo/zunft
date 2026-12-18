@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const checkForRun = `-- name: CheckForRun :one
@@ -875,7 +876,7 @@ type UpsertPullRequestParams struct {
 	HeadBranch string
 	BaseBranch string
 	HeadSha    string
-	State      string
+	State      enum.PullState
 	Draft      bool
 	Author     string
 	WorkItemID *uuid.UUID
@@ -932,7 +933,7 @@ RETURNING id, pull_request_id, head_sha, status, failures, run_id, note, created
 type UpsertPullRequestCheckParams struct {
 	PullRequestID uuid.UUID
 	HeadSha       string
-	Status        string
+	Status        enum.CheckStatus
 	Failures      []byte
 	Pending       []string
 }

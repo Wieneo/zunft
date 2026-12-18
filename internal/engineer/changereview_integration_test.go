@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
 )
@@ -24,7 +25,7 @@ func (e *env) change(t *testing.T, run runs.Run, summary string) engineer.Change
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	cs, err = e.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true, Detail: "gitleaks found nothing."}}, []engineer.File{{Path: "stats/median.go", Added: 12}}, "diff\n")
@@ -40,7 +41,7 @@ func (e *env) change(t *testing.T, run runs.Run, summary string) engineer.Change
 // review runs QA on a change set in review and submits its verdict, or none.
 func (e *env) review(t *testing.T, cs engineer.ChangeSet, verdict string) runs.Briefing {
 	t.Helper()
-	if cs.Status != "reviewing" || cs.QA == nil || cs.QA.RunStatus != "queued" {
+	if cs.Status != enum.ChangeSetReviewing || cs.QA == nil || cs.QA.RunStatus != enum.RunQueued {
 		t.Fatalf("change set = %s, QA %+v: want it in review, QA queued", cs.Status, cs.QA)
 	}
 	qaRun, _, err := e.Runs.Start(t.Context(), cs.QA.RunID)
@@ -51,7 +52,7 @@ func (e *env) review(t *testing.T, cs engineer.ChangeSet, verdict string) runs.B
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := "failed"
+	status := enum.RunFailed
 	if verdict != "" {
 		if _, err := e.QA.SubmitReview(t.Context(), qaRun, qa.ReviewInput{
 			Verdict: verdict, Summary: "Median sorts the caller's slice.",
@@ -59,7 +60,7 @@ func (e *env) review(t *testing.T, cs engineer.ChangeSet, verdict string) runs.B
 		}); err != nil {
 			t.Fatal(err)
 		}
-		status = "succeeded"
+		status = enum.RunSucceeded
 	}
 	if _, err := e.Runs.Finish(t.Context(), qaRun.ID, status, ""); err != nil {
 		t.Fatal(err)
@@ -99,7 +100,7 @@ func TestQABeforeAck(t *testing.T) {
 	if err != nil || ready != nil {
 		t.Fatalf("after QA asked for changes: %+v, %v; want the Engineer to revise it", ready, err)
 	}
-	if got, _ := e.Engineer.ChangeSet(t.Context(), cs.ID); got.Status != "revised" || got.QA.Review == nil || got.QA.Review.Verdict != "request_changes" {
+	if got, _ := e.Engineer.ChangeSet(t.Context(), cs.ID); got.Status != enum.ChangeSetRevised || got.QA.Review == nil || got.QA.Review.Verdict != "request_changes" {
 		t.Errorf("change set = %s, QA %+v", got.Status, got.QA)
 	}
 
@@ -147,7 +148,7 @@ func TestQABeforeAck(t *testing.T) {
 	}
 	e.review(t, cs3, "request_changes")
 	ready, err = e.Engineer.MoveReviewedChangeSet(t.Context(), cs3.ID)
-	if err != nil || ready == nil || ready.Status != "ready" || ready.ID != cs3.ID {
+	if err != nil || ready == nil || ready.Status != enum.ChangeSetReady || ready.ID != cs3.ID {
 		t.Fatalf("after %d rounds: %+v, %v; want it ready for the ack", 2, ready, err)
 	}
 	if again, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs3.ID); err != nil || again != nil {
@@ -168,7 +169,7 @@ func TestQAApprovesOrFails(t *testing.T) {
 	e := setupWith(t, 1_000_000, func(c *runs.Config) { c.QABeforeAck = true })
 	cs := e.change(t, e.EngineerRun(t, "Add Median"), "Added Median with tests.")
 	e.review(t, cs, "approve")
-	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != enum.ChangeSetReady {
 		t.Fatalf("approved: %+v, %v", ready, err)
 	}
 
@@ -189,7 +190,7 @@ func TestQAApprovesOrFails(t *testing.T) {
 	if ids, err := e.Engineer.ReviewedChangeSets(t.Context()); err != nil || len(ids) != 1 || ids[0] != cs.ID {
 		t.Errorf("reviewed = %v, %v", ids, err)
 	}
-	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != "ready" {
+	if ready, err := e.Engineer.MoveReviewedChangeSet(t.Context(), cs.ID); err != nil || ready == nil || ready.Status != enum.ChangeSetReady {
 		t.Fatalf("after two failed QA runs: %+v, %v; want it ready without a review", ready, err)
 	}
 }
@@ -198,7 +199,7 @@ func TestQAApprovesOrFails(t *testing.T) {
 func TestNoQABeforeAck(t *testing.T) {
 	e := setup(t, 1_000_000)
 	cs := e.change(t, e.EngineerRun(t, "Add Median"), "Added Median with tests.")
-	if cs.Status != "ready" || cs.QA != nil {
+	if cs.Status != enum.ChangeSetReady || cs.QA != nil {
 		t.Errorf("change set = %s, QA %+v", cs.Status, cs.QA)
 	}
 }

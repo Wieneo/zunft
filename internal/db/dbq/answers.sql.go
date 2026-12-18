@@ -12,10 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const answerChangeSet = `-- name: AnswerChangeSet :one
-UPDATE change_sets SET status = 'continued', answer = $1, answered_by = $2, answered_at = now()
-WHERE id = $3 AND status = 'question'
-RETURNING id, run_id, work_item_id, status, summary, question, branch, base_sha, head_sha, bundle_size, test_command, test_exit, test_output, files, checks, created_at, uploaded_at, checked_at, answer, answered_by, answered_at, qa_rounds, merged_at, pr_title, pr_body
+const answerChangeSet = `-- name: AnswerChangeSet :exec
+UPDATE change_sets SET answer = $1, answered_by = $2, answered_at = now() WHERE id = $3
 `
 
 type AnswerChangeSetParams struct {
@@ -24,38 +22,11 @@ type AnswerChangeSetParams struct {
 	ID         uuid.UUID
 }
 
-// An engineer's answer; the run that continues the task starts with it.
-func (q *Queries) AnswerChangeSet(ctx context.Context, arg AnswerChangeSetParams) (ChangeSet, error) {
-	row := q.db.QueryRow(ctx, answerChangeSet, arg.Answer, arg.AnsweredBy, arg.ID)
-	var i ChangeSet
-	err := row.Scan(
-		&i.ID,
-		&i.RunID,
-		&i.WorkItemID,
-		&i.Status,
-		&i.Summary,
-		&i.Question,
-		&i.Branch,
-		&i.BaseSha,
-		&i.HeadSha,
-		&i.BundleSize,
-		&i.TestCommand,
-		&i.TestExit,
-		&i.TestOutput,
-		&i.Files,
-		&i.Checks,
-		&i.CreatedAt,
-		&i.UploadedAt,
-		&i.CheckedAt,
-		&i.Answer,
-		&i.AnsweredBy,
-		&i.AnsweredAt,
-		&i.QaRounds,
-		&i.MergedAt,
-		&i.PrTitle,
-		&i.PrBody,
-	)
-	return i, err
+// An engineer's answer; the run that continues the task starts with it. Its status moves with
+// MoveChangeSet.
+func (q *Queries) AnswerChangeSet(ctx context.Context, arg AnswerChangeSetParams) error {
+	_, err := q.db.Exec(ctx, answerChangeSet, arg.Answer, arg.AnsweredBy, arg.ID)
+	return err
 }
 
 const countOpenQuestions = `-- name: CountOpenQuestions :one

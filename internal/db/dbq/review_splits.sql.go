@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const activeSplitRuns = `-- name: ActiveSplitRuns :many
@@ -42,7 +43,7 @@ UPDATE review_splits SET status = $1, error = $2, finished_at = now() WHERE id =
 `
 
 type FinishSplitParams struct {
-	Status string
+	Status enum.SplitStatus
 	Error  string
 	ID     uuid.UUID
 }
@@ -107,7 +108,7 @@ RETURNING id, split_id, idx, kind, title, files, tokens, status, attempts, run_i
 type InsertPartParams struct {
 	SplitID uuid.UUID
 	Idx     int32
-	Kind    string
+	Kind    enum.PartKind
 	Title   string
 	Files   []string
 	Tokens  int32
@@ -149,7 +150,7 @@ RETURNING id, kind, review_request_id, status, plan, summary, error, created_by,
 
 type InsertSplitParams struct {
 	ReviewRequestID *uuid.UUID
-	Status          string
+	Status          enum.SplitStatus
 	Plan            []byte
 	Error           string
 	CreatedBy       *uuid.UUID
@@ -202,7 +203,7 @@ func (q *Queries) LatestSplitForRequest(ctx context.Context, reviewRequestID *uu
 }
 
 const listParts = `-- name: ListParts :many
-SELECT t.id, t.split_id, t.idx, t.kind, t.title, t.files, t.tokens, t.status, t.attempts, t.run_id, t.result, t.error, r.status AS run_status, r.tokens_used AS run_tokens, r.error AS run_error
+SELECT t.id, t.split_id, t.idx, t.kind, t.title, t.files, t.tokens, t.status, t.attempts, t.run_id, t.result, t.error, coalesce(r.status, '')::text AS run_status, r.tokens_used AS run_tokens, r.error AS run_error
 FROM review_parts t LEFT JOIN runs r ON r.id = t.run_id
 WHERE t.split_id = $1 ORDER BY t.idx
 `
@@ -211,16 +212,16 @@ type ListPartsRow struct {
 	ID        uuid.UUID
 	SplitID   uuid.UUID
 	Idx       int32
-	Kind      string
+	Kind      enum.PartKind
 	Title     string
 	Files     []string
 	Tokens    int32
-	Status    string
+	Status    enum.PartStatus
 	Attempts  int32
 	RunID     *uuid.UUID
 	Result    []byte
 	Error     string
-	RunStatus *string
+	RunStatus string
 	RunTokens *int32
 	RunError  *string
 }
@@ -326,7 +327,7 @@ UPDATE review_parts SET status = $1, error = $2 WHERE id = $3
 `
 
 type SettlePartParams struct {
-	Status string
+	Status enum.PartStatus
 	Error  string
 	ID     uuid.UUID
 }

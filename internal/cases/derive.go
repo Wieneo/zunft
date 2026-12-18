@@ -10,6 +10,7 @@ import (
 
 	"zunft/internal/architect"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
@@ -108,7 +109,7 @@ func hasKind(gates []CaseGate, kinds ...string) bool {
 // Engineer didn't start on the ticket again.
 func awaitsPull(wi engineer.WorkItem, ob *outbox.Item) bool {
 	cs, run := wi.ChangeSet, wi.LatestRun
-	return ob != nil && ob.Status == "done" && ob.OpenPullURL != "" && ob.FinishedAt != nil &&
+	return ob != nil && ob.Status == enum.OutboxDone && ob.OpenPullURL != "" && ob.FinishedAt != nil &&
 		cs != nil && cs.ID == derefID(ob.ChangeSetID) && cs.MergedAt == nil && run != nil && cs.RunID == run.ID &&
 		wi.PullRequest == nil && len(wi.PullRequests) == 0
 }
@@ -120,7 +121,7 @@ func awaitsPull(wi engineer.WorkItem, ob *outbox.Item) bool {
 // was before Zunft looked for merges.
 func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, awaitsMerge bool) (stage, state, status string) {
 	run, cs, pr := wi.LatestRun, wi.ChangeSet, wi.PullRequest
-	prOpen := pr != nil && pr.State == "open"
+	prOpen := pr != nil && pr.State == enum.PullOpen
 	switch {
 	case hasKind(gates, "question"):
 		return "implement", you, "The Engineer asks you something"
@@ -134,24 +135,24 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "ship", you, "Pushed: open the pull request"
 	case run == nil:
 		return "implement", waiting, "Not started"
-	case run.Status == "queued":
+	case run.Status == enum.RunQueued:
 		return "implement", waiting, "Waits for a model slot"
-	case run.Status == "running" && prOpen:
+	case run.Status == enum.RunRunning && prOpen:
 		return "ship", active, "The Engineer fixes failing checks"
-	case run.Status == "running":
+	case run.Status == enum.RunRunning:
 		return "implement", active, "The Engineer is at work"
 	}
 	if cs == nil || cs.RunID != run.ID {
 		// A run on top of a pushed change that was stopped, by a person or by Zunft because the
 		// checks it was to fix don't fail any more (D127), leaves the change as it is on GitHub:
 		// its pull request says where the task stands.
-		if prOpen && run.Status == "cancelled" {
+		if prOpen && run.Status == enum.RunCancelled {
 			return shipState(pr)
 		}
 		switch run.Status {
-		case "cancelled":
+		case enum.RunCancelled:
 			return "implement", failed, "Stopped"
-		case "timed_out":
+		case enum.RunTimedOut:
 			return "implement", failed, "The run took too long"
 		}
 		if prOpen {
@@ -160,30 +161,30 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "implement", failed, "The run ended without a result"
 	}
 	switch cs.Status {
-	case "pending", "checking":
+	case enum.ChangeSetPending, enum.ChangeSetChecking:
 		return "implement", active, "Zunft checks the change"
-	case "reviewing":
+	case enum.ChangeSetReviewing:
 		if cs.QA == nil {
 			// QA starts on a case's changes together, once all of them are there (D113).
 			return "review", waiting, "QA waits for the case's other tasks"
 		}
-		if cs.QA.RunStatus == "queued" {
+		if cs.QA.RunStatus == enum.RunQueued {
 			return "review", waiting, "QA waits for a model slot"
 		}
 		return "review", active, "QA reviews the change"
-	case "revised":
+	case enum.ChangeSetRevised:
 		return "implement", active, "The Engineer revises it after QA's review"
-	case "question":
+	case enum.ChangeSetQuestion:
 		return "implement", you, "The Engineer asks you something"
-	case "paused":
+	case enum.ChangeSetPaused:
 		return "implement", you, "Dependencies wait for a decision"
-	case "continued":
+	case enum.ChangeSetContinued:
 		return "implement", active, "Goes on in a new run"
-	case "empty":
+	case enum.ChangeSetEmpty:
 		return done, done, "No change needed"
-	case "rejected":
+	case enum.ChangeSetRejected:
 		return "implement", failed, "The change failed Zunft's checks"
-	case "missing":
+	case enum.ChangeSetMissing:
 		return "implement", failed, "The change wasn't uploaded"
 	}
 	// ready: the change is checked; the outbox and GitHub take it from here.
@@ -191,13 +192,13 @@ func deriveTicket(wi engineer.WorkItem, ob *outbox.Item, gates []CaseGate, await
 		return "ship", active, "Proposing the push"
 	}
 	switch ob.Status {
-	case "acked", "running":
+	case enum.OutboxAcked, enum.OutboxRunning:
 		return "ship", active, "Pushing"
-	case "failed":
+	case enum.OutboxFailed:
 		return "ship", failed, "The push failed"
-	case "rejected":
+	case enum.OutboxRejected:
 		return done, done, "The push was rejected"
-	case "superseded":
+	case enum.OutboxSuperseded:
 		return "implement", active, "A newer change replaces it"
 	}
 	if pr == nil && len(wi.PullRequests) == 0 {
@@ -232,7 +233,7 @@ func shipTicket(wi engineer.WorkItem) (string, string, string) {
 		if state != done {
 			return stage, state, fmt.Sprintf("%s in %s", status, repoOf(p))
 		}
-		if p.State == "merged" {
+		if p.State == enum.PullMerged {
 			merged++
 		}
 	}
@@ -245,9 +246,9 @@ func shipTicket(wi engineer.WorkItem) (string, string, string) {
 // shipState is where a pushed change stands on GitHub.
 func shipState(pr *runs.PullRequest) (string, string, string) {
 	switch pr.State {
-	case "merged":
+	case enum.PullMerged:
 		return done, done, fmt.Sprintf("#%d merged", pr.Number)
-	case "closed":
+	case enum.PullClosed:
 		return done, done, fmt.Sprintf("#%d closed without merging", pr.Number)
 	}
 	switch {
@@ -255,11 +256,11 @@ func shipState(pr *runs.PullRequest) (string, string, string) {
 	// hasn't seen done yet (D126).
 	case pr.Checks == nil || pr.Checks.HeadSHA != pr.HeadSHA:
 		return "ship", ci, fmt.Sprintf("#%d waits for CI", pr.Number)
-	case pr.Checks.Status == "failed":
+	case pr.Checks.Status == enum.CheckFailed:
 		return "ship", failed, fmt.Sprintf("Checks failed on #%d", pr.Number)
 	// Nothing failed, and commit statuses haven't reported: the task says which, since one may
 	// wait for a review and not for CI (D127).
-	case pr.Checks.Status == "pending":
+	case pr.Checks.Status == enum.CheckPending:
 		return "ship", ci, fmt.Sprintf("#%d waits for %s", pr.Number, named(pr.Checks.Pending))
 	}
 	return "ship", ci, fmt.Sprintf("#%d waits for a merge", pr.Number)
@@ -280,7 +281,7 @@ func named(checks []string) string {
 // deriveReview says where a review of a person's pull request stands.
 func deriveReview(rr qa.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage, state, status string) {
 	run := rr.LatestRun
-	splitRunning := rr.Split != nil && rr.Split.Status == "running"
+	splitRunning := rr.Split != nil && rr.Split.Status == enum.SplitRunning
 	switch {
 	case hasKind(gates, "post"):
 		return "post", you, "QA's review waits to be posted"
@@ -288,9 +289,9 @@ func deriveReview(rr qa.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage
 		return "review", you, "Dependencies wait for approval"
 	case splitRunning:
 		return "review", active, "QA reviews it in parts"
-	case run != nil && run.Status == "running":
+	case run != nil && run.Status == enum.RunRunning:
 		return "review", active, "QA is at work"
-	case run != nil && run.Status == "queued":
+	case run != nil && run.Status == enum.RunQueued:
 		return "review", waiting, "Waits for a model slot"
 	case rr.Review == nil && run == nil:
 		return "review", waiting, "Being planned"
@@ -301,15 +302,15 @@ func deriveReview(rr qa.ReviewRequest, ob *outbox.Item, gates []CaseGate) (stage
 		return done, done, "Reviewed"
 	}
 	switch ob.Status {
-	case "done":
+	case enum.OutboxDone:
 		return done, done, "Posted"
-	case "rejected":
+	case enum.OutboxRejected:
 		return done, done, "Not posted"
-	case "withdrawn":
+	case enum.OutboxWithdrawn:
 		return done, done, "Not posted"
-	case "failed":
+	case enum.OutboxFailed:
 		return "post", failed, "Posting failed"
-	case "acked", "running":
+	case enum.OutboxAcked, enum.OutboxRunning:
 		return "post", active, "Posting"
 	}
 	return "post", you, "QA's review waits to be posted"
@@ -340,7 +341,7 @@ func (c *Case) deriveCase() {
 		items = append([]item{{d.Stage, d.State, d.Note}}, items...)
 	}
 	defs := ticketStages
-	if c.Kind == "review" {
+	if c.Kind == enum.CaseKindReview {
 		defs = reviewStages
 	}
 	if c.Design != nil {
@@ -351,15 +352,15 @@ func (c *Case) deriveCase() {
 	if c.verifying {
 		defs = append(append([]stageDef{}, defs...), verifyStage)
 		allDone := len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return it.stage != done })
-		switch open := c.Finding.Status == "new" || c.Finding.Status == "acknowledged"; {
+		switch open := c.Finding.Status == enum.FindingNew || c.Finding.Status == enum.FindingAcknowledged; {
 		case !open && len(items) > 0:
-			items = append(items, item{done, done, "The finding is " + c.Finding.Status})
+			items = append(items, item{done, done, "The finding is " + string(c.Finding.Status)})
 		case open && allDone:
 			stage, state, status := c.verify()
 			items = append(items, item{stage, state, status})
 		}
 	}
-	if c.Kind == "finding" && c.Finding != nil {
+	if c.Kind == enum.CaseKindFinding && c.Finding != nil {
 		c.Stages = append(c.Stages, CaseStage{Name: "audit", Label: "Audit", Role: runs.RoleAuditor, State: done, Note: c.Finding.Severity + " finding"})
 	}
 	for _, d := range defs {
@@ -409,7 +410,7 @@ func (c *Case) deriveCase() {
 	if len(items) == 0 {
 		c.State, c.Column = waiting, "implement"
 	}
-	if c.Status == "closed" {
+	if c.Status == enum.CaseClosed {
 		c.State = "closed"
 	}
 	switch {
@@ -431,7 +432,7 @@ func (c *Case) deriveCase() {
 			}
 		}
 	}
-	if c.Status == "closed" {
+	if c.Status == enum.CaseClosed {
 		c.Summary = "Closed"
 		if c.ClosedBy != "" {
 			c.Summary += " by " + c.ClosedBy
@@ -459,7 +460,7 @@ func repoOf(p *runs.PullRequest) string {
 // engineer, is being drafted, or failed), else the newest.
 func current(designs []architect.Design) *architect.Design {
 	for i, d := range designs {
-		if d.Status != "approved" && d.Status != "skipped" {
+		if d.Status != enum.DesignApproved && d.Status != enum.DesignSkipped {
 			return &designs[i]
 		}
 	}
@@ -473,19 +474,19 @@ func current(designs []architect.Design) *architect.Design {
 func deriveDesign(d architect.Design) (stage, state, status string) {
 	run := d.LatestRun
 	switch d.Status {
-	case "approved":
+	case enum.DesignApproved:
 		return done, done, "Design approved"
-	case "skipped":
+	case enum.DesignSkipped:
 		return done, done, "No design: the Architect's runs ended without one"
-	case "proposed":
+	case enum.DesignProposed:
 		return "design", you, "The design has a quote Zunft didn't find; it waits for your approval"
-	case "failed":
+	case enum.DesignFailed:
 		return "design", failed, "The Architect's run ended without a design"
 	}
 	switch {
-	case run != nil && run.Status == "queued":
+	case run != nil && run.Status == enum.RunQueued:
 		return "design", waiting, "The Architect waits for a model slot"
-	case run != nil && run.Status == "running":
+	case run != nil && run.Status == enum.RunRunning:
 		return "design", active, "The Architect is at work"
 	}
 	return "design", active, "Zunft checks the design's evidence"
@@ -504,23 +505,23 @@ func designAt(d architect.Design) time.Time {
 func (c *Case) verify() (stage, state, status string) {
 	chk := c.Check
 	if chk == nil || chk.CreatedAt.Before(c.lastWork) {
-		c.needsCheck = c.Status == "open"
+		c.needsCheck = c.Status == enum.CaseOpen
 		return "verify", waiting, "The Auditor checks the finding again"
 	}
 	switch chk.Status {
-	case "checking":
-		if chk.Run != nil && chk.Run.Status == "queued" {
+	case enum.FindingCheckChecking:
+		if chk.Run != nil && chk.Run.Status == enum.RunQueued {
 			return "verify", waiting, "The Auditor waits for a model slot"
 		}
 		return "verify", active, "The Auditor checks the finding again"
-	case "holds":
+	case enum.FindingCheckHolds:
 		at := chk.CreatedAt
 		if chk.FinishedAt != nil {
 			at = *chk.FinishedAt
 		}
 		c.Gates = append(c.Gates, CaseGate{Kind: "holds", ID: chk.ID, Title: "The finding still holds", Role: runs.RoleAuditor, Stage: "verify", Repo: c.Finding.Repo, CreatedAt: at})
 		return "verify", you, "The finding still holds"
-	case "failed":
+	case enum.FindingCheckFailed:
 		return "verify", failed, "Checking the finding failed"
 	}
 	return done, done, "The finding is gone"

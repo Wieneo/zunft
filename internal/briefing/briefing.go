@@ -15,6 +15,7 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
@@ -198,7 +199,7 @@ func (b *Builder) Build(ctx context.Context, viewer core.User, req Request) (str
 	}
 	var related []findings.Finding
 	for _, f := range open {
-		if f.Status != "new" && f.Status != "acknowledged" {
+		if f.Status != enum.FindingNew && f.Status != enum.FindingAcknowledged {
 			continue
 		}
 		if (repo != nil && f.Repo == repo.Name) || slices.ContainsFunc(mine, func(s catalog.Service) bool { return slices.Contains(f.Services, s.Name) }) {
@@ -226,9 +227,9 @@ func (b *Builder) Build(ctx context.Context, viewer core.User, req Request) (str
 			if wi.Repo.ID == repo.ID && len(recent) < 5 {
 				status := "no run yet"
 				if wi.ChangeSet != nil {
-					status = "change set " + wi.ChangeSet.Status
+					status = "change set " + string(wi.ChangeSet.Status)
 				} else if wi.LatestRun != nil {
-					status = "run " + wi.LatestRun.Status
+					status = "run " + string(wi.LatestRun.Status)
 				}
 				recent = append(recent, fmt.Sprintf("- %s (%s)", wi.Title, status))
 			}

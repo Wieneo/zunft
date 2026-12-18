@@ -12,6 +12,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/githubapp"
 	"zunft/internal/githubapp/githubtest"
 	"zunft/internal/outbox"
@@ -74,7 +75,7 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, _ = e.outbox.Get(ctx, it.ID)
-	if it.Status != "done" || !strings.Contains(it.Result, "Opened draft pull request #1") {
+	if it.Status != enum.OutboxDone || !strings.Contains(it.Result, "Opened draft pull request #1") {
 		t.Fatalf("after the push: %+v", it)
 	}
 	p := gh.Pull("example-org", "stats", 1)
@@ -96,7 +97,7 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 		t.Errorf("tokens that can write: %d, want 1 (the outbox's)", write)
 	}
 	wi, err := e.svc.Engineer.WorkItem(ctx, e.wi.ID)
-	if err != nil || wi.PullRequest == nil || wi.PullRequest.Number != 1 || wi.PullRequest.State != "open" || !wi.PullRequest.Draft || wi.PullRequest.HeadSHA != cs.HeadSHA {
+	if err != nil || wi.PullRequest == nil || wi.PullRequest.Number != 1 || wi.PullRequest.State != enum.PullOpen || !wi.PullRequest.Draft || wi.PullRequest.HeadSHA != cs.HeadSHA {
 		t.Fatalf("the ticket's pull request: %+v, %v", wi.PullRequest, err)
 	}
 
@@ -113,7 +114,7 @@ func TestPushOpensDraftPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	it2, _ = e.outbox.Get(ctx, it2.ID)
-	if it2.Status != "done" || !strings.Contains(it2.Result, "Updated pull request #1") {
+	if it2.Status != enum.OutboxDone || !strings.Contains(it2.Result, "Updated pull request #1") {
 		t.Fatalf("second push: %+v", it2)
 	}
 	p = gh.Pull("example-org", "stats", 1)
@@ -142,7 +143,7 @@ func TestPushLeavesPullRequestToPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, _ = e.outbox.Get(ctx, it.ID)
-	if it.Status != "done" || !strings.Contains(it.Result, "Pushed "+cs.Branch) || !strings.Contains(it.Result, "waits for a person to open the pull request") {
+	if it.Status != enum.OutboxDone || !strings.Contains(it.Result, "Pushed "+cs.Branch) || !strings.Contains(it.Result, "waits for a person to open the pull request") {
 		t.Fatalf("after the push: %+v", it)
 	}
 	if n := len(gh.Pulls("example-org", "stats")); n != 0 {
@@ -181,7 +182,7 @@ func TestPushLeavesPullRequestToPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	it2, _ = e.outbox.Get(ctx, it2.ID)
-	if it2.Status != "done" || !strings.Contains(it2.Result, "Updated pull request #1") || it2.OpenPullURL != "" {
+	if it2.Status != enum.OutboxDone || !strings.Contains(it2.Result, "Updated pull request #1") || it2.OpenPullURL != "" {
 		t.Fatalf("second push: %+v", it2)
 	}
 	p := gh.Pull("example-org", "stats", 1)

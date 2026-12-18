@@ -24,6 +24,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -287,7 +288,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if d.Status != "ready" || !d.Automatic {
+	if d.Status != enum.DependencyReady || !d.Automatic {
 		http.Error(w, "The request has no result to unpack.", http.StatusConflict)
 		return
 	}

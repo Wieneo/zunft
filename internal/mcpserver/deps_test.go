@@ -16,6 +16,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -78,7 +79,7 @@ func TestRequestDependenciesOverMCP(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			work, _ := svc.Dependencies.DependencyWork(context.Background(), run)
 			for _, w := range work {
-				if w.Status == "files" {
+				if w.Status == enum.DependencyFiles {
 					_, _ = svc.Dependencies.UploadDependencyFiles(context.Background(), run, w.ID, []dependencies.DependencyFile{{Path: "go.mod", Content: "module demo\n"}}, nil)
 					return
 				}

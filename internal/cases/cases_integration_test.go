@@ -19,6 +19,7 @@ import (
 	"zunft/internal/cases"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
@@ -151,7 +152,7 @@ func TestCaseOfTickets(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := e.only(t)
-	if c.ID != wi.CaseID || c.Kind != "task" || c.Title != "Verify webhook signatures" || c.CreatedBy != "Lena Hoffmann" || len(c.Tickets) != 1 {
+	if c.ID != wi.CaseID || c.Kind != enum.CaseKindTask || c.Title != "Verify webhook signatures" || c.CreatedBy != "Lena Hoffmann" || len(c.Tickets) != 1 {
 		t.Fatalf("case = %+v", c)
 	}
 	if c.State != "pending" || c.Column != "implement" || c.Summary != "Waits for a model slot" || stage(c, "implement").State != "pending" {
@@ -174,7 +175,7 @@ func TestCaseOfTickets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
@@ -250,33 +251,33 @@ func TestSettleAndClose(t *testing.T) {
 	if _, err := e.runs.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.State != "done" || c.Column != "done" || c.Status != "open" || c.Summary != "No change needed" {
+	if c := e.only(t); c.State != "done" || c.Column != "done" || c.Status != enum.CaseOpen || c.Summary != "No change needed" {
 		t.Fatalf("before settling: %+v", c)
 	}
 	if err := e.cases.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.Status != "done" || c.EndedAt == nil {
+	if c := e.only(t); c.Status != enum.CaseDone || c.EndedAt == nil {
 		t.Fatalf("settled: %+v", c)
 	}
 	// Running the Engineer again opens it again.
 	if _, err := e.runs.Engineer.StartEngineer(t.Context(), e.user, wi.ID); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.Status != "open" || c.State != "pending" {
+	if c := e.only(t); c.Status != enum.CaseOpen || c.State != "pending" {
 		t.Fatalf("again: %+v", c)
 	}
 	c, err := e.cases.Close(t.Context(), e.user, wi.CaseID, "Not worth it.")
-	if err != nil || c.Status != "closed" || c.State != "closed" || c.ClosedBy != "Lena Hoffmann" || c.CloseReason != "Not worth it." {
+	if err != nil || c.Status != enum.CaseClosed || c.State != "closed" || c.ClosedBy != "Lena Hoffmann" || c.CloseReason != "Not worth it." {
 		t.Fatalf("closed = %+v, %v", c, err)
 	}
 	if err := e.cases.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.Status != "closed" {
+	if c := e.only(t); c.Status != enum.CaseClosed {
 		t.Errorf("settling reopened a closed case: %+v", c)
 	}
 	if _, err := e.runs.Engineer.CreateWorkItem(t.Context(), e.user, engineer.WorkItemInput{RepoID: e.repo.ID, Title: "More", Case: &c.ID}); err == nil {
@@ -302,7 +303,7 @@ func TestSettleLeavesOldCases(t *testing.T) {
 	if _, err := e.runs.Engineer.UploadChangeSet(t.Context(), run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.cases.Settle(t.Context()); err != nil {
@@ -312,7 +313,7 @@ func TestSettleLeavesOldCases(t *testing.T) {
 	if _, err := e.pool.Exec(t.Context(), "UPDATE runs SET status = 'running', finished_at = NULL WHERE id = $1", run.ID); err != nil {
 		t.Fatal(err)
 	}
-	status := func() string {
+	status := func() enum.CaseStatus {
 		t.Helper()
 		if err := e.cases.Settle(t.Context()); err != nil {
 			t.Fatal(err)
@@ -326,13 +327,13 @@ func TestSettleLeavesOldCases(t *testing.T) {
 	if _, err := e.pool.Exec(t.Context(), "UPDATE cases SET ended_at = now() - interval '30 days' WHERE id = $1", wi.CaseID); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(); got != "done" {
+	if got := status(); got != enum.CaseDone {
 		t.Errorf("a case that ended a month ago is %s after settling, want done", got)
 	}
 	if _, err := e.pool.Exec(t.Context(), "UPDATE cases SET ended_at = now() - interval '1 day' WHERE id = $1", wi.CaseID); err != nil {
 		t.Fatal(err)
 	}
-	if got := status(); got != "open" {
+	if got := status(); got != enum.CaseOpen {
 		t.Errorf("a case that ended yesterday is %s after settling, want open", got)
 	}
 }
@@ -345,7 +346,7 @@ func TestReviewCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := e.only(t)
-	if c.ID != rr.CaseID || c.Kind != "review" || len(c.Reviews) != 1 || c.Column != "review" || c.Summary != "Being planned" {
+	if c.ID != rr.CaseID || c.Kind != enum.CaseKindReview || len(c.Reviews) != 1 || c.Column != "review" || c.Summary != "Being planned" {
 		t.Fatalf("review case = %+v", c)
 	}
 	if len(c.Stages) != 2 || c.Stages[0].Name != "review" || c.Stages[1].Name != "post" {
@@ -377,7 +378,7 @@ func TestReviewPostWithdrawn(t *testing.T) {
 	if _, err := e.runs.QA.SubmitReview(ctx, run, qa.ReviewInput{Verdict: "request_changes", Summary: "Formats euros but drops the cents."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	rr, err = e.runs.QA.ReviewRequest(ctx, rr.ID)
@@ -423,7 +424,7 @@ func TestReviewPostWithdrawn(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := e.cases.Get(ctx, rr.CaseID); err != nil || c.Status != "done" || c.EndedAt == nil {
+	if c, err := e.cases.Get(ctx, rr.CaseID); err != nil || c.Status != enum.CaseDone || c.EndedAt == nil {
 		t.Errorf("the case didn't end: %s, %v", c.Status, err)
 	}
 }
@@ -449,10 +450,10 @@ func TestTicketInReview(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	if cs, err = e.runs.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != "reviewing" {
+	if cs, err = e.runs.Engineer.FinishCheck(t.Context(), cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil || cs.Status != enum.ChangeSetReviewing {
 		t.Fatalf("checked = %+v, %v", cs, err)
 	}
 	c := e.only(t)
@@ -473,7 +474,7 @@ func TestTicketInReview(t *testing.T) {
 	if _, err := e.runs.QA.SubmitReview(t.Context(), qaRun, qa.ReviewInput{Verdict: "comment", Summary: "Fine; one nit."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), qaRun.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), qaRun.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	d := e.everyRunListed(t, c.ID)
@@ -521,7 +522,7 @@ func TestReviewWaitsForTheOtherTasks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
@@ -552,7 +553,7 @@ func (e env) readyChange(t *testing.T, svc agents.Set, ob *outbox.Service, wi en
 	}
 	run := *wi.LatestRun
 	var err error
-	if run.Status == "queued" {
+	if run.Status == enum.RunQueued {
 		run, _, err = svc.Runs.Start(ctx, run.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -567,7 +568,7 @@ func (e env) readyChange(t *testing.T, svc agents.Set, ob *outbox.Service, wi en
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
@@ -663,7 +664,7 @@ func TestDesignCase(t *testing.T) {
 		t.Fatalf("drafting: column %s, state %s, stages %+v", c.Column, c.State, c.Stages)
 	}
 	// The Architect's run is reached from the case's page from the start, while it still waits.
-	if rs := stage(e.everyRunListed(t, c.ID).Case, "design").Runs; len(rs) != 1 || rs[0].ID != d.LatestRun.ID || rs[0].Status != "queued" || rs[0].What != "" {
+	if rs := stage(e.everyRunListed(t, c.ID).Case, "design").Runs; len(rs) != 1 || rs[0].ID != d.LatestRun.ID || rs[0].Status != enum.RunQueued || rs[0].What != "" {
 		t.Fatalf("the design stage's runs while the Architect waits: %+v", rs)
 	}
 	run, _, err := e.runs.Runs.Start(t.Context(), d.LatestRun.ID)
@@ -679,7 +680,7 @@ func TestDesignCase(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	tc, err := e.runs.Architect.DesignRunEnded(t.Context(), run)
@@ -701,7 +702,7 @@ func TestDesignCase(t *testing.T) {
 		t.Errorf("approved: gates %+v, tickets %d, column %s, state %s, stages %+v", c.Gates, len(c.Tickets), c.Column, c.State, c.Stages)
 	}
 	det := e.everyRunListed(t, c.ID)
-	if rs := stage(det.Case, "design").Runs; len(rs) != 1 || rs[0].ID != run.ID || rs[0].Status != "succeeded" {
+	if rs := stage(det.Case, "design").Runs; len(rs) != 1 || rs[0].ID != run.ID || rs[0].Status != enum.RunSucceeded {
 		t.Errorf("the design stage's runs: %+v", rs)
 	}
 	var texts []string
@@ -779,7 +780,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	c := e.only(t)
@@ -790,7 +791,7 @@ func TestFindingCaseVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = e.only(t)
-	if c.Status != "open" || c.Check == nil || c.Check.Status != "checking" || c.Check.Run == nil || c.Check.Run.Role != "auditor" || c.Summary != "The Auditor waits for a model slot" {
+	if c.Status != enum.CaseOpen || c.Check == nil || c.Check.Status != enum.FindingCheckChecking || c.Check.Run == nil || c.Check.Run.Role != "auditor" || c.Summary != "The Auditor waits for a model slot" {
 		t.Fatalf("after settling: status %s, check %+v, summary %q", c.Status, c.Check, c.Summary)
 	}
 	if err := e.cases.Settle(ctx); err != nil {
@@ -824,7 +825,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check, audit.FindingCheckInput{Holds: true, Reason: "Still reads the body unchecked.", Path: "/home/agent/work/repo/internal/webhooks/handler.go", Line: 44, Quote: "body, _ := io.ReadAll(r.Body)"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, check.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, check.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	c = e.only(t)
@@ -837,12 +838,12 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c = e.only(t); c.Status != "open" {
+	if c = e.only(t); c.Status != enum.CaseOpen {
 		t.Errorf("a case whose finding holds ended: %s", c.Status)
 	}
 
 	// Someone fixed it outside Zunft and asks again; this time it's gone.
-	if c, err = e.cases.Recheck(ctx, e.user, c.ID); err != nil || c.Check.Status != "checking" || c.Check.CreatedBy != "Lena Hoffmann" {
+	if c, err = e.cases.Recheck(ctx, e.user, c.ID); err != nil || c.Check.Status != enum.FindingCheckChecking || c.Check.CreatedBy != "Lena Hoffmann" {
 		t.Fatalf("recheck = %+v, %v", c.Check, err)
 	}
 	if _, err := e.cases.Recheck(ctx, e.user, c.ID); err == nil {
@@ -855,10 +856,10 @@ func TestFindingCaseVerified(t *testing.T) {
 	if _, err := e.runs.Audit.SubmitFindingCheck(ctx, check2, audit.FindingCheckInput{Reason: "The handler verifies the HMAC first now."}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, check2.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, check2.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e.findings.Get(ctx, f.ID); got.Status != "resolved" || !strings.Contains(got.Reason, "verifies the HMAC") {
+	if got, _ := e.findings.Get(ctx, f.ID); got.Status != enum.FindingResolved || !strings.Contains(got.Reason, "verifies the HMAC") {
 		t.Errorf("the finding = %s, %q", got.Status, got.Reason)
 	}
 	if c = e.only(t); c.State != "done" || stage(c, "verify").State != "done" {
@@ -867,7 +868,7 @@ func TestFindingCaseVerified(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c = e.only(t); c.Status != "done" {
+	if c = e.only(t); c.Status != enum.CaseDone {
 		t.Errorf("the case didn't end: %s", c.Status)
 	}
 	// Both checks' runs are reached from the verify stage, the newer one first.
@@ -906,7 +907,7 @@ func TestFindingCheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _, _ := e.runs.Runs.Start(ctx, chk.Run.ID)
-	run, err = e.runs.Runs.Finish(ctx, run.ID, "failed", "The agent ended without submitting its result.")
+	run, err = e.runs.Runs.Finish(ctx, run.ID, enum.RunFailed, "The agent ended without submitting its result.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -914,7 +915,7 @@ func TestFindingCheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := e.runs.Audit.LatestFindingCheck(ctx, wi.CaseID)
-	if got.Status != "failed" || !strings.Contains(got.Reason, "without submitting") {
+	if got.Status != enum.FindingCheckFailed || !strings.Contains(got.Reason, "without submitting") {
 		t.Errorf("check = %+v", got)
 	}
 }
@@ -934,7 +935,7 @@ func (e env) pushed(t *testing.T, wi engineer.WorkItem, sha string) uuid.UUID {
 	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	var cs uuid.UUID
@@ -981,7 +982,7 @@ func TestPushedBranchWaitsForItsMerge(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c = e.only(t); c.Status != "open" || c.Check != nil {
+	if c = e.only(t); c.Status != enum.CaseOpen || c.Check != nil {
 		t.Fatalf("settling before the merge: status %s, check %+v", c.Status, c.Check)
 	}
 
@@ -1019,7 +1020,7 @@ func TestPushedBranchWaitsForItsMerge(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c = e.only(t); c.Check == nil || c.Check.Status != "checking" {
+	if c = e.only(t); c.Check == nil || c.Check.Status != enum.FindingCheckChecking {
 		t.Fatalf("after the merge: check %+v", c.Check)
 	}
 	d := e.everyRunListed(t, c.ID)
@@ -1055,7 +1056,7 @@ func TestPushedBranchWithoutSeeingTheMerge(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.Status != "done" {
+	if c := e.only(t); c.Status != enum.CaseDone {
 		t.Fatalf("settling opened an ended case again: %s", c.Status)
 	}
 	if _, err := e.pool.Exec(ctx, `UPDATE cases SET status = 'open', ended_at = NULL WHERE id = $1`, wi.CaseID); err != nil {
@@ -1076,7 +1077,7 @@ func TestPushedBranchWithoutSeeingTheMerge(t *testing.T) {
 	if err := e.cases.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c := e.only(t); c.Status != "done" {
+	if c := e.only(t); c.Status != enum.CaseDone {
 		t.Errorf("the case didn't end: %s", c.Status)
 	}
 }
@@ -1247,7 +1248,7 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 	if _, err := e.runs.Engineer.UploadChangeSet(ctx, run, engineer.Upload{Branch: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.cases.Settle(ctx); err != nil {
@@ -1292,7 +1293,7 @@ func TestWaitingDependenciesAreListedOnce(t *testing.T) {
 	listed := map[uuid.UUID][]place{}
 	for _, c := range all {
 		for _, g := range c.Gates {
-			if c.Status == "open" && g.Kind == "dependencies" {
+			if c.Status == enum.CaseOpen && g.Kind == "dependencies" {
 				listed[g.ID] = append(listed[g.ID], place{c.ID, g.Stage})
 			}
 		}

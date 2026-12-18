@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 )
 
 // Pull requests as people see them, shared by the reviews QA does of them and the tickets whose
@@ -13,17 +14,17 @@ import (
 
 // PullRequest is a pull request on GitHub that Zunft knows.
 type PullRequest struct {
-	ID         uuid.UUID `json:"id"`
-	Number     int       `json:"number"`
-	URL        string    `json:"url"`
-	Title      string    `json:"title"`
-	HeadBranch string    `json:"headBranch"`
-	BaseBranch string    `json:"baseBranch"`
-	HeadSHA    string    `json:"headSha"`
-	State      string    `json:"state" enum:"open,closed,merged"`
-	Draft      bool      `json:"draft"`
-	Author     string    `json:"author" doc:"The GitHub user who opened it"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID         uuid.UUID      `json:"id"`
+	Number     int            `json:"number"`
+	URL        string         `json:"url"`
+	Title      string         `json:"title"`
+	HeadBranch string         `json:"headBranch"`
+	BaseBranch string         `json:"baseBranch"`
+	HeadSHA    string         `json:"headSha"`
+	State      enum.PullState `json:"state" enum:"open,closed,merged"`
+	Draft      bool           `json:"draft"`
+	Author     string         `json:"author" doc:"The GitHub user who opened it"`
+	UpdatedAt  time.Time      `json:"updatedAt"`
 	// ApprovedBy is the GitHub login of a person whose approval stands, as the webhooks tell;
 	// AutoPushes how many fixes Zunft pushed without an ack because of one (D98).
 	ApprovedBy string `json:"approvedBy"`
@@ -56,7 +57,7 @@ type Checks struct {
 	HeadSHA string    `json:"headSha"`
 	// Status: failed, some check failed; pending, none failed and some commit statuses haven't
 	// reported; passed, all are in and none failed.
-	Status string `json:"status" enum:"passed,failed,pending" doc:"failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed"`
+	Status enum.CheckStatus `json:"status" enum:"passed,failed,pending" doc:"failed: a check failed. pending: none failed, some commit statuses haven't reported. passed: all are in, none failed"`
 	// Failures is what failed; with another status, what had failed before the checks were run
 	// again.
 	Failures []CheckFailure `json:"failures" doc:"What failed; when the status isn't failed, what had failed before the checks were run again"`

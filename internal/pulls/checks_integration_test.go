@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -61,7 +62,7 @@ func (e *env) engineer(t *testing.T, run runs.Run, wi engineer.WorkItem, file st
 	if cs, err = e.runs.Engineer.FinishCheck(ctx, cs.ID, []engineer.Check{{Name: "No secrets", OK: true}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.runs.Runs.Finish(ctx, run.ID, "succeeded", ""); err != nil {
+	if _, err := e.runs.Runs.Finish(ctx, run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	return cs
@@ -82,7 +83,7 @@ func (e *env) push(t *testing.T, cs engineer.ChangeSet) string {
 		t.Fatal(err)
 	}
 	it, _ = e.outbox.Get(ctx, it.ID)
-	if it.Status != "done" {
+	if it.Status != enum.OutboxDone {
 		t.Fatalf("push: %+v", it)
 	}
 	return it.Result
@@ -174,7 +175,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 		t.Fatalf("the task's pull request: %+v, %v", w.PullRequest, err)
 	}
 	ck := w.PullRequest.Checks
-	if ck.Status != "failed" || len(ck.Failures) != 1 || ck.Failures[0].Name != "test" || ck.RunID == nil || ck.HeadSHA != cs.HeadSHA {
+	if ck.Status != enum.CheckFailed || len(ck.Failures) != 1 || ck.Failures[0].Name != "test" || ck.RunID == nil || ck.HeadSHA != cs.HeadSHA {
 		t.Fatalf("checks: %+v", ck)
 	}
 	if !strings.Contains(ck.Failures[0].Log, "--- FAIL: TestCents") || strings.Contains(ck.Failures[0].Log, "2026-12-11T") {

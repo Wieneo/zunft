@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"zunft/internal/enum"
 )
 
 const caseByPrefix = `-- name: CaseByPrefix :one
@@ -144,7 +145,7 @@ RETURNING id, kind, title, finding_id, status, created_by, created_at, ended_at,
 `
 
 type InsertCaseParams struct {
-	Kind      string
+	Kind      enum.CaseKind
 	Title     string
 	FindingID *uuid.UUID
 	CreatedBy *uuid.UUID

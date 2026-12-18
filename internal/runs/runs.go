@@ -25,6 +25,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/jira"
 )
 
@@ -213,12 +214,12 @@ var gitRef = regexp.MustCompile(`^[A-Za-z0-9._/@^~-]+$`)
 func ValidRef(s string) bool { return gitRef.MatchString(s) && !strings.HasPrefix(s, "-") }
 
 type Run struct {
-	ID              uuid.UUID  `json:"id"`
-	Role            string     `json:"role" enum:"qa,engineer,indexer,auditor,compactor,architect"`
-	Status          string     `json:"status" enum:"queued,running,succeeded,failed,cancelled,timed_out"`
-	RepoID          uuid.UUID  `json:"repoId"`
-	ReviewRequestID *uuid.UUID `json:"reviewRequestId"`
-	WorkItemID      *uuid.UUID `json:"workItemId"`
+	ID              uuid.UUID      `json:"id"`
+	Role            string         `json:"role" enum:"qa,engineer,indexer,auditor,compactor,architect"`
+	Status          enum.RunStatus `json:"status" enum:"queued,running,succeeded,failed,cancelled,timed_out"`
+	RepoID          uuid.UUID      `json:"repoId"`
+	ReviewRequestID *uuid.UUID     `json:"reviewRequestId"`
+	WorkItemID      *uuid.UUID     `json:"workItemId"`
 	// PartID is set for a run that does a part of split work, e.g. a large review's part.
 	PartID      *uuid.UUID `json:"partId"`
 	TokenBudget int        `json:"tokenBudget"`
@@ -270,7 +271,7 @@ func (r Run) LatestDeadline() time.Time {
 }
 
 // Active reports whether the run may still act: started, not ended, before its deadline.
-func (r Run) Active() bool { return r.Status == "running" && time.Now().Before(r.Deadline) }
+func (r Run) Active() bool { return r.Status == enum.RunRunning && time.Now().Before(r.Deadline) }
 
 func (s *Service) Run(ctx context.Context, id uuid.UUID) (Run, error) {
 	r, err := s.q.GetRun(ctx, id)
@@ -302,7 +303,7 @@ func (s *Service) Start(ctx context.Context, id uuid.UUID) (Run, string, error) 
 
 // Finish ends a run: succeeded when it submitted its result, else failed with the reason.
 // A run that ended already (cancelled, timed out) keeps its outcome.
-func (s *Service) Finish(ctx context.Context, id uuid.UUID, status, reason string) (Run, error) {
+func (s *Service) Finish(ctx context.Context, id uuid.UUID, status enum.RunStatus, reason string) (Run, error) {
 	var out Run
 	err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
 		r, err := q.FinishRun(ctx, dbq.FinishRunParams{ID: id, Status: status, Error: reason})
@@ -316,7 +317,7 @@ func (s *Service) Finish(ctx context.Context, id uuid.UUID, status, reason strin
 		return s.Run(ctx, id)
 	}
 	if err == nil {
-		s.Note(ctx, id, fmt.Sprintf("Run ended: %s.", strings.ReplaceAll(status, "_", " ")))
+		s.Note(ctx, id, fmt.Sprintf("Run ended: %s.", strings.ReplaceAll(string(status), "_", " ")))
 	}
 	return out, err
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -120,7 +121,7 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 	if err != nil {
 		return err
 	}
-	if pr.State != "open" || pr.HeadSha != sha || pr.WorkItemID == nil {
+	if pr.State != enum.PullOpen || pr.HeadSha != sha || pr.WorkItemID == nil {
 		return nil // moved on
 	}
 	looked := func(changed bool) error {
@@ -182,7 +183,7 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 	if err := looked(changed); err != nil {
 		return err
 	}
-	if before != nil && before.Status == "failed" && now.Status != "failed" {
+	if before != nil && before.Status == enum.CheckFailed && now.Status != enum.CheckFailed {
 		s.log.Info("github: the checks don't fail any more", "pull", pr.Number, "stoppedFix", before.RunID != nil && now.RunID == nil)
 		// A notice Zunft posted is edited to say the checks pass, instead of staying stale.
 		if pr.CheckNoticeCommentID != 0 {
@@ -190,7 +191,7 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 		}
 	}
 	// A failure nobody tried to fix yet, and for which nothing said why not.
-	if now.Status != "failed" || now.RunID != nil || now.Note != "" {
+	if now.Status != enum.CheckFailed || now.RunID != nil || now.Note != "" {
 		return nil
 	}
 	last, err := s.q.LastPushedHead(ctx, pr.WorkItemID)
@@ -215,7 +216,7 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 
 // knownFailure is the failure Zunft recorded for the same run of a check, nil if it is new.
 func knownFailure(known *runs.Checks, f runs.CheckFailure) *runs.CheckFailure {
-	if known == nil || known.Status != "failed" {
+	if known == nil || known.Status != enum.CheckFailed {
 		return nil
 	}
 	for i, k := range known.Failures {

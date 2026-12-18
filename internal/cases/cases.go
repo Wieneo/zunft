@@ -23,6 +23,7 @@ import (
 	"zunft/internal/db/dbq"
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
@@ -85,10 +86,10 @@ func (s *Service) Open(ctx context.Context, by core.User, in OpenInput) (Opened,
 
 // Case is a case as people see it.
 type Case struct {
-	ID     uuid.UUID `json:"id"`
-	Kind   string    `json:"kind" enum:"task,finding,review" doc:"What started it: a person's request, a finding, or a person's pull request"`
-	Title  string    `json:"title"`
-	Status string    `json:"status" enum:"open,done,closed"`
+	ID     uuid.UUID       `json:"id"`
+	Kind   enum.CaseKind   `json:"kind" enum:"task,finding,review" doc:"What started it: a person's request, a finding, or a person's pull request"`
+	Title  string          `json:"title"`
+	Status enum.CaseStatus `json:"status" enum:"open,done,closed"`
 	// State is where it stands as a whole; Column is its earliest unfinished stage, where the
 	// pipeline shows it; Summary says it in a few words.
 	State   string   `json:"state" enum:"you,active,ci,failed,pending,done,closed" doc:"you: it waits for a person; active: agents at work; ci: waits for CI or a merge"`
@@ -340,7 +341,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	}
 	c.designs = designs
 	for _, d := range designs {
-		if d.Status == "proposed" {
+		if d.Status == enum.DesignProposed {
 			c.Gates = append(c.Gates, CaseGate{Kind: "design", ID: d.ID, Title: "Approve the Architect's design", Role: runs.RoleArchitect, Stage: "design", Repo: d.Repo.Name, CreatedAt: designAt(d)})
 		}
 		c.addRepo(d.Repo.Name)
@@ -361,7 +362,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 	}
 	// A pushed branch waits for its merge in a case that is still open, and only while the case's
 	// finding is: once that is gone or dismissed, nothing is left to wait for (D111).
-	awaitsMerge := r.Status == "open" && (c.Finding == nil || c.Finding.Status == "new" || c.Finding.Status == "acknowledged")
+	awaitsMerge := r.Status == enum.CaseOpen && (c.Finding == nil || c.Finding.Status == enum.FindingNew || c.Finding.Status == enum.FindingAcknowledged)
 	for _, w := range wis {
 		wi, err := s.engineer.WorkItem(ctx, w.ID)
 		if err != nil {
@@ -404,7 +405,7 @@ func (s *Service) build(ctx context.Context, r dbq.Case, p pending) (Case, error
 		c.touch(rr.CreatedAt, rr.LatestRun, v.Outbox)
 	}
 	// A finding's case ends once the Auditor no longer sees the finding (D104).
-	if c.Kind == "finding" && c.Finding != nil && s.runs.RoleOn(runs.RoleAuditor) {
+	if c.Kind == enum.CaseKindFinding && c.Finding != nil && s.runs.RoleOn(runs.RoleAuditor) {
 		if c.Check, err = s.audit.LatestFindingCheck(ctx, r.ID); err != nil {
 			return c, err
 		}
@@ -433,7 +434,7 @@ func (c *Case) worked(wi engineer.WorkItem, ob *outbox.Item) {
 		later(wi.ChangeSet.MergedAt)
 	}
 	for i := range wi.PullRequests {
-		if p := &wi.PullRequests[i]; p.State != "open" {
+		if p := &wi.PullRequests[i]; p.State != enum.PullOpen {
 			later(&p.UpdatedAt)
 		}
 	}
@@ -512,14 +513,14 @@ func (s *Service) Settle(ctx context.Context) error {
 			return err
 		}
 		switch {
-		case r.Status == "open" && c.needsCheck:
+		case r.Status == enum.CaseOpen && c.needsCheck:
 			// Everything in the finding's case is done: the Auditor checks the finding again.
 			if _, cerr := s.audit.StartFindingCheck(ctx, nil, id, c.Finding.ID); cerr != nil {
 				s.log.Warn("cases: check the finding again", "case", id, "err", cerr)
 			}
-		case r.Status == "open" && c.State == "done":
+		case r.Status == enum.CaseOpen && c.State == "done":
 			_, err = s.q.EndCase(ctx, id)
-		case r.Status == "done" && c.State != "done":
+		case r.Status == enum.CaseDone && c.State != "done":
 			_, err = s.q.ReopenCase(ctx, id)
 		}
 		if err != nil {
@@ -539,15 +540,15 @@ func (s *Service) Recheck(ctx context.Context, by core.User, id uuid.UUID) (Case
 	if err != nil {
 		return Case{}, err
 	}
-	if r.Kind != "finding" || r.FindingID == nil {
+	if r.Kind != enum.CaseKindFinding || r.FindingID == nil {
 		return Case{}, core.Invalid("Only a finding's case has a finding to check.")
 	}
-	if r.Status == "closed" {
+	if r.Status == enum.CaseClosed {
 		return Case{}, core.Invalid("The case is closed.")
 	}
 	if c, err := s.audit.LatestFindingCheck(ctx, id); err != nil {
 		return Case{}, err
-	} else if c != nil && c.Status == "checking" {
+	} else if c != nil && c.Status == enum.FindingCheckChecking {
 		return Case{}, core.Invalid("The Auditor checks it already.")
 	}
 	if _, err := s.audit.StartFindingCheck(ctx, &by, id, *r.FindingID); err != nil {

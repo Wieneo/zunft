@@ -28,3 +28,34 @@ sql:
               import: time
               type: Time
               pointer: true
+          # The columns that say where work stands carry their own types (internal/enum).
+          - column: runs.status
+            go_type: { import: zunft/internal/enum, type: RunStatus }
+          - column: change_sets.status
+            go_type: { import: zunft/internal/enum, type: ChangeSetStatus }
+          - column: outbox_items.status
+            go_type: { import: zunft/internal/enum, type: OutboxStatus }
+          - column: outbox_items.kind
+            go_type: { import: zunft/internal/enum, type: OutboxKind }
+          - column: cases.status
+            go_type: { import: zunft/internal/enum, type: CaseStatus }
+          - column: cases.kind
+            go_type: { import: zunft/internal/enum, type: CaseKind }
+          - column: designs.status
+            go_type: { import: zunft/internal/enum, type: DesignStatus }
+          - column: review_splits.status
+            go_type: { import: zunft/internal/enum, type: SplitStatus }
+          - column: review_parts.status
+            go_type: { import: zunft/internal/enum, type: PartStatus }
+          - column: review_parts.kind
+            go_type: { import: zunft/internal/enum, type: PartKind }
+          - column: pull_requests.state
+            go_type: { import: zunft/internal/enum, type: PullState }
+          - column: pull_request_checks.status
+            go_type: { import: zunft/internal/enum, type: CheckStatus }
+          - column: findings.status
+            go_type: { import: zunft/internal/enum, type: FindingStatus }
+          - column: finding_checks.status
+            go_type: { import: zunft/internal/enum, type: FindingCheckStatus }
+          - column: dependency_requests.status
+            go_type: { import: zunft/internal/enum, type: DependencyStatus }

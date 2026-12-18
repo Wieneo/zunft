@@ -27,6 +27,7 @@ import (
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/memory"
 	"zunft/internal/memory/memorytest"
@@ -178,7 +179,7 @@ func TestRepositoryTicketAndCase(t *testing.T) {
 	}
 	var list []cases.Case
 	if code := s.call(t, http.MethodGet, "/api/cases", nil, &list); code != http.StatusOK || len(list) != 1 || list[0].ID != opened.CaseID ||
-		list[0].Kind != "task" || list[0].CreatedBy != "Lena Hoffmann" || list[0].Design == nil || list[0].Design.ID != *opened.DesignID || len(list[0].Tickets) != 0 {
+		list[0].Kind != enum.CaseKindTask || list[0].CreatedBy != "Lena Hoffmann" || list[0].Design == nil || list[0].Design.ID != *opened.DesignID || len(list[0].Tickets) != 0 {
 		t.Fatalf("the change's case: %d %+v", code, list)
 	}
 	var one cases.CaseDetail

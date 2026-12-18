@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/runs"
 )
 
@@ -27,7 +28,7 @@ func (e *env) task(t *testing.T, title string, caseID uuid.UUID) (engineer.WorkI
 func (e *env) qaOf(t *testing.T, id uuid.UUID) *engineer.ChangeSetQA {
 	t.Helper()
 	cs, err := e.Engineer.ChangeSet(t.Context(), id)
-	if err != nil || cs.Status != "reviewing" {
+	if err != nil || cs.Status != enum.ChangeSetReviewing {
 		t.Fatalf("change set = %s, %v; want it in review", cs.Status, err)
 	}
 	return cs.QA
@@ -50,7 +51,7 @@ func TestQAWaitsForTheCase(t *testing.T) {
 
 	// The first change is checked while the second task is still at work: QA doesn't start.
 	cs1 := e.change(t, first, "The service reads GREETING.")
-	if cs1.Status != "reviewing" || cs1.QA != nil {
+	if cs1.Status != enum.ChangeSetReviewing || cs1.QA != nil {
 		t.Fatalf("the first change = %s, QA %+v; want it to wait for the other task", cs1.Status, cs1.QA)
 	}
 	if n, err := e.Engineer.StartWaitingReviews(ctx); err != nil || n != 0 {
@@ -62,7 +63,7 @@ func TestQAWaitsForTheCase(t *testing.T) {
 	}
 
 	// The second task fails: the first change keeps waiting, for someone to run it again.
-	if _, err := e.Runs.Finish(ctx, second.ID, "failed", "the agent didn't submit its result"); err != nil {
+	if _, err := e.Runs.Finish(ctx, second.ID, enum.RunFailed, "the agent didn't submit its result"); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := e.Engineer.StartWaitingReviews(ctx); err != nil || n != 0 || e.qaOf(t, cs1.ID) != nil {
@@ -92,11 +93,11 @@ func TestQAWaitsForTheCase(t *testing.T) {
 	if _, err := e.Engineer.UploadChangeSet(ctx, third, engineer.Upload{Branch: e.branchOf(t, third)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Runs.Finish(ctx, third.ID, "succeeded", ""); err != nil {
+	if _, err := e.Runs.Finish(ctx, third.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	for name, id := range map[string]uuid.UUID{"first": cs1.ID, "second": cs2.ID} {
-		if q := e.qaOf(t, id); q == nil || q.RunStatus != "queued" {
+		if q := e.qaOf(t, id); q == nil || q.RunStatus != enum.RunQueued {
 			t.Errorf("the %s change: QA %+v; want it queued now", name, q)
 		}
 	}
@@ -108,7 +109,7 @@ func TestQAWaitsForTheCase(t *testing.T) {
 	// A task added now doesn't stop the reviews that started; its own change is reviewed when it
 	// is checked, as nothing else is being implemented then.
 	_, fourth := e.task(t, "Mention GREETING in the changelog", one.CaseID)
-	if q := e.qaOf(t, cs1.ID); q == nil || q.RunStatus != "queued" {
+	if q := e.qaOf(t, cs1.ID); q == nil || q.RunStatus != enum.RunQueued {
 		t.Errorf("a later task took back a review that had started: %+v", q)
 	}
 	if cs4 := e.change(t, fourth, "Changelog entry."); cs4.QA == nil {

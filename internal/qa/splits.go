@@ -14,6 +14,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 	"zunft/internal/organizer"
 	"zunft/internal/runs"
 )
@@ -21,9 +22,9 @@ import (
 // Split is the work organizer's job file of a review split into parts (work-organizer.md): the
 // plan, each part's QA run and result, the synthesis that merges them, and the cost so far.
 type Split struct {
-	ID     uuid.UUID      `json:"id"`
-	Status string         `json:"status" enum:"running,done,failed,cancelled"`
-	Plan   organizer.Plan `json:"plan"`
+	ID     uuid.UUID        `json:"id"`
+	Status enum.SplitStatus `json:"status" enum:"running,done,failed,cancelled"`
+	Plan   organizer.Plan   `json:"plan"`
 	// Summary is the running summary: what the finished parts found, in a few lines each.
 	Summary     string     `json:"summary"`
 	Error       string     `json:"error"`
@@ -36,17 +37,17 @@ type Split struct {
 }
 
 type Part struct {
-	ID       uuid.UUID `json:"id"`
-	Kind     string    `json:"kind" enum:"part,ocr,synthesis"`
-	Title    string    `json:"title"`
-	Files    []string  `json:"files"`
-	Tokens   int       `json:"tokens" doc:"Estimated tokens of the part's diff"`
-	Status   string    `json:"status" enum:"pending,running,done,failed"`
-	Attempts int       `json:"attempts"`
+	ID       uuid.UUID       `json:"id"`
+	Kind     enum.PartKind   `json:"kind" enum:"part,ocr,synthesis"`
+	Title    string          `json:"title"`
+	Files    []string        `json:"files"`
+	Tokens   int             `json:"tokens" doc:"Estimated tokens of the part's diff"`
+	Status   enum.PartStatus `json:"status" enum:"pending,running,done,failed"`
+	Attempts int             `json:"attempts"`
 	// The latest attempt's run.
-	RunID     *uuid.UUID `json:"runId"`
-	RunStatus string     `json:"runStatus"`
-	RunTokens int        `json:"runTokens"`
+	RunID     *uuid.UUID     `json:"runId"`
+	RunStatus enum.RunStatus `json:"runStatus"`
+	RunTokens int            `json:"runTokens"`
 	// A part's review; the synthesis' is the review request's review.
 	Result *ReviewInput `json:"result"`
 	Error  string       `json:"error"`
@@ -90,13 +91,13 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 			return err
 		}
 		raw, _ := json.Marshal(plan)
-		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &rr.ID, Status: "running", Plan: raw, CreatedBy: by})
+		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &rr.ID, Status: enum.SplitRunning, Plan: raw, CreatedBy: by})
 		if err != nil {
 			return err
 		}
 		for i, p := range plan.Parts {
 			if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
-				SplitID: c.ID, Idx: int32(i), Kind: "part", Title: p.Title, Files: p.Files, Tokens: int32(p.Tokens),
+				SplitID: c.ID, Idx: int32(i), Kind: enum.PartKindPart, Title: p.Title, Files: p.Files, Tokens: int32(p.Tokens),
 			}); err != nil {
 				return err
 			}
@@ -104,14 +105,14 @@ func (s *Service) StartReview(ctx context.Context, reviewRequestID, userID uuid.
 		next := len(plan.Parts)
 		if s.cfg.ReviewOCR {
 			if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
-				SplitID: c.ID, Idx: int32(next), Kind: "ocr", Title: "OpenCodeReview pass of the whole change", Files: []string{}, Tokens: int32(plan.Tokens),
+				SplitID: c.ID, Idx: int32(next), Kind: enum.PartKindOCR, Title: "OpenCodeReview pass of the whole change", Files: []string{}, Tokens: int32(plan.Tokens),
 			}); err != nil {
 				return err
 			}
 			next++
 		}
 		if _, err := q.InsertPart(ctx, dbq.InsertPartParams{
-			SplitID: c.ID, Idx: int32(next), Kind: "synthesis", Title: "Merge the reviews and check how the parts fit together", Files: []string{},
+			SplitID: c.ID, Idx: int32(next), Kind: enum.PartKindSynthesis, Title: "Merge the reviews and check how the parts fit together", Files: []string{},
 		}); err != nil {
 			return err
 		}
@@ -136,7 +137,7 @@ func (s *Service) RefuseReview(ctx context.Context, reviewRequestID, userID uuid
 		if userID != uuid.Nil {
 			by = &userID
 		}
-		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &reviewRequestID, Status: "failed", Plan: raw, Error: reason, CreatedBy: by})
+		c, err := q.InsertSplit(ctx, dbq.InsertSplitParams{ReviewRequestID: &reviewRequestID, Status: enum.SplitFailed, Plan: raw, Error: reason, CreatedBy: by})
 		if err != nil {
 			return err
 		}
@@ -160,11 +161,19 @@ func (s *Service) PartLabel(ctx context.Context, partID uuid.UUID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	count := len(parts) - 1
-	if t.Kind == "synthesis" {
+	count := 0 // QA's parts: the OpenCodeReview pass and the synthesis aren't numbered
+	for _, p := range parts {
+		if p.Kind == enum.PartKindPart {
+			count++
+		}
+	}
+	if t.Kind == enum.PartKindSynthesis {
+		if count == 1 {
+			return "Synthesis of 1 part", nil
+		}
 		return fmt.Sprintf("Synthesis of %d parts", count), nil
 	}
-	if t.Kind == "ocr" {
+	if t.Kind == enum.PartKindOCR {
 		return "OpenCodeReview pass", nil
 	}
 	return fmt.Sprintf("Part %d of %d, %s", t.Idx+1, count, t.Title), nil
@@ -186,7 +195,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	if err != nil {
 		return core.NotFound(err)
 	}
-	if c.Status != "running" || c.ReviewRequestID == nil {
+	if c.Status != enum.SplitRunning || c.ReviewRequestID == nil {
 		return nil
 	}
 	rr, err := q.GetReviewRequest(ctx, *c.ReviewRequestID)
@@ -203,54 +212,54 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	}
 	over := used >= int64(s.cfg.ReviewTokenBudget)
 
-	settle := func(t *dbq.ListPartsRow, status, reason string) error {
+	settle := func(t *dbq.ListPartsRow, status enum.PartStatus, reason string) error {
 		t.Status, t.Error = status, reason
 		return q.SettlePart(ctx, dbq.SettlePartParams{ID: t.ID, Status: status, Error: reason})
 	}
 	start := func(t *dbq.ListPartsRow) error {
 		harness := ""
-		if t.Kind == "ocr" {
+		if t.Kind == enum.PartKindOCR {
 			harness = runs.HarnessOCR // native open-code-review, no agent (D134)
 		}
 		r, err := s.insertQARun(ctx, tx, q, c.CreatedBy, organizerActor, rr, &t.ID, harness)
 		if err != nil {
 			return err
 		}
-		t.Status, t.RunID, t.Attempts, t.Error = "running", &r.ID, t.Attempts+1, ""
+		t.Status, t.RunID, t.Attempts, t.Error = enum.PartRunning, &r.ID, t.Attempts+1, ""
 		return q.StartPart(ctx, dbq.StartPartParams{ID: t.ID, RunID: &r.ID})
 	}
 	retry := func(t *dbq.ListPartsRow, reason string) error {
 		if t.Attempts < maxAttempts && !over {
 			return start(t)
 		}
-		return settle(t, "failed", reason)
+		return settle(t, enum.PartFailed, reason)
 	}
 
 	// Settle the parts whose runs ended.
 	for i := range parts {
 		t := &parts[i]
-		if t.Status != "running" || t.RunID == nil {
+		if t.Status != enum.PartRunning || t.RunID == nil {
 			continue
 		}
 		reason := "The run failed."
 		if t.RunError != nil && *t.RunError != "" {
 			reason = *t.RunError
 		}
-		switch status := deref(t.RunStatus); status {
-		case "queued", "running":
-		case "succeeded":
-			submitted := (t.Kind == "part" || t.Kind == "ocr") && t.Result != nil
-			if t.Kind == "synthesis" {
+		switch enum.RunStatus(t.RunStatus) {
+		case enum.RunQueued, enum.RunRunning:
+		case enum.RunSucceeded:
+			submitted := t.Kind.Reviews() && t.Result != nil
+			if t.Kind == enum.PartKindSynthesis {
 				_, err := q.ReviewForRun(ctx, t.RunID)
 				submitted = err == nil
 			}
 			if submitted {
-				err = settle(t, "done", "")
+				err = settle(t, enum.PartDone, "")
 			} else {
 				err = retry(t, "The run ended without submitting its review.")
 			}
-		case "cancelled":
-			err = settle(t, "failed", reason)
+		case enum.RunCancelled:
+			err = settle(t, enum.PartFailed, reason)
 		default:
 			err = retry(t, reason)
 		}
@@ -262,17 +271,17 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	// Start parts, up to the parallel limit.
 	running := 0
 	for _, t := range parts {
-		if t.Status == "running" {
+		if t.Status == enum.PartRunning {
 			running++
 		}
 	}
 	for i := range parts {
 		t := &parts[i]
-		if (t.Kind != "part" && t.Kind != "ocr") || t.Status != "pending" {
+		if !t.Kind.Reviews() || t.Status != enum.PartPending {
 			continue
 		}
 		if over {
-			if err := settle(t, "failed", "The review's token budget was used up before this part started."); err != nil {
+			if err := settle(t, enum.PartFailed, "The review's token budget was used up before this part started."); err != nil {
 				return err
 			}
 			continue
@@ -296,43 +305,43 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uui
 	for i := range parts {
 		t := &parts[i]
 		switch {
-		case t.Kind == "synthesis":
+		case t.Kind == enum.PartKindSynthesis:
 			syn = t
-		case t.Status == "done":
+		case t.Status == enum.PartDone:
 			done++
-		case t.Status != "failed":
+		case t.Status != enum.PartFailed:
 			return nil // a part is still pending or running
 		}
 	}
 	if syn == nil {
 		return errors.New("split without a synthesis part")
 	}
-	finish := func(status, reason string) error {
+	finish := func(status enum.SplitStatus, reason string) error {
 		if err := q.FinishSplit(ctx, dbq.FinishSplitParams{ID: id, Status: status, Error: reason}); err != nil {
 			return err
 		}
-		return core.WriteAudit(ctx, q, organizerActor, "split."+status, id.String(), map[string]any{"tokens": used})
+		return core.WriteAudit(ctx, q, organizerActor, "split."+string(status), id.String(), map[string]any{"tokens": used})
 	}
 	switch syn.Status {
-	case "pending":
+	case enum.PartPending:
 		switch {
 		case done == 0:
-			return finish("failed", "No part of the review finished; see the parts' runs.")
+			return finish(enum.SplitFailed, "No part of the review finished; see the parts' runs.")
 		case over:
 			if err := s.mergeParts(ctx, q, c, rr, parts, "the review's token budget was used up"); err != nil {
 				return err
 			}
-			return finish("done", "")
+			return finish(enum.SplitDone, "")
 		default:
 			return start(syn)
 		}
-	case "done":
-		return finish("done", "")
-	case "failed":
+	case enum.PartDone:
+		return finish(enum.SplitDone, "")
+	case enum.PartFailed:
 		if err := s.mergeParts(ctx, q, c, rr, parts, "its run failed: "+syn.Error); err != nil {
 			return err
 		}
-		return finish("done", "")
+		return finish(enum.SplitDone, "")
 	}
 	return nil
 }
@@ -344,11 +353,11 @@ func (s *Service) CancelSplit(ctx context.Context, by core.User, id uuid.UUID) e
 		if err != nil {
 			return core.NotFound(err)
 		}
-		if c.Status != "running" {
+		if c.Status != enum.SplitRunning {
 			return core.Invalid("The review in parts has ended already.")
 		}
 		reason := "Cancelled by " + by.DisplayName + "."
-		if err := q.FinishSplit(ctx, dbq.FinishSplitParams{ID: id, Status: "cancelled", Error: reason}); err != nil {
+		if err := q.FinishSplit(ctx, dbq.FinishSplitParams{ID: id, Status: enum.SplitCancelled, Error: reason}); err != nil {
 			return err
 		}
 		ids, err := q.ActiveSplitRuns(ctx, id)
@@ -388,7 +397,7 @@ func (s *Service) submitPartReview(ctx context.Context, run runs.Run, in ReviewI
 			return runs.ErrAlreadySubmitted
 		}
 		out.SplitID = &t.SplitID
-		if t.Kind == "part" || t.Kind == "ocr" {
+		if t.Kind.Reviews() {
 			in.Summary = out.Summary
 			raw, _ := json.Marshal(in)
 			if err := q.SetPartResult(ctx, dbq.SetPartResultParams{ID: t.ID, Result: raw}); err != nil {
@@ -428,16 +437,16 @@ func (s *Service) mergeParts(ctx context.Context, q *dbq.Queries, c dbq.ReviewSp
 	fmt.Fprintf(&summary, "The final check across the parts didn't run (%s), so this review merges the parts' reviews as they are.\n", why)
 	count := 0
 	for _, t := range parts {
-		if t.Kind == "part" {
+		if t.Kind == enum.PartKindPart {
 			count++
 		}
 	}
 	for _, t := range parts {
 		r := partResult(t)
-		if r == nil || (t.Kind != "part" && t.Kind != "ocr") {
+		if r == nil || !t.Kind.Reviews() {
 			continue
 		}
-		if t.Kind == "part" {
+		if t.Kind == enum.PartKindPart {
 			fmt.Fprintf(&summary, "\nPart %d of %d (%s): %s\n", t.Idx+1, count, t.Title, r.Summary)
 			switch {
 			case r.Verdict == "request_changes":
@@ -497,7 +506,7 @@ func partResult(t dbq.ListPartsRow) *ReviewInput {
 func uncovered(parts []dbq.ListPartsRow) []string {
 	out := []string{}
 	for _, t := range parts {
-		if t.Kind == "part" && t.Status == "failed" {
+		if t.Kind == enum.PartKindPart && t.Status == enum.PartFailed {
 			out = append(out, t.Files...)
 		}
 	}
@@ -509,7 +518,7 @@ func runningSummary(parts []dbq.ListPartsRow) string {
 	var b strings.Builder
 	for _, t := range parts {
 		r := partResult(t)
-		if t.Kind != "part" || t.Status != "done" || r == nil {
+		if t.Kind != enum.PartKindPart || t.Status != enum.PartDone || r == nil {
 			continue
 		}
 		fmt.Fprintf(&b, "Part %d (%s): %s\n", t.Idx+1, t.Title, cut(r.Summary, 600))
@@ -523,13 +532,6 @@ func cut(s string, n int) string {
 		return s
 	}
 	return strings.TrimSpace(s[:n]) + "…"
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func (s *Service) splitFrom(ctx context.Context, c dbq.ReviewSplit) (Split, error) {
@@ -554,7 +556,7 @@ func (s *Service) splitFrom(ctx context.Context, c dbq.ReviewSplit) (Split, erro
 	for _, t := range parts {
 		ct := Part{
 			ID: t.ID, Kind: t.Kind, Title: t.Title, Files: t.Files, Tokens: int(t.Tokens), Status: t.Status,
-			Attempts: int(t.Attempts), RunID: t.RunID, RunStatus: deref(t.RunStatus), Result: partResult(t), Error: t.Error,
+			Attempts: int(t.Attempts), RunID: t.RunID, RunStatus: enum.RunStatus(t.RunStatus), Result: partResult(t), Error: t.Error,
 		}
 		if ct.Files == nil {
 			ct.Files = []string{}
@@ -616,10 +618,10 @@ func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[strin
 		vars["Skipped"] = strings.Join(plan.Skipped, ", ")
 	}
 
-	if t.Kind == "ocr" {
+	if t.Kind == enum.PartKindOCR {
 		return "ocr.md", nil
 	}
-	if t.Kind == "part" {
+	if t.Kind == enum.PartKindPart {
 		var files []string
 		for _, f := range t.Files {
 			files = append(files, fileLine(f))
@@ -632,12 +634,12 @@ func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[strin
 	var results strings.Builder
 	var missed []string
 	for _, pt := range parts {
-		if pt.Kind != "part" && pt.Kind != "ocr" {
+		if !pt.Kind.Reviews() {
 			continue
 		}
 		r := partResult(pt)
-		if pt.Status != "done" || r == nil {
-			if pt.Kind == "part" {
+		if pt.Status != enum.PartDone || r == nil {
+			if pt.Kind == enum.PartKindPart {
 				missed = append(missed, pt.Files...)
 				fmt.Fprintf(&results, "### Part %d, %s: not reviewed\n\n%s\n\n", pt.Idx+1, pt.Title, pt.Error)
 			} else {
@@ -645,7 +647,7 @@ func (s *Service) partBriefing(ctx context.Context, run runs.Run, vars map[strin
 			}
 			continue
 		}
-		if pt.Kind == "part" {
+		if pt.Kind == enum.PartKindPart {
 			fmt.Fprintf(&results, "### Part %d, %s: %s\n\n%s\n", pt.Idx+1, pt.Title, r.Verdict, cut(r.Summary, 2500))
 		} else {
 			fmt.Fprintf(&results, "### The OpenCodeReview pass: %s\n\n%s\n", r.Verdict, cut(r.Summary, 2500))

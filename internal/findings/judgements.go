@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
+	"zunft/internal/enum"
 )
 
 // Judgement is what the Compactor (D90) found about a finding, against the repositories related
@@ -108,7 +109,7 @@ func (s *Store) withJudgements(ctx context.Context, fs []Finding) error {
 	}
 	byFinding := map[uuid.UUID]Task{}
 	for _, t := range tasks {
-		byFinding[t.FindingID] = Task{ID: t.ID, Title: t.Title, Automatic: t.Automatic, RunStatus: t.RunStatus, ChangeWaits: t.ChangeWaits}
+		byFinding[t.FindingID] = Task{ID: t.ID, Title: t.Title, Automatic: t.Automatic, RunStatus: enum.RunStatus(t.RunStatus), ChangeWaits: t.ChangeWaits}
 	}
 	for i := range fs {
 		if t, ok := byFinding[fs[i].ID]; ok {
@@ -155,7 +156,7 @@ func (s *Store) AcceptJudgement(ctx context.Context, by core.User, id uuid.UUID)
 			reason = string(r[:999]) + "…"
 		}
 		finding = j.FindingID
-		return decide(ctx, q, by, j.FindingID, "dismissed", reason)
+		return decide(ctx, q, by, j.FindingID, enum.FindingDismissed, reason)
 	})
 	if err != nil {
 		return Finding{}, err

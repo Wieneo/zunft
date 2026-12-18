@@ -19,6 +19,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/findings"
 	"zunft/internal/githubapp"
 	"zunft/internal/outbox"
@@ -118,7 +119,7 @@ func TestAckFixAcknowledgesFinding(t *testing.T) {
 		t.Fatalf("the fix's ticket: %+v", wi)
 	}
 	// Its first run ends; the next one's change is ready.
-	if _, err := e.svc.Runs.Finish(ctx, wi.LatestRun.ID, "failed", "The model went away."); err != nil {
+	if _, err := e.svc.Runs.Finish(ctx, wi.LatestRun.ID, enum.RunFailed, "The model went away."); err != nil {
 		t.Fatal(err)
 	}
 	e.wi = wi
@@ -126,13 +127,13 @@ func TestAckFixAcknowledgesFinding(t *testing.T) {
 	if err != nil || it.FindingID == nil || *it.FindingID != cands[0].Finding || !it.Automatic {
 		t.Fatalf("propose: %+v, %v", it, err)
 	}
-	if f, _ := store.Get(ctx, cands[0].Finding); f.Status != "new" || f.Task == nil || !f.Task.Automatic || !f.Task.ChangeWaits {
+	if f, _ := store.Get(ctx, cands[0].Finding); f.Status != enum.FindingNew || f.Task == nil || !f.Task.Automatic || !f.Task.ChangeWaits {
 		t.Errorf("before the ack: %s, %+v", f.Status, f.Task)
 	}
 	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
 		t.Fatal(err)
 	}
-	if f, _ := store.Get(ctx, cands[0].Finding); f.Status != "acknowledged" || f.Task == nil || f.Task.ChangeWaits {
+	if f, _ := store.Get(ctx, cands[0].Finding); f.Status != enum.FindingAcknowledged || f.Task == nil || f.Task.ChangeWaits {
 		t.Errorf("after the ack: %s, %+v", f.Status, f.Task)
 	}
 }
@@ -141,7 +142,7 @@ func TestPushAfterAck(t *testing.T) {
 	e := setup(t)
 	cs := e.changeSet(t, "median.go")
 	it, err := e.outbox.ProposeChangeSet(t.Context(), cs)
-	if err != nil || it.Status != "pending" || it.Title != "Push "+cs.Branch+" to qa-demo" || it.Subject != "Add Median" {
+	if err != nil || it.Status != enum.OutboxPending || it.Title != "Push "+cs.Branch+" to qa-demo" || it.Subject != "Add Median" {
 		t.Fatalf("propose = %+v, %v", it, err)
 	}
 	if again, _ := e.outbox.ProposeChangeSet(t.Context(), cs); again.ID != it.ID {
@@ -154,7 +155,7 @@ func TestPushAfterAck(t *testing.T) {
 	if err := e.outbox.Execute(t.Context(), it.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e.outbox.Get(t.Context(), it.ID); got.Status != "pending" {
+	if got, _ := e.outbox.Get(t.Context(), it.ID); got.Status != enum.OutboxPending {
 		t.Errorf("executing an unacked item must do nothing: %s", got.Status)
 	}
 	if _, err := e.outbox.Reject(t.Context(), e.user, it.ID, " "); err == nil {
@@ -162,7 +163,7 @@ func TestPushAfterAck(t *testing.T) {
 	}
 
 	it, err = e.outbox.Ack(t.Context(), e.user, it.ID)
-	if err != nil || it.Status != "acked" || it.DecidedBy != "Lena Hoffmann" || len(e.queue.outbox) != 1 {
+	if err != nil || it.Status != enum.OutboxAcked || it.DecidedBy != "Lena Hoffmann" || len(e.queue.outbox) != 1 {
 		t.Fatalf("ack = %+v, %v; queued %v", it, err, e.queue.outbox)
 	}
 	if _, err := e.outbox.Ack(t.Context(), e.user, it.ID); err == nil {
@@ -172,7 +173,7 @@ func TestPushAfterAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, _ = e.outbox.Get(t.Context(), it.ID)
-	if it.Status != "done" || !strings.Contains(it.Result, "Pushed "+cs.Branch) {
+	if it.Status != enum.OutboxDone || !strings.Contains(it.Result, "Pushed "+cs.Branch) {
 		t.Errorf("after the push: %+v", it)
 	}
 	if head := git(t, e.remote, "rev-parse", "refs/heads/"+cs.Branch); head != cs.HeadSHA {
@@ -196,7 +197,7 @@ func TestRetryAndSupersede(t *testing.T) {
 	if n, _ := e.outbox.CountPending(t.Context()); n != 1 {
 		t.Errorf("pending = %d, want only the newer proposal", n)
 	}
-	if old, _ := e.outbox.Get(t.Context(), it.ID); old.Status != "superseded" {
+	if old, _ := e.outbox.Get(t.Context(), it.ID); old.Status != enum.OutboxSuperseded {
 		t.Errorf("the older proposal is %s, want superseded", old.Status)
 	}
 
@@ -214,7 +215,7 @@ func TestRetryAndSupersede(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed, _ := e.outbox.Get(t.Context(), newer.ID)
-	if failed.Status != "failed" || failed.Error == "" || failed.Attempts != 2 {
+	if failed.Status != enum.OutboxFailed || failed.Error == "" || failed.Attempts != 2 {
 		t.Errorf("after the last attempt: %+v", failed)
 	}
 	// Back again, an engineer acks it once more and the push goes through.
@@ -227,7 +228,7 @@ func TestRetryAndSupersede(t *testing.T) {
 	if err := e.outbox.Execute(t.Context(), newer.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if done, _ := e.outbox.Get(t.Context(), newer.ID); done.Status != "done" {
+	if done, _ := e.outbox.Get(t.Context(), newer.ID); done.Status != enum.OutboxDone {
 		t.Errorf("after the retry: %+v", done)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"zunft/internal/compactor"
 	"zunft/internal/core"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/mcpserver"
 	"zunft/internal/memory"
@@ -280,7 +281,7 @@ func TestRoleTools(t *testing.T) {
 	if _, isErr := call(t, s, "submit_result", map[string]any{"summary": "Added Median with tests.", "description": "Submit"}); isErr {
 		t.Fatal("submit_result failed")
 	}
-	if cs, err := svc.Engineer.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != "pending" {
+	if cs, err := svc.Engineer.ChangeSetForRun(t.Context(), engRun.ID); err != nil || cs == nil || cs.Status != enum.ChangeSetPending {
 		t.Errorf("change set = %+v, %v", cs, err)
 	}
 }

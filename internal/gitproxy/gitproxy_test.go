@@ -15,6 +15,7 @@ import (
 	"zunft/internal/agents"
 	"zunft/internal/compactor"
 	"zunft/internal/core"
+	"zunft/internal/enum"
 	"zunft/internal/gitproxy"
 	"zunft/internal/qa"
 	"zunft/internal/runs"
@@ -107,7 +108,7 @@ func TestGitProxy(t *testing.T) {
 	}
 
 	// Once the run has ended, its token is worthless.
-	if _, err := svc.Runs.Finish(t.Context(), run.ID, "succeeded", ""); err != nil {
+	if _, err := svc.Runs.Finish(t.Context(), run.ID, enum.RunSucceeded, ""); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := git(t, work, "-c", header, "clone", "-q", srv.URL+"/git/demo.git", "late"); err == nil {

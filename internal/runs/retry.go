@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"zunft/internal/core"
+	"zunft/internal/enum"
 )
 
 // Retry is when Zunft starts a failed run again on its own (D86): After that long after the run
@@ -35,7 +36,7 @@ func (s *Service) RetryRun(ctx context.Context, by core.User, id uuid.UUID) (Ret
 	if err != nil {
 		return RetryResult{}, err
 	}
-	if r.Status == "queued" || r.Status == "running" {
+	if r.Status == enum.RunQueued || r.Status == enum.RunRunning {
 		return RetryResult{}, core.Invalid("The run hasn't ended.")
 	}
 	w, err := s.workOf(r)
