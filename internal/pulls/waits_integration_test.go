@@ -54,6 +54,9 @@ func TestTheNoticeSaysThatAFixWaits(t *testing.T) {
 		"Checks failed on `" + cs.Branch + "` at `" + cs.HeadSHA[:8] + "`: `test`.",
 		"**A fix by Zunft's Engineer " + waitsForAck + "** before it is pushed, because Zunft made its 3 pushes without an ack on this pull request.",
 		"[Open the task in Zunft](https://zunft.example.com/work/tasks/" + wi.ID.String() + ")",
+		// How it looks (D147): a headline, what waits in a box, where the fix is, small print.
+		"### ❌ Checks failed\n\n", "\n\n> [!IMPORTANT]\n> **A fix by Zunft's Engineer",
+		"\n\n✅ Fix → **⏳ Push waits for an ack** → CI", "<sub>Zunft keeps this comment current as its work goes on.</sub>",
 	}, "is fixing them")
 
 	if _, err := e.outbox.Ack(ctx, e.user, it.ID); err != nil {
@@ -67,8 +70,10 @@ func TestTheNoticeSaysThatAFixWaits(t *testing.T) {
 	}
 	e.said(t, []string{
 		"Zunft pushed a fix for the failing checks `test` to `" + fix.Branch + "` as `" + fix.HeadSHA[:8] + "`; " + e.user.DisplayName + " acked it in Zunft. CI runs on it now.",
-		"> Added fix.go",
-	}, waitsForAck, "Pushed by Zunft without an engineer's ack")
+		"### 🚀 Zunft pushed a fix\n\n",
+		"<details>\n<summary>What the Engineer changed</summary>\n\n> Added fix.go\n\n</details>",
+		"\n\n✅ Fix → ✅ Push → **⏳ CI**",
+	}, waitsForAck, "Pushed by Zunft without an engineer's ack", "[!IMPORTANT]")
 }
 
 // What becomes of a fix that waited and wasn't pushed is said in the same comment, which never
@@ -162,5 +167,8 @@ func TestANewVersionKeepsItsOwnComment(t *testing.T) {
 	}
 	again := e.engineer(t, next, wi, "format_cents.go")
 	e.push(t, again)
-	e.said(t, []string{"Zunft pushed a new version of this change (" + again.HeadSHA[:8] + "); " + e.user.DisplayName + " approved it in Zunft."})
+	e.said(t, []string{
+		"### 🚀 New version of this change\n\nZunft pushed a new version of this change (" + again.HeadSHA[:8] + "); " + e.user.DisplayName + " approved it in Zunft.",
+		"<summary>What the Engineer changed</summary>\n\n> Added format_cents.go",
+	})
 }

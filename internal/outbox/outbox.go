@@ -23,6 +23,7 @@ import (
 	"zunft/internal/db/dbq"
 	"zunft/internal/engineer"
 	"zunft/internal/enum"
+	"zunft/internal/gfm"
 	"zunft/internal/githubapp"
 	"zunft/internal/pipeline"
 	"zunft/internal/runs"
@@ -1215,13 +1216,14 @@ func (s *Service) openPull(ctx context.Context, o dbq.OutboxItem, tc engineer.To
 	// for failing checks and a rebase are told in the comment Zunft keeps on the pull request,
 	// which is edited in place once the push is recorded, whoever acked it (Execute; D140, D141).
 	if !created && !it.WithoutAck && !s.tells(ctx, o) {
-		msg := fmt.Sprintf("Zunft pushed a new version of this change (%s); %s approved it in Zunft.", short(cs.HeadSHA), it.DecidedBy)
+		msg := gfm.Title("🚀", "New version of this change") +
+			fmt.Sprintf("Zunft pushed a new version of this change (%s); %s approved it in Zunft.", short(cs.HeadSHA), it.DecidedBy)
 		if it.ChecksFix != nil {
-			msg = fmt.Sprintf("Zunft pushed a fix for the failing checks %s (%s); %s approved it in Zunft.",
+			msg = gfm.Title("🚀", "Zunft pushed a fix") + fmt.Sprintf("Zunft pushed a fix for the failing checks %s (%s); %s approved it in Zunft.",
 				strings.Join(it.ChecksFix.Checks, ", "), short(cs.HeadSHA), it.DecidedBy)
 		}
 		if cs.Summary != "" {
-			msg += "\n\n" + quote(cs.Summary)
+			msg += gfm.Fold("What the Engineer changed", quote(cs.Summary))
 		}
 		if _, err := s.github.Comment(ctx, r, pr.Number, msg); err != nil {
 			return "", "", err

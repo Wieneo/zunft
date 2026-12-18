@@ -101,6 +101,8 @@ Each such change is checked and reviewed by QA like any other, and is pushed onl
 
 The price: nobody reads the later reviews before they are on GitHub, and your edits to the first one aren't carried over.
 
+**What Zunft writes on GitHub looks alike.** Every comment and review starts with a headline that says where things stand, with one emoji. A fix shows a line of its steps, *Fix → Push → CI*, which moves on as Zunft edits the comment, and a review in parts a bar of how far it is. What waits for a person is in a box, the Engineer's summary and an earlier review are folded, and small print says who drafted and acked what. There are no images: a Zunft inside your network can't serve them to GitHub.
+
 The price: the reviewer on GitHub is the first person to read those commits, and CI runs them before anyone looked. Nothing merges without the review your repository asks for.
 
 ## Work

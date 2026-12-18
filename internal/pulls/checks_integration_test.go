@@ -231,7 +231,7 @@ func TestChecksFailOnZunftsPullRequest(t *testing.T) {
 		t.Fatalf("a second failure added a comment: %d -> %d", before, len(comments))
 	}
 	// The first comment was the notice; it now names the fix's commit.
-	if comments[0].ID == 0 || !strings.HasPrefix(comments[0].Body, "Checks failed") || !strings.Contains(comments[0].Body, fixCS.HeadSHA[:8]) {
+	if comments[0].ID == 0 || !strings.HasPrefix(comments[0].Body, "### 🔧 Zunft is fixing the failing checks\n\nChecks failed on") || !strings.Contains(comments[0].Body, "**⏳ Fix** → Push → CI") || !strings.Contains(comments[0].Body, fixCS.HeadSHA[:8]) {
 		t.Fatalf("the notice wasn't edited for the new failure: %+v", comments[0])
 	}
 

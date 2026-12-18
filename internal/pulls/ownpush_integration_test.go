@@ -196,7 +196,7 @@ func TestTheNoticeSaysThatTheFixPasses(t *testing.T) {
 	e.q.handled(t, e.svc)
 	e.looked(t)
 	notes := e.notices(t)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Checks pass on `"+fix.Branch+"` at `"+fix.HeadSHA[:8]+"`.") ||
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "### ✅ Checks pass\n\nChecks pass on `"+fix.Branch+"` at `"+fix.HeadSHA[:8]+"`.") ||
 		!strings.Contains(notes[0], "- `"+fix.HeadSHA[:8]+"`: a fix for the failing checks `test`") {
 		t.Errorf("the notice once the fix passes: %q", notes)
 	}
@@ -323,7 +323,7 @@ func TestARebaseGoesWithoutAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes = e.notices(t)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "The branch can be merged into `main` again.") || !strings.Contains(notes[0], "the branch rebased onto `main`") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "### ✅ Mergeable again\n\nThe branch can be merged into `main` again.") || !strings.Contains(notes[0], "the branch rebased onto `main`") {
 		t.Errorf("the notice once the branch merges again: %q", notes)
 	}
 }

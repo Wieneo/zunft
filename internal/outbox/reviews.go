@@ -303,7 +303,7 @@ var verdictEmoji = map[string]string{
 	"approve": "✅", "comment": "💬", "request_changes": "🛠️",
 }
 
-// reviewText is a review as its text on GitHub says it: the verdict in words in the
+// reviewText is a review as its text on GitHub says it (D147): the verdict in words in the
 // headline (the review itself only comments) with the commit reviewed, the summary, missing
 // tests, the comments that aren't on a line, and in small print who drafted it and that Zunft
 // keeps it current.

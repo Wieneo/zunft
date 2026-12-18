@@ -1,4 +1,4 @@
-// Package gfm is how Zunft's comments and reviews on GitHub look: a headline with one
+// Package gfm is how Zunft's comments and reviews on GitHub look (D147): a headline with one
 // emoji that says where things stand, a few plain lines, long or secondary text folded, and
 // small print at the end. Where Zunft's work has steps, a line shows which one it is at, and a
 // bar how far a review in parts is; both move as Zunft edits the comment. Only what GitHub

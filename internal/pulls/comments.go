@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"zunft/internal/db/dbq"
+	"zunft/internal/gfm"
 	"zunft/internal/outbox"
 	"zunft/internal/runs"
 )
@@ -39,7 +40,7 @@ func (s *Service) notice(ctx context.Context, pr dbq.PullRequest, kind noticeKin
 	if now, err := s.q.GetPullRequest(ctx, pr.ID); err == nil {
 		pr = now
 	}
-	body += s.waiting(ctx, pr, kind) + s.ownPushes(ctx, pr, kind)
+	body += s.waiting(ctx, pr, kind) + s.ownPushes(ctx, pr, kind) + gfm.Small("Zunft keeps this comment current as its work goes on.")
 	id := pr.CheckNoticeCommentID
 	if kind == noticeConflicts {
 		id = pr.ConflictNoticeCommentID
@@ -82,6 +83,7 @@ const howManyFailures = 5
 // (D97): what failed, and that a new commit is on its way.
 func checksNotice(pr dbq.PullRequest, failures []runs.CheckFailure) string {
 	var b strings.Builder
+	b.WriteString(gfm.Title("🔧", "Zunft is fixing the failing checks"))
 	fmt.Fprintf(&b, "Checks failed on `%s` at `%s`. Zunft's Engineer is fixing them; a new commit will be pushed here.",
 		pr.HeadBranch, cut(pr.HeadSha, 8))
 	if len(failures) > 0 {
@@ -94,12 +96,19 @@ func checksNotice(pr dbq.PullRequest, failures []runs.CheckFailure) string {
 			fmt.Fprintf(&b, "\n- and %d more", len(failures)-n)
 		}
 	}
-	return b.String()
+	return b.String() + fixSteps(0, "")
 }
+
+// fixSteps is the line that shows how far a fix for failing checks is: made, pushed, and
+// through CI. It moves as Zunft edits the notice (D147).
+func fixSteps(now int, note string) string { return gfm.Steps(now, note, "Fix", "Push", "CI") }
+
+// rebaseSteps is the same for a rebase: made, and pushed.
+func rebaseSteps(now int, note string) string { return gfm.Steps(now, note, "Rebase", "Push") }
 
 // checksGreen is what the checks comment is edited to when the failure is gone (D127).
 func checksGreen(pr dbq.PullRequest, sha string) string {
-	return fmt.Sprintf("Checks pass on `%s` at `%s`.", pr.HeadBranch, cut(sha, 8))
+	return gfm.Title("✅", "Checks pass") + fmt.Sprintf("Checks pass on `%s` at `%s`.", pr.HeadBranch, cut(sha, 8))
 }
 
 // conflictNotice is what a pull request's conflicts comment says when its rebase starts (D133):
@@ -108,6 +117,7 @@ func conflictNotice(files []byte) string {
 	var names []string
 	_ = json.Unmarshal(files, &names)
 	var b strings.Builder
+	b.WriteString(gfm.Title("🔀", "Zunft is rebasing this branch"))
 	b.WriteString("The default branch moved, and this branch can no longer be merged into it")
 	switch len(names) {
 	case 0:
@@ -125,12 +135,12 @@ func conflictNotice(files []byte) string {
 		b.WriteString(".")
 	}
 	b.WriteString("\n\nZunft's Engineer is rebasing the branch onto the current default branch; a new version will be pushed here for review once the rebase is done.")
-	return b.String()
+	return b.String() + rebaseSteps(0, "")
 }
 
 // conflictCleared is what the conflicts comment is edited to when the branch merges again.
 func conflictCleared(pr dbq.PullRequest) string {
-	return fmt.Sprintf("The branch can be merged into `%s` again.", pr.BaseBranch)
+	return gfm.Title("✅", "Mergeable again") + fmt.Sprintf("The branch can be merged into `%s` again.", pr.BaseBranch)
 }
 
 // pushTold edits the notice that the push of a fix or a rebase belongs to, to say what became
@@ -152,16 +162,18 @@ func (s *Service) pushTold(ctx context.Context, p outbox.PullPush, news outbox.P
 // pushNews is a notice's first lines after its push changed. For a push that waits they say
 // what is wrong with the pull request; that a fix or a rebase waits follows (waiting).
 func pushNews(pr dbq.PullRequest, p outbox.PullPush, news outbox.PushNews) string {
-	the := "the fix for the failing checks " + codeList(p.Checks)
+	what, the := "fix", "the fix for the failing checks "+codeList(p.Checks)
 	if p.Rebase {
-		the = fmt.Sprintf("the rebase of `%s` onto `%s`", pr.HeadBranch, pr.BaseBranch)
+		what, the = "rebase", fmt.Sprintf("the rebase of `%s` onto `%s`", pr.HeadBranch, pr.BaseBranch)
 	}
 	switch news {
 	case outbox.PushWaits:
 		if p.Rebase {
-			return fmt.Sprintf("The default branch moved, and `%s` can no longer be merged into `%s`.", pr.HeadBranch, pr.BaseBranch)
+			return gfm.Title("🔀", "This branch can no longer be merged") +
+				fmt.Sprintf("The default branch moved, and `%s` can no longer be merged into `%s`.", pr.HeadBranch, pr.BaseBranch) +
+				rebaseSteps(1, " waits for an ack")
 		}
-		return checksFailed(pr, p.Onto, p.Checks)
+		return checksFailed(pr, p.Onto, p.Checks) + fixSteps(1, " waits for an ack")
 	case outbox.PushDone:
 		if p.Rebase {
 			return rebasePushed(pr, p)
@@ -169,26 +181,26 @@ func pushNews(pr dbq.PullRequest, p outbox.PullPush, news outbox.PushNews) strin
 		return fixPushed(pr, p)
 	case outbox.PushFailed:
 		if p.Moved {
-			return fmt.Sprintf("Someone else pushed to `%s`, so Zunft didn't push %s over their commits.", pr.HeadBranch, the)
+			return gfm.Title("⚠️", "The "+what+" wasn't pushed") + fmt.Sprintf("Someone else pushed to `%s`, so Zunft didn't push %s over their commits.", pr.HeadBranch, the)
 		}
-		return fmt.Sprintf("Zunft couldn't push %s. It stays in Zunft, where an engineer can have it pushed again.", the)
+		return gfm.Title("⚠️", "The "+what+" wasn't pushed") + fmt.Sprintf("Zunft couldn't push %s. It stays in Zunft, where an engineer can have it pushed again.", the)
 	case outbox.PushDropped:
-		return fmt.Sprintf("An engineer dropped %s in Zunft. Nothing was pushed.", the)
+		return gfm.Title("🚫", "The "+what+" was dropped") + fmt.Sprintf("An engineer dropped %s in Zunft. Nothing was pushed.", the)
 	case outbox.PushSentBack:
-		return fmt.Sprintf("An engineer sent %s back to Zunft's Engineer with new input. What comes of it is pushed once an engineer acks it.", the)
+		return gfm.Title("↩️", "The "+what+" went back to the Engineer") + fmt.Sprintf("An engineer sent %s back to Zunft's Engineer with new input. What comes of it is pushed once an engineer acks it.", the)
 	case outbox.PushTakenBack:
-		return fmt.Sprintf("Someone else pushed to `%s`, so Zunft took back %s, which waited for an ack.", pr.HeadBranch, the)
+		return gfm.Title("↩️", "Zunft took the "+what+" back") + fmt.Sprintf("Someone else pushed to `%s`, so Zunft took back %s, which waited for an ack.", pr.HeadBranch, the)
 	default:
-		return fmt.Sprintf("A newer version of the change replaces %s, which waited for an ack.", the)
+		return gfm.Title("♻️", "A newer version replaces the "+what) + fmt.Sprintf("A newer version of the change replaces %s, which waited for an ack.", the)
 	}
 }
 
 // checksFailed says which checks failed on a commit, where nobody is fixing them right now.
 func checksFailed(pr dbq.PullRequest, sha string, names []string) string {
 	if len(names) == 0 {
-		return fmt.Sprintf("Checks failed on `%s` at `%s`.", pr.HeadBranch, cut(sha, 8))
+		return gfm.Title("❌", "Checks failed") + fmt.Sprintf("Checks failed on `%s` at `%s`.", pr.HeadBranch, cut(sha, 8))
 	}
-	return fmt.Sprintf("Checks failed on `%s` at `%s`: %s.", pr.HeadBranch, cut(sha, 8), codeList(names))
+	return gfm.Title("❌", "Checks failed") + fmt.Sprintf("Checks failed on `%s` at `%s`: %s.", pr.HeadBranch, cut(sha, 8), codeList(names))
 }
 
 // acked names the engineer who acked a push, as part of the sentence that says it was pushed.
@@ -202,12 +214,16 @@ func acked(p outbox.PullPush) string {
 
 // fixPushed is what the checks comment says once a fix was pushed.
 func fixPushed(pr dbq.PullRequest, p outbox.PullPush) string {
-	return fmt.Sprintf("Zunft pushed a fix for the failing checks %s to `%s` as `%s`%s. CI runs on it now.", codeList(p.Checks), pr.HeadBranch, cut(p.Head, 8), acked(p)) + quoted(p.Summary)
+	return gfm.Title("🚀", "Zunft pushed a fix") +
+		fmt.Sprintf("Zunft pushed a fix for the failing checks %s to `%s` as `%s`%s. CI runs on it now.", codeList(p.Checks), pr.HeadBranch, cut(p.Head, 8), acked(p)) +
+		quoted(p.Summary) + fixSteps(2, "")
 }
 
 // rebasePushed is what the conflicts comment says once the rebased branch was pushed.
 func rebasePushed(pr dbq.PullRequest, p outbox.PullPush) string {
-	return fmt.Sprintf("Zunft rebased `%s` onto the current `%s` and pushed it as `%s`%s. Its commits replace the ones that were here.", pr.HeadBranch, pr.BaseBranch, cut(p.Head, 8), acked(p)) + quoted(p.Summary)
+	return gfm.Title("🚀", "Zunft rebased this branch") +
+		fmt.Sprintf("Zunft rebased `%s` onto the current `%s` and pushed it as `%s`%s. Its commits replace the ones that were here.", pr.HeadBranch, pr.BaseBranch, cut(p.Head, 8), acked(p)) +
+		quoted(p.Summary) + rebaseSteps(2, "")
 }
 
 // waiting is what a notice says, after its first lines, while the push of a fix or a rebase
@@ -230,7 +246,7 @@ func (s *Service) waiting(ctx context.Context, pr dbq.PullRequest, kind noticeKi
 	if p.Rebase {
 		what = "A rebase"
 	}
-	text := fmt.Sprintf("\n\n**%s by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed", what)
+	text := fmt.Sprintf("**%s by Zunft's Engineer waits for an engineer's ack in Zunft** before it is pushed", what)
 	switch p.Because {
 	case outbox.WaitsChecksPass:
 		text += ", because the checks were run again and don't fail any more"
@@ -245,7 +261,7 @@ func (s *Service) waiting(ctx context.Context, pr dbq.PullRequest, kind noticeKi
 	if p.Link != "" {
 		text += fmt.Sprintf(" [Open the task in Zunft](%s)", p.Link)
 	}
-	return text
+	return gfm.Important(text)
 }
 
 // ownPushes is how a notice ends: the pushes of its kind that Zunft made onto the pull request
@@ -282,7 +298,7 @@ func (s *Service) ownPushes(ctx context.Context, pr dbq.PullRequest, kind notice
 	if int(pr.AutoPushes) >= outbox.MaxAutoPushes {
 		rule = fmt.Sprintf("Zunft has made its %d such pushes on this pull request, fixes for failing checks and rebases together. The next push waits for an engineer's ack in Zunft.", outbox.MaxAutoPushes)
 	}
-	return "\n\n---\nPushed by Zunft without an engineer's ack:" + b.String() + "\n\n" + rule
+	return "\n\n---\n**Pushed by Zunft without an engineer's ack:**" + b.String() + gfm.Small(rule)
 }
 
 // codeList names checks as code, joined with commas.
@@ -297,7 +313,7 @@ func codeList(names []string) string {
 	return strings.Join(out, ", ")
 }
 
-// quoted is the Engineer's summary of a change as a quote under a notice's first lines.
+// quoted is the Engineer's summary of a change, folded under a notice's first lines.
 func quoted(summary string) string {
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
@@ -306,7 +322,7 @@ func quoted(summary string) string {
 	if len(summary) > 1500 {
 		summary = strings.ToValidUTF8(summary[:1500], "") + "…"
 	}
-	return "\n\n> " + strings.ReplaceAll(summary, "\n", "\n> ")
+	return gfm.Fold("What the Engineer changed", gfm.Quote(summary))
 }
 
 func cut(s string, n int) string {
