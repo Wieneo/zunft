@@ -411,6 +411,9 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 			if err := w.outbox.ProposeCaseChanges(ctx, tc.ChangeSet.WorkItemID); err != nil {
 				return err
 			}
+			if _, err := w.engineer.StartReadyDependents(ctx); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -426,11 +429,17 @@ func (w *changeSetCheckWorker) Work(ctx context.Context, job *river.Job[ChangeSe
 		}
 	}
 	cs, err := w.engineer.FinishCheck(ctx, id, res.Checks, res.Files, res.Diff)
-	if err != nil || cs.Status != enum.ChangeSetReady {
+	if err != nil {
+		return err
+	}
+	// A checked change may unblock a ticket that builds on it (D144): its Engineer can start
+	// now, against this change's head. The worker sweeps for the ones that wait too.
+	if _, err := w.engineer.StartReadyDependents(ctx); err != nil {
 		return err
 	}
 	// A checked change set waits in the outbox for an engineer's ack before it's pushed, with
-	// its case's other ready changes: a case's decisions are proposed together.
+	// its case's other ready changes: a case's decisions are proposed together. (One under
+	// review proposes nothing yet.)
 	if err := w.outbox.ProposeCaseChanges(ctx, cs.WorkItemID); err != nil {
 		return err
 	}

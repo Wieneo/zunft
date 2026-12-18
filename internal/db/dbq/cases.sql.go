@@ -261,7 +261,7 @@ func (q *Queries) ReviewRequestsForCase(ctx context.Context, caseID uuid.UUID) (
 }
 
 const workItemsForCase = `-- name: WorkItemsForCase :many
-SELECT id, repo_id, title, description, base, created_by, created_at, finding_id, case_id FROM work_items WHERE case_id = $1 ORDER BY created_at
+SELECT id, repo_id, title, description, base, created_by, created_at, finding_id, case_id, depends_on FROM work_items WHERE case_id = $1 ORDER BY created_at
 `
 
 func (q *Queries) WorkItemsForCase(ctx context.Context, caseID uuid.UUID) ([]WorkItem, error) {
@@ -283,6 +283,7 @@ func (q *Queries) WorkItemsForCase(ctx context.Context, caseID uuid.UUID) ([]Wor
 			&i.CreatedAt,
 			&i.FindingID,
 			&i.CaseID,
+			&i.DependsOn,
 		); err != nil {
 			return nil, err
 		}

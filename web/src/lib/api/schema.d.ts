@@ -2614,6 +2614,8 @@ export interface components {
 			title: string;
 		};
 		DesignTicket: {
+			/** Format: int64 */
+			dependsOn?: number;
 			description: string;
 			done: string[];
 			repo: string;
@@ -3532,6 +3534,7 @@ export interface components {
 			findingCheckId: string | null;
 			/** Format: date-time */
 			finishedAt: string | null;
+			handover?: string;
 			harness: string;
 			id: string;
 			partId: string | null;
@@ -3593,6 +3596,7 @@ export interface components {
 			findingTitle?: string;
 			/** Format: date-time */
 			finishedAt: string | null;
+			handover?: string;
 			harness: string;
 			id: string;
 			partId: string | null;
@@ -3770,6 +3774,7 @@ export interface components {
 			findingCheckId: string | null;
 			/** Format: date-time */
 			finishedAt: string | null;
+			handover?: string;
 			harness: string;
 			id: string;
 			partId: string | null;

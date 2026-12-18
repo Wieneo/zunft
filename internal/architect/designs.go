@@ -137,6 +137,10 @@ type DesignTicket struct {
 	Repo        string   `json:"repo" jsonschema:"the repository the Engineer works in, by its name"`
 	Description string   `json:"description" jsonschema:"what to change, for the Engineer"`
 	Done        []string `json:"done" jsonschema:"1 to 6 things that are true when it's done"`
+	// DependsOn is the number, counted from 1, of an earlier ticket whose change this ticket
+	// builds on: the Engineer starts on it only once that change is checked, and reads that
+	// repository at the change's head. 0 (the default) starts with the others (D144).
+	DependsOn int `json:"dependsOn,omitempty" jsonschema:"the number, counted from 1, of the earlier ticket this one builds on; leave it out (0) for one that can start with the others"`
 }
 
 // DesignInput is the submit_design tool's input.
@@ -454,6 +458,10 @@ func (in *DesignInput) Problems(repos []string) []string {
 			p = append(p, fmt.Sprintf("ticket %d needs a description of at most 8000 characters", i))
 		case len(t.Done) < 1 || len(t.Done) > 6:
 			p = append(p, fmt.Sprintf("ticket %d needs 1 to 6 things in done", i))
+		case t.DependsOn < 0 || t.DependsOn > i:
+			// Ticket number is i+1; it can build on tickets 1..i only, so its own change is an
+			// earlier one's to make.
+			p = append(p, fmt.Sprintf("ticket %d: dependsOn must be the number of an earlier ticket (1 to %d), or 0", i, i))
 		}
 	}
 	return p
@@ -694,12 +702,46 @@ func (s *Service) start(ctx context.Context, tx pgx.Tx, q *dbq.Queries, d dbq.De
 		return err
 	}
 	repos[own.Name] = own.ID
+	// The tickets are made first, in the design's order, so a ticket's dependsOn (D144) can
+	// name the work item it waits for. One whose dependency's change is ready by then starts at
+	// once; the rest wait for it in the worker's sweep: their change builds on an earlier one's,
+	// which is still being made. Creating a ticket never starts a new run by itself.
+	made := make([]uuid.UUID, len(v.Tickets))
 	for i, t := range v.Tickets {
 		repoID, ok := repos[t.Repo]
 		if !ok {
 			repoID = own.ID
 		}
-		if err := s.ticket(ctx, tx, q, d, repoID, t.Title, ticketText(d, v, v.Recommended, i), owner, actor); err != nil {
+		repo, err := s.runs.Repo(ctx, repoID)
+		if err != nil {
+			return err
+		}
+		wi, err := q.InsertWorkItem(ctx, dbq.InsertWorkItemParams{
+			RepoID: repo.ID, Title: t.Title, Description: ticketText(d, v, v.Recommended, i), Base: repo.DefaultBranch, CreatedBy: owner, CaseID: d.CaseID, FindingID: d.FindingID,
+		})
+		if err != nil {
+			return err
+		}
+		made[i] = wi.ID
+		if err := core.WriteAudit(ctx, q, actor, "work_item.create", wi.ID.String(), map[string]any{"repo": repo.Name, "design": d.ID.String()}); err != nil {
+			return err
+		}
+		if t.DependsOn > 0 {
+			dep := made[t.DependsOn-1]
+			if err := q.SetWorkItemDependsOn(ctx, dbq.SetWorkItemDependsOnParams{ID: wi.ID, DependsOn: &dep}); err != nil {
+				return err
+			}
+		}
+	}
+	for i, t := range v.Tickets {
+		if t.DependsOn > 0 {
+			continue // its dependency's change isn't made yet; the sweep starts it when it is (D144)
+		}
+		wi, err := q.GetWorkItem(ctx, made[i])
+		if err != nil {
+			return err
+		}
+		if _, err := s.engineer.QueueEngineer(ctx, tx, q, owner, actor, wi); err != nil {
 			return err
 		}
 	}
@@ -756,6 +798,10 @@ func ticketText(d dbq.Design, v DesignVersion, option, i int) string {
 		fmt.Fprintf(&b, "- %s\n", strings.TrimSpace(c))
 	}
 	fmt.Fprintf(&b, "\nThis task is %d of %d from the design \"%s\", option \"%s\": %s\n", i+1, len(v.Tickets), d.Title, o.Title, o.Approach)
+	if t.DependsOn > 0 {
+		dep := v.Tickets[t.DependsOn-1]
+		fmt.Fprintf(&b, "\nIt starts once task %d (%s) is done, and that repository is checked out at task %d's change.\n", t.DependsOn, dep.Title, t.DependsOn)
+	}
 	if len(v.Tickets) > 1 {
 		b.WriteString("\nThe design's tasks:\n")
 		for j, x := range v.Tickets {
@@ -941,7 +987,8 @@ var DesignInputSchema = json.RawMessage(`{
 					"title": {"type": "string"},
 					"repo": {"type": "string", "description": "The repository the Engineer works in; leave it out for the one you plan in"},
 					"description": {"type": "string", "description": "What to change, for the Engineer"},
-					"done": {"type": ["array", "string"], "description": "1 to 6 things that are true when it's done", "items": {"type": "string"}}
+					"done": {"type": ["array", "string"], "description": "1 to 6 things that are true when it's done", "items": {"type": "string"}},
+					"dependsOn": {"type": ["integer", "string"], "description": "The number, counted from 1, of the earlier ticket this one builds on, so it starts only once that change is checked; leave it out for one that can start with the others"}
 				}
 			}
 		}
@@ -994,12 +1041,16 @@ func DecodeDesignInput(raw RawDesignInput) (DesignInput, error) {
 		}
 	}
 	for _, t := range tickets {
-		in.Tickets = append(in.Tickets, DesignTicket{
+		ticket := DesignTicket{
 			Title:       modeljson.String(t["title"], t["name"]),
 			Repo:        modeljson.String(t["repo"], t["repository"]),
 			Description: modeljson.String(t["description"], t["body"], t["details"]),
 			Done:        strList(t["done"]),
-		})
+		}
+		if n := modeljson.Line(t["dependsOn"]); n > 0 {
+			ticket.DependsOn = n
+		}
+		in.Tickets = append(in.Tickets, ticket)
 	}
 	return in, nil
 }

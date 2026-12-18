@@ -297,6 +297,63 @@ func (s *Service) QueueEngineer(ctx context.Context, tx pgx.Tx, q *dbq.Queries, 
 	return s.queueEngineer(ctx, tx, q, by, actor, wi, enum.RunStart, nil)
 }
 
+// StartReadyDependents starts the Engineers on the plan's tickets whose dependency's change is
+// checked by now (D144): a design's dependent ticket waits for the change it builds on, and
+// begins once that change is ready or under review, so it can build against the new code. The
+// change set's check starts it at once; the worker sweeps for it too, so one that became ready
+// another way is picked up. A ticket that already ran (or is running) is left alone: its retry
+// is the retry sweep's, and its failure isn't started blindly again. Returns how many it started.
+func (s *Service) StartReadyDependents(ctx context.Context) (int, error) {
+	ids, err := s.q.DependentsToStart(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range ids {
+		err := dbq.InTx(ctx, s.pool, func(tx pgx.Tx, q *dbq.Queries) error {
+			// Between the query and here another worker may have started the ticket.
+			latest, err := q.LatestRunForWorkItem(ctx, &id)
+			if err == nil {
+				if latest.Status == enum.RunQueued || latest.Status == enum.RunRunning {
+					return nil
+				}
+				return nil // it has ran once; its retry is the retry sweep's (D144)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			wi, err := q.GetWorkItem(ctx, id)
+			if err != nil {
+				return err
+			}
+			if wi.DependsOn == nil {
+				return nil
+			}
+			run, err := s.QueueEngineer(ctx, tx, q, nil, core.SystemActor(), wi)
+			if err != nil {
+				return err
+			}
+			// The ticket this one builds on is read at its change's head (D144): the run sees the
+			// new code it is written against. Even when the map doesn't link the two repositories.
+			dep, err := q.GetWorkItem(ctx, *wi.DependsOn)
+			if err != nil {
+				return err
+			}
+			if dep.RepoID != wi.RepoID {
+				if err := s.runs.AddRead(ctx, tx, q, run.ID, dep.RepoID, "a task this one builds on"); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // queueEngineer queues an Engineer run on a ticket for a reason: the ticket from the start, or
 // one of the things a later run on it does (enum.RunReason). continues is the run whose commits
 // it goes on from, for a reason that continues one. The reason is the run's from here on: its
@@ -420,6 +477,16 @@ func (s *Service) briefTicket(ctx context.Context, run runs.Run, repo runs.Repo,
 			return err
 		}
 	}
+	// Runs of the ticket that ended without its change being ready, for a run that starts from
+	// the base one more time (D142): each with the handover the last run left, so the new one
+	// doesn't try the same dead ends again.
+	if b.Vars["Attempts"], err = s.earlierAttempts(ctx, wi); err != nil {
+		return err
+	}
+	// The case the task belongs to, for the run to see how its change fits (D145).
+	if b.Vars["Case"], err = s.CaseBrief(ctx, run); err != nil {
+		return err
+	}
 	// The repositories related to this one, which the Engineer may read (D91).
 	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
 	if err != nil {
@@ -456,6 +523,43 @@ func clipTemplate(tpl string) string {
 func (s *Service) engineerAgain(ctx context.Context, by core.User, run runs.Run) (runs.RetryResult, error) {
 	r, err := s.StartEngineer(ctx, by, *run.WorkItemID)
 	return runs.RetryResult{RunID: &r.ID}, err
+}
+
+// earlierAttempts is what an Engineer run that starts from the base is told about its ticket's
+// earlier runs that ended without its change being ready: the newest at most three, each with
+// the handover it left (D142), or a short why when it left none. A run that continues an earlier
+// one sees that run's handover in its continuation instead.
+func (s *Service) earlierAttempts(ctx context.Context, wi dbq.WorkItem) (string, error) {
+	prior, err := s.q.RunsForWorkItem(ctx, &wi.ID)
+	if err != nil {
+		return "", err
+	}
+	var parts []string
+	for _, r := range prior {
+		if r.Status != enum.RunFailed && r.Status != enum.RunTimedOut && r.Status != enum.RunCancelled {
+			continue
+		}
+		h := strings.TrimSpace(r.Handover)
+		if h == "" {
+			h = "It ended " + strings.ReplaceAll(string(r.Status), "_", " ") + "."
+			if e := strings.TrimSpace(r.Error); e != "" {
+				h += " " + e
+			}
+		}
+		parts = append(parts, h)
+		if len(parts) == 3 {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("These runs on this task ended without its change being ready; the newest first:\n")
+	for _, p := range parts {
+		b.WriteString("\n- " + p)
+	}
+	return b.String(), nil
 }
 
 func (s *Service) WorkItem(ctx context.Context, id uuid.UUID) (WorkItem, error) {

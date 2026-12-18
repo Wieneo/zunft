@@ -38,6 +38,18 @@ Where your change touches what these repositories call or use (an API, an event,
 
 {{.Continuation}}
 {{- end}}
+{{- if .Attempts}}
+
+## Earlier attempts
+
+{{.Attempts}}
+{{- end}}
+{{- if .Case}}
+
+## The case
+
+{{.Case}}
+{{- end}}
 {{- if .Input}}
 
 ## What an engineer asks for now

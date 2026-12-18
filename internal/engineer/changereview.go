@@ -238,6 +238,11 @@ func (s *Service) briefChangeReview(ctx context.Context, run runs.Run, _ runs.Re
 		}
 	}
 	b.Vars["Neighbours"], err = s.runs.ReadsText(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	// The case the change belongs to, so QA sees how it fits the case's other changes (D145).
+	b.Vars["Case"], err = s.CaseBrief(ctx, run)
 	return err
 }
 

@@ -697,6 +697,7 @@ type Run struct {
 	DesignID         *uuid.UUID
 	FindingCheckID   *uuid.UUID
 	Reason           enum.RunReason
+	Handover         string
 }
 
 type RunEvent struct {
@@ -786,6 +787,7 @@ type WorkItem struct {
 	CreatedAt   time.Time
 	FindingID   *uuid.UUID
 	CaseID      uuid.UUID
+	DependsOn   *uuid.UUID
 }
 
 type WorkItemInput struct {

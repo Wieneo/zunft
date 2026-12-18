@@ -30,6 +30,8 @@ flowchart LR
 
 Each kind of run has a time limit and a token budget ([configuration](../reference/configuration.md#agent-runs)). Time a run waits for a slot at the model doesn't count against its limit, up to three times the limit. A failed run is tried again on its own an hour later, at most three times.
 
+**A run that ends without its work being ready leaves a handover.** When a run fails, times out or is cancelled, Zunft writes what it was doing and got stuck on from the run's own record: how it ended, what it used of its budget, its notes and its tool calls — and, for a failed or timed-out run, one short paragraph from the model on where it got stuck. A run that starts the task again reads the newest such handovers under *Earlier attempts*; a run that continues an earlier one reads its predecessor's. The run's page shows it. A run that handed in its work has nothing to say: its result carries it.
+
 ## What a run can reach
 
 | Destination | How | What it allows |
@@ -85,6 +87,8 @@ The Engineer commits on its branch `zunft/<task>-<words of its title>`, as the b
 The case shows the summary, the checks and the diff. To try it, download the bundle and fetch it into your clone: `git fetch cs-42.bundle zunft/…:zunft/…`. After QA and an engineer's ack, the outbox pushes the branch from the worker's repository cache. With the GitHub App, the case then asks you to open the pull request, from GitHub's form filled in with the task and what the Engineer did. It pushes only `zunft/` branches, and only while the branch is still at the commit Zunft checked.
 
 **One repository per task.** Related repositories are checked out next to the run's own, for reading. If the agent changes one anyway, or says another repository needs a change, Zunft doesn't keep that change: the Architect plans it as a task of its own, in the same case.
+
+**Sibling changes at their heads.** Where a run of a case reads a repository the case also changes, that change is checked out at its head, not the repository's default branch — a checked sibling change isn't pushed anywhere before an ack, so the runner fetches its bundle from Zunft and checks the head out for reading. A task that builds on an earlier one of its plan has that repository added to its reads the same way, so it is written and tested against the new code, not the old. A plan's dependent task starts only once the change it builds on is checked. The run's briefing says where each related checkout stands (its *case* section).
 
 ## Related
 

@@ -154,6 +154,12 @@ func (s *Service) continuationText(ctx context.Context, run runs.Run) (string, e
 		b.WriteString(" It made no commits.")
 	}
 	fmt.Fprintf(&b, " Its summary:\n\n%s\n", strings.TrimSpace(cs.Summary))
+	// What the earlier run was doing when it stopped — the handover Zunft wrote at its end
+	// (D142): a run that couldn't go on said so in its question or its dependency wait, but
+	// what it did and got stuck on before it stopped is worth reading, not only its one line.
+	if h, err := s.runs.Handover(ctx, prev); err == nil && h != "" {
+		b.WriteString("\nWhere it got stuck:\n\n" + h + "\n")
+	}
 	if len(decided) == 0 {
 		return b.String(), nil
 	}

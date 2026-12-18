@@ -79,3 +79,35 @@ func TestDesignLimits(t *testing.T) {
 		t.Errorf("the schema states the limit %d times, want 2 (summary and approach)", n)
 	}
 }
+
+// A ticket may build on an earlier one (D144): dependsOn is its number from 1, so a ticket can
+// depend on any ticket before it, and on none after.
+func TestDesignTicketDependencies(t *testing.T) {
+	base := func(tickets []DesignTicket) DesignInput {
+		return DesignInput{
+			Summary: "Move the greeting into greeter.", Recommended: 0,
+			Options: []DesignOption{{Title: "One way", Approach: "Extract a helper.",
+				Evidence: []DesignEvidence{{Repo: "app", Path: "main.go", Line: 1, Quote: "package main"}}}},
+			Tickets: tickets,
+		}
+	}
+	at := func(n int, repo string) DesignTicket {
+		return DesignTicket{Title: "Task", Repo: repo, Description: "Change it", Done: []string{"it works"}, DependsOn: n}
+	}
+	repos := []string{"app", "api"}
+	// A ticket can depend on any earlier one: the second on the first.
+	in := base([]DesignTicket{at(0, "app"), at(1, "api")})
+	if got := in.Problems(repos); len(got) != 0 {
+		t.Errorf("second depends on the first: %q", got)
+	}
+	// The first can't depend on anything.
+	in = base([]DesignTicket{at(1, "app"), at(0, "api")})
+	if got := in.Problems(repos); len(got) != 1 || !strings.Contains(got[0], "dependsOn") {
+		t.Errorf("first depends on a later ticket: %q", got)
+	}
+	// A ticket can't depend on a later one (that would be a circle).
+	in = base([]DesignTicket{at(2, "app"), at(0, "api")})
+	if got := in.Problems(repos); len(got) != 1 || !strings.Contains(got[0], "dependsOn") {
+		t.Errorf("first depends on the second: %q", got)
+	}
+}

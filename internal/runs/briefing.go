@@ -21,8 +21,10 @@ type Briefing struct {
 	RunID uuid.UUID `json:"runId"`
 	Role  string    `json:"role"`
 	// Reads names the other repositories the run may read (D90, D91): the runner checks them out
-	// next to the run's own, under neighbours/<name>, before the agent starts.
-	Reads           []string  `json:"reads,omitempty"`
+	// next to the run's own, under neighbours/<name>, before the agent starts. Ref, when set, is
+	// the commit to check out — a change of the run's own case (D143): the run sees its sibling
+	// change as it is, not the repository's default branch.
+	Reads           []ReadRef `json:"reads,omitempty"`
 	Title           string    `json:"title"`
 	Description     string    `json:"description,omitempty"`
 	Repo            string    `json:"repo"`
@@ -65,6 +67,14 @@ type Briefing struct {
 type DependencyReplay struct {
 	Command string   `json:"command"`
 	Paths   []string `json:"paths"`
+}
+
+// ReadRef is a repository a run may read and the commit to check it out at. Ref empty: the
+// repository's default branch, as always. Ref set: a change of the run's own case (D143) —
+// its head is served to the run as a bundle, because it isn't pushed to the remote yet.
+type ReadRef struct {
+	Name string `json:"name"`
+	Ref  string `json:"ref,omitempty"`
 }
 
 // DependencyBrief is what a briefing says about dependencies: the requests the runner repeats
@@ -121,8 +131,20 @@ func (s *Service) Briefing(ctx context.Context, run Run) (Briefing, error) {
 	if err != nil {
 		return b, err
 	}
+	refs := map[uuid.UUID]string{}
+	if s.caseChangeRefs != nil {
+		if m, err := s.caseChangeRefs(ctx, run); err != nil {
+			return b, err
+		} else {
+			refs = m
+		}
+	}
 	for _, r := range reads {
-		b.Reads = append(b.Reads, r.Name)
+		rr := ReadRef{Name: r.Name}
+		if h, ok := refs[r.ID]; ok && h != "" {
+			rr.Ref = h
+		}
+		b.Reads = append(b.Reads, rr)
 	}
 	if s.dependencies != nil {
 		deps, err := s.dependencies(ctx, run)

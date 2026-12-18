@@ -17,7 +17,8 @@ func neighbourDir(dir, name string) string { return filepath.Join(dir, "neighbou
 
 // markNeighbours remembers where each related checkout stands before the agent starts.
 func (r *runner) markNeighbours(ctx context.Context, dir string, b Briefing) {
-	for _, name := range b.Reads {
+	for _, read := range b.Reads {
+		name := read.Name
 		nd := neighbourDir(dir, name)
 		if _, err := os.Stat(filepath.Join(nd, ".git")); err != nil {
 			continue // not fetched
@@ -32,7 +33,8 @@ func (r *runner) markNeighbours(ctx context.Context, dir string, b Briefing) {
 // commits it made.
 func (r *runner) changedNeighbours(ctx context.Context, dir string, b Briefing) []string {
 	var out []string
-	for _, name := range b.Reads {
+	for _, read := range b.Reads {
+		name := read.Name
 		nd := neighbourDir(dir, name)
 		if _, err := gitx.Git(ctx, nd, "", "rev-parse", "--verify", "--quiet", "zunft-base"); err != nil {
 			continue // not marked

@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -11,6 +13,7 @@ import (
 
 	"zunft/internal/audit"
 	"zunft/internal/engineer"
+	"zunft/internal/enum"
 	"zunft/internal/indexer"
 	"zunft/internal/outbox"
 	"zunft/internal/qa"
@@ -57,6 +60,11 @@ type runEndedWorker struct {
 	applyCatalog    func(ctx context.Context, run runs.Run) error
 	applyCompaction func(ctx context.Context, run runs.Run) error
 	applyDesign     func(ctx context.Context, run runs.Run) error
+	// complete asks the model for one short paragraph on what a run that failed or timed out was
+	// stuck on (D142); ReasoningEffort passes to the model if set. Nil: the handover stays facts.
+	// They travel like the worker's other model calls (llm.HTTPComplete).
+	complete        func(ctx context.Context, request []byte) ([]byte, error)
+	reasoningEffort string
 }
 
 func (w *runEndedWorker) Work(ctx context.Context, job *river.Job[RunEndedArgs]) error {
@@ -65,6 +73,11 @@ func (w *runEndedWorker) Work(ctx context.Context, job *river.Job[RunEndedArgs])
 		return err
 	}
 	var errs []error
+	// The handover of a run that ended without its work being ready (D142), before what follows
+	// the run: a continuation or retry reads it. Idempotent: a run keeps the handover it has.
+	if err := w.recordHandover(ctx, run); err != nil {
+		errs = append(errs, err)
+	}
 	for _, step := range w.followUps()[run.Kind()] {
 		if err := step(ctx, run); err != nil {
 			errs = append(errs, err)
@@ -152,4 +165,84 @@ func (w *runEndedWorker) moveReviewed(ctx context.Context, run runs.Run) error {
 		return nil
 	}
 	return moveReviewed(ctx, w.engineer, w.outbox, *run.ChangeSetID)
+}
+
+// recordHandover writes what a run that ended without its work being ready was doing and got
+// stuck on (D142), from the run's own record, and asks the model for a short closing paragraph
+// when the run failed or hit its time limit. The run that continues or retries the work is told
+// it; the run's page shows it. A run that handed in its work already has its result, so it stays
+// out. Idempotent: a run keeps the handover it has.
+func (w *runEndedWorker) recordHandover(ctx context.Context, run runs.Run) error {
+	switch run.Status {
+	case enum.RunFailed, enum.RunTimedOut, enum.RunCancelled:
+	default:
+		return nil
+	}
+	existing, err := w.runs.Handover(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	if existing != "" {
+		return nil
+	}
+	digest, err := w.runs.HandoverDigest(ctx, run)
+	if err != nil {
+		return err
+	}
+	// A person cancelled the run: they know why it stopped; the facts are enough.
+	if w.complete != nil && run.Status != enum.RunCancelled {
+		if s, err := w.digestSummary(ctx, digest); err == nil && s != "" {
+			digest += "\n\nWhat it got stuck on: " + s
+		} else if err != nil {
+			w.log.Warn("run handover: the model's paragraph", "run", run.ID, "err", err)
+		}
+	}
+	return w.runs.SetHandover(ctx, run.ID, digest)
+}
+
+const digestInstructions = `You are Zunft, keeping the memory of its agent runs. A run of one of its agents failed or hit its time limit. From the facts below, write one short paragraph an engineer would read: what the run was trying to do, where it got stuck, and what it had concluded so far. If the facts don't say, say only that. At most 120 words. Answer as JSON: {"summary": "..."}.`
+
+// digestSummary asks the model for the closing paragraph of a run's handover. A failure or a
+// paragraph that doesn't come back as text is not a failure of the run's end: the handover keeps
+// its facts.
+func (w *runEndedWorker) digestSummary(ctx context.Context, facts string) (string, error) {
+	req := map[string]any{
+		"messages": []map[string]string{
+			{"role": "system", "content": digestInstructions},
+			{"role": "user", "content": "<<<FACTS\n" + facts + "\nFACTS>>>"},
+		},
+		"response_format": map[string]string{"type": "json_object"},
+		"temperature":     0,
+		"max_tokens":      300,
+	}
+	if w.reasoningEffort != "" {
+		req["reasoning_effort"] = w.reasoningEffort
+	}
+	body, _ := json.Marshal(req)
+	res, err := w.complete(ctx, body)
+	if err != nil {
+		return "", err
+	}
+	var answer struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(res, &answer); err != nil || len(answer.Choices) == 0 {
+		return "", errors.New("the model's answer wasn't readable")
+	}
+	content := answer.Choices[0].Message.Content
+	start, end := strings.Index(content, "{"), strings.LastIndex(content, "}")
+	if start < 0 || end < start {
+		return "", errors.New("the model didn't answer with JSON")
+	}
+	var v struct {
+		Summary string `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(content[start:end+1]), &v); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(v.Summary), nil
 }

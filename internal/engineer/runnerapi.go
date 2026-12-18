@@ -88,6 +88,46 @@ func (s *Service) ChangeRoutes(mux *http.ServeMux) {
 		w.Header().Set("X-Zunft-Branch", cs.Branch)
 		_, _ = w.Write(bundle)
 	}))
+	// A sibling change of the run's own case, as a git bundle (D143): a run that reads a
+	// repository the case also changes is checked out at that change's head, which no remote has
+	// yet — the change isn't pushed before an ack. The run must be allowed to read the repository
+	// (its briefing names it), and the change must be one of its own case's, checked.
+	mux.HandleFunc("GET /run/v1/change-set-bundle", s.runs.WithRun(func(w http.ResponseWriter, r *http.Request, run runs.Run) {
+		repo, err := s.runs.RepoByName(r.Context(), r.URL.Query().Get("repo"))
+		if err != nil {
+			http.Error(w, "No such repository.", http.StatusNotFound)
+			return
+		}
+		ok, err := s.runs.MayFetch(r.Context(), run, repo.ID)
+		if err != nil || !ok {
+			http.Error(w, "This run can't read that repository.", http.StatusForbidden)
+			return
+		}
+		caseID, err := s.caseIDOfRun(r.Context(), run)
+		if err != nil || caseID == nil {
+			if err != nil {
+				s.log.Error("runner api: case change", "run", run.ID, "err", err)
+			}
+			http.Error(w, "This run belongs to no case.", http.StatusNotFound)
+			return
+		}
+		row, err := s.q.CaseChangeSetByRepoHead(r.Context(), dbq.CaseChangeSetByRepoHeadParams{
+			CaseID: *caseID, RepoID: repo.ID, HeadSha: r.URL.Query().Get("head"),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "No checked change of this repository at that head in this case.", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			s.log.Error("runner api: case change", "run", run.ID, "err", err)
+			http.Error(w, "Couldn't read the case's change.", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Zunft-Head", row.HeadSha)
+		w.Header().Set("X-Zunft-Branch", row.Branch)
+		_, _ = w.Write(row.Bundle)
+	}))
 }
 
 // ticketUploads reports whether an Engineer run that has submitted still has to upload its

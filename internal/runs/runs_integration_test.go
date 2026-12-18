@@ -290,7 +290,7 @@ func TestRunsReadNeighbours(t *testing.T) {
 			t.Fatal(err)
 		}
 		b, err := e.Runs.Briefing(ctx, run)
-		if err != nil || len(b.Reads) != 1 || b.Reads[0] != web.Name || !strings.Contains(b.Prompt, "## Related repositories") ||
+		if err != nil || len(b.Reads) != 1 || b.Reads[0].Name != web.Name || !strings.Contains(b.Prompt, "## Related repositories") ||
 			!strings.Contains(b.Prompt, `- web/checkout-web: calls this repository`) ||
 			!strings.Contains(b.Prompt, "Checked out at `../neighbours/web/checkout-web`.") {
 			t.Fatalf("%s briefing (%v, reads %v):\n%s", run.Role, err, b.Reads, b.Prompt)

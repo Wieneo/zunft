@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +61,7 @@ func EnvFromOS() Env {
 type Briefing struct {
 	RunID           string    `json:"runId"`
 	Role            string    `json:"role"`
-	Reads           []string  `json:"reads,omitempty"`
+	Reads           []ReadRef `json:"reads,omitempty"`
 	Title           string    `json:"title"`
 	Description     string    `json:"description,omitempty"`
 	Repo            string    `json:"repo"`
@@ -93,6 +94,14 @@ type Briefing struct {
 	// RebaseFrom: the commit the change to replay starts from; empty: where Rebase left the
 	// base's history.
 	RebaseFrom string `json:"rebaseFrom"`
+}
+
+// ReadRef is a repository the run may read, and the commit to check it out at. Ref empty: its
+// default branch. Ref set: a change of the run's own case (D143), served to the run as a
+// bundle, because no remote has it before an ack.
+type ReadRef struct {
+	Name string `json:"name"`
+	Ref  string `json:"ref,omitempty"`
 }
 
 // state is what Zunft knows about the run: whether the agent submitted, and whether the
@@ -232,10 +241,13 @@ func (r *runner) run(ctx context.Context) error {
 
 // cloneNeighbours checks out the other repositories the run may read (D90, D91) next to its own,
 // under neighbours/<name>: shallow, at their default branch's newest commit, through the git
-// proxy like its own. One that can't be fetched is noted and left out.
-func (r *runner) cloneNeighbours(ctx context.Context, dir string, names []string) {
+// proxy like its own; at the change head the run's case gives (D143) when ReadRef.Ref is set,
+// whose bundle Zunft serves because no remote has it before an ack. One that can't be fetched
+// is noted and left out.
+func (r *runner) cloneNeighbours(ctx context.Context, dir string, reads []ReadRef) {
 	header := "Authorization: Bearer " + r.env.Token
-	for _, name := range names {
+	for _, rr := range reads {
+		name := rr.Name
 		dest := filepath.Join(dir, "neighbours", name)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			r.note(fmt.Sprintf("Couldn't fetch %s: %v", name, err))
@@ -244,8 +256,68 @@ func (r *runner) cloneNeighbours(ctx context.Context, dir string, names []string
 		url := fmt.Sprintf("%s/git/%s.git", r.env.GitURL, name)
 		if _, err := gitx.Git(ctx, "", header, "clone", "--quiet", "--depth", "1", url, dest); err != nil {
 			r.note(fmt.Sprintf("Couldn't fetch %s: %v", name, err))
+			continue
+		}
+		if rr.Ref == "" {
+			continue
+		}
+		if err := r.checkoutSiblingChange(ctx, dest, rr); err != nil {
+			r.note(fmt.Sprintf("Couldn't check out %s at its change in this case: %v", name, err))
+		} else {
+			r.note(fmt.Sprintf("%s is checked out at its change in this case (%s).", name, short(rr.Ref)))
 		}
 	}
+}
+
+// checkoutSiblingChange puts a neighbour at a change of the run's own case (D143): the change's
+// bundle is served over the runner API (it isn't pushed before an ack), fetched into the
+// checkout, and its head checked out.
+func (r *runner) checkoutSiblingChange(ctx context.Context, dest string, rr ReadRef) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		r.env.URL+"/run/v1/change-set-bundle?repo="+url.QueryEscape(rr.Name)+"&head="+url.QueryEscape(rr.Ref), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.env.Token)
+	// Not r.http: a large bundle needs more than the client's 30 seconds; the run's own
+	// context bounds the call.
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+		return fmt.Errorf("%s: %s", res.Status, strings.TrimSpace(string(body)))
+	}
+	bundle := filepath.Join(dest, "..", rr.Name+".bundle")
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(bundle, body, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(bundle)
+	// The bundle holds the change's one zunft/ branch. Fetching it brings the head, which no
+	// remote has yet, into the checkout; then the head is checked out for reading.
+	if _, err := gitx.Git(ctx, dest, "", "fetch", "--quiet", bundle, "refs/heads/zunft/*:refs/remotes/zunft/*"); err != nil {
+		return err
+	}
+	if _, err := gitx.Git(ctx, dest, "", "checkout", "--quiet", "--detach", rr.Ref); err != nil {
+		return err
+	}
+	if _, err := gitx.Git(ctx, dest, "", "branch", "-f", "zunft-base", "HEAD"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func short(sha string) string {
+	if len(sha) > 8 {
+		return sha[:8]
+	}
+	return sha
 }
 
 // clone fetches the repository through the git proxy and checks out the change. The token

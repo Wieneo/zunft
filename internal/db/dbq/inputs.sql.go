@@ -12,7 +12,7 @@ import (
 )
 
 const activeRunsOnWorkItem = `-- name: ActiveRunsOnWorkItem :many
-SELECT r.id, r.role, r.status, r.repo_id, r.review_request_id, r.token_hash, r.token_budget, r.tokens_used, r.backend, r.harness, r.created_by, r.created_at, r.started_at, r.submitted_at, r.finished_at, r.deadline, r.error, r.work_item_id, r.web_requests, r.review_part_id, r.supervisor, r.supervised_until, r.time_limit_seconds, r.continues_run_id, r.change_set_id, r.design_id, r.finding_check_id, r.reason FROM runs r
+SELECT r.id, r.role, r.status, r.repo_id, r.review_request_id, r.token_hash, r.token_budget, r.tokens_used, r.backend, r.harness, r.created_by, r.created_at, r.started_at, r.submitted_at, r.finished_at, r.deadline, r.error, r.work_item_id, r.web_requests, r.review_part_id, r.supervisor, r.supervised_until, r.time_limit_seconds, r.continues_run_id, r.change_set_id, r.design_id, r.finding_check_id, r.reason, r.handover FROM runs r
 WHERE r.status IN ('queued', 'running')
   AND (r.work_item_id = $1::uuid
     OR r.change_set_id IN (SELECT cs.id FROM change_sets cs WHERE cs.work_item_id = $1::uuid))
@@ -58,6 +58,7 @@ func (q *Queries) ActiveRunsOnWorkItem(ctx context.Context, workItemID uuid.UUID
 			&i.DesignID,
 			&i.FindingCheckID,
 			&i.Reason,
+			&i.Handover,
 		); err != nil {
 			return nil, err
 		}

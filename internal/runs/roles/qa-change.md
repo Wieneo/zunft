@@ -8,6 +8,12 @@ Title: {{.Title}}
 Description:
 {{.Description}}
 {{- end}}
+{{- if .Case}}
+
+## The case
+
+{{.Case}}
+{{- end}}
 
 ## The change
 

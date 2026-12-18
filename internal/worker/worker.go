@@ -69,6 +69,11 @@ type Deps struct {
 	RunWorkers int
 	// Retry is when failed reviews and Engineer runs are started again (D86).
 	Retry runs.Retry
+	// Complete asks the model over Zunft's model proxy (llm.HTTPComplete), for the short
+	// paragraph of a failed run's handover (D142); ReasoningEffort passes to the model if set.
+	// Nil: handovers stay facts.
+	Complete        func(ctx context.Context, request []byte) ([]byte, error)
+	ReasoningEffort string
 	// Summaries bounds the Indexer runs that summarise repositories (D77).
 	Summaries indexer.SummaryLimits
 	// Audits bounds the Auditor runs (D81); ApplyAudit records an audit when its run ends.
@@ -221,6 +226,7 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &runEndedWorker{
 			runs: d.Runs, qa: d.QA, engineer: d.Engineer, indexer: d.Indexer, audit: d.Audit, outbox: d.Outbox, log: d.Log,
 			applyAudit: d.ApplyAudit, applyCatalog: d.ApplyCatalog, applyCompaction: d.ApplyCompaction, applyDesign: d.ApplyDesign,
+			complete: d.Complete, reasoningEffort: d.ReasoningEffort,
 		})
 		river.AddWorker(workers, &runWatchWorker{runWorker: rw})
 		river.AddWorker(workers, &runAdoptWorker{runs: d.Runs, log: d.Log})
@@ -236,9 +242,15 @@ func New(pool *pgxpool.Pool, d Deps) (*river.Client[pgx.Tx], error) {
 		river.AddWorker(workers, &summarySweepWorker{indexer: d.Indexer, limits: d.Summaries, log: d.Log})
 		river.AddWorker(workers, &auditSweepWorker{audit: d.Audit, limits: d.Audits, log: d.Log})
 		river.AddWorker(workers, &retrySweepWorker{qa: d.QA, engineer: d.Engineer, retry: d.Retry, log: d.Log})
+		river.AddWorker(workers, &dependentsSweepWorker{engineer: d.Engineer, log: d.Log})
 		river.AddWorker(workers, &compactorSweepWorker{compactor: d.Planner, log: d.Log})
 		river.AddWorker(workers, &fixSweepWorker{fixer: d.Fixer, log: d.Log})
 		river.AddWorker(workers, &qaSweepWorker{engineer: d.Engineer, outbox: d.Outbox, log: d.Log})
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(2*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return DependentsSweepArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 		river.AddWorker(workers, &transcriptPruneWorker{runs: d.Runs, log: d.Log})
 		periodic = append(periodic,
 			river.NewPeriodicJob(

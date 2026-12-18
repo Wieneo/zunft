@@ -21,9 +21,10 @@ func TestChangedNeighboursAreNamed(t *testing.T) {
 	origin := t.TempDir()
 	git(t, origin, "init", "-q", "-b", "main")
 	git(t, origin, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "one")
-	b.Reads = []string{"platform", "gateway", "docs", "missing"}
+	b.Reads = []ReadRef{{Name: "platform"}, {Name: "gateway"}, {Name: "docs"}, {Name: "missing"}}
 	dirs := map[string]string{}
-	for _, name := range b.Reads[:3] {
+	for _, read := range b.Reads[:3] {
+		name := read.Name
 		dirs[name] = neighbourDir(dir, name)
 		git(t, "", "clone", "-q", "--depth", "1", "file://"+origin, dirs[name])
 	}

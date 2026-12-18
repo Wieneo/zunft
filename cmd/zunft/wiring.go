@@ -187,6 +187,9 @@ func build(cmd string, cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) 
 	links := relations.New(pool, cat, runSvc)
 	ag.Audit.WithNeighbours(links.Briefing)
 	runSvc.WithReads(links.Reads)
+	// A run reads its case's sibling changes at their heads (D143, D144): a sibling change
+	// isn't pushed before an ack, so its head is served to the run as a bundle.
+	runSvc.WithCaseChangeRefs(ag.Engineer.CaseChangeRefs)
 	ag.Indexer.WithKnown(links.Known)
 	findingStore := findings.New(pool)
 	planner := &compactor.Planner{Compactor: ag.Compactor, Relations: links, Findings: findingStore, Retry: runs.Retry{After: cfg.RunRetryAfter, Times: cfg.RunRetries}, Log: log}
@@ -364,6 +367,15 @@ func (z *zunft) apiServices(f *front) api.Services {
 	}
 }
 
+// workerComplete is the worker's own model calls: through the server's proxy, with the worker's
+// token (derived from ZUNFT_SECRET_KEY), like the Jira learner's. Nil: no token, no calls.
+func workerComplete(cfg config.Config) func(ctx context.Context, request []byte) ([]byte, error) {
+	if token := llm.WorkerToken(cfg.SecretKey); token != "" {
+		return llm.HTTPComplete(cfg.ServerURL, token)
+	}
+	return nil
+}
+
 // workerDeps is what the worker's jobs call.
 func (z *zunft) workerDeps() (worker.Deps, error) {
 	cfg, log := z.cfg, z.log
@@ -383,7 +395,10 @@ func (z *zunft) workerDeps() (worker.Deps, error) {
 		Cache: z.cache, RepoSyncInterval: cfg.RepoSyncInterval,
 		AfterSync: (&worker.Synced{Runs: z.ag.Runs, Engineer: z.ag.Engineer, Links: z.links, Prints: z.prints, Cache: z.cache, Version: version, Log: log}).After,
 		Backend:   backend, RunURL: cfg.RunURL, RunGitURL: cfg.RunGitURL, RunWorkers: cfg.RunWorkers,
-		Retry:           retry,
+		Retry: retry,
+		// The worker's own model calls (the digest's closing paragraph, D142) go through the
+		// same proxy as everyone's, with the worker's token; nil without it.
+		Complete: workerComplete(cfg), ReasoningEffort: cfg.RunReasoningEffort,
 		Summaries:       indexer.SummaryLimits{Refresh: cfg.SummaryRefresh, Retry: retry},
 		Audits:          audit.AuditLimits{Refresh: cfg.AuditRefresh, Retry: retry},
 		ApplyAudit:      (&audit.Recorder{Audits: z.ag.Audit, Runs: z.ag.Runs, Findings: z.findings, Cache: z.cache, Log: log}).Record,

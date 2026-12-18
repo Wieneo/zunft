@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/core"
 	"zunft/internal/db/dbq"
@@ -44,6 +45,21 @@ func (s *Service) addReads(ctx context.Context, q *dbq.Queries, runID, repo uuid
 		}
 	}
 	return nil
+}
+
+// AddRead lets a run read one more repository, in the transaction that creates it (D144): the
+// ticket a plan's task builds on is read at its change even when the map doesn't link the two
+// repositories directly. It's the caller's that the run may have it; a repository the run may
+// read already stays as it is.
+func (s *Service) AddRead(ctx context.Context, tx pgx.Tx, q *dbq.Queries, runID, repoID uuid.UUID, relation string) error {
+	ok, err := q.RunMayFetch(ctx, dbq.RunMayFetchParams{RunID: runID, RepoID: repoID})
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	return q.InsertRunRepo(ctx, dbq.InsertRunRepoParams{RunID: runID, RepoID: repoID, Relation: relation})
 }
 
 // RunReads lists the repositories a run may read besides its own: those that call or use its

@@ -78,6 +78,9 @@ type Service struct {
 	summaries Summaries
 	// dependencies: what a run's briefing says about dependencies (D99, D120); nil: nothing.
 	dependencies func(ctx context.Context, run Run) (DependencyBrief, error)
+	// caseChangeRefs: the commits of the run's case's other changes, by repository (D143);
+	// nil: the run reads its neighbours at their default branches.
+	caseChangeRefs func(ctx context.Context, run Run) (map[uuid.UUID]string, error)
 }
 
 // WithJira lets briefings carry the Jira issues a task mentions.
@@ -115,6 +118,14 @@ func (s *Service) RepoFacts(ctx context.Context) (map[uuid.UUID]RepoFacts, error
 // the agent starts (D99), and tell the agent which commands are approved for its repository (D120).
 func (s *Service) WithDependencies(f func(ctx context.Context, run Run) (DependencyBrief, error)) {
 	s.dependencies = f
+}
+
+// WithCaseChangeRefs lets a run's briefing check out its case's other changes at their heads
+// (D143): the commits a run should see of the repositories it may read, so a QA or a dependent
+// Engineer sees the sibling change as it is, not the repository's default branch. The runner is
+// served each change's bundle; it isn't pushed to the remote before an ack.
+func (s *Service) WithCaseChangeRefs(f func(ctx context.Context, run Run) (map[uuid.UUID]string, error)) {
+	s.caseChangeRefs = f
 }
 
 func New(pool *pgxpool.Pool, cfg Config, queue Enqueuer, log *slog.Logger) *Service {
@@ -179,6 +190,10 @@ type Run struct {
 	DesignID *uuid.UUID `json:"designId"`
 	// FindingCheckID: the check of one finding an Auditor run makes (D104).
 	FindingCheckID *uuid.UUID `json:"findingCheckId"`
+	// Handover: what a run that ended without its work being ready was doing and got stuck on
+	// (D142). Zunft writes it when the run ends; the run that continues or retries the work is
+	// told it, and the run's page shows it. Empty: the run handed in its work, or Zunft wrote none.
+	Handover string `json:"handover,omitempty"`
 }
 
 func RunFrom(r dbq.Run) Run {
@@ -187,7 +202,7 @@ func RunFrom(r dbq.Run) Run {
 		TokenBudget: int(r.TokenBudget), TokensUsed: int(r.TokensUsed), Backend: r.Backend, Harness: r.Harness,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, SubmittedAt: r.SubmittedAt, FinishedAt: r.FinishedAt,
 		Deadline: r.Deadline, TimeLimitSeconds: int(r.TimeLimitSeconds), Error: r.Error, Reason: r.Reason, ContinuesRunID: r.ContinuesRunID,
-		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID, FindingCheckID: r.FindingCheckID,
+		ChangeSetID: r.ChangeSetID, DesignID: r.DesignID, FindingCheckID: r.FindingCheckID, Handover: r.Handover,
 	}
 }
 

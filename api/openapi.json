@@ -2420,6 +2420,10 @@
       "DesignTicket": {
         "additionalProperties": false,
         "properties": {
+          "dependsOn": {
+            "format": "int64",
+            "type": "integer"
+          },
           "description": {
             "type": "string"
           },
@@ -5447,6 +5451,9 @@
               "null"
             ]
           },
+          "handover": {
+            "type": "string"
+          },
           "harness": {
             "type": "string"
           },
@@ -5632,6 +5639,9 @@
               "string",
               "null"
             ]
+          },
+          "handover": {
+            "type": "string"
           },
           "harness": {
             "type": "string"
@@ -6194,6 +6204,9 @@
               "string",
               "null"
             ]
+          },
+          "handover": {
+            "type": "string"
           },
           "harness": {
             "type": "string"

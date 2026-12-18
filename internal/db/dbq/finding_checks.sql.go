@@ -218,7 +218,7 @@ func (q *Queries) LatestFindingCheck(ctx context.Context, caseID uuid.UUID) (Fin
 }
 
 const runsForFindingCheck = `-- name: RunsForFindingCheck :many
-SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id, finding_check_id, reason FROM runs WHERE finding_check_id = $1 ORDER BY created_at DESC
+SELECT id, role, status, repo_id, review_request_id, token_hash, token_budget, tokens_used, backend, harness, created_by, created_at, started_at, submitted_at, finished_at, deadline, error, work_item_id, web_requests, review_part_id, supervisor, supervised_until, time_limit_seconds, continues_run_id, change_set_id, design_id, finding_check_id, reason, handover FROM runs WHERE finding_check_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) RunsForFindingCheck(ctx context.Context, findingCheckID *uuid.UUID) ([]Run, error) {
@@ -259,6 +259,7 @@ func (q *Queries) RunsForFindingCheck(ctx context.Context, findingCheckID *uuid.
 			&i.DesignID,
 			&i.FindingCheckID,
 			&i.Reason,
+			&i.Handover,
 		); err != nil {
 			return nil, err
 		}

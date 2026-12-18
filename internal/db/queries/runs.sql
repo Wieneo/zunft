@@ -124,6 +124,21 @@ INSERT INTO work_items (repo_id, title, description, base, created_by, finding_i
 VALUES (@repo_id, @title, @description, @base, @created_by, @finding_id, @case_id)
 RETURNING *;
 
+-- name: SetWorkItemDependsOn :exec
+-- The ticket a work item's change builds on (D144): it is checked before the work item starts.
+UPDATE work_items SET depends_on = @depends_on WHERE id = @id;
+
+-- name: DependentsToStart :many
+-- Work items whose dependency's change is checked by now and which haven't started: their
+-- Engineer run can begin, against the dependency's change head (D144). A checked change is
+-- ready, reviewing while QA reviews it before the ack, or empty (the task needed no change);
+-- one that was checked and rejected doesn't count, so the design's order is honored even when
+-- an earlier change failed.
+SELECT wi.id FROM work_items wi
+JOIN work_items dep ON dep.id = wi.depends_on
+WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.work_item_id = wi.id AND r.status IN ('queued', 'running'))
+  AND EXISTS (SELECT 1 FROM change_sets cs WHERE cs.work_item_id = dep.id AND cs.status IN ('ready', 'reviewing', 'empty'));
+
 -- name: GetWorkItem :one
 SELECT * FROM work_items WHERE id = @id;
 
@@ -311,3 +326,23 @@ ON CONFLICT (change_set_id) DO UPDATE SET diff = EXCLUDED.diff;
 
 -- name: ChangeSetDiff :one
 SELECT diff FROM change_set_diffs WHERE change_set_id = @change_set_id;
+
+-- name: CaseChangeSetByRepoHead :one
+-- A case's checked change of one repository at its head, with its bundle, for a run of the
+-- same case to read (D143): the sibling change isn't pushed anywhere, so it travels as its
+-- bundle. A change under review or ready is checked.
+SELECT cs.head_sha, cs.branch, b.bundle FROM change_sets cs
+JOIN work_items wi ON wi.id = cs.work_item_id
+JOIN change_set_bundles b ON b.change_set_id = cs.id
+WHERE wi.case_id = @case_id AND wi.repo_id = @repo_id AND cs.head_sha = @head_sha
+  AND cs.status IN ('ready', 'reviewing')
+LIMIT 1;
+
+-- Handover (D142): what a run that ended without its work being ready was doing and got stuck on.
+-- Zunft writes it when the run ends; a run that continues or retries the work is told it.
+
+-- name: GetRunHandover :one
+SELECT handover FROM runs WHERE id = @id;
+
+-- name: SetRunHandover :exec
+UPDATE runs SET handover = @handover WHERE id = @id;
