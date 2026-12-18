@@ -148,7 +148,8 @@ func (s *Service) reviewStanding(ctx context.Context, pr dbq.PullRequest) (strin
 		return "", ""
 	}
 	reviewing := func(progress string) (string, string) {
-		text := gfm.Title("🔍", "Zunft's QA is reviewing the new commits") +
+		// Always an edit of the review that is there, so the mark may move.
+		text := gfm.Title(gfm.AtWork("🔍", s.moving(true)), "Zunft's QA is reviewing the new commits") +
 			fmt.Sprintf("Now at `%s`. This review is rewritten when the new one is done.", head)
 		if progress != "" {
 			text += "\n\n" + progress

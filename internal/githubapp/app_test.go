@@ -43,6 +43,20 @@ func fake(t *testing.T) (*githubtest.Server, *githubapp.App) {
 	return gh, app
 }
 
+func TestPublic(t *testing.T) {
+	gh, enterprise := fake(t)
+	if enterprise.Public() {
+		t.Errorf("%s is taken for github.com", enterprise.Server())
+	}
+	app, err := githubapp.New(githubapp.Config{AppID: gh.AppID, Key: gh.KeyPEM(), Server: "https://GitHub.com/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !app.Public() {
+		t.Errorf("%s isn't taken for github.com", app.Server())
+	}
+}
+
 func TestCovers(t *testing.T) {
 	_, app := fake(t)
 	server := app.Server()

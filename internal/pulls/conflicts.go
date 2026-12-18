@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"zunft/internal/db/dbq"
+	"zunft/internal/gfm"
 	"zunft/internal/gitx"
 	"zunft/internal/repocache"
 )
@@ -98,7 +99,7 @@ func (s *Service) Conflicts(ctx context.Context) error {
 			return err
 		} else if run != nil {
 			s.log.Info("github: the branch can't be merged; the Engineer rebases it", "pull", pr.Number, "run", run.ID)
-			s.notice(ctx, pr, noticeConflicts, conflictNotice(c.Files))
+			s.notice(ctx, pr, noticeConflicts, conflictNotice(c.Files, gfm.AtWork("🔀", s.moving(pr.ConflictNoticeCommentID != 0))))
 		} else if why != "" {
 			s.log.Info("github: the branch can't be merged; no rebase started", "pull", pr.Number, "why", why)
 		}

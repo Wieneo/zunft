@@ -2,11 +2,32 @@
 // emoji that says where things stand, a few plain lines, long or secondary text folded, and
 // small print at the end. Where Zunft's work has steps, a line shows which one it is at, and a
 // bar how far a review in parts is; both move as Zunft edits the comment. Only what GitHub
-// renders in a comment and what still reads in the mail GitHub sends: no images, which a Zunft
-// inside a company's network can't serve to GitHub.
+// renders in a comment and what still reads in the mail GitHub sends. The one picture is Zunft's
+// mark at work (AtWork, D149), which comes from Zunft's public pages and never from the Zunft
+// that writes, since one inside a company's network can't serve GitHub anything.
 package gfm
 
 import "strings"
+
+// Mark is where Zunft's mark at work is published: docs/public/github/working.svg, on the docs
+// site. Comments already on GitHub point at it, so the file keeps this address.
+const Mark = "https://zunft-org.github.io/zunft/github/working.svg"
+
+// AtWork is the sign in the headline of a text that says Zunft is doing something right now.
+// With moving it is Zunft's mark with a wave running along it, and the emoji where the picture
+// isn't shown; else the emoji.
+//
+// GitHub mails a comment as it is first posted, and a picture in a mail would move for good,
+// where the mail program shows it at all. So moving is for text that arrives by an edit, which
+// GitHub mails to nobody. And it is for github.com, which fetches the picture itself and serves
+// it from its own proxy: on a GitHub Enterprise server that can't reach outside it would be a
+// broken picture, and without a proxy each reader's browser would ask Zunft's public pages.
+func AtWork(emoji string, moving bool) string {
+	if !moving {
+		return emoji
+	}
+	return `<img src="` + Mark + `" width="24" height="24" alt="` + emoji + `">`
+}
 
 // Title is a comment's headline: one emoji, and where things stand in a few words.
 func Title(emoji, text string) string { return "### " + emoji + " " + text + "\n\n" }

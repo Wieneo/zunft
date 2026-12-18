@@ -1,6 +1,24 @@
 package gfm
 
-import "testing"
+import (
+	"os"
+	"path"
+	"testing"
+)
+
+func TestAtWork(t *testing.T) {
+	if got := AtWork("🔧", false); got != "🔧" {
+		t.Errorf("not moving: %q", got)
+	}
+	want := `### <img src="https://zunft-org.github.io/zunft/github/working.svg" width="24" height="24" alt="🔧"> Zunft is fixing` + "\n\n"
+	if got := Title(AtWork("🔧", true), "Zunft is fixing"); got != want {
+		t.Errorf("moving: %q, want %q", got, want)
+	}
+	// The picture is the file the docs site publishes at that address.
+	if _, err := os.Stat("../../docs/public/github/" + path.Base(Mark)); err != nil {
+		t.Errorf("the mark isn't where the docs site publishes it from: %v", err)
+	}
+}
 
 func TestStepsAndBar(t *testing.T) {
 	for _, c := range []struct{ got, want string }{

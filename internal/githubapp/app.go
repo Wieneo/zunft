@@ -121,6 +121,12 @@ func parseKey(raw []byte) (*rsa.PrivateKey, error) {
 // Server is the GitHub the App lives on, e.g. https://github.com.
 func (a *App) Server() string { return a.server.String() }
 
+// Public says the App lives on github.com, not on a GitHub Enterprise server. github.com fetches
+// the pictures in a comment itself and serves them from its own proxy, so a picture at a public
+// address reaches every reader, and no reader's browser asks that address. Neither is sure of
+// an Enterprise server (D149).
+func (a *App) Public() bool { return strings.EqualFold(a.server.Host, "github.com") }
+
 // AppID is the App's own ID, as GitHub knows it.
 func (a *App) AppID() int64 { return a.id }
 

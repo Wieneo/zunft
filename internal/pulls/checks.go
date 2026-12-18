@@ -13,6 +13,7 @@ import (
 
 	"zunft/internal/db/dbq"
 	"zunft/internal/enum"
+	"zunft/internal/gfm"
 	"zunft/internal/runs"
 )
 
@@ -219,7 +220,8 @@ func (s *Service) Checks(ctx context.Context, pullID uuid.UUID, sha string) erro
 	}
 	if run != nil {
 		s.log.Info("github: checks failed, the Engineer tries a fix", "pull", pr.Number, "run", run.ID)
-		s.notice(ctx, pr, noticeChecks, checksNotice(pr, failures))
+		// The first notice is a new comment, which GitHub mails: the mark moves from the second.
+		s.notice(ctx, pr, noticeChecks, checksNotice(pr, failures, gfm.AtWork("🔧", s.moving(pr.CheckNoticeCommentID != 0))))
 	} else if why != "" && changed {
 		s.log.Info("github: checks failed, no fix started", "pull", pr.Number, "why", why)
 	}

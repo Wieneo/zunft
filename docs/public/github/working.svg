@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -5 50 50" width="48" height="48" role="img" aria-label="Zunft is at work">
+<!-- Zunft's mark, at work: a wave runs along the folded band. Shown in Zunft's comments on
+     github.com while a fix or a review is under way (decision D149). The colours read on a
+     light and on a dark page, and the room around the mark keeps it clear of the round corners
+     GitHub gives a picture. Keep this file's address: comments already posted point at it. -->
+<style>
+polygon { animation: wave 1.6s ease-in-out infinite }
+.top { fill: #6a5cff }
+.fold { fill: #4f3df5; animation-delay: .22s }
+.foot { fill: #6a5cff; animation-delay: .44s }
+@keyframes wave { 0%, 55%, 100% { opacity: 1 } 28% { opacity: .3 } }
+@media (prefers-reduced-motion: reduce) { polygon { animation: none } }
+</style>
+<polygon class="fold" points="19.5,12 36.5,12 20.5,28 3.5,28"/>
+<polygon class="top" points="0,0 31.5,0 36.5,12 0,12"/>
+<polygon class="foot" points="3.5,28 40,28 40,40 8.5,40"/>
+</svg>

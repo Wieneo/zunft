@@ -81,9 +81,9 @@ const howManyFailures = 5
 
 // checksNotice is what a pull request's checks comment says when the Engineer starts a fix
 // (D97): what failed, and that a new commit is on its way.
-func checksNotice(pr dbq.PullRequest, failures []runs.CheckFailure) string {
+func checksNotice(pr dbq.PullRequest, failures []runs.CheckFailure, sign string) string {
 	var b strings.Builder
-	b.WriteString(gfm.Title("🔧", "Zunft is fixing the failing checks"))
+	b.WriteString(gfm.Title(sign, "Zunft is fixing the failing checks"))
 	fmt.Fprintf(&b, "Checks failed on `%s` at `%s`. Zunft's Engineer is fixing them; a new commit will be pushed here.",
 		pr.HeadBranch, cut(pr.HeadSha, 8))
 	if len(failures) > 0 {
@@ -99,6 +99,10 @@ func checksNotice(pr dbq.PullRequest, failures []runs.CheckFailure) string {
 	return b.String() + fixSteps(0, "")
 }
 
+// moving says whether a text that says Zunft is at work shows its moving mark (gfm.AtWork,
+// D149): only one that arrives by an edit, which GitHub mails to nobody, and only on github.com.
+func (s *Service) moving(edit bool) bool { return edit && s.app != nil && s.app.Public() }
+
 // fixSteps is the line that shows how far a fix for failing checks is: made, pushed, and
 // through CI. It moves as Zunft edits the notice (D147).
 func fixSteps(now int, note string) string { return gfm.Steps(now, note, "Fix", "Push", "CI") }
@@ -113,11 +117,11 @@ func checksGreen(pr dbq.PullRequest, sha string) string {
 
 // conflictNotice is what a pull request's conflicts comment says when its rebase starts (D133):
 // the default branch moved and the merge stands on the files, and the Engineer is on it.
-func conflictNotice(files []byte) string {
+func conflictNotice(files []byte, sign string) string {
 	var names []string
 	_ = json.Unmarshal(files, &names)
 	var b strings.Builder
-	b.WriteString(gfm.Title("🔀", "Zunft is rebasing this branch"))
+	b.WriteString(gfm.Title(sign, "Zunft is rebasing this branch"))
 	b.WriteString("The default branch moved, and this branch can no longer be merged into it")
 	switch len(names) {
 	case 0:
