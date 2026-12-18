@@ -68,7 +68,7 @@ export const keysByTable: Record<string, string[][]> = {
 	finding_judgements: [['finding-judgements'], ['findings']],
 	compactions: [['repo-compaction'], ['runs']],
 	memory_entries: [['memory'], ['approvals-summary']],
-	consults: [['consults'], ['approvals-summary']],
+	memory_refusals: [['refusals'], ['approvals-summary']],
 	dependency_requests: [
 		['dependency-requests'],
 		['repo-dependencies'],

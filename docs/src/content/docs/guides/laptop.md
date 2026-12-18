@@ -10,7 +10,7 @@ Your own coding agent can use what Zunft knows: the team's memory, every reposit
 | **Your tool's model** | The internal model, through Zunft | Your own model address, as before |
 | **Setup** | One provider: an address and a token | An MCP server added to your tool |
 | **Zunft's tools** | Zunft runs them for the model, and shows what it looked up | Your tool calls them |
-| **Extra** | Reads and searches the code of every repository Zunft knows; knows their names without looking; suggests cases | Consults |
+| **Extra** | Reads and searches the code of every repository Zunft knows; knows their names without looking; suggests cases | |
 
 ## 1. Create a token
 
@@ -134,7 +134,6 @@ With the model, the tools' names start with `zunft_`, so none is mistaken for on
 | `get_service` | One service's catalog entry | ✓ | ✓ |
 | `search_jira`, `get_jira_issue` | Finds issues in the connected Jira projects, and reads one | ✓ | ✓ |
 | `suggest_case` | Suggests a case: a change Zunft's agents would plan and implement. You get a link and open it yourself | ✓ | |
-| `draft_consult`, `get_consult` | Drafts a generic question for an external model, which an engineer checks, approves and sends ([consults](../concepts/egress.md#consults)) | | ✓ |
 | `get_case` | A case's current state: column, status, stage summaries, tickets and gates, by its id or its first 8 characters | | ✓ |
 
 Zunft tells the model when to use them: get the briefing before starting a task, look the company's own things up instead of guessing, propose a fact when it learns something worth keeping, and never store secrets or personal data. With the model, Jira's tools are on offer only while a Jira project is connected. All tools, including the agents': [Tools](../reference/mcp-tools.md).

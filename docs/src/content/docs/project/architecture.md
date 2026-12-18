@@ -93,7 +93,7 @@ Workers share nothing but Postgres. River spreads jobs over them and elects one 
 | `internal/findings`, `internal/fixer` | Findings and the judgements on them; automatic fixes |
 | `internal/briefing` | `get_briefing` for laptop tools |
 | `internal/memory` | Memory service on top of Mem0: scopes, review, provenance; `memorytest` is an in-memory engine |
-| `internal/egress`, `internal/codeprint`, `internal/consult` | The checks for everything outbound, code fingerprints, consults |
+| `internal/egress`, `internal/codeprint` | The checks for everything outbound, code fingerprints |
 | `internal/web` | The web tools' requests: SearXNG or Brave, Sourcegraph, pages as Markdown |
 | `internal/secretbox` | Encryption of the secrets Zunft keeps in its database |
 | `internal/worker` | River job workers, and what follows a fetch of a repository (`synced.go`) |
@@ -327,9 +327,9 @@ After the ack, the outbox pushes the branch `zunft/<work-item>-<slug>`, and a pe
 3. Zunft records each fact with scope and provenance. Personal entries are usable right away. Repo, team and global entries wait in Work › To confirm as `proposed`.
 4. Searches go to Mem0, which ranks all facts by meaning and keywords. Zunft then checks each hit against its own table, so an unreviewed or someone else's personal entry never reaches anyone.
 
-### Consult
+### Refusing memories
 
-`draft_consult` → the checks ([egress review](egress-review.md#the-checks)) → Work › Needs you → an engineer answers it directly, or approves it, sends it to an external model and pastes the answer → the drafting agent reads it with `get_consult`. Consults from runs, and runs that continue with the answer, are planned.
+`refute_memory` (agent runs) → an open refusal on a confirmed memory entry → Work › To confirm → an engineer acks it (the entry is corrected or retired) or rejects it (the entry stays).
 
 ## Data
 
@@ -343,8 +343,8 @@ PostgreSQL holds everything except Mem0's internals.
 | Work | `cases`, `work_items` (tasks), `review_splits`, `review_parts`, `review_requests`, `reviews`, `designs`, `design_versions`, `runs`, `run_events` (transcript, tool calls), `run_repos`, `run_web_urls` |
 | Output | `change_sets`, `change_set_bundles`, `change_set_diffs`, `change_set_repos`, `outbox_items`, `dependency_requests`, `dependency_commands` |
 | Model | `llm_calls`, `llm_slots`, `llm_gate`, `llm_limit_changes` |
-| Memory | `memory_entries` (Mem0 ID, scope, status, provenance, expiry) |
-| Egress | `consults`, `blocklist_terms`, `name_kinds`, `code_prints` |
+| Memory | `memory_entries` (Mem0 ID, scope, status, provenance, expiry), `memory_refusals` |
+| Egress | `blocklist_terms`, `name_kinds`, `code_prints` |
 | Audit | `audit_log`: append-only; the application's database role can't update or delete rows |
 | Queue | River's own tables |
 

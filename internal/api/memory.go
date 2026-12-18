@@ -52,12 +52,13 @@ type ShareInput struct {
 }
 
 type ApprovalsSummary struct {
-	Total   int `json:"total"`
-	Memory  int `json:"memory"`
-	Outbox  int `json:"outbox"`
-	Catalog int `json:"catalog"`
-	// Consults that wait for an engineer: open, or approved and not answered yet.
-	Consults int `json:"consults"`
+	Total  int `json:"total"`
+	Memory int `json:"memory"`
+	// Refusals: agent runs that dispute a confirmed shared memory, waiting for an ack or a
+	// rejection in To confirm.
+	Refusals int `json:"refusals"`
+	Outbox   int `json:"outbox"`
+	Catalog  int `json:"catalog"`
 	// Dependency requests that wait for a decision (D99).
 	Dependencies int `json:"dependencies"`
 	// The Engineer's questions that wait for an answer (D100).
@@ -169,6 +170,10 @@ func registerMemory(a huma.API, s *server) {
 		if err != nil {
 			return nil, err
 		}
+		r, err := s.memory.CountOpenRefusals(ctx)
+		if err != nil {
+			return nil, err
+		}
 		o := 0
 		if s.outbox != nil {
 			if o, err = s.outbox.CountPending(ctx); err != nil {
@@ -178,12 +183,6 @@ func registerMemory(a huma.API, s *server) {
 		k := 0
 		if s.catalog != nil {
 			if k, err = s.catalog.CountUnconfirmed(ctx); err != nil {
-				return nil, err
-			}
-		}
-		cs := 0
-		if s.consults != nil {
-			if cs, err = s.consults.ToHandle(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -202,6 +201,6 @@ func registerMemory(a huma.API, s *server) {
 				return nil, err
 			}
 		}
-		return out(ApprovalsSummary{Total: n + o + k + cs + deps + qs + ds, Memory: n, Outbox: o, Catalog: k, Consults: cs, Dependencies: deps, Questions: qs, Designs: ds}, nil)
+		return out(ApprovalsSummary{Total: n + r + o + k + deps + qs + ds, Memory: n, Refusals: r, Outbox: o, Catalog: k, Dependencies: deps, Questions: qs, Designs: ds}, nil)
 	})
 }

@@ -175,7 +175,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, svc api.S
 	if svc.ModelEndpoint != nil {
 		r.Handle("/v1/*", svc.ModelEndpoint)
 	}
-	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: svc.Briefings, Consults: svc.Consults, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira, Cases: svc.Cases}, version, log))
+	r.Handle("/mcp", mcpserver.Handler(c, mem, &mcpserver.Sources{Catalog: svc.Catalog, Briefings: svc.Briefings, Repos: svc.Runs, Summaries: svc.Indexer, Jira: svc.Jira, Cases: svc.Cases}, version, log))
 	// Live updates: the browsers learn which tables changed (live.Hub, from Postgres notifications).
 	hub := live.New(cfg.DatabaseURL, log)
 	go hub.Run(ctx)

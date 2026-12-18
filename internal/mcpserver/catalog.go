@@ -11,7 +11,6 @@ import (
 	"zunft/internal/briefing"
 	"zunft/internal/cases"
 	"zunft/internal/catalog"
-	"zunft/internal/consult"
 	"zunft/internal/core"
 	"zunft/internal/indexer"
 	"zunft/internal/jira"
@@ -23,8 +22,6 @@ type Sources struct {
 	Catalog *catalog.Catalog
 	// Briefings: get_briefing for laptops.
 	Briefings *briefing.Builder
-	// Consults: draft_consult and get_consult for laptops.
-	Consults *consult.Service
 	// Repos and Summaries: search_repos and get_repo_summary, over the repositories' summaries.
 	Repos     *runs.Service
 	Summaries *indexer.Service

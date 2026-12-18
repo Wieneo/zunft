@@ -19,7 +19,6 @@ import (
 	"zunft/internal/catalog"
 	"zunft/internal/chat"
 	"zunft/internal/compactor"
-	"zunft/internal/consult"
 	"zunft/internal/core"
 	"zunft/internal/dependencies"
 	"zunft/internal/egress"
@@ -89,7 +88,6 @@ type server struct {
 	deps      *dependencies.Service
 	planner   *compactor.Planner
 	findings  *findings.Store
-	consults  *consult.Service
 	sources   *sources.Service
 	jira      *jira.Service
 	cases     *cases.Service
@@ -120,8 +118,6 @@ type Services struct {
 	// Planner starts the Compactor's checks of open findings against related repositories (D90).
 	Planner  *compactor.Planner
 	Findings *findings.Store
-	// Consults: nil when the egress checks aren't set up (web tools off).
-	Consults *consult.Service
 	// Sources: git servers whose repositories Zunft reads (D77).
 	Sources *sources.Service
 	// Jira: Jira projects whose issues Zunft reads (step 9d).
@@ -181,8 +177,9 @@ type AuditInput struct {
 // Register adds all operations.
 func Register(a huma.API, svc Services) {
 	a.UseMiddleware(requireSession(a))
-	s := &server{core: svc.Core, log: svc.Log, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, consults: svc.Consults, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, threads: svc.Threads, repoSync: svc.RepoSync, startFixes: svc.StartFixes, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
+	s := &server{core: svc.Core, log: svc.Log, memory: svc.Memory, capacity: svc.Capacity, runs: svc.Runs, names: svc.Names, outbox: svc.Outbox, catalog: svc.Catalog, links: svc.Relations, indexer: svc.Indexer, audit: svc.Audit, compactor: svc.Compactor, architect: svc.Architect, engineer: svc.Engineer, qa: svc.QA, deps: svc.Dependencies, planner: svc.Planner, findings: svc.Findings, sources: svc.Sources, jira: svc.Jira, cases: svc.Cases, chat: svc.Chat, threads: svc.Threads, repoSync: svc.RepoSync, startFixes: svc.StartFixes, sm: svc.Sessions, version: svc.Version, contextWindow: svc.ContextWindow}
 	registerMemory(a, s)
+	registerRefusals(a, s)
 	registerTokens(a, s)
 	registerCapacity(a, s)
 	registerRuns(a, s)
@@ -190,7 +187,6 @@ func Register(a huma.API, svc Services) {
 	registerOutbox(a, s)
 	registerCatalog(a, s)
 	registerFindings(a, s)
-	registerConsults(a, s)
 	registerDependencies(a, s)
 	registerAnswers(a, s)
 	registerCases(a, s)

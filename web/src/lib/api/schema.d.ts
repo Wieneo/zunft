@@ -296,129 +296,6 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	'/api/consults': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/** Consults, newest first */
-		get: operations['list-consults'];
-		put?: never;
-		post?: never;
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/consults/stats': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/** What left the company: approved consults per day, and the daily limit */
-		get: operations['consult-stats'];
-		put?: never;
-		post?: never;
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/consults/{id}': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/** A consult */
-		get: operations['get-consult'];
-		put?: never;
-		post?: never;
-		delete?: never;
-		options?: never;
-		head?: never;
-		/** Edit an open consult's question; the checks run again */
-		patch: operations['edit-consult'];
-		trace?: never;
-	};
-	'/api/consults/{id}/answer': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/** Record an answer: a model's, pasted back after the approval, or your own */
-		post: operations['answer-consult'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/consults/{id}/approve': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/**
-		 * Approve a consult, to send it to an external model yourself
-		 * @description The checks run once more, and the team has a daily limit.
-		 */
-		post: operations['approve-consult'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/consults/{id}/reject': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/** Reject an open consult, with a reason */
-		post: operations['reject-consult'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
-	'/api/consults/{id}/withdraw': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		get?: never;
-		put?: never;
-		/** Withdraw your own open consult */
-		post: operations['withdraw-consult'];
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
 	'/api/dependency-requests': {
 		parameters: {
 			query?: never;
@@ -875,6 +752,57 @@ export interface paths {
 		 * @description Personal memories are available immediately; shared memories require confirmation.
 		 */
 		post: operations['propose-memory'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/memory/refusals': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Refusals that wait for an engineer */
+		get: operations['list-refusals'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/memory/refusals/{id}/ack': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Ack a refusal: replace the disputed memory with its correction, or retire it */
+		post: operations['ack-refusal'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/memory/refusals/{id}/reject': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Reject a refusal with a reason: the memory stays */
+		post: operations['reject-refusal'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1912,11 +1840,6 @@ export interface components {
 			/** @description What the Engineer should do; the run that continues the task reads it */
 			answer: string;
 		};
-		AnswerConsultBodyBody: {
-			answer: string;
-			/** @description The model that answered, after an approval; empty for your own answer */
-			model?: string;
-		};
 		AppInstallation: {
 			error: string;
 			htmlURL: string;
@@ -1944,8 +1867,6 @@ export interface components {
 			/** Format: int64 */
 			catalog: number;
 			/** Format: int64 */
-			consults: number;
-			/** Format: int64 */
 			dependencies: number;
 			/** Format: int64 */
 			designs: number;
@@ -1955,6 +1876,8 @@ export interface components {
 			outbox: number;
 			/** Format: int64 */
 			questions: number;
+			/** Format: int64 */
+			refusals: number;
 			/** Format: int64 */
 			total: number;
 		};
@@ -2399,11 +2322,6 @@ export interface components {
 			summary: string;
 			url: string;
 		};
-		CheckOutcome: {
-			detail?: string;
-			name: string;
-			ok: boolean;
-		};
 		Checks: {
 			/** Format: date-time */
 			createdAt: string;
@@ -2468,47 +2386,10 @@ export interface components {
 		CompactionState: {
 			latest: components['schemas']['Compaction'];
 		};
-		Consult: {
-			/** @description Untrusted input when a model answered */
-			answer: string;
-			/** @description The model that answered; empty when an engineer answered */
-			answerModel: string;
-			/** Format: date-time */
-			answeredAt: string | null;
-			answeredBy: string;
-			/** Format: date-time */
-			approvedAt: string | null;
-			approvedBy: string;
-			checks: components['schemas']['Result'];
-			/** @description Why it's asked, for the team; never sent */
-			context: string;
-			/** Format: date-time */
-			createdAt: string;
-			decidedBy: string;
-			draftedBy: string;
-			id: string;
-			mine: boolean;
-			/** @description The outbound text, exactly as checked */
-			question: string;
-			/** @description Why it was rejected or withdrawn */
-			reason: string;
-			/** @description The agent that drafted it, e.g. “opencode” */
-			source: string;
-			/** @enum {string} */
-			status: 'blocked' | 'waiting' | 'approved' | 'answered' | 'rejected' | 'withdrawn';
-			/** Format: date-time */
-			updatedAt: string;
-		};
 		CreatedToken: {
 			/** @description The token. It is returned only once. */
 			secret: string;
 			token: components['schemas']['Token'];
-		};
-		Day: {
-			/** Format: int64 */
-			approved: number;
-			/** Format: date-time */
-			day: string;
 		};
 		DecideDependenciesBodyBody: {
 			/** @description Why, for the agent and the audit log; usually with a rejection */
@@ -2522,6 +2403,10 @@ export interface components {
 			reason?: string;
 			/** @enum {string} */
 			status: 'new' | 'acknowledged' | 'resolved' | 'dismissed';
+		};
+		DecideRefusalInputBody: {
+			/** @description The reason, when rejecting; optional for an ack */
+			note?: string;
 		};
 		DependencyRequest: {
 			/** @description Went through without a person */
@@ -2649,9 +2534,6 @@ export interface components {
 			open: number;
 			/** Format: int64 */
 			resolved: number;
-		};
-		EditConsultBodyBody: {
-			question: string;
 		};
 		EditInputBody: {
 			/** @description New text; empty keeps it */
@@ -3306,14 +3188,40 @@ export interface components {
 			quote: string;
 			reference: string;
 		};
+		Refusal: {
+			claim: string;
+			/** @description The fact that should replace the memory, if the run could say */
+			correction?: string;
+			/** Format: date-time */
+			createdAt: string;
+			/** Format: date-time */
+			decidedAt?: string;
+			decidedBy?: string;
+			decisionNote?: string;
+			id: string;
+			/** @description The disputed entry, while it still exists */
+			memory?: components['schemas']['RefusedMemory'];
+			/** @description Null once an ack retired the memory */
+			memoryId: string | null;
+			/** @description The agent that disputes it */
+			refuter: string;
+			/** @enum {string} */
+			status: 'open' | 'acked' | 'rejected';
+		};
+		RefusedMemory: {
+			confirmedBy?: string;
+			content: string;
+			/** Format: date-time */
+			createdAt: string;
+			proposedBy: string;
+			scope: string;
+			scopeRef: string;
+		};
 		RejectBodyBody: {
 			/** @description Why, in a sentence: it feeds back into tuning the agents */
 			reason: string;
 			/** @description For the push of a task's change: send the change back to the Engineer, who goes on from its commits and does what the reason asks. Without it the change ends here */
 			sendBack?: boolean;
-		};
-		RejectConsultBodyBody: {
-			reason: string;
 		};
 		RejectInputBody: {
 			/** @description Why, for whoever proposed it */
@@ -3446,10 +3354,6 @@ export interface components {
 			 * @description How many open cases were deleted
 			 */
 			deleted: number;
-		};
-		Result: {
-			checks: components['schemas']['CheckOutcome'][];
-			ok: boolean;
 		};
 		RetryResult: {
 			/** @description What happens next, when no run started yet */
@@ -3813,13 +3717,6 @@ export interface components {
 			/** @description What the run was for, to read after the agent's name; empty where that says it */
 			what: string;
 			workItemId: string | null;
-		};
-		Stats: {
-			/** Format: int64 */
-			dailyLimit: number;
-			days: components['schemas']['Day'][];
-			/** Format: int64 */
-			last24h: number;
 		};
 		Status: {
 			/** Format: int64 */
@@ -4618,266 +4515,6 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content?: never;
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'list-consults': {
-		parameters: {
-			query?: {
-				/** @description Only consults with this status */
-				status?: 'blocked' | 'waiting' | 'approved' | 'answered' | 'rejected' | 'withdrawn' | '';
-				limit?: number;
-			};
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'][];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'consult-stats': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Stats'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'get-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'edit-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody: {
-			content: {
-				'application/json': components['schemas']['EditConsultBodyBody'];
-			};
-		};
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'answer-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody: {
-			content: {
-				'application/json': components['schemas']['AnswerConsultBodyBody'];
-			};
-		};
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'approve-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'reject-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody: {
-			content: {
-				'application/json': components['schemas']['RejectConsultBodyBody'];
-			};
-		};
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
-			};
-			/** @description Error */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/problem+json': components['schemas']['ErrorModel'];
-				};
-			};
-		};
-	};
-	'withdraw-consult': {
-		parameters: {
-			query?: never;
-			header?: never;
-			path: {
-				id: string;
-			};
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description OK */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					'application/json': components['schemas']['Consult'];
-				};
 			};
 			/** @description Error */
 			default: {
@@ -5796,6 +5433,107 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['Entry'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'list-refusals': {
+		parameters: {
+			query?: {
+				limit?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Refusal'][];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'ack-refusal': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DecideRefusalInputBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Refusal'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/problem+json': components['schemas']['ErrorModel'];
+				};
+			};
+		};
+	};
+	'reject-refusal': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DecideRefusalInputBody'];
+			};
+		};
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Refusal'];
 				};
 			};
 			/** @description Error */

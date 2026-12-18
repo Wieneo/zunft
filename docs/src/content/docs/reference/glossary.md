@@ -11,7 +11,6 @@ description: Ack, case, change set, briefing, outbox and the other terms Zunft u
 | **Chat** | Where a person asks the internal model about the company in the UI (D117). The model looks things up with Zunft's tools, which only read, and each answer says what it rests on. See [The chat](../concepts/chat.md). |
 | **Change set** | The new commits an Engineer run made, as one git bundle, with a summary and Zunft's checks. Stays in Zunft until acked. |
 | **Connection** | A link the Indexer read between repositories (calls, uses as a library, deploys), with the file, line and a quote Zunft found in the file. |
-| **Consult** | A generic question from an agent for an external model. An engineer answers it directly, or approves it after automatic checks and sends it by hand ([consults](../concepts/egress.md#consults)). |
 | **Decision** (gate) | Something a case waits for from a person: a design to approve, a push or a fix to ack, a pull request to open, a review to post, a question, dependencies, a finding that still holds. Worked out from the outbox, change sets and requests, not stored. |
 | **Dependency request** | An agent asking Zunft to run a command that installs dependencies, with the files it reads. A fetch sandbox with internet but none of the code runs it; a new command or changed files wait for a person, whose decision settles the repository's other requests it answers (D120). |
 | **Derived state** | Data regenerated from the sources and never edited by hand: summaries, the catalog, the map, Jira issues. |

@@ -29,7 +29,7 @@ Zunft has not been tested in production. Start with a test cluster, test reposit
 - [ ] Your model handles long chains of tool calls in OpenCode.
 - [ ] Mem0's extraction holds up on your own content with your model.
 
-**Before you switch on the web tools and consults**
+**Before you switch on the web tools**
 
 - [ ] Your security team has read the [egress review](../project/egress-review.md). The bypasses it lists are tests; repeat them by hand in the UI once deployed.
 - [ ] Internal names seeded by hand: customers, codenames, internal domains and hostnames ([Internal names](sources.md#internal-names)).
@@ -46,7 +46,7 @@ One agent at a time, each with an exit criterion whose threshold the team sets.
 
 **3. QA.** Install the GitHub App on one or two pilot repositories. QA drafts reviews of pull requests; an engineer acks before anything is posted. *Exit:* the share of comments kept in acked reviews is above the threshold, and the team wants QA on more repositories.
 
-**4. Consults.** Engineers answer agents' generic questions directly, or send a checked and approved question to an external model. *Exit:* security signs off.
+**4. The Architect.** Try plan mode on design work, then review mode. *Exit:* design proposals get adopted.
 
 **5. Architect and Engineer.** Try the Engineer on about 20 past closed tasks first, then pilot it in one repository; turn on automatic fixes (`ZUNFT_FIX_PARALLEL`) once the team trusts its changes. *Exit:* the share of changes acked and merged with only minor edits is above the threshold.
 

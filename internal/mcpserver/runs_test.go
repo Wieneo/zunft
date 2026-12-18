@@ -343,3 +343,66 @@ func TestRunMCPThroughGateway(t *testing.T) {
 		t.Fatalf("tools: %v, %v", res, err)
 	}
 }
+
+// An Engineer run disputes a confirmed memory with refute_memory; the entry keeps serving until
+// an engineer decides, and the same entry is disputed only once.
+func TestRefuteMemoryOverMCP(t *testing.T) {
+	pool := testdb.New(t)
+	c := core.New(pool, slog.Default())
+	mem := memory.New(pool, memorytest.New(), time.Hour, memory.DefaultMinScore, slog.Default())
+	svc := agents.New(pool, agents.Config{Runs: runs.Config{TokenBudget: 1000, AllowLocalRepos: true}, Engineer: engineer.Config{Timeout: time.Hour}}, noQueue{}, slog.Default())
+	lena, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "lena", DisplayName: "Lena"})
+	mira, _ := c.LoginOIDC(t.Context(), core.OIDCIdentity{Subject: "mira", DisplayName: "Mira"})
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	repo, _ := svc.Runs.AddRepo(t.Context(), lena, runs.RepoInput{Name: "demo", Remote: dir})
+	wi, _ := svc.Engineer.CreateWorkItem(t.Context(), lena, engineer.WorkItemInput{RepoID: repo.ID, Title: "x", Start: true})
+	_, token, err := svc.Runs.Start(t.Context(), wi.LatestRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A confirmed shared memory to dispute.
+	stored, err := mem.Propose(t.Context(), core.UserActor(lena), nil, memory.ProposeInput{
+		Text: "billing-api's integration tests need the ledger stub running", Scope: memory.Repo, ScopeRef: "billing-api",
+	})
+	if err != nil || len(stored) != 1 {
+		t.Fatal(err)
+	}
+	if _, err := mem.Confirm(t.Context(), mira, stored[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(mcpserver.RunHandler(svc, mem, nil, nil, "test", slog.Default()))
+	t.Cleanup(srv.Close)
+
+	s, err := connect(t, srv.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if _, isErr := call(t, s, "refute_memory", map[string]any{
+		"id":    stored[0].ID.String(),
+		"claim": "The stub is only for the smoke tests, not the integration ones",
+	}); isErr {
+		t.Fatal("refute_memory failed")
+	}
+	list, err := mem.ListOpenRefusals(t.Context(), 10)
+	if err != nil || len(list) != 1 || list[0].MemoryID == nil || *list[0].MemoryID != stored[0].ID {
+		t.Fatalf("one open refusal: %+v, %v", list, err)
+	}
+
+	// The entry keeps serving until an engineer decides.
+	found, err := mem.Search(t.Context(), core.User{}, "ledger stub", "", 10)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("the disputed entry keeps serving: %+v, %v", found, err)
+	}
+
+	// A second dispute of the same memory is refused.
+	if _, isErr := call(t, s, "refute_memory", map[string]any{"id": stored[0].ID.String(), "claim": "A different reason"}); !isErr {
+		t.Error("a second dispute of the same memory must fail")
+	}
+}

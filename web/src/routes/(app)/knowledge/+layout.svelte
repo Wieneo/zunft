@@ -11,8 +11,7 @@
 		{ label: 'Repositories', href: resolve('/(app)/knowledge/repos') },
 		{ label: 'Team memory', href: resolve('/(app)/knowledge/memory') },
 		{ label: 'Jira', href: resolve('/(app)/knowledge/jira') },
-		{ label: 'Findings', href: resolve('/(app)/knowledge/findings') },
-		{ label: 'Consults', href: resolve('/(app)/knowledge/consults') }
+		{ label: 'Findings', href: resolve('/(app)/knowledge/findings') }
 	];
 	// A repository's page opens with its own band instead.
 	const detail = $derived(page.route.id?.startsWith('/(app)/knowledge/repos/') ?? false);

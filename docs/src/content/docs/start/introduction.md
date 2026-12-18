@@ -11,7 +11,7 @@ It's built for teams whose code must stay on internal models: a mid-size open-we
 
 **Nothing is written without an engineer's ack.** Pushes, pull requests, reviews and memory shared with the team wait in Work, inside the case they belong to, until someone acks them. Agents hold no write credentials, so this doesn't depend on prompts.
 
-**Nothing internal leaves your organisation.** Agents use only the model you configure, in sandboxes without internet. Their web searches pass automatic checks for secrets, internal names, personal data and your own code. A question for an external model needs an engineer's approval, and the engineer sends it by hand.
+**Nothing internal leaves your organisation.** Agents use only the model you configure, in sandboxes without internet. Their web searches pass automatic checks for secrets, internal names, personal data and your own code.
 
 ## What Zunft does for a team
 
@@ -63,7 +63,7 @@ A run reaches nothing but Zunft: the model goes through Zunft's model proxy, cod
 Zunft was written almost entirely by an AI coding agent under human direction. It has unit and integration tests, and CI deploys it to a local kind cluster on every change, but no team has run it against real repositories, Jira or GitHub yet. Treat it as an experiment and a reference design.
 :::
 
-**Built:** the Architect (plan mode), Engineer, QA, Indexer, Auditor and Compactor; cases and Work; a [chat](../concepts/chat.md) that answers from the company's code and knowledge; the shared memory; the model endpoint for engineers' own tools; the model proxy; git servers and Jira Data Center as read-only sources; the outbox with the GitHub App (pushes, pull requests for a person to open, posted reviews, fixes for failing CI); the agents' web tools and their egress checks; consults from engineers' laptop agents; the Helm chart and the kind cluster.
+**Built:** the Architect (plan mode), Engineer, QA, Indexer, Auditor and Compactor; cases and Work; a [chat](../concepts/chat.md) that answers from the company's code and knowledge; the shared memory; the model endpoint for engineers' own tools; the model proxy; git servers and Jira Data Center as read-only sources; the outbox with the GitHub App (pushes, pull requests for a person to open, posted reviews, fixes for failing CI); the agents' web tools and their egress checks; the Helm chart and the kind cluster.
 
 **Designed, not built yet:** the SRE agent and ingestion from Mimir, Loki, Alertmanager and Kubernetes; the Architect's review mode; writing to Jira; the rest of the work organizer (explorations, design discussions). [The full design](../project/design.md) describes them, and the [roadmap](../../../../../ROADMAP.md) tracks them.
 

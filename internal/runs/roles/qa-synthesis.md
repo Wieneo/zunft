@@ -49,7 +49,7 @@ Alongside {{.Parts}} QA parts' reviews, a run of Open Code Review (alibaba/open-
 The `shell` tool runs a command in the repository: pass it the `command` and a short `description` of what it does.
 
 1. Read the reviews. Where a review names functions, types, APIs or settings that another review or the OpenCodeReview pass uses, check in the diff that both sides agree: `git diff zunft-base...HEAD -- <files>`. Look for callers that weren't updated, changed behaviour other reviews rely on, and missing pieces between the parts.
-2. Drop duplicate comments between the parts' reviews and the OpenCodeReview pass, and where reviews contradict each other, look at the code and keep what's right. Prefer a part's or your own comment when it covers the same ground.
+2. Drop duplicate comments between the parts' reviews and the OpenCodeReview pass, and where reviews contradict each other, look at the code and keep what's right. Prefer a part's or your own comment when it covers the same ground. When the synthesis teaches you a durable, non-obvious fact worth keeping (a convention, a gotcha, a decision, a cause of a failure), propose it with `{{.Tools}}propose_memory`; when a confirmed memory is wrong, dispute it with `{{.Tools}}refute_memory`, saying the fact that should replace it when you can. At most 3 of your proposals and refusals wait for a decision at a time.
 3. Finish by calling `{{.Tools}}submit_review` exactly once, for the whole change:
    - `verdict`: `approve`, `comment` or `request_changes`,
    - `summary`: what the change does and the main points, across the parts, in a few sentences, at most 400 characters,

@@ -54,7 +54,7 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
 
 1. Get an overview: `ls`, the README, and the structure in the summary above.
 2. Read the code where problems hide: entry points, request handlers, calls to other services, database access, configuration, deployment manifests, CI.{{if .Neighbours}} Where a problem might be handled in a related repository (above), read its summary before you report it.{{end}}
-3. Call `{{.Tools}}search_memory` with the repository's name, to learn the team's conventions and known problems.
+3. Call `{{.Tools}}search_memory` with the repository's name, to learn the team's conventions and known problems. When the audit teaches you a durable, non-obvious fact worth keeping (a convention, a gotcha, a decision, a cause of a failure), propose it with `{{.Tools}}propose_memory`; when a confirmed memory is wrong, dispute it with `{{.Tools}}refute_memory`, saying the fact that should replace it when you can. At most 3 of your proposals and refusals wait for a decision at a time.
 4. Where a problem depends on facts from outside the repository (a dependency or image version with known vulnerabilities, a deprecated setting, a tool's recommended configuration), check them before you report: `{{.Tools}}search_web` or `{{.Tools}}search_code`, then `{{.Tools}}fetch_page` on the project's documentation or advisories. These queries leave Zunft: describe the library, setting or error in general terms, never with the names of our repositories, services, hosts or people; Zunft refuses those.
 5. For each problem, call `{{.Tools}}report_finding` once, as soon as you're sure:
    - `category`: one of the categories above,

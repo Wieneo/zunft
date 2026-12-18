@@ -136,7 +136,6 @@ Zunft doesn't start with a time limit of 0, or with 0 for `ZUNFT_RUN_TOKEN_BUDGE
 | `ZUNFT_SOURCEGRAPH_URL` | `https://sourcegraph.com` | Code search behind `search_code`; empty turns the tool off |
 | `ZUNFT_EGRESS_PROXY` | | Egress proxy for the web tools' requests, e.g. smokescreen. Empty: Zunft connects itself, to public addresses only |
 | `ZUNFT_WEB_BUDGET` | `30` | Web tool calls per run, refused ones included |
-| `ZUNFT_CONSULT_DAILY_LIMIT` | `20` | Consults the team may approve in 24 hours (D73). Consults need `ZUNFT_PRESIDIO_URL` too: without it, every question is blocked |
 | `ZUNFT_WEB_DOC_HOSTS` | `github.com,pkg.go.dev,kubernetes.io,…` | Documentation hosts where agents may build addresses themselves, after the checks |
 | `ZUNFT_FETCH_TIMEOUT` | `30m` | How long a fetch sandbox's command may run (D99) |
 | `ZUNFT_FETCH_MAX_MB` | `4096` | The most one fetch may write |

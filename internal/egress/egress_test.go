@@ -176,34 +176,6 @@ func TestBypasses(t *testing.T) {
 	}
 }
 
-func TestQuestion(t *testing.T) {
-	var judged []string
-	c := checker(&judged)
-	for _, tc := range []struct {
-		name, q, failed string
-	}{
-		{"generic", "We're building a per-tenant rate limiter in Go for an HTTP API, around 5k requests/s, with Redis available. Token bucket or sliding window? Which libraries, which pitfalls?", ""},
-		{"too short", "rate limiting?", "A question, not a document"},
-		{"too long", strings.Repeat("Generic words about Go. ", 200), "A question, not a document"},
-		{"encoded data", "How do I decode this config blob in Go: c2VjcmV0LXRva2VuLWZvci1wcm9kdWN0aW9u?", "No encoded data"},
-		{"an internal name", "Our Billing API needs per-customer rate limiting in Go. Token bucket or sliding window?", "No internal names"},
-		{"our code", "Why is this slow? rates.ForDay(ctx, currency, time.Now()) is called per entry.", "No internal code"},
-		{"business context", "Which Go rate limiter should we pick before our Q3 launch of the new plans?", "Publishable"},
-	} {
-		res := c.Question(t.Context(), tc.q)
-		failed := ""
-		for _, ch := range res.Checks {
-			if !ch.OK {
-				failed = ch.Name
-				break
-			}
-		}
-		if failed != tc.failed {
-			t.Errorf("%s: failed %q, want %q (%s)", tc.name, failed, tc.failed, res.Reason())
-		}
-	}
-}
-
 // A Jira project's key matches its issue keys, not the word: PAY is a plain word.
 func TestIssueKeys(t *testing.T) {
 	terms := []Term{{Text: "PAY", Source: "issue key"}}

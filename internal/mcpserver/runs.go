@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -33,7 +34,8 @@ const shownAsMarkdown = " People read your texts rendered as Markdown: put names
 
 const runInstructions = `Zunft is the team's AI hub, and you are one of its agents, working on one task.
 - search_memory finds what the team has learned and confirmed about our services, repos and ways of working. Use it before you start.
-- propose_memory suggests a fact for the team's shared memory; an engineer confirms it before agents use it. Never put secrets or personal data into memory.
+- propose_memory suggests a fact for the team's shared memory; an engineer confirms it before agents use it. At most 3 of your facts wait for a decision at a time; propose only durable, non-obvious facts that summaries don't already hold. Never put secrets or personal data into memory.
+- refute_memory disputes a confirmed memory you believe is wrong, and may say what should replace it. The memory keeps serving until an engineer decides; same limit as proposals.
 - Your sandbox has no internet. request_dependencies installs dependencies it lacks.
 - Finish by calling your submit tool exactly once.`
 
@@ -93,6 +95,10 @@ func (s *runServer) server(version string, kind runs.Kind) *mcp.Server {
 		Name:        "propose_memory",
 		Description: "Propose one fact for the team's shared memory: scope repo (this repository, the default), team or global. An engineer confirms it before agents use it.",
 	}, s.propose)
+	addTool(srv, &mcp.Tool{
+		Name:        "refute_memory",
+		Description: "Dispute a confirmed memory you believe is wrong: its id (from search_memory), why it's wrong, and, when you can, the fact that should replace it. The memory keeps serving until an engineer acks or rejects your refusal.",
+	}, s.refute)
 	s.addWebTools(srv)
 	s.addDependencyTool(srv)
 	addCatalogTools(srv, s.src, func(ctx context.Context, req *mcp.CallToolRequest, tool string, in, out any, err error) error {
@@ -278,6 +284,10 @@ func (s *runServer) propose(ctx context.Context, req *mcp.CallToolRequest, in ru
 	}
 	if scope == memory.Personal {
 		err = errors.New("agents propose shared memory only: scope repo, team or global")
+	} else if left, err2 := s.ackItemsLeft(ctx, run); err2 != nil {
+		err = err2
+	} else if left <= 0 {
+		err = ackCapErr()
 	} else {
 		var repo runs.Repo
 		repo, err = s.runs.Repo(ctx, run.RepoID)
@@ -297,6 +307,57 @@ func (s *runServer) propose(ctx context.Context, req *mcp.CallToolRequest, in ru
 	}
 	s.record(ctx, run, "propose_memory", in, res, err)
 	return nil, res, userError(err)
+}
+
+type runRefuteIn struct {
+	ID         string `json:"id" jsonschema:"The memory's id, as search_memory and get_memory return it"`
+	Claim      string `json:"claim" jsonschema:"Why the memory is wrong, in a few words"`
+	Correction string `json:"correction,omitempty" jsonschema:"The fact that should replace it, when you can say one"`
+}
+
+type refuteOut struct {
+	Status string `json:"status"`
+	Note   string `json:"note"`
+}
+
+func (s *runServer) refute(ctx context.Context, req *mcp.CallToolRequest, in runRefuteIn) (*mcp.CallToolResult, refuteOut, error) {
+	run, err := s.runOf(ctx, req)
+	if err != nil {
+		return nil, refuteOut{}, err
+	}
+	var out refuteOut
+	id, err := uuid.Parse(strings.TrimSpace(in.ID))
+	if err != nil {
+		err = errors.New("the id is not valid; take it from search_memory or get_memory")
+	} else if left, err2 := s.ackItemsLeft(ctx, run); err2 != nil {
+		err = err2
+	} else if left <= 0 {
+		err = ackCapErr()
+	} else {
+		var r memory.Refusal
+		r, err = s.memory.Refuse(ctx, run.Actor(), id, in.Claim, in.Correction)
+		if err == nil {
+			out = refuteOut{Status: r.Status, Note: "The memory keeps serving until an engineer acks or rejects your refusal."}
+		}
+	}
+	s.record(ctx, run, "refute_memory", in, out, err)
+	return nil, out, userError(err)
+}
+
+// runAckCap is how many of a run's proposals and refusals may wait for an engineer at once:
+// the confirmation queue stays small enough for an engineer to read each item.
+const runAckCap = 3
+
+func (s *runServer) ackItemsLeft(ctx context.Context, run runs.Run) (int, error) {
+	n, err := s.memory.Outstanding(ctx, run.Actor())
+	if err != nil {
+		return 0, err
+	}
+	return runAckCap - n, nil
+}
+
+func ackCapErr() error {
+	return fmt.Errorf("at most %d of your proposals and refusals may wait for an engineer at a time; keep the most useful, and propose again once one is decided", runAckCap)
 }
 
 type submitOut struct {

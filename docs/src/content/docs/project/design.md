@@ -24,7 +24,6 @@ Zunft was designed for one kind of environment: an internal open-weight model (Q
                      │                                                                             │
                      │  Used by agent runs: Memory (MCP) · Guidelines · Git proxy · model proxy    │
                      │                                                                             │
-                     │  Consults ──► an engineer answers, or: checks ──► approval ──► a model      │
                      │  Web UI: Work · Knowledge · Guild · Settings                                │
                      └─────────────────────────────────────────────────────────────────────────────┘
  Engineers' laptops (OpenCode → internal LiteLLM) ──MCP──► memory · summaries · briefings
@@ -42,9 +41,9 @@ Zunft was designed for one kind of environment: an internal open-weight model (Q
 | **Memory** | Shared memory with scopes and review, on Mem0 | Built ([Memory](../concepts/memory.md)) |
 | **Guidelines repo** | The team's standards, `AGENTS.md`, skills; the one source of truth | The team's; Zunft reads `AGENTS.md` per repository |
 | **Outbox** | Holds every write for GitHub or Jira until a person acks it | Built for GitHub; Jira planned |
-| **Egress gate** | Checks every outbound text; holds consults for approval | Built ([What may leave](../concepts/egress.md)) |
+| **Egress gate** | Checks every outbound text (the web tools) | Built ([What may leave](../concepts/egress.md)) |
 | **Model proxy** | One queue and limit in front of the model | Built ([Model capacity](../concepts/model-proxy.md)) |
-| **Audit log** | Append-only record of runs, acks, reviews and consults | Built |
+| **Audit log** | Append-only record of runs, acks and reviews | Built |
 
 ## Triggers
 
@@ -71,7 +70,7 @@ How the full design takes a feature from Jira to production. Steps marked *plann
 
 1. *Planned:* an epic in Jira gets the label `zunft:plan`; Zunft picks it up at its next poll.
 2. The orchestrator builds a briefing: the ask, related tickets, affected repositories and services, related memory.
-3. **The Architect** drafts a design. *Planned:* if it would help, it drafts generic questions as consults, and revises the design with the answers.
+3. **The Architect** drafts a design.
 4. When Zunft finds every quote in the design, its tasks start; otherwise an engineer reviews it. *Planned:* after an ack, the outbox opens a pull request to the docs repository and creates the tasks in Jira.
 5. **The Engineer** implements each task in a sandbox and hands in a change set.
 6. **QA** reviews the case's changes; when it asks for changes, the Engineer revises them, at most twice. An engineer acks, the outbox pushes a branch, and a person opens its pull request (D124).
@@ -203,6 +202,6 @@ The design's starting points; the built ones are settings ([configuration](../re
 
 - One Helm chart; Zunft in its namespace, agent runs in `zunft-runs` with a default-deny network policy ([Deploy](../guides/deploy.md)).
 - Only the worker reaches GitHub, which already hosts the code. Jira, the model gateway and, planned, Mimir, Loki and Alertmanager are internal.
-- **No component may reach a model provider.** If consults are ever sent automatically through a provider's API, the egress gate moves to its own namespace and becomes the only component allowed to reach it.
+- **No component may reach a model provider.** Only the web tools (agent runs) and the worker's module check talk to public services, through the egress checks.
 - One ingress for the UI, the API, MCP and the GitHub webhook path.
 - **Operations:** the team runs Zunft itself, with no on-call. Zunft is not on any critical path: if it's down, agent work waits and engineers work as before.

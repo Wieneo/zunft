@@ -8,20 +8,21 @@
 	import CappedList from '#lib/components/CappedList.svelte';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import MemoryProposal from '#lib/components/MemoryProposal.svelte';
+	import RefusalApproval from '#lib/components/RefusalApproval.svelte';
 	import FactApproval from '#lib/components/catalog/FactApproval.svelte';
-	import type { MemoryEntry, ServiceFact } from '#lib/api/client.js';
-	import { memoryQuery, unconfirmedFactsQuery } from '#lib/queries.js';
+	import type { MemoryEntry, Refusal, ServiceFact } from '#lib/api/client.js';
+	import { memoryQuery, refusalsQuery, unconfirmedFactsQuery } from '#lib/queries.js';
 	import { factSentence } from '#lib/catalog.js';
 	import { scopeLabel } from '#lib/memory.js';
 	import { reveal, rowClass } from '#lib/split.js';
 	import { formatDateTime, shortAge } from '#lib/format.js';
 
 	// What waits for an engineer before agents may use it as knowledge: shared memories proposed
-	// for the team, and the catalog's guesses about services. One of Work's tabs (D106): it waits
-	// where everything else that waits for a person does. `selected` is the entry the address
-	// names; `onselect` tells the page which one is selected now. The page's search text and the
-	// repository it narrowed Work to filter the entries; a memory names no repository, so it
-	// matches only when no repository is picked.
+	// for the team, refuted memories an agent believes wrong, and the catalog's guesses about
+	// services. One of Work's tabs (D106): it waits where everything else that waits for a person
+	// does. `selected` is the entry the address names; `onselect` tells the page which one is
+	// selected now. The page's search text and the repository it narrowed Work to filter the
+	// entries; a memory names no repository, so it matches only when no repository is picked.
 	let {
 		selected = null,
 		onselect,
@@ -35,10 +36,13 @@
 	} = $props();
 
 	const memory = createQuery(() => memoryQuery('review'));
+	const refusals = createQuery(() => refusalsQuery());
 	const facts = createQuery(() => unconfirmedFactsQuery());
 
 	type Entry = { id: string; at: string; role: string; title: string; sub: string } & (
-		{ kind: 'memory'; item: MemoryEntry } | { kind: 'catalog'; item: ServiceFact }
+		| { kind: 'memory'; item: MemoryEntry }
+		| { kind: 'refusal'; item: Refusal }
+		| { kind: 'catalog'; item: ServiceFact }
 	);
 
 	// The Indexer proposes memories it learns from Jira; people propose the others.
@@ -55,6 +59,15 @@
 				title: m.content,
 				sub: `${scopeLabel(m)} memory · proposed by ${m.proposedBy.name}`,
 				item: m
+			})),
+			...(refusals.data ?? []).map((r) => ({
+				kind: 'refusal' as const,
+				id: r.id,
+				at: r.createdAt,
+				role: '',
+				title: `Disputes: ${r.memory?.content ?? 'a memory'}`,
+				sub: `${r.refuter} says: ${r.claim}`,
+				item: r
 			})),
 			...(facts.data ?? []).map((f) => ({
 				kind: 'catalog' as const,
@@ -114,7 +127,7 @@
 
 <svelte:window {onkeydown} />
 
-{#if memory.isPending || facts.isPending}
+{#if memory.isPending || refusals.isPending || facts.isPending}
 	<div class="flex flex-col gap-3 px-(--gx) py-5" aria-busy="true" aria-label="Loading">
 		{#each { length: 4 }, i (i)}
 			<Skeleton class="h-11 w-full max-w-3xl rounded-lg" />
@@ -130,10 +143,10 @@
 				</Empty.Title>
 				<Empty.Description>
 					{#if q.trim() || repository}
-						No memory or catalog guess matches these filters.
+						No memory, refusal or catalog guess matches these filters.
 					{:else}
-						Shared memories wait here before agents use them, and the catalog's guesses about
-						services before they count.
+						Shared memories and refusals wait here before agents use them, and the catalog's guesses
+						about services before they count.
 					{/if}
 				</Empty.Description>
 			</Empty.Header>
@@ -205,6 +218,8 @@
 					<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
 						{#if current.kind === 'memory'}
 							<MemoryProposal entry={current.item} role={current.role} />
+						{:else if current.kind === 'refusal'}
+							<RefusalApproval refusal={current.item} role={current.role} />
 						{:else}
 							<FactApproval fact={current.item} />
 						{/if}

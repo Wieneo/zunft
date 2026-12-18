@@ -228,9 +228,6 @@ type Config struct {
 	// they read are unchanged from the base commit (D120), one per line. Unset: the defaults
 	// (DefaultDependencyCommands); "none": every command needs an engineer once per repository.
 	DependencyCommands string `env:"DEPENDENCY_COMMANDS"`
-	// How many consults the team may approve in 24 hours: many harmless questions can add up
-	// to a picture of our plans (egress.md, aggregation risk).
-	ConsultDailyLimit int `env:"CONSULT_DAILY_LIMIT" envDefault:"20"`
 	// The repo cache: the worker's clone of each repository, fetched every RepoSyncInterval.
 	// Default: zunft/repos in the user's cache directory.
 	RepoCache        string        `env:"REPO_CACHE"`

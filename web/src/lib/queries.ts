@@ -176,15 +176,11 @@ export const repoDependenciesQuery = (id: string) => ({
 	queryFn: () => unwrap(api.GET('/api/repos/{id}/dependencies', { params: { path: { id } } }))
 });
 
-export const consultsQuery = () => ({
-	queryKey: ['consults'],
-	queryFn: () => unwrap(api.GET('/api/consults', { params: { query: { limit: 500 } } })),
+/** Open refusals: agent runs that dispute a confirmed memory, waiting for a decision. */
+export const refusalsQuery = () => ({
+	queryKey: ['refusals'],
+	queryFn: () => unwrap(api.GET('/api/memory/refusals', { params: { query: { limit: 100 } } })),
 	refetchInterval: 30_000
-});
-
-export const consultStatsQuery = () => ({
-	queryKey: ['consults', 'stats'],
-	queryFn: () => unwrap(api.GET('/api/consults/stats'))
 });
 
 export const internalNamesQuery = () => ({

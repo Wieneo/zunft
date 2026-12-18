@@ -26,6 +26,7 @@ export function scopeLabel(e: Pick<MemoryEntry, 'scope' | 'scopeRef'>): string {
 /** Refreshes everything memory-related after a change. */
 export function refresh(qc: QueryClient) {
 	void qc.invalidateQueries({ queryKey: ['memory'] });
+	void qc.invalidateQueries({ queryKey: ['refusals'] });
 	void qc.invalidateQueries({ queryKey: ['approvals-summary'] });
 }
 
@@ -55,6 +56,12 @@ export const memoryApi = {
 	share: (id: string, scope: SharedScope, scopeRef: string) =>
 		unwrap(api.POST('/api/memory/{id}/share', { ...path(id), body: { scope, scopeRef } })),
 	remove: (id: string) => unwrap(api.DELETE('/api/memory/{id}', path(id)))
+};
+
+export const refusalsApi = {
+	ack: (id: string) => unwrap(api.POST('/api/memory/refusals/{id}/ack', { ...path(id), body: {} })),
+	reject: (id: string, note: string) =>
+		unwrap(api.POST('/api/memory/refusals/{id}/reject', { ...path(id), body: { note } }))
 };
 
 // Where an entry came from, as links to check it against: e.g. the Jira issue the Indexer read.

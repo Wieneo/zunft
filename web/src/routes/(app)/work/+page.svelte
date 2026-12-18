@@ -8,7 +8,6 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Inbox from '@lucide/svelte/icons/inbox';
-	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import AgentBadge from '#lib/components/AgentBadge.svelte';
 	import LiveBand from '#lib/components/cases/LiveBand.svelte';
@@ -18,7 +17,6 @@
 	import GateDetail from '#lib/components/cases/GateDetail.svelte';
 	import StuckDetail from '#lib/components/cases/StuckDetail.svelte';
 	import StageMark from '#lib/components/cases/StageMark.svelte';
-	import ConsultDetail from '#lib/components/ConsultDetail.svelte';
 	import LooseDependency from '#lib/components/LooseDependency.svelte';
 	import FindingDetail from '#lib/components/FindingDetail.svelte';
 	import ConfirmQueue from '#lib/components/ConfirmQueue.svelte';
@@ -27,10 +25,9 @@
 	import RepoPicker from '#lib/components/relations/RepoPicker.svelte';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import SearchX from '@lucide/svelte/icons/search-x';
-	import type { Case, CaseGate, Consult, DependencyRequest, Finding } from '#lib/api/client.js';
+	import type { Case, CaseGate, DependencyRequest, Finding } from '#lib/api/client.js';
 	import {
 		casesQuery,
-		consultsQuery,
 		dependencyRequestsQuery,
 		engineerQuestionsQuery,
 		newFindingsQuery,
@@ -45,7 +42,6 @@
 		stageColor,
 		type GateFacts
 	} from '#lib/cases.js';
-	import { draftedBy } from '#lib/consults.js';
 	import { shortName } from '#lib/relations.js';
 	import { navCounts } from '#lib/counts.svelte.js';
 	import { formatDateTime, shortAge } from '#lib/format.js';
@@ -85,7 +81,6 @@
 	const counts = navCounts();
 	const findings = createQuery(() => newFindingsQuery());
 	const judgements = createQuery(() => pendingJudgementsQuery());
-	const consults = createQuery(() => consultsQuery());
 	const dependencies = createQuery(() => dependencyRequestsQuery());
 
 	const all = $derived(cases.data ?? []);
@@ -120,15 +115,13 @@
 		void to({ repo: null });
 	}
 
-	// What waits for a person: a case's gate, a consult, or a dependency request no open case
-	// lists. First what an agent can't go on without, longest wait first; then finished work that
-	// waits to leave, the gravest finding first; then what belongs to no case.
+	// What waits for a person: a case's gate, or a dependency request no open case lists. First
+	// what an agent can't go on without, longest wait first; then finished work that waits to
+	// leave, the gravest finding first; then what belongs to no case.
 	type GatePick = { kind: 'gate'; c: Case; gate: CaseGate; facts: GateFacts };
-	type ConsultPick = { kind: 'consult'; consult: Consult };
 	type DependencyPick = { kind: 'dependencies'; request: DependencyRequest };
-	type Pick = GatePick | ConsultPick | DependencyPick;
-	const pickId = (p: Pick) =>
-		p.kind === 'gate' ? p.gate.id : p.kind === 'consult' ? p.consult.id : p.request.id;
+	type Pick = GatePick | DependencyPick;
+	const pickId = (p: Pick) => (p.kind === 'gate' ? p.gate.id : p.request.id);
 
 	const allGates = $derived<GatePick[]>(
 		open.flatMap((c) =>
@@ -154,24 +147,6 @@
 					rank[a.facts.severity ?? 'medium'] - rank[b.facts.severity ?? 'medium'] || byWait(a, b)
 			)
 	);
-	// Consults belong to no case. One that waits for an approval or for its answer is anyone's;
-	// a draft the checks blocked is its author's to rework or withdraw (D106). A consult names no
-	// repository, so one only matches when no repository is picked.
-	const allConsults = $derived(
-		(consults.data ?? []).filter(
-			(c) => c.status === 'waiting' || c.status === 'approved' || (c.status === 'blocked' && c.mine)
-		)
-	);
-	const looseConsults = $derived(
-		allConsults.filter(
-			(c) => !repository && kindOn('consult') && qAll(c.question, c.draftedBy, c.source)
-		)
-	);
-	const consultAsk: Record<string, string> = {
-		waiting: 'Approve a consult',
-		approved: 'Send it and enter the answer',
-		blocked: 'Rework your draft: the checks blocked it'
-	};
 	// Dependency requests that no open case lists (D125): the server says for each one that waits
 	// whether a case does, so each is in one place here. Their runs belong to no case (the
 	// Indexer's, an audit), or their case ended; no agent waits for the decision. One matches
@@ -185,7 +160,6 @@
 	const flat = $derived<Pick[]>([
 		...blocking,
 		...ready,
-		...looseConsults.map((consult) => ({ kind: 'consult' as const, consult })),
 		...looseDependencies.map((request) => ({ kind: 'dependencies' as const, request }))
 	]);
 
@@ -235,7 +209,7 @@
 		{
 			id: 'needs',
 			label: 'Needs you',
-			count: allGates.length + allConsults.length + looseDependenciesAll.length,
+			count: allGates.length + looseDependenciesAll.length,
 			tone: 'attention'
 		},
 		{ id: 'stuck', label: 'Stuck', count: allStuck.length, tone: 'bad' },
@@ -323,7 +297,6 @@
 		// or the page of what belongs to no case.
 		if (wide()) select(pickId(p));
 		else if (p.kind === 'gate') void goto(caseHref(p.c));
-		else if (p.kind === 'consult') void goto(resolve('/(app)/knowledge/consults'));
 		else void goto(resolve('/(app)/work/dependencies/[id]', { id: p.request.id }));
 	}
 	function chooseFinding(f: Finding) {
@@ -438,13 +411,9 @@
 		for (const p of allGates) out[p.gate.kind] = (out[p.gate.kind] ?? 0) + 1;
 		if (looseDependenciesAll.length)
 			out.dependencies = (out.dependencies ?? 0) + looseDependenciesAll.length;
-		if (allConsults.length) out.consult = allConsults.length;
 		return out;
 	});
-	const needsChips = $derived([
-		...gateOrder.filter((k) => needsChipCounts[k]),
-		...(needsChipCounts.consult ? ['consult'] : [])
-	]);
+	const needsChips = $derived([...gateOrder.filter((k) => needsChipCounts[k])]);
 	const sevChipCounts = $derived.by(() => {
 		const out: Record<string, number> = {};
 		for (const f of allTriage) out[f.severity] = (out[f.severity] ?? 0) + 1;
@@ -471,7 +440,7 @@
 	);
 	const totalCount = $derived(
 		tab === 'needs'
-			? allGates.length + allConsults.length + looseDependenciesAll.length
+			? allGates.length + looseDependenciesAll.length
 			: tab === 'stuck'
 				? allStuck.length
 				: tab === 'findings'
@@ -552,7 +521,7 @@
 				<Empty.Media variant="icon"><SearchX /></Empty.Media>
 				<Empty.Title>Nothing matches</Empty.Title>
 				<Empty.Description>
-					{queue === 'needs' && 'No decision or consult waits here under these filters.'}
+					{queue === 'needs' && 'No decision waits here under these filters.'}
 					{queue === 'stuck' && 'No failed case matches these filters.'}
 					{queue === 'findings' && 'No new finding matches these filters.'}
 					{queue === 'done' && 'Nothing ended this week matches these filters.'}
@@ -602,7 +571,7 @@
 						class={chip(!!kinds[k])}
 						onclick={() => (kinds[k] = !kinds[k])}
 					>
-						{gateShort[k] ?? (k === 'consult' ? 'Consult' : k)}
+						{gateShort[k] ?? k}
 						<span class={chipCount(!!kinds[k])}>{needsChipCounts[k]}</span>
 					</button>
 				{/each}
@@ -869,52 +838,6 @@
 						</CappedList>
 					{/if}
 
-					{#if looseConsults.length}
-						<h2 class={groupTitle}>
-							Questions for an external model
-							<span class={groupCount}>{looseConsults.length}</span>
-							<span class={groupNote}>From agents on engineers' laptops</span>
-						</h2>
-						<CappedList
-							items={looseConsults}
-							selectedIndex={current?.kind === 'consult'
-								? looseConsults.indexOf(current.consult)
-								: -1}
-							buttonClass="py-2 pr-5 pl-(--gx)"
-						>
-							{#snippet rows(visible)}
-								<ul class="text-[13px] leading-[18px]">
-									{#each visible as q (q.id)}
-										<li>
-											<button
-												type="button"
-												data-item={q.id}
-												data-sel={currentId === q.id}
-												aria-current={currentId === q.id}
-												onclick={() => choose({ kind: 'consult', consult: q })}
-												class="flex w-full items-center gap-3 border-b border-border/60 py-2 pr-5 pl-(--gx) text-left transition-colors hover:bg-muted data-[sel=true]:bg-secondary"
-											>
-												<span
-													class="grid size-7 shrink-0 place-items-center rounded-lg bg-foreground text-background"
-												>
-													<MessageSquare class="size-4" />
-												</span>
-												<span class="flex min-w-0 flex-1 flex-col">
-													<span class="truncate text-sm leading-5 font-medium">{q.question}</span>
-													<span class="truncate text-xs leading-4 text-muted-foreground">
-														<span class="font-semibold text-warning">{consultAsk[q.status]}</span>
-														· {draftedBy(q)}, in no case
-													</span>
-												</span>
-												{@render age(q.createdAt)}
-											</button>
-										</li>
-									{/each}
-								</ul>
-							{/snippet}
-						</CappedList>
-					{/if}
-
 					{#if looseDependencies.length}
 						<h2 class={groupTitle}>
 							Dependencies for later runs
@@ -1002,12 +925,6 @@
 										keys
 									/>
 								</div>
-							</div>
-						{/key}
-					{:else if current?.kind === 'consult'}
-						{#key current.consult.id}
-							<div class="flex flex-1 animate-in flex-col duration-200 fade-in">
-								<ConsultDetail item={current.consult} keys />
 							</div>
 						{/key}
 					{:else if current?.kind === 'dependencies'}

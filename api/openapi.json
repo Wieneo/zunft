@@ -95,24 +95,6 @@
         ],
         "type": "object"
       },
-      "AnswerConsultBodyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "maxLength": 50000,
-            "type": "string"
-          },
-          "model": {
-            "description": "The model that answered, after an approval; empty for your own answer",
-            "maxLength": 100,
-            "type": "string"
-          }
-        },
-        "required": [
-          "answer"
-        ],
-        "type": "object"
-      },
       "AppInstallation": {
         "additionalProperties": false,
         "properties": {
@@ -195,10 +177,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "consults": {
-            "format": "int64",
-            "type": "integer"
-          },
           "dependencies": {
             "format": "int64",
             "type": "integer"
@@ -219,6 +197,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "refusals": {
+            "format": "int64",
+            "type": "integer"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -227,9 +209,9 @@
         "required": [
           "total",
           "memory",
+          "refusals",
           "outbox",
           "catalog",
-          "consults",
           "dependencies",
           "questions",
           "designs"
@@ -1678,25 +1660,6 @@
         ],
         "type": "object"
       },
-      "CheckOutcome": {
-        "additionalProperties": false,
-        "properties": {
-          "detail": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "ok"
-        ],
-        "type": "object"
-      },
       "Checks": {
         "additionalProperties": false,
         "properties": {
@@ -1920,110 +1883,6 @@
         ],
         "type": "object"
       },
-      "Consult": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "description": "Untrusted input when a model answered",
-            "type": "string"
-          },
-          "answerModel": {
-            "description": "The model that answered; empty when an engineer answered",
-            "type": "string"
-          },
-          "answeredAt": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "answeredBy": {
-            "type": "string"
-          },
-          "approvedAt": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "approvedBy": {
-            "type": "string"
-          },
-          "checks": {
-            "$ref": "#/components/schemas/Result"
-          },
-          "context": {
-            "description": "Why it's asked, for the team; never sent",
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "decidedBy": {
-            "type": "string"
-          },
-          "draftedBy": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "mine": {
-            "type": "boolean"
-          },
-          "question": {
-            "description": "The outbound text, exactly as checked",
-            "type": "string"
-          },
-          "reason": {
-            "description": "Why it was rejected or withdrawn",
-            "type": "string"
-          },
-          "source": {
-            "description": "The agent that drafted it, e.g. “opencode”",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "blocked",
-              "waiting",
-              "approved",
-              "answered",
-              "rejected",
-              "withdrawn"
-            ],
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "question",
-          "context",
-          "status",
-          "checks",
-          "draftedBy",
-          "source",
-          "mine",
-          "approvedBy",
-          "approvedAt",
-          "answer",
-          "answerModel",
-          "answeredBy",
-          "answeredAt",
-          "reason",
-          "decidedBy",
-          "createdAt",
-          "updatedAt"
-        ],
-        "type": "object"
-      },
       "CreatedToken": {
         "additionalProperties": false,
         "properties": {
@@ -2038,24 +1897,6 @@
         "required": [
           "token",
           "secret"
-        ],
-        "type": "object"
-      },
-      "Day": {
-        "additionalProperties": false,
-        "properties": {
-          "approved": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "day": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "day",
-          "approved"
         ],
         "type": "object"
       },
@@ -2103,6 +1944,17 @@
         "required": [
           "status"
         ],
+        "type": "object"
+      },
+      "DecideRefusalInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "description": "The reason, when rejecting; optional for an ack",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DependencyRequest": {
@@ -2549,19 +2401,6 @@
           "open",
           "resolved",
           "dismissed"
-        ],
-        "type": "object"
-      },
-      "EditConsultBodyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "question": {
-            "maxLength": 4000,
-            "type": "string"
-          }
-        },
-        "required": [
-          "question"
         ],
         "type": "object"
       },
@@ -4613,6 +4452,99 @@
         ],
         "type": "object"
       },
+      "Refusal": {
+        "additionalProperties": false,
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "correction": {
+            "description": "The fact that should replace the memory, if the run could say",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decisionNote": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/RefusedMemory",
+            "description": "The disputed entry, while it still exists"
+          },
+          "memoryId": {
+            "description": "Null once an ack retired the memory",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refuter": {
+            "description": "The agent that disputes it",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acked",
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "memoryId",
+          "claim",
+          "status",
+          "refuter",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "RefusedMemory": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmedBy": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "proposedBy": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scopeRef": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "scope",
+          "scopeRef",
+          "proposedBy",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "RejectBodyBody": {
         "additionalProperties": false,
         "properties": {
@@ -4624,19 +4556,6 @@
           "sendBack": {
             "description": "For the push of a task's change: send the change back to the Engineer, who goes on from its commits and does what the reason asks. Without it the change ends here",
             "type": "boolean"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "type": "object"
-      },
-      "RejectConsultBodyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "reason": {
-            "maxLength": 1000,
-            "type": "string"
           }
         },
         "required": [
@@ -5105,25 +5024,6 @@
         },
         "required": [
           "deleted"
-        ],
-        "type": "object"
-      },
-      "Result": {
-        "additionalProperties": false,
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/CheckOutcome"
-            },
-            "type": "array"
-          },
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "checks"
         ],
         "type": "object"
       },
@@ -6328,31 +6228,6 @@
           "changeSetId",
           "designId",
           "findingCheckId"
-        ],
-        "type": "object"
-      },
-      "Stats": {
-        "additionalProperties": false,
-        "properties": {
-          "dailyLimit": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "days": {
-            "items": {
-              "$ref": "#/components/schemas/Day"
-            },
-            "type": "array"
-          },
-          "last24h": {
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "days",
-          "last24h",
-          "dailyLimit"
         ],
         "type": "object"
       },
@@ -7998,425 +7873,6 @@
         ]
       }
     },
-    "/api/consults": {
-      "get": {
-        "operationId": "list-consults",
-        "parameters": [
-          {
-            "description": "Only consults with this status",
-            "explode": false,
-            "in": "query",
-            "name": "status",
-            "schema": {
-              "description": "Only consults with this status",
-              "enum": [
-                "blocked",
-                "waiting",
-                "approved",
-                "answered",
-                "rejected",
-                "withdrawn",
-                ""
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "explode": false,
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 200,
-              "format": "int64",
-              "maximum": 500,
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Consult"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Consults, newest first",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/stats": {
-      "get": {
-        "operationId": "consult-stats",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Stats"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "What left the company: approved consults per day, and the daily limit",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/{id}": {
-      "get": {
-        "operationId": "get-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "A consult",
-        "tags": [
-          "Consults"
-        ]
-      },
-      "patch": {
-        "operationId": "edit-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditConsultBodyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Edit an open consult's question; the checks run again",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/{id}/answer": {
-      "post": {
-        "operationId": "answer-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnswerConsultBodyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Record an answer: a model's, pasted back after the approval, or your own",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/{id}/approve": {
-      "post": {
-        "description": "The checks run once more, and the team has a daily limit.",
-        "operationId": "approve-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Approve a consult, to send it to an external model yourself",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/{id}/reject": {
-      "post": {
-        "operationId": "reject-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RejectConsultBodyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Reject an open consult, with a reason",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
-    "/api/consults/{id}/withdraw": {
-      "post": {
-        "operationId": "withdraw-consult",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consult"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Withdraw your own open consult",
-        "tags": [
-          "Consults"
-        ]
-      }
-    },
     "/api/dependency-requests": {
       "get": {
         "operationId": "list-dependency-requests",
@@ -9834,6 +9290,173 @@
           }
         ],
         "summary": "Add an entry",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/memory/refusals": {
+      "get": {
+        "operationId": "list-refusals",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Refusal"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Refusals that wait for an engineer",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/memory/refusals/{id}/ack": {
+      "post": {
+        "operationId": "ack-refusal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRefusalInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Ack a refusal: replace the disputed memory with its correction, or retire it",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/memory/refusals/{id}/reject": {
+      "post": {
+        "operationId": "reject-refusal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRefusalInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Reject a refusal with a reason: the memory stays",
         "tags": [
           "Memory"
         ]

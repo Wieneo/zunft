@@ -25,8 +25,6 @@ Each tool's description tells the model when to use it.
 | `get_service` | ✓ | ✓ | One service's catalog entry: repositories, workloads, images, owners, dependencies, alert rules |
 | `search_jira`, `get_jira_issue` | ✓ | ✓ | Finds issues in the connected Jira projects by their words or key, and reads one. Through the model, only while a project is connected |
 | `suggest_case` | ✓ | | Suggests a case: a repository, a title and what should change. The person gets a link that opens **New case** filled in; nothing starts until they open it |
-| `draft_consult` | | ✓ | Drafts a generic question for an external model. The checks run at once; then an engineer answers it, or approves and sends it ([consults](../concepts/egress.md#consults)) |
-| `get_consult` | | ✓ | A consult's status and, once there is one, its answer |
 | `get_case` | | ✓ | A case's current state: column, status, stage summaries, tickets and gates; name it by its id or its first 8 characters |
 
 ## For agent runs
@@ -35,6 +33,7 @@ Every run gets the memory tools (`search_memory`, `get_memory`, `propose_memory`
 
 | Tool | Who | What it does |
 |---|---|---|
+| `refute_memory` | All roles | Disputes a confirmed memory a run believes wrong; the memory keeps serving until an engineer acks it (corrected or retired) or rejects it ([refusals](../concepts/memory.md#refusals)) |
 | `search_web` | All roles | A checked web search ([web tools](../concepts/egress.md#web-tools-for-agents)) |
 | `search_code` | All roles | A checked search of public code on Sourcegraph (not the team's code: runs have their repositories checked out) |
 | `fetch_page` | All roles | Loads a public page as text, from an address the run may use |
@@ -57,6 +56,7 @@ The texts a person reads to decide are held to what the UI shows of them without
 | Architect: `summary`, an option's `approach` | 500 each |
 | QA: `summary`, a comment's `body` | 400 each; the summary of one part of a review in parts 4,000, since the final run reads it |
 | `request_dependencies`: `reason` | 300 |
+| `propose_memory`: `text`; `refute_memory`: `claim`, `correction` | 4,000 each |
 
 The UI renders these texts as Markdown, and the tools say so: names from the code in backticks, a short list for several points, no headings. Titles are shown as plain text. A ticket's `description` in a design stays long (8,000): it is the Engineer's brief.
 

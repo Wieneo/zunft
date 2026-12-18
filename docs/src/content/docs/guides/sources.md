@@ -90,6 +90,6 @@ What Zunft keeps and how agents use it: [Jira](../concepts/knowledge.md#jira). F
 
 ## Internal names
 
-Zunft refuses web queries and consults that contain internal names. It derives most of them: repositories and their organisations, git hosts, services and registries from the catalog, every user's name, email domains, and connected Jira projects with their components and issue keys.
+Zunft refuses web queries that contain internal names. It derives most of them: repositories and their organisations, git hosts, services and registries from the catalog, every user's name, email domains, and connected Jira projects with their components and issue keys.
 
 What it can't derive, add by hand in **Settings → Internal names** before you switch on the web tools: **customers, codenames, internal domains and hostnames** that appear only in configuration. Names made of ordinary words (Ledger, Payments) are judged in context when written as plain words; mark one *distinctive* to refuse it in any spelling. See [What may leave](../concepts/egress.md#web-tools-for-agents).

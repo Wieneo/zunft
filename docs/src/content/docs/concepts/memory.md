@@ -37,7 +37,16 @@ flowchart TB
 - **Shared entries expire** after `ZUNFT_MEMORY_EXPIRY` (180 days) unless someone confirms them again. Personal entries stay until their owner deletes them.
 - **What you type into Zunft is stored as you wrote it.** Text from tools and agents goes through Mem0's extraction, which may split it into several facts, rephrase it, or keep none. The reviewer sees the extracted facts, not the raw text.
 - **New text is compared only with facts of the same scope,** so a team proposal is never dropped because of someone's private note.
-- **Memory never leaves the organisation.** Consult questions are written fresh for the outside and never copied from memory.
+- **Memory never leaves the organisation.** Facts agents propose are about the team's own code and knowledge, and go through an engineer's confirmation before another agent uses them.
+
+## Refusals
+
+An agent that sees a confirmed memory it believes is wrong can dispute it with `refute_memory` (its id from `search_memory`, why it's wrong, and the fact that should replace it when it can say one). A refusal is a claim, not a change: **the disputed entry keeps serving agents until an engineer decides** in Work › To confirm.
+
+- **Ack** the refusal: with a correction, the entry's text is replaced and stays confirmed; without one, the entry is retired (removed from the engine and the table). Nothing makes it past the engineer.
+- **Reject** it with a reason: the entry stays, exactly as it was.
+- **One open refusal per entry** — a second dispute of the same memory is told that the first already waits in To confirm.
+- **At most 3 ack items per run:** a run may keep 3 of its proposals and refusals waiting for a decision at a time, so the confirmation queue stays readable for an engineer.
 
 ## From your tools
 

@@ -32,7 +32,6 @@ import (
 	"zunft/internal/coderead"
 	"zunft/internal/compactor"
 	"zunft/internal/config"
-	"zunft/internal/consult"
 	"zunft/internal/core"
 	"zunft/internal/egress"
 	"zunft/internal/engineer"
@@ -289,7 +288,6 @@ func (z *zunft) run(ctx context.Context) error {
 // front is what a server has on top of the services: what stands on the model proxy, which
 // only servers run.
 type front struct {
-	consults      *consult.Service
 	briefings     *briefing.Builder
 	modelEndpoint http.Handler
 	threads       *chat.Threads
@@ -312,7 +310,6 @@ func (z *zunft) front(ctx context.Context, g *errgroup.Group, internal map[strin
 	internal["/llm/"] = http.StripPrefix("/llm", p)
 	internal["/run/v1/"] = z.ag.Runs.RunnerAPI(z.ag.Engineer.ChangeRoutes, z.ag.Dependencies.DependencyRoutes, z.ag.QA.RunnerRoutes)
 	checker := egressChecker(cfg, z.names, z.prints, p)
-	f.consults = consult.New(z.pool, checker, cfg.ConsultDailyLimit)
 	tools, err := webTools(cfg, checker, log)
 	if err != nil {
 		return nil, err
@@ -359,7 +356,7 @@ func (z *zunft) workerEndpoints(internal map[string]http.Handler) {
 func (z *zunft) apiServices(f *front) api.Services {
 	cfg, log := z.cfg, z.log
 	return api.Services{
-		Core: z.core, Memory: z.mem, Capacity: llm.NewReports(z.pool, proxySettings(cfg)), Set: z.ag, Names: z.names, Outbox: z.outbox, Catalog: z.cat, Relations: z.links, Planner: z.planner, Findings: z.findings, Consults: f.consults, Sources: z.sources, Jira: z.jira, Cases: z.cases, Chat: z.chatStore, Threads: f.threads, Briefings: f.briefings, ModelEndpoint: f.modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
+		Core: z.core, Memory: z.mem, Capacity: llm.NewReports(z.pool, proxySettings(cfg)), Set: z.ag, Names: z.names, Outbox: z.outbox, Catalog: z.cat, Relations: z.links, Planner: z.planner, Findings: z.findings, Sources: z.sources, Jira: z.jira, Cases: z.cases, Chat: z.chatStore, Threads: f.threads, Briefings: f.briefings, ModelEndpoint: f.modelEndpoint, Version: version, ContextWindow: cfg.RunContextWindow,
 		RepoSync:      z.jobs.EnqueueRepoSync,
 		StartFixes:    z.jobs.EnqueueFixSweep,
 		Log:           log,
@@ -469,7 +466,7 @@ func repoCache(cfg config.Config, auth gitauth.Lookup) (*repocache.Cache, error)
 }
 
 // egressChecker holds the automatic checks for everything that leaves the company: agents' web
-// tools and consults. Without Presidio its personal-data check refuses everything.
+// tools. Without Presidio its personal-data check refuses everything.
 func egressChecker(cfg config.Config, names *egress.Store, prints *codeprint.Store, proxy *llm.Proxy) *egress.Checker {
 	judge := egress.NewJudge(func(ctx context.Context, req []byte) ([]byte, error) {
 		return proxy.Complete(ctx, llm.Caller{Kind: "service", Name: "egress-judge", Priority: llm.PriorityReview}, req)

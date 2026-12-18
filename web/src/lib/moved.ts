@@ -11,7 +11,6 @@ const moved: [RegExp, string][] = [
 	[/^\/capacity(?=\/|$)/, '/guild/capacity'],
 	[/^\/findings(?=\/|$)/, '/knowledge/findings'],
 	[/^\/memory(?=\/|$)/, '/knowledge/memory'],
-	[/^\/consults(?=\/|$)/, '/knowledge/consults'],
 	[/^\/catalog\/sources(?=\/|$)/, '/settings/sources'],
 	[/^\/catalog\/names(?=\/|$)/, '/settings/names'],
 	[/^\/catalog$/, '/knowledge/repos'],

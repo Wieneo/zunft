@@ -5,7 +5,7 @@
 #   Mem0 (memory engine)    http://localhost:8072, built from ../mem0. Calls the model through
 #                           Zunft's model proxy on the host (:8071), so `make dev-api` must run
 #                           for memory to be added; Zunft picks the model (ZUNFT_LLM_URL).
-#   Presidio (personal data) http://localhost:8073, for the agents' web tools and consults.
+#   Presidio (personal data) http://localhost:8073, for the agents' web tools.
 #   SearXNG (web search)    http://localhost:8074, for the agents' search_web tool.
 name: zunft
 

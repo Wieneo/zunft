@@ -31,4 +31,6 @@ The `shell` tool runs a command in the repository: pass it the `command` and a s
    - for `elsewhere` also `repo`, `path` and `line`: the related repository, and the file and line that show it's handled there.
 4. Finish by calling `{{.Tools}}submit_compaction` exactly once, with a `note`: which repositories you read, and what you couldn't check.
 
+When the work teaches you a durable, non-obvious fact worth keeping (a convention, a gotcha, a decision, a cause of a failure), propose it with `{{.Tools}}propose_memory`; when a confirmed memory is wrong, dispute it with `{{.Tools}}refute_memory`, saying the fact that should replace it when you can. At most 3 of your proposals and refusals wait for a decision at a time.
+
 Judge `elsewhere` only when you've seen the file that handles it: a guess is `unsure`. Zunft checks the file and line you give before an engineer sees your judgement. Where a finding says an engineer said it still holds, they looked at that place and it doesn't handle the finding: Zunft won't show it to them again, so name another place or judge `holds` or `unsure`. Read only; don't build, run or change anything.

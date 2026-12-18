@@ -155,27 +155,6 @@ type Compaction struct {
 	FinishedAt  *time.Time
 }
 
-type Consult struct {
-	ID           uuid.UUID
-	Question     string
-	Context      string
-	Status       string
-	Checks       []byte
-	DraftedBy    *uuid.UUID
-	DraftedByRun *uuid.UUID
-	Source       string
-	ApprovedBy   *uuid.UUID
-	ApprovedAt   *time.Time
-	Answer       string
-	AnswerModel  string
-	AnsweredBy   *uuid.UUID
-	AnsweredAt   *time.Time
-	Reason       string
-	DecidedBy    *uuid.UUID
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-}
-
 type DependencyCommand struct {
 	RepoID     uuid.UUID
 	Command    string
@@ -432,6 +411,21 @@ type MemoryEntry struct {
 	ReviewedAt     *time.Time
 	ReviewNote     string
 	ExpiresAt      *time.Time
+}
+
+type MemoryRefusal struct {
+	ID           uuid.UUID
+	MemoryID     *uuid.UUID
+	Claim        string
+	Correction   string
+	Status       string
+	RefuterKind  string
+	RefuterID    string
+	RefuterName  string
+	CreatedAt    time.Time
+	DecidedBy    *uuid.UUID
+	DecidedAt    *time.Time
+	DecisionNote string
 }
 
 type NameKind struct {

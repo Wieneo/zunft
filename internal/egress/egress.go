@@ -1,6 +1,6 @@
 // Package egress holds the automatic checks for everything that leaves the company: the web
-// tools' search queries and addresses now, consult questions later. Every check fails closed:
-// a check that can't run refuses the text. Nothing is sent before all checks passed.
+// tools' search queries and addresses. Every check fails closed: a check that can't run refuses
+// the text. Nothing is sent before all checks passed.
 package egress
 
 import (
@@ -19,13 +19,6 @@ import (
 
 // MaxQuery is the longest search query: short, so no code or document fits.
 const MaxQuery = 120
-
-// MinQuestion and MaxQuestion bound a consult's question: a few paragraphs written for the
-// outside, not a document.
-const (
-	MinQuestion = 20
-	MaxQuestion = 4000
-)
 
 // CheckOutcome is one check's outcome.
 type CheckOutcome struct {
@@ -100,30 +93,6 @@ func (c *Checker) Query(ctx context.Context, q string) Result {
 		return result(CheckOutcome{Name: "Short, one line", Detail: fmt.Sprintf("The query has %d characters; at most %d are allowed. Use a few search terms.", len([]rune(q)), MaxQuery)})
 	}
 	return result(append([]CheckOutcome{{Name: "Short, one line", OK: true}}, c.content(ctx, q)...)...)
-}
-
-// Question checks a consult's question for an external model.
-func (c *Checker) Question(ctx context.Context, q string) Result {
-	n := len([]rune(strings.TrimSpace(q)))
-	if n < MinQuestion || n > MaxQuestion {
-		return result(CheckOutcome{Name: "A question, not a document", Detail: fmt.Sprintf("The question has %d characters; it needs %d to %d.", n, MinQuestion, MaxQuestion)})
-	}
-	if w := encodedWord(q); w != "" {
-		return result(CheckOutcome{Name: "No encoded data", Detail: fmt.Sprintf("%q looks like encoded data.", cutPassage(w))})
-	}
-	return result(append([]CheckOutcome{{Name: "A question, not a document", OK: true}, {Name: "No encoded data", OK: true}}, c.content(ctx, q)...)...)
-}
-
-// encodedWord returns a word of a text that looks like encoded data.
-func encodedWord(text string) string {
-	for _, w := range strings.FieldsFunc(text, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune(`"'()[]{}<>,;:`+"`", r)
-	}) {
-		if looksEncoded(strings.Trim(w, ".!?")) {
-			return w
-		}
-	}
-	return ""
 }
 
 // Address checks an address the agent built itself, e.g. on a documentation host: its path and
